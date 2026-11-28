@@ -39,6 +39,8 @@ export interface ModuleHost {
     candidates?(referrer: string): string[];
     builtinAliases?(path: string): string[] | undefined;
     builtinCandidates?(): string[];
+    /** Private providers for lazy globals, excluded from public builtin lookup. */
+    builtinGlobalCandidates?(): string[];
     /** A module the host builds as an AST rather than text (a CommonJS factory, src/frontend/commonjs.ts). */
     program?(path: string): A.Program | undefined;
 }
@@ -735,13 +737,17 @@ export function builtinModuleRequests(
         }
     });
     if (lookup || computed) requireRuntimePrelude("process");
-    const candidates = host.builtinCandidates?.() ?? [];
-    if (computed) return candidates;
-    return candidates.filter((path) =>
-        (host.builtinAliases?.(path) ?? []).some((alias) =>
-            literals.has(alias),
+    const candidates = host.builtinCandidates?.() ?? [],
+        globals = host.builtinGlobalCandidates?.() ?? [];
+    if (computed) return [...candidates, ...globals];
+    return [
+        ...candidates.filter((path) =>
+            (host.builtinAliases?.(path) ?? []).some((alias) =>
+                literals.has(alias),
+            ),
         ),
-    );
+        ...globals.filter((path) => literals.has(path)),
+    ];
 }
 
 /**

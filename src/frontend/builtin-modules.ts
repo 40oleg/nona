@@ -216,11 +216,7 @@ function builtinInventory(
     for (const [specifier, provider] of sources) {
         if (specifier === "nona:win32" && getTarget(target)!.os !== "win32")
             continue;
-        if (
-            specifier.startsWith("nona:internal/") &&
-            specifier !== "nona:internal/fetch"
-        )
-            continue;
+        if (specifier.startsWith("nona:internal/")) continue;
         if (
             [
                 "node:net",
@@ -231,7 +227,6 @@ function builtinInventory(
                 "nona:tls",
                 "node:https",
                 "nona:https",
-                "nona:internal/fetch",
             ].includes(specifier) &&
             target !== "win32-x64" &&
             target !== "linux-x64"
@@ -306,6 +301,10 @@ export function withBuiltinModules(
                 ? []
                 : undefined),
         builtinCandidates: () => inventory.map((record) => record.path),
+        builtinGlobalCandidates: () =>
+            target === "win32-x64" || target === "linux-x64"
+                ? ["nona:internal/fetch"]
+                : [],
         ...(host.candidates
             ? { candidates: (referrer: string) => host.candidates!(referrer) }
             : {}),

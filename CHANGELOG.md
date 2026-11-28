@@ -9,6 +9,8 @@
   the supported subset with self-contained native/Node and queue regressions.
   Reject protocol upgrades with connection cleanup and resolve constant global
   keys by lexical binding, even when unrelated scopes reuse their names.
+  Keep the lazy provider private to global discovery and record it in the
+  completeness inventory without exposing a public builtin lookup alias.
   ([#666](https://github.com/40oleg/nona/issues/666))
 - Extend the Lean move model with block-local alias validity, multi-definition
   liveness, continuation observations, bounded dead-write elimination and adjacent

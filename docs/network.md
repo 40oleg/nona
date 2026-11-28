@@ -33,6 +33,12 @@ not link networking. A script's top-level `var fetch` shares the global property
 and can read the native function
 before assigning its replacement; module and function vars shadow it. Unknown
 computed callable global access conservatively selects the builtin inventory.
+The module host supplies the private fetch provider separately from public
+builtin candidates. Module registration installs its global accessor by record
+index, so lazy fetch discovery does not expose `nona:internal/fetch` through
+`process.getBuiltinModule`. This private bridge is limited to Windows/Linux x64;
+it is not a public module API. The lazy registration and lookup boundary is
+covered in `tests/process-builtin-source.test.ts`.
 
 Supported request inputs are absolute HTTP(S) strings and `URL` objects without
 embedded credentials. `init` supports `method`, `headers`, `body`, `signal` and
