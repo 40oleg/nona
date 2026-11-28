@@ -4,6 +4,8 @@ The [completeness audit](/reference/completeness-audit) records API limits, boun
 
 Nona programs run without Node.js. The host APIs below are part of the compiler: the native runtime and small JavaScript preludes are compiled into every executable, and built-in modules are compiled in when a program imports them.
 
+`constants` and `node:constants` share one instance and provide the target-specific filesystem subset with default and named exports on all eight targets. Signal, errno and crypto constants are absent; see [filesystem constants](/reference/fs#filesystem-constants).
+
 ## Overview
 
 | API                                                                                                                                                                                                                                                                             | Kind                | Targets                                                                      | Reference                                                                                                          |

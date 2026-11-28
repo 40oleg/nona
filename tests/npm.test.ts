@@ -12,7 +12,8 @@ import {
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { compile } from "../src/compiler.js";
-import { requireHostTarget } from "../src/target.js";
+import { requireHostTarget, type Target } from "../src/target.js";
+import { withBuiltinModules } from "../src/frontend/builtin-modules.js";
 import {
     NodeResolver,
     parsePackageSpecifier,
@@ -372,6 +373,130 @@ module.exports = { greet: name => helper.prefix + name, count: () => ++counter }
         },
         "index.js",
     ));
+
+test("constants aliases share an instance and match Node filesystem values and presence", () =>
+    agree(
+        {
+            "main.cjs": String.raw`
+const constants = require('constants'), prefixed = require('node:constants');
+const {isBuiltin, builtinModules} = require('node:module');
+const fs = require('fs');
+console.log(constants === prefixed, isBuiltin('constants'), isBuiltin('node:constants'), builtinModules.includes('constants'));
+// O_WRONLY and the presence of O_SYMLINK are used by graceful-fs/polyfills.js.
+// Include flags absent on this host to catch fabricated undefined properties.
+const names = Array.from(new Set(Object.keys(fs.constants).concat(['O_WRONLY', 'O_SYMLINK', 'O_NOATIME', 'O_DIRECT', 'S_IFBLK', 'S_IFSOCK', 'S_IXUSR']))).sort();
+for (const name of names) {
+    console.log(name, constants.hasOwnProperty(name), typeof constants[name], constants[name]);
+}
+`,
+        },
+        "main.cjs",
+    ));
+
+test("constants supports default and named ES module imports with CommonJS identity", () =>
+    agree(
+        {
+            "main.mjs": String.raw`
+import constants, {O_WRONLY, O_CREAT, S_IFMT, COPYFILE_EXCL} from 'node:constants';
+import bare from 'constants';
+import {createRequire} from 'node:module';
+const require = createRequire(import.meta.url);
+console.log(constants === bare, constants === require('constants'), bare === require('node:constants'));
+console.log(O_WRONLY, O_CREAT, S_IFMT, COPYFILE_EXCL, constants.O_WRONLY === O_WRONLY);
+`,
+        },
+        "main.mjs",
+    ));
+
+test("constants cross-compilation selects target flags and omits absent exports", async () => {
+    const cases: [
+        Target,
+        number,
+        number | undefined,
+        number | undefined,
+        number | undefined,
+    ][] = [
+        ["linux-x64", 64, 65536, 16384, undefined],
+        ["linux-arm64", 64, 16384, 65536, undefined],
+        ["win32-x64", 256, undefined, 33554432, undefined],
+        ["win32-arm64", 256, undefined, 33554432, undefined],
+        ["darwin-x64", 512, 1048576, undefined, 2097152],
+        ["darwin-arm64", 512, 1048576, undefined, 2097152],
+        ["freebsd-x64", 512, 131072, 65536, undefined],
+        ["openbsd-x64", 512, 131072, undefined, undefined],
+    ];
+    for (const [target, create, directory, direct, symlink] of cases) {
+        const host = withBuiltinModules(
+            { resolve: () => undefined, read: () => undefined },
+            target,
+        );
+        assert.equal(host.resolve("constants", "main.cjs"), "node:constants");
+        const source = host.read("node:constants");
+        assert.ok(source, target);
+        const ns = await import(
+            "data:text/javascript," + encodeURIComponent(source)
+        );
+        for (const [name, expected] of Object.entries({
+            O_WRONLY: 1,
+            O_CREAT: create,
+            O_DIRECTORY: directory,
+            O_DIRECT: direct,
+            O_SYMLINK: symlink,
+        })) {
+            assert.equal(ns.default[name], expected, target + " " + name);
+            assert.equal(
+                Object.hasOwn(ns.default, name),
+                expected !== undefined,
+                target + " " + name,
+            );
+            assert.equal(
+                Object.hasOwn(ns, name),
+                expected !== undefined,
+                target + " export " + name,
+            );
+            assert.equal(ns[name], expected, target + " named " + name);
+        }
+    }
+});
+
+test("graceful-fs loads its constants polyfills and reads files through callbacks", () => {
+    const files: Record<string, string> = {
+        "main.cjs": String.raw`
+const fs = require('graceful-fs');
+console.log('graceful-fs loaded', typeof fs.gracefulify, typeof fs.readFile);
+let callbacks = 0;
+fs.readFile('existing.txt', 'utf8', function (error, text) {
+    if (error) throw error;
+    console.log('read', text);
+    callbacks++;
+    fs.readFile('missing.txt', 'utf8', function (missing, data) {
+        if (!missing || missing.code !== 'ENOENT') throw new Error('expected ENOENT');
+        console.log('missing', missing.code, missing.path.endsWith('missing.txt'), data === undefined);
+        callbacks++;
+    });
+});
+process.on('exit', function () { console.log('callbacks', callbacks); });
+`,
+        "existing.txt": "graceful fixture",
+    };
+    for (const name of [
+        "package.json",
+        "graceful-fs.js",
+        "polyfills.js",
+        "legacy-streams.js",
+        "clone.js",
+    ])
+        files["node_modules/graceful-fs/" + name] = readFileSync(
+            join("tests", "fixtures", "graceful-fs", name),
+            "utf8",
+        );
+    const { native, oracle } = runProject(files, "main.cjs");
+    assert.equal(
+        oracle,
+        "graceful-fs loaded function function\nread graceful fixture\nmissing ENOENT true true\ncallbacks 2\n",
+    );
+    assert.equal(native, oracle);
+});
 
 test("CommonJS cycles see partial exports; require.cache controls reloading; a module that throws is loaded again", () =>
     agree(

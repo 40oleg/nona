@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add `constants` / `node:constants` with the target-specific filesystem subset,
+  shared alias identity and default/named exports. Add an offline graceful-fs
+  4.2.11 fixture covering package loading and callback reads, including `ENOENT`,
+  plus Node-oracle and cross-target constant presence/value regressions.
+  ([#669](https://github.com/40oleg/nona/issues/669))
 - Extend the Lean move model with block-local alias validity, multi-definition
   liveness, continuation observations, bounded dead-write elimination and adjacent
   producer/copy coalescing proofs. Add matching production guard regressions and

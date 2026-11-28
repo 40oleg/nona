@@ -450,6 +450,12 @@ startup. Each is available as `node:<name>` and `<name>`.
   returns a `require` that resolves only the modules the program contains when
   it is built; any other id throws `MODULE_NOT_FOUND` (see
   [module.createRequire](npm.md#modulecreaterequire)).
+- `node:constants` (also `constants`): the target's filesystem constants from
+  `fs.constants`, with default and named exports. Both aliases share one instance;
+  loading it does not link the filesystem implementation. Target-specific missing
+  properties stay absent. Signal, errno and crypto constants are not provided.
+  See [filesystem constants](fs.md#filesystem-constants) for the supported subset
+  and graceful-fs regression coverage.
 - `node:worker_threads`: `isMainThread` is `true`, `parentPort` and
   `workerData` are `null`; `Worker` throws `ERR_NONA_UNSUPPORTED`.
 - `node:child_process` (also `child_process` and `nona:child_process`):

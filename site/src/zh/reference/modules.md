@@ -4,6 +4,8 @@
 
 Nona 程序在没有 Node.js 的情况下运行。下面的宿主 API 是编译器的一部分：原生运行时和小型 JavaScript 前导代码会编译进每个可执行文件，内置模块则在程序导入时编译进去。
 
+`constants` 和 `node:constants` 共享同一实例，在全部八个目标上提供目标平台的文件系统常量，支持默认导出和具名导出。不包含信号、errno 或加密常量；参见[英文参考](/reference/fs#filesystem-constants)。
+
 ## 概览
 
 | API                                                                                                                                                                                                                                                                                        | 类型           | 目标平台                             | 参考                                                                       |

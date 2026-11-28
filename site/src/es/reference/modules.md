@@ -4,6 +4,8 @@ La [auditoría de completitud](/reference/completeness-audit) (en inglés) regis
 
 Los programas de Nona se ejecutan sin Node.js. Las APIs del host que se describen a continuación forman parte del compilador: el runtime nativo y pequeños preludios de JavaScript se compilan en cada ejecutable, y los módulos integrados se compilan cuando un programa los importa.
 
+`constants` y `node:constants` comparten una instancia y proporcionan el subconjunto de constantes del sistema de archivos de la plataforma de destino, con exportaciones predeterminadas y con nombre en los ocho destinos. No incluyen constantes de señales, errno ni criptografía; véase la [referencia en inglés](/reference/fs#filesystem-constants).
+
 ## Resumen
 
 | API                                                                                                                                                                                                                                                                                              | Tipo               | Destinos                                                                               | Referencia                                                                                                         |
