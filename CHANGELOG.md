@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Expose the certificate-inspection subset of `crypto.X509Certificate`: PEM/DER
+  inputs, validity dates, SHA-256 certificate fingerprints, SAN text and IPv4/IPv6
+  SAN matching, with copied input views and no networking dependency.
+  ([#668](https://github.com/40oleg/nona/issues/668))
 - Extend the Lean move model with block-local alias validity, multi-definition
   liveness, continuation observations, bounded dead-write elimination and adjacent
   producer/copy coalescing proofs. Add matching production guard regressions and

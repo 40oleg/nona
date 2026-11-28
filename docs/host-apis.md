@@ -432,6 +432,33 @@ startup. Each is available as `node:<name>` and `<name>`.
   `sha512`, with `update`, `digest` in any Buffer encoding and `copy`),
   `createHmac`, `hash`, `getHashes` and `timingSafeEqual`. `hkdf` and
   `hkdfSync` derive keys with HKDF (RFC 5869) and return an `ArrayBuffer`.
+  `X509Certificate` provides a focused subset of
+  [Node's certificate inspection API](https://nodejs.org/api/crypto.html#class-x509certificate):
+  construction from PEM strings or PEM/DER `Buffer`, `TypedArray` and `DataView`
+  inputs; `raw` (DER Buffer), `validFrom`/`validTo` (OpenSSL GMT strings),
+  `validFromDate`/`validToDate` (Dates), `fingerprint256` (SHA-256 of the complete
+  DER certificate, uppercase hex separated by colons), `subjectAltName` and
+  `checkIP(ip)`. It is available through named imports, the default export and
+  `require('crypto')`/`require('node:crypto')` on every native target. Construction
+  copies only the supplied view's bytes; later input mutation cannot change the
+  certificate. DER input is read through the first certificate, excluding any
+  trailing bytes from `raw` and the fingerprint. `raw` also returns a copy.
+  SAN text uses the TLS certificate formatter (DNS, email, URI and IP names,
+  quoting unsafe text); an absent SAN
+  returns `undefined`. `checkIP` decodes IPv4/IPv6 literals and compares only
+  `iPAddress` SAN bytes, with no CN or DNS fallback. It returns the supplied
+  spelling on a match, including equivalent IPv6 spellings, and `undefined`
+  otherwise. Non-string IP arguments throw `TypeError` with
+  `ERR_INVALID_ARG_TYPE`; invalid literals (including scoped addresses) throw
+  `TypeError` with `ERR_INVALID_ARG_VALUE`. Unsupported constructor argument
+  types throw `ERR_INVALID_ARG_TYPE`; malformed certificates throw
+  `ERR_NONA_DER`. Inspection uses the shared DER/X.509 parser without loading
+  networking, a trust store or TLS. It does not validate signatures, trust,
+  current validity or an HTTPS peer; the application must apply its trust
+  policy to the actual peer certificate before accepting a response. Other
+  `X509Certificate` methods are not provided. The
+  [oracle regressions](../tests/crypto-x509.test.ts) cover this subset and
+  compilation on targets without networking.
   Ciphers, keys, signatures, other key derivation functions and `crypto.subtle` are not provided. The global
   `crypto` is `webcrypto` (`getRandomValues` and `randomUUID`); a program
   that names `crypto` links `node:crypto`, which is evaluated on first access.

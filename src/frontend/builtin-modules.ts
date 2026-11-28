@@ -27,6 +27,7 @@ import { httpsModuleSource } from "./https-module.js";
 import { tlsCryptoModuleSource } from "./tls-crypto-module.js";
 import { tlsModuleSource } from "./tls-module.js";
 import { x509ModuleSource, x509StoreModuleSource } from "./x509-module.js";
+import { modulesDer, modulesX509Core } from "../lib/sources.generated.js";
 import {
     nodeCompatModules,
     cryptoModuleSource,
@@ -176,6 +177,8 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:json", () => jsonModuleSource],
     ["nona:internal/commonjs", () => commonJsModuleSource],
     ["nona:internal/tls-crypto", () => tlsCryptoModuleSource],
+    ["nona:internal/der", () => modulesDer],
+    ["nona:internal/x509-core", () => modulesX509Core],
     ["nona:internal/x509", () => x509ModuleSource],
     ["nona:internal/x509-store", x509StoreModuleSource],
     ["node:crypto", cryptoModuleSource],
