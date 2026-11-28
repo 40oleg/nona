@@ -85,6 +85,10 @@
                 "http-agent-retained-control"
             ]
         },
+        "fetch": {
+            "description": "Fetch source and native acceptance regressions (GitHub-hosted Windows and Linux check jobs).",
+            "files": ["fetch", "fetch-source"]
+        },
         "event-target": {
             "description": "EventTarget and event probes (native loader jobs).",
             "files": ["event-target", "event-probes"]
@@ -296,8 +300,6 @@
                 "harness",
                 "has-cache",
                 "http",
-                "fetch",
-                "fetch-source",
                 "http-backpressure",
                 "http-backpressure-source",
                 "http-keepalive",

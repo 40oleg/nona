@@ -209,6 +209,140 @@ console.log('buffer', binary.byteLength, new Uint8Array(binary)[9]);
 for (let i = 0; i < 8; i++) console.log('metrics', (await (await fetch(base + '/metrics')).json()).value);
 `);
 });
+
+test(
+    "fetch: native discard memory stays bounded as responses grow (hosted Linux x64)",
+    {
+        skip:
+            process.env.GITHUB_ACTIONS !== "true" ||
+            process.env.RUNNER_ENVIRONMENT !== "github-hosted" ||
+            process.platform !== "linux" ||
+            process.arch !== "x64",
+    },
+    (t) => {
+        // One image, fresh processes, identical setup: only size and deliberate
+        // retention vary. VmHWM covers transient whole-body buffers in this
+        // image, without getrusage's pre-exec watermark from the Node compiler.
+        // Allocator backing counters also detect chunks kept after delivery.
+        // Neither metric is a single current-RSS sample.
+        const source =
+            "import { readFileSync } from 'node:fs';\n" +
+            program(String.raw`
+const bytes = Number(process.env.NONA_FETCH_BYTES);
+const retain = process.env.NONA_FETCH_RETAIN === '1';
+const warmup = await (await fetch(base + '/metrics')).json();
+if (warmup.value !== 42) throw new Error('warmup');
+const response = await fetch(base + '/memory-stream?bytes=' + bytes);
+if (response.status !== 200 || Number(response.headers.get('content-length')) !== bytes) throw new Error('headers');
+const reader = response.body.getReader();
+const kept = [];
+let total = 0, nextSample = 0, backingBytes = 0;
+for (;;) {
+  const step = await reader.read();
+  if (step.done) break;
+  const chunk = step.value;
+  if (chunk.byteLength === 0) throw new Error('empty chunk');
+  for (let i = 0; i < chunk.byteLength; i++) {
+    if (chunk[i] !== ((total + i) & 255)) throw new Error('contents');
+  }
+  total += chunk.byteLength;
+  if (retain) kept.push(chunk);
+  if (total >= nextSample) {
+    backingBytes = Math.max(backingBytes, process.memoryUsage().arrayBuffers);
+    nextSample = total + 512 * 1024;
+  }
+}
+reader.releaseLock();
+if (total !== bytes || !response.bodyUsed || response.body.locked) throw new Error('drain/release');
+const retry = await (await fetch(base + '/metrics')).json();
+if (retry.value !== 42 || retry.message !== 'метрики') throw new Error('retry');
+backingBytes = Math.max(backingBytes, process.memoryUsage().arrayBuffers);
+const status = readFileSync('/proc/self/status', 'utf8');
+const watermark = /^VmHWM:\s+(\d+)\s+kB$/m.exec(status);
+if (watermark === null) throw new Error('missing VmHWM');
+const rssKiB = Number(watermark[1]);
+// Keep control chunks live through both measurements and the follow-up request.
+let retained = 0;
+for (const chunk of kept) retained += chunk.byteLength;
+if (retained !== (retain ? bytes : 0)) throw new Error('retained control');
+kept.length = 0;
+console.log(JSON.stringify({total, retained, backingBytes, rssKiB}));
+`);
+        const result = compile(source, {
+            fileName: "/fetch-memory.mjs",
+            module: true,
+            target: "linux-x64",
+            gcStress: false,
+        });
+        assert.ok(
+            result.ok,
+            result.ok ? "" : JSON.stringify(result.diagnostics),
+        );
+        const mib = 1024 * 1024;
+        const smallBytes = 2 * mib + 37;
+        const largeBytes = 24 * mib + 37;
+        const samples: Record<
+            string,
+            { rssKiB: number; backingBytes: number }[]
+        > = { small: [], large: [], retained: [] };
+        for (let round = 0; round < 3; round++) {
+            for (const [name, bytes, retain] of [
+                ["small", smallBytes, false],
+                ["large", largeBytes, false],
+                ["retained", largeBytes, true],
+            ] as const) {
+                const native = runNative(result.image, 120_000, false, {
+                    NONA_FETCH_BYTES: String(bytes),
+                    NONA_FETCH_RETAIN: retain ? "1" : "0",
+                });
+                const context = `${name} round ${round}: ${native.stdout}${native.stderr}`;
+                assert.ifError(native.error);
+                assert.equal(native.signal, null, context);
+                assert.equal(native.status, 0, context);
+                assert.equal(native.stderr.toString(), "", context);
+                const sample = JSON.parse(native.stdout.toString());
+                assert.equal(sample.total, bytes, context);
+                assert.equal(sample.retained, retain ? bytes : 0, context);
+                for (const key of ["rssKiB", "backingBytes"] as const) {
+                    assert.ok(
+                        Number.isSafeInteger(sample[key]) && sample[key] > 0,
+                        context,
+                    );
+                }
+                if (retain) assert.ok(sample.backingBytes >= bytes, context);
+                samples[name]!.push(sample);
+            }
+        }
+        t.diagnostic(JSON.stringify(samples));
+        // Median of three fresh runs resists scheduling/allocator noise. The
+        // 8 MiB allowance covers the normal GC floor, but is below half the
+        // 22 MiB size increase. The matched retain-all control MUST cross that
+        // allowance with both metrics: an insensitive setup fails, not passes.
+        // This checks backing retention and resident scaling for this workload,
+        // not an exact live-heap bound or arbitrarily long-lived process leaks.
+        for (const [key, unit] of [
+            ["rssKiB", 1024],
+            ["backingBytes", 1],
+        ] as const) {
+            const median = (name: string) =>
+                samples[name]!.map((sample) => sample[key] * unit).sort(
+                    (a, b) => a - b,
+                )[1]!;
+            const baseline = median("small");
+            const growth = median("large") - baseline;
+            const controlGrowth = median("retained") - baseline;
+            assert.ok(
+                controlGrowth >= (largeBytes - smallBytes) / 2,
+                `${key}: retain-all control did not discriminate: ${controlGrowth} bytes`,
+            );
+            assert.ok(
+                growth <= 8 * mib,
+                `${key}: discard grew by ${growth} bytes for a 22 MiB larger response`,
+            );
+        }
+    },
+);
+
 test("fetch: HTTPS retains verification with test-scoped trust", () => {
     compare(`try { await fetch('https://127.0.0.1:${ports.https}/metrics'); } catch(e) { console.log('untrusted', e.name); }
 console.log('after', (await (await fetch(base + '/metrics')).json()).value);`);

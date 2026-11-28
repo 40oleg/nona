@@ -64,6 +64,35 @@ function handler(req, res) {
         write();
         return;
     }
+    if (url.pathname === "/memory-stream") {
+        let remaining = Number(url.searchParams.get("bytes"));
+        // Bound the hosted witness, including malformed driver requests.
+        if (
+            !Number.isSafeInteger(remaining) ||
+            remaining < 1 ||
+            remaining > 32 * 1024 * 1024
+        ) {
+            res.writeHead(400);
+            res.end();
+            return;
+        }
+        res.writeHead(200, { "content-length": remaining });
+        const chunk = Buffer.alloc(16384);
+        for (let i = 0; i < chunk.length; i++) chunk[i] = i & 255;
+        function write() {
+            while (!res.destroyed && remaining > 0) {
+                const size = Math.min(chunk.length, remaining);
+                remaining -= size;
+                if (!res.write(chunk.subarray(0, size))) {
+                    res.once("drain", write);
+                    return;
+                }
+            }
+            if (!res.destroyed) res.end();
+        }
+        write();
+        return;
+    }
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => {
