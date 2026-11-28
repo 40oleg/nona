@@ -66,7 +66,10 @@ const child = spawn(
     "/bin/sh",
     [
         "-c",
-        "i=0; while [ $i -lt 240 ]; do printf 'tick\\n'; i=$((i+1)); sleep 0.05; done",
+        // Progress belongs to the owned application's lifetime, including slow
+        // forced-GC input/IME work before the chooser. stop() and the driver's
+        // process-group cleanup reap it; the 80 s application deadline stays.
+        "while :; do printf 'tick\\n'; sleep 0.05; done",
     ],
     { stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -77,15 +80,23 @@ child.on("error", (e) => {
     console.error(e.message);
     stop(92);
 });
-const timer = setInterval(() => {
+// Schedule from completion: forced GC can make one redraw exceed 50 ms.
+// An always-overdue interval otherwise leaves no idle dispatch window for
+// GTK's accessibility bus. Keep real redraws during IM preedit in both modes.
+let timer = setTimeout(background, 50);
+function background() {
     ticks++;
     Promise.resolve().then(() => {
         jobs++;
         if (ticks % 5 === 0) log("background", ticks, jobs, lines);
     });
-    if (!finished && !parentDisposed)
+    if (!finished && !parentDisposed) {
+        log("redraw-start", ticks);
         label.update({ text: "Background " + ticks });
-}, 50);
+        log("redraw-end", ticks);
+    }
+    if (!finished) timer = setTimeout(background, 50);
+}
 choose.on("activate", () => {
     const index = ++selections,
         before = lines,
@@ -159,7 +170,7 @@ function stop(status) {
     if (finished) return;
     finished = true;
     clearTimeout(deadline);
-    clearInterval(timer);
+    clearTimeout(timer);
     window.dispose();
     child.kill();
     if (status) process.exit(status);

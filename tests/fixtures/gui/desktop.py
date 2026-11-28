@@ -17,7 +17,7 @@ import time
 import traceback
 from types import SimpleNamespace
 from desktop_receipts import observed_surface, validate
-from desktop_accessibility import desktop, walk, find as find_accessible, describe, x11_point
+from desktop_accessibility import desktop, walk, find as find_accessible, focused, describe, x11_point, wait
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -71,18 +71,6 @@ def stop_group(pgid, process=None):
             if pid == 0: time.sleep(0.05)
         except ChildProcessError:
             return
-
-
-def wait(check, seconds=8, process=None):
-    until = time.monotonic() + seconds
-    while time.monotonic() < until:
-        value = check()
-        if value:
-            return value
-        if process is not None and process.poll() is not None:
-            raise AssertionError("owned process exited: " + str(process.returncode))
-        time.sleep(0.05)
-    raise TimeoutError("desktop observation deadline")
 
 
 def weston(command):
@@ -147,7 +135,7 @@ def launch(args):
                     return True
                 except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                     return False
-            wait(ready, process=display)
+            wait(ready, description=args.backend + " display readiness", process=display)
             driver = ["dbus-run-session", "--", "/usr/bin/python3", __file__, "drive",
                       "--backend", args.backend, "--scale", str(args.scale), "--binary", args.binary,
                       "--output", str(destination)]
@@ -168,6 +156,8 @@ def drive(args):
     trace_path = destination / "events.jsonl"
     inputs = []
     captures = []
+    accessibility_errors = []
+    observation = {}
     app = None
     def events():
         result = []
@@ -177,10 +167,20 @@ def drive(args):
         return result
     def seen(kind, **values):
         return any(e["type"] == kind and all(e.get(k) == v for k, v in values.items()) for e in events())
-    def observe(check): return wait(check, process=app)
+    def observe(check, description, seconds=8):
+        observation["waiting"] = description
+        value = wait(check, description=description, seconds=seconds, process=app, errors=accessibility_errors)
+        observation["last_observed"] = description
+        observation["waiting"] = None
+        return value
     def find(name, role=None):
-        return find_accessible(desktop_root, name, role)
-    def accessible(name): return observe(lambda: find(name))
+        return find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors)
+    def accessible(name, role=None):
+        return observe(lambda: find(name, role), "accessible " + repr(name) + " role=" + str(role) + " in pid=" + str(app.pid))
+    def focus(name, role):
+        observe(lambda: focused(desktop_root, name, role, pyatspi.STATE_FOCUSED, pid=app.pid, errors=accessibility_errors)
+                and seen("focus", name=name), "observed input focus on " + name)
+        inputs.append({"focus": name, "role": role, "atspi_focused": True, "application_focus": True})
     keycodes = {"Tab": 15, "Return": 28, "space": 57, "Escape": 1, "ctrl": 29, "shift": 42,
                 "s": 31, "l": 38, "r": 19, "u": 22, "x": 45, "1": 2, "f": 33, "4": 5, "0": 11, "8": 9}
     def key(*names):
@@ -190,8 +190,8 @@ def drive(args):
         else:
             run(["xdotool", "key", "--clearmodifiers", "+".join(names)])
         inputs.append({"keys": names, "transport": "weston-seat" if args.backend == "wayland" else "XTest"})
-    def click(name):
-        node = accessible(name)
+    def click(name, role=None):
+        node = accessible(name, role)
         if args.backend == "wayland":
             bounds = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
             weston("focus")
@@ -201,7 +201,7 @@ def drive(args):
             wid = run(["xdotool", "search", "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()[-1]
             run(["xdotool", "windowfocus", "--sync", wid])
             bounds = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
-            frame = accessible("Nona desktop acceptance").queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+            frame = accessible("Nona desktop acceptance", "frame").queryComponent().getExtents(pyatspi.WINDOW_COORDS)
             geometry = dict(line.split("=", 1) for line in run(
                 ["xdotool", "getwindowgeometry", "--shell", wid], capture_output=True, text=True).stdout.splitlines())
             point = x11_point(bounds, frame, SimpleNamespace(width=int(geometry["WIDTH"]), height=int(geometry["HEIGHT"])))
@@ -230,7 +230,7 @@ def drive(args):
                 run(["import", "-window", wid, picture])
                 colors = color_count()
                 return colors if colors > 8 else False
-            colors = observe(capture)  # wait for drawn content, not a blank mapped window
+            colors = observe(capture, "drawn X11 pixels for " + name)
         data = picture.read_bytes()
         assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR", "invalid screen capture"
         width, height = struct.unpack_from(">II", data, 16)
@@ -244,8 +244,8 @@ def drive(args):
                 (destination / "application.pid").write_text(str(app.pid))
                 # Forced collections during synchronous module/scene setup can
                 # take tens of seconds before the first ready trace exists.
-                wait(lambda: seen("ready"), seconds=60, process=app)
-                observe(lambda: any(observed_surface(e, args.backend) for e in events()))
+                observe(lambda: seen("ready"), "application ready", seconds=60)
+                observe(lambda: any(observed_surface(e, args.backend) for e in events()), "initial mapped " + args.backend + " surface")
                 first = next(e for e in events() if observed_surface(e, args.backend))
                 screenshot("initial")
                 fixture = json.loads((ROOT / "tests/fixtures/gui/desktop-layout.json").read_text())
@@ -256,46 +256,50 @@ def drive(args):
                     converted[name] = [v * first["scaleFactor"] for v in actual]
                     assert converted[name] == fixture["device"][str(args.scale)][name], "measured scale conversion"
                 (destination / "layout.json").write_text(json.dumps({"observed": first, "device": converted}, indent=2))
-                frame = accessible("Nona desktop acceptance")
+                frame = accessible("Nona desktop acceptance", "frame")
                 (destination / "accessibility.json").write_text(json.dumps([
                     describe(n, pyatspi.WINDOW_COORDS) for n in walk(frame)], ensure_ascii=False, indent=2))
                 allocations = {}
                 for name, role, logical in [("Service name", "text", "input"), ("Run service", "push button", "run")]:
-                    control = observe(lambda: find(name, role))
+                    control = accessible(name, role)
                     assert control.getRoleName() == role
                     bounds = control.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
                     allocations[name] = [bounds.x, bounds.y, bounds.width, bounds.height]
                     assert allocations[name] == fixture["logical"][logical], (name, allocations[name])
                 (destination / "control-allocations.json").write_text(json.dumps(allocations, indent=2))
-                click("Run service")
-                observe(lambda: seen("pointerdown", name="Run service") and seen("state", actions=1))
-                click("Service name")
+                click("Run service", "push button")
+                observe(lambda: seen("pointerdown", name="Run service") and seen("state", actions=1), "Run service physical pointer activation")
+                focus("Run service", "push button")
+                click("Service name", "text")
+                # A pointer receipt is not evidence that GtkText owns keyboard
+                # input yet. Require live AT-SPI state and application delivery.
+                focus("Service name", "text")
                 key("Tab")
-                observe(lambda: find("Run service").getState().contains(pyatspi.STATE_FOCUSED))
-                key("Return"); observe(lambda: seen("state", actions=2))
-                key("space"); observe(lambda: seen("state", actions=3))
+                focus("Run service", "push button")
+                key("Return"); observe(lambda: seen("state", actions=2), "Return activation")
+                key("space"); observe(lambda: seen("state", actions=3), "Space activation")
                 key("shift", "Tab")
-                observe(lambda: find("Service name").getState().contains(pyatspi.STATE_FOCUSED))
+                focus("Service name", "text")
                 # Native IM composition commit, with real redraws during preedit.
                 key("ctrl", "shift", "u")
                 for name in ["1", "f", "4", "0", "8"]: key(name)
                 before = sum(e["type"] == "stdout" for e in events())
-                observe(lambda: sum(e["type"] == "stdout" for e in events()) > before)
+                observe(lambda: sum(e["type"] == "stdout" for e in events()) > before, "stdout redraw during U+1F408 preedit")
                 assert not seen("input", text="gateway🐈")
-                key("Return"); observe(lambda: seen("input", text="gateway🐈"))
+                key("Return"); observe(lambda: seen("input", text="gateway🐈"), "U+1F408 composition commit")
                 key("ctrl", "shift", "u"); key("1"); key("Escape"); key("x")
-                observe(lambda: seen("input", text="gateway🐈x"))
-                click("Scroll log"); observe(lambda: seen("scroll", offset=104))
-                key("ctrl", "r"); observe(lambda: seen("resize", width=820, height=700))
+                observe(lambda: seen("input", text="gateway🐈x"), "ordinary insertion after composition cancellation")
+                click("Scroll log"); observe(lambda: seen("scroll", offset=104), "scroll offset 104")
+                key("ctrl", "r"); observe(lambda: seen("resize", width=820, height=700), "resize to 820x700")
                 screenshot("services")
-                key("ctrl", "s"); observe(lambda: seen("shortcut") and seen("screen", screen="settings"))
+                key("ctrl", "s"); observe(lambda: seen("shortcut") and seen("screen", screen="settings"), "consumed Control+s shortcut and settings page")
                 assert accessible("Start automatically").getRoleName() == "check box"
-                click("Start automatically"); observe(lambda: seen("toggle-state", checked=True))
+                click("Start automatically"); observe(lambda: seen("toggle-state", checked=True), "checked Start automatically toggle")
                 screenshot("settings")
                 for request in range(1, 5):
                     click("Choose folder")
-                    observe(lambda: seen("chooser-open", request=request))
-                    observe(lambda: seen("chooser-progress", request=request, progress=True))
+                    observe(lambda: seen("chooser-open", request=request), "chooser request " + str(request))
+                    observe(lambda: seen("chooser-progress", request=request, progress=True), "modal timer/Promise/stdout progress " + str(request))
                     if request < 3:
                         accessible("Nona workspace")
                         action("Select" if request == 1 else "Cancel")
@@ -308,12 +312,12 @@ def drive(args):
                             wid = run(["xdotool", "search", "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()[-1]
                             run(["xdotool", "windowfocus", "--sync", wid])
                             key("alt", "F4")
-                        observe(lambda: seen("reopen"))
-                        observe(lambda: any(observed_surface(e, args.backend) and e["session"] != 1 for e in events()))
+                        observe(lambda: seen("reopen"), "window reopen after chooser close")
+                        observe(lambda: any(observed_surface(e, args.backend) and e["session"] != 1 for e in events()), "reopened mapped surface")
                         screenshot("reopened")
                     # Request four disposes its parent with chooser/stdout/timer work pending.
-                    observe(lambda: seen("chooser-result", request=request))
-                    observe(lambda: seen("chooser-after", request=request, progress=True))
+                    observe(lambda: seen("chooser-result", request=request), "chooser result " + str(request))
+                    observe(lambda: seen("chooser-after", request=request, progress=True), "progress after chooser " + str(request))
                     if request == 1:
                         result = next(e for e in events() if e["type"] == "chooser-result" and e["request"] == 1)
                         assert result["folder"] == str(destination), result
@@ -326,7 +330,7 @@ def drive(args):
                                        "compositor_reply": reply})
                         observe(lambda: any(e["type"] == "surface" and e["surface"] == first["surface"]
                                             and e["session"] == first["session"] and e["scaleFactor"] == 2
-                                            and e["presentationTime"] > requested_at for e in events()))
+                                            and e["presentationTime"] > requested_at for e in events()), "presented same-surface scale transition to 2")
                         screenshot("live-scale-2")
                 assert app.wait(timeout=5) == 0, "abnormal application exit"
                 result = validate(events(), args.backend, args.scale, args.live_scale, captures=captures)
@@ -335,6 +339,8 @@ def drive(args):
                            and "pointer" in i for i in inputs)
                 (destination / "PASS.json").write_text(json.dumps(result, indent=2))
     finally:
+        observation["accessibility_errors"] = accessibility_errors
+        (destination / "observations.json").write_text(json.dumps(observation, ensure_ascii=False, indent=2))
         (destination / "input.json").write_text(json.dumps(inputs, ensure_ascii=False, indent=2))
         (destination / "captures.json").write_text(json.dumps(captures, indent=2))
 

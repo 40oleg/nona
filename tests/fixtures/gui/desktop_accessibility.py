@@ -1,41 +1,108 @@
 """Shared native desktop driver helpers; no application handlers are invoked."""
+import sys
+import time
+
+try:
+    from gi.repository import GLib
+except ImportError:  # display-free driver regressions also run on Windows
+    GLib = None
+
+ACCESS_ERRORS = (RuntimeError, LookupError) + ((GLib.Error,) if GLib else ())
 
 
-def walk(node, depth=0):
-    if depth > 24:
-        return
-    yield node
+def remember(errors, operation, error):
+    if errors is not None:
+        errors.append(operation + ": " + str(error))
+        del errors[:-16]
+
+
+def pump():
+    # Dispatch client-side registration/cache/removal signals as well as doing
+    # live RPCs. A synchronous polling client must still service its GLib context.
+    if GLib is not None:
+        context = GLib.MainContext.default()
+        for _ in range(32):
+            if not context.pending(): break
+            context.iteration(False)
+
+
+def wait(check, *, description, seconds=8, process=None, errors=None):
+    print("awaiting " + description, file=sys.stderr, flush=True)
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        pump()
+        try:
+            value = check()
+            if value: return value
+        except ACCESS_ERRORS as error:
+            remember(errors, description, error)
+        if process is not None and process.poll() is not None:
+            raise AssertionError("owned process exited while awaiting " + description + ": " + str(process.returncode))
+        time.sleep(0.05)
+    raise TimeoutError("observation deadline awaiting " + description + "; recent accessibility errors: " + str(errors or []))
+
+
+def children(node, errors=None):
     # A disappearing child must not abort traversal of the remaining siblings.
     # pyatspi's sequence iterator stops at the first invalid child index.
     try:
         count = node.childCount
-    except (RuntimeError, LookupError):
+    except ACCESS_ERRORS as error:
+        remember(errors, "ChildCount", error)
         return
     for index in range(count):
         try:
             child = node.getChildAtIndex(index)
-        except (RuntimeError, LookupError):
+        except ACCESS_ERRORS as error:
+            remember(errors, "GetChildAtIndex " + str(index), error)
             continue
         if child is not None:
-            yield from walk(child, depth + 1)
+            yield child
+
+
+def walk(node, depth=0, errors=None):
+    if depth > 24:
+        return
+    yield node
+    for child in children(node, errors):
+        yield from walk(child, depth + 1, errors)
 
 
 def desktop(pyatspi):
+    # libatspi normally grants new applications a 15 s synchronous RPC grace
+    # period. Keep individual queries inside the driver's observation deadline.
+    pyatspi.setTimeout(800, 800)
     root = pyatspi.Registry.getDesktop(0)
-    # These synchronous polling drivers do not run Registry's GLib event loop.
-    # Query the live hierarchy/state rather than a partially populated cache.
+    # Also set each application's mask in find(): inheritance from the desktop
+    # requires a known accessible Parent, absent from a failed GetItems cache.
     root.setCacheMask(pyatspi.cache.NONE)
     return root
 
 
-def find(root, name, role=None):
-    for node in walk(root):
-        try:
-            if node.name == name and (role is None or node.getRoleName() == role):
-                return node
-        except (RuntimeError, LookupError):
-            continue
+def find(root, name, role=None, *, pid=None, errors=None):
+    roots = [root]
+    if pid is not None:
+        roots = []
+        for application in children(root, errors):
+            try:
+                application.setCacheMask(0)  # ATSPI_CACHE_NONE, before reading children
+                if application.get_process_id() == pid:
+                    roots.append(application)
+            except ACCESS_ERRORS as error:
+                remember(errors, "application process identity", error)
+    for tree in roots:
+        for node in walk(tree, errors=errors):
+            try:
+                if node.name == name and (role is None or node.getRoleName() == role):
+                    return node
+            except ACCESS_ERRORS as error:
+                remember(errors, "accessible name/role", error)
     return None
+
+
+def focused(root, name, role, state, **kwargs):
+    node = find(root, name, role, **kwargs)
+    return node if node is not None and node.getState().contains(state) else None
 
 
 def describe(node, coordinates):

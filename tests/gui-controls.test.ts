@@ -80,6 +80,57 @@ function managed() {
     };
 }
 
+test("GUI controls redraw leaves an I/O opportunity after a slow synchronous update", () => {
+    const source = readFileSync(
+        "tests/fixtures/gui/controls.mjs",
+        "utf8",
+    ).replace(/^import .*;\r?\n/gm, "");
+    let now = 0;
+    const pending: { callback: () => void; when: number; repeat: number }[] =
+        [];
+    function schedule(callback: () => void, delay: number, repeat = 0) {
+        const timer = { callback, when: now + delay, repeat };
+        pending.push(timer);
+        return timer;
+    }
+    class Element {
+        on() {}
+        update() {
+            now += 100;
+        } // synchronous forced-GC work exceeds the 50 ms interval
+    }
+    class Window {
+        setRoot() {
+            return this;
+        }
+        open() {
+            return this;
+        }
+        addShortcut() {}
+    }
+    runInNewContext(source, {
+        Element,
+        Window,
+        spawn: () => ({ stdout: { on() {} }, on() {} }),
+        process: { env: {} },
+        console: { log() {} },
+        setInterval: (callback: () => void, delay: number) =>
+            schedule(callback, delay, delay),
+        setTimeout: schedule,
+    });
+    pending.sort((a, b) => a.when - b.when);
+    const first = pending.shift()!;
+    now = first.when;
+    if (first.repeat) schedule(first.callback, first.repeat, first.repeat);
+    first.callback();
+    assert.equal(now, 150);
+    assert.equal(
+        Math.min(...pending.map((timer) => timer.when)),
+        200,
+        "the next redraw must be 50 ms after completion, leaving GTK time to dispatch AT-SPI",
+    );
+});
+
 test("GUI controls deliver copied Unicode state before listeners and invalidate detached events", () => {
     const m = managed(),
         e = new m.Element("entry", {
