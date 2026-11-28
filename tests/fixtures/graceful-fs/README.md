@@ -69,9 +69,9 @@ and `git ls-files -- proto/build-proto proto/probe.py` returns no paths.
 finds no executable. No runtime was installed and no files outside this checkout
 were modified.
 
-**The blocking finding remains unresolved.** The VI Toolkit repository/revision,
-its resolved graceful-fs dependency and a Linux x64 execution environment are
-still required. Neither
+**The original VI Toolkit verification remains outstanding.** Its
+repository/revision and original lockfile with resolved dependencies are still
+required. Neither
 `./proto/build-proto` nor the external electron-updater probe has been run with
 this compiler; no later updater failure is claimed.
 
@@ -85,4 +85,7 @@ python3 proto/probe.py --source-cli constants updater
 Record the VI Toolkit revision, graceful-fs version, compiler revision, Node
 version and full output. A subsequent failure must be reported separately from
 the former `Cannot find module 'constants'` failure. Nona's hosted Linux check
-job runs `npm.test.ts`, including this fixture and its Node oracle.
+job keeps this fixture and its Node oracle, and separately runs the
+[pinned public electron-updater load-only comparison](../updater-load/README.md)
+against v0.36.0. That public lock is not the original VI Toolkit lock and does
+not replace the external port verification.

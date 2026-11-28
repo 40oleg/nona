@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
     mkdtempSync,
     mkdirSync,
@@ -10,7 +11,7 @@ import {
     readFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { join, dirname, resolve } from "node:path";
 import { compile } from "../src/compiler.js";
 import { requireHostTarget, type Target } from "../src/target.js";
 import { withBuiltinModules } from "../src/frontend/builtin-modules.js";
@@ -497,6 +498,157 @@ process.on('exit', function () { console.log('callbacks', callbacks); });
     );
     assert.equal(native, oracle);
 });
+
+// Preserve the coordinator's public comparison input, including line endings.
+function verifyUpdaterLoadFixture(directory: string): void {
+    for (const [name, hash] of Object.entries({
+        "package-lock.json":
+            "366fd616dc7b29d018c204fa21e2e485d82b9f3324438bc1eaa83830f8d6cf2f",
+        "package.json":
+            "15b137fc4a0f3e284aa3c9f64cfcdfc3ede40087ad321ccd35c40576bbb976d7",
+        "probe.cjs":
+            "8b1e1b35d187e589b1af871443adea3c99b06cded5398665dc562b30553273f3",
+    }))
+        assert.equal(
+            createHash("sha256")
+                .update(readFileSync(join(directory, name)))
+                .digest("hex"),
+            hash,
+            name + " must retain the public comparison bytes",
+        );
+}
+
+test("electron-updater public fixture retains the exact comparison inputs", () => {
+    verifyUpdaterLoadFixture(join("tests", "fixtures", "updater-load"));
+});
+
+test(
+    "electron-updater public load-only probe passes on Linux after the constants fix",
+    { skip: process.env.NONA_UPDATER_LOAD_INTEGRATION !== "1" },
+    (t) => {
+        assert.equal(process.platform, "linux");
+        assert.equal(process.arch, "x64");
+        assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
+        const baselineCli = process.env.NONA_UPDATER_BASELINE_CLI;
+        assert.ok(baselineCli, "the untouched v0.36.0 source CLI is required");
+        const candidateCli = resolve("dist/cli.js");
+        const baseline = resolve(baselineCli);
+        const directory = mkdtempSync(join(tmpdir(), "nona-updater-load-"));
+        try {
+            const fixture = join("tests", "fixtures", "updater-load");
+            verifyUpdaterLoadFixture(fixture);
+            for (const name of [
+                "package.json",
+                "package-lock.json",
+                "probe.cjs",
+            ])
+                writeFileSync(
+                    join(directory, name),
+                    readFileSync(join(fixture, name)),
+                );
+            const run = (
+                command: string,
+                args: string[],
+                timeout = 120_000,
+            ) => {
+                const result = spawnSync(command, args, {
+                    cwd: directory,
+                    encoding: "utf8",
+                    timeout,
+                    maxBuffer: 8 * 1024 * 1024,
+                    env: { ...process.env, NONA_CACHE: "0", NODE_PATH: "" },
+                });
+                assert.ifError(result.error);
+                assert.equal(result.signal, null, result.stderr);
+                return result;
+            };
+            const succeeded = (result: ReturnType<typeof run>) =>
+                assert.equal(result.status, 0, result.stdout + result.stderr);
+            succeeded(
+                run("npm", [
+                    "ci",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                ]),
+            );
+            verifyUpdaterLoadFixture(directory);
+            const lock = JSON.parse(
+                readFileSync(join(directory, "package-lock.json"), "utf8"),
+            );
+            for (const [name, version] of Object.entries({
+                "electron-updater": "6.6.2",
+                "graceful-fs": "4.2.11",
+                "fs-extra": "10.1.0",
+            })) {
+                assert.equal(
+                    lock.packages["node_modules/" + name].version,
+                    version,
+                );
+                const installed = JSON.parse(
+                    readFileSync(
+                        join(directory, "node_modules", name, "package.json"),
+                        "utf8",
+                    ),
+                );
+                assert.equal(installed.version, version, name);
+                t.diagnostic(name + " " + version);
+            }
+            for (const [name, cli] of [
+                ["v0.36.0", baseline],
+                ["candidate", candidateCli],
+            ] as const) {
+                const executable = join(directory, name);
+                succeeded(
+                    run(process.execPath, [
+                        cli,
+                        "build",
+                        "probe.cjs",
+                        "--target",
+                        "linux-x64",
+                        "-o",
+                        executable,
+                    ]),
+                );
+                const image = readFileSync(executable);
+                assert.deepEqual(
+                    image.subarray(0, 5),
+                    Buffer.from([0x7f, 69, 76, 70, 2]),
+                );
+                assert.equal(image.readUInt16LE(18), 62, "ELF x86-64");
+                const result = run(executable, [], 30_000);
+                if (name === "candidate") {
+                    succeeded(result);
+                    assert.equal(result.stdout, "AppUpdater function\n");
+                    assert.equal(result.stderr, "");
+                } else {
+                    assert.equal(
+                        result.status,
+                        1,
+                        result.stdout + result.stderr,
+                    );
+                    assert.equal(result.stdout, "");
+                    assert.match(
+                        result.stderr.replaceAll(directory, "<fixture>"),
+                        /^Error: Cannot find module 'constants'\nRequire stack:\n- <fixture>\/node_modules\/graceful-fs\/polyfills\.js\n(?:- <fixture>\/node_modules\/[^\n]+\n)*- <fixture>\/probe\.cjs\n$/,
+                    );
+                }
+                t.diagnostic(
+                    name +
+                        ": " +
+                        result.status +
+                        "\n" +
+                        result.stdout +
+                        result.stderr,
+                );
+                verifyUpdaterLoadFixture(directory);
+            }
+            verifyUpdaterLoadFixture(fixture);
+        } finally {
+            removeTemporaryDirectory(directory);
+        }
+    },
+);
 
 test("CommonJS cycles see partial exports; require.cache controls reloading; a module that throws is loaded again", () =>
     agree(
