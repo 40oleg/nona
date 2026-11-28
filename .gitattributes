@@ -3,3 +3,7 @@
 *.png binary
 *.jpg binary
 *.zip binary
+# Historical #672 fixture: preserve the coordinator's exact source/lock bytes.
+bench/compiler/fixtures/pg-load/package.json -text
+bench/compiler/fixtures/pg-load/package-lock.json -text
+bench/compiler/fixtures/pg-load/load.cjs -text

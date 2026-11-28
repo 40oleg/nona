@@ -978,7 +978,10 @@ for (const suite of suites) {
               })()
             : run();
     result.seconds = +((performance.now() - t0) / 1000).toFixed(1);
-    if (suite === "compiler" && !result.ok) process.exitCode = 1;
+    // The opt-in historical pg observation reports evidence validity separately
+    // from Node equivalence. Ordinary/synthetic compiler validation is unchanged.
+    if (suite === "compiler" && !(result.evidenceOk ?? result.ok))
+        process.exitCode = 1;
     writeFileSync(
         join(outDir, suite + ".json"),
         JSON.stringify({ info, ...result }, null, 1),

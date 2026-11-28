@@ -7,6 +7,7 @@ on:
             - "bench/report.mjs"
             - "tests/compiler-benchmark.test.ts"
             - ".github/workflows/compiler-benchmark.yml"
+            - "!**/*.md"
     workflow_dispatch:
         inputs:
             long:
@@ -124,6 +125,44 @@ jobs:
                   if(attempts.some(a=>!a.timedOut&&!a.validated)) throw new Error('Build failure or observable mismatch; see raw evidence');
                   if(attempts.some(a=>a.peakRssKiB<=0)) throw new Error('Missing RSS evidence');
                   JS
+            - name: Prepare the separate pinned public pg plan
+              env:
+                  LONG: ${{ (github.event_name == 'workflow_dispatch' && inputs.long) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+                  DIAGNOSTICS: ${{ (github.event_name == 'workflow_dispatch' && inputs.long) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+              run: |
+                  flags=()
+                  if [ "$LONG" = true ]; then flags+=(--long); fi
+                  if [ "$DIAGNOSTICS" = true ]; then flags+=(--diagnostics); fi
+                  node bench/compiler/prepare.mjs work/compiler --pg-load "${flags[@]}"
+                  cp work/compiler/pg-config.json work/compiler/evidence/pg-measurement-plan.json
+            - name: Install the exact public pg graph (no database or lifecycle scripts)
+              run: |
+                  npm ci --prefix work/compiler/inputs/pg-load --include=optional --ignore-scripts --no-audit --no-fund > work/compiler/evidence/pg-install.stdout.txt 2> work/compiler/evidence/pg-install.stderr.txt
+                  node --input-type=module <<'JS'
+                  import {verifyPgFixture} from './bench/compiler/fixture.mjs';
+                  verifyPgFixture('work/compiler/inputs/pg-load');
+                  JS
+                  (cd work/compiler/inputs/pg-load && npm ls --all --json) > work/compiler/evidence/pg-dependencies.json
+            - name: Observe the same full pg entry with historical compilers
+              run: node bench/report.mjs --suite compiler --compiler-config work/compiler/pg-config.json --out work/compiler/pg-report > work/compiler/evidence/pg-report.stdout.md 2> work/compiler/evidence/pg-report.stderr.txt
+            - name: Verify pg evidence completeness separately from Node equivalence
+              run: |
+                  node --input-type=module <<'JS'
+                  import {readFileSync} from 'node:fs';
+                  const root='work/compiler/pg-report/compiler-raw/';
+                  const receipt=JSON.parse(readFileSync(root+'completion.json','utf8'));
+                  const observation=JSON.parse(readFileSync(root+'observation.json','utf8'));
+                  const attempts=JSON.parse(readFileSync(root+'attempts.json','utf8'));
+                  if(!receipt.complete || !receipt.evidenceOk || !observation.evidenceOk) throw new Error('Incomplete or unexpected historical pg observation; inspect raw evidence');
+                  if(attempts.some(a=>a.peakRssKiB<=0)) throw new Error('Missing pg RSS evidence');
+                  console.log(JSON.stringify({evidenceOk:receipt.evidenceOk,nodeEquivalent:receipt.nodeEquivalent,scope:observation.scope}));
+                  JS
+            - name: Publish pg observations including divergence and partial results
+              if: always()
+              run: |
+                  if [ -f work/compiler/pg-report/compiler-raw/report.md ]; then
+                    cat work/compiler/pg-report/compiler-raw/report.md >> "$GITHUB_STEP_SUMMARY"
+                  fi
             - name: Retain partial evidence even after failure or cancellation
               if: always()
               uses: actions/upload-artifact@v4
@@ -131,9 +170,13 @@ jobs:
                   name: compiler-benchmark-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
                   retention-days: 90
                   if-no-files-found: error
+                  # Input hashes include npm's hidden metadata and package files.
+                  include-hidden-files: true
                   path: |
                       work/compiler/evidence
                       work/compiler/assets
                       work/compiler/config.json
+                      work/compiler/pg-config.json
                       work/compiler/inputs
                       work/compiler/report
+                      work/compiler/pg-report

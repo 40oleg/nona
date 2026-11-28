@@ -2,14 +2,55 @@
 import { createHash } from "node:crypto";
 import {
     existsSync,
+    copyFileSync,
     mkdirSync,
     readdirSync,
     readFileSync,
     lstatSync,
     writeFileSync,
 } from "node:fs";
-import { join, resolve, relative } from "node:path";
-import { pathToFileURL } from "node:url";
+import { dirname, join, resolve, relative } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+// Exact coordinator-supplied bytes from #672, not a regenerated npm lock.
+export const pgFixtureProvenance = {
+    sourceRevision: "1565680f4c628ab54c974e06fe559683f721234f",
+    sourcePath: "tests/fixtures/postgres",
+    sourcePR: "https://github.com/40oleg/nona/pull/672",
+    dependencies: { pg: "8.16.3", "pg-copy-streams": "7.0.0" },
+    files: {
+        "package.json":
+            "6a6fbe309763dec7b1ae43f72e306619fa16a2bfa36c74a16003fd97c05614d0",
+        "package-lock.json":
+            "7bc22fc0db8ad18a793eb9a2e2216dbf0f01215a0888f557ce7270c74b34694f",
+        "load.cjs":
+            "86085a8b5d295dc783f4996f207c92d0a0af0ba14283d128d3859be89ab3a0c2",
+    },
+};
+
+export function verifyPgFixture(directory) {
+    for (const [name, expected] of Object.entries(pgFixtureProvenance.files)) {
+        const actual = createHash("sha256")
+            .update(readFileSync(join(directory, name)))
+            .digest("hex");
+        if (actual !== expected)
+            throw new Error("Pinned pg fixture bytes changed: " + name);
+    }
+}
+
+export function copyPgFixture(directory) {
+    if (existsSync(directory))
+        throw new Error("pg fixture needs a fresh directory");
+    const source = join(
+        dirname(fileURLToPath(import.meta.url)),
+        "fixtures/pg-load",
+    );
+    verifyPgFixture(source);
+    mkdirSync(directory, { recursive: true });
+    for (const name of Object.keys(pgFixtureProvenance.files))
+        copyFileSync(join(source, name), join(directory, name));
+    verifyPgFixture(directory);
+}
 
 export function hashTree(directory) {
     if (lstatSync(directory).isSymbolicLink())

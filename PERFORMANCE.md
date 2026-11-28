@@ -1,6 +1,6 @@
 # Performance: Nona vs Node.js, Deno and Bun
 
-## Compiler performance investigation — 2026-11-28 (baseline pending)
+## Compiler performance investigation — 2026-11-28 synthetic baseline
 
 The [#670 port report](https://github.com/40oleg/nona/issues/670) says the v0.36.0
 native Linux x64 CLI exceeded a 90-second deadline on `pg`, `submodules` and
@@ -9,29 +9,34 @@ unknown cache state, memory and exit status; they are not measured build times
 or attribution. The [raw intake receipt](bench/compiler/baselines/2026-11-28-intake.json)
 pins the release and preserves the missing evidence.
 
-The new [compiler protocol](docs/compiler-performance.md) and
-[hosted workflow](.github/workflows/compiler-benchmark.yml) compare original
-release compilers and separate diagnostic builds. The original redistributable
-CommonJS graph has smoke (8 packages, 29 files, 3,830 bytes) and provisional
-scaling (256 packages, 773 files, 116,700 bytes) sizes. Calibration to the
-reported graph, native diagnostic bootstrap, hosted measurements, overhead
-quantification and run/artifact links remain pending. No phase or performance
-improvement is established. Existing runtime measurements below are unaffected.
+The [dated measured baseline](bench/compiler/baselines/2026-11-28-commonjs.md)
+records **96/96** completed builds in the
+[hosted run](https://github.com/40oleg/nona/actions/runs/46173399322), with
+[verified raw evidence](https://github.com/40oleg/nona/actions/runs/46173399322/artifacts/15277220718).
+The official v0.36.0 native and same-tag Node-hosted compilers built the same
+8- and 256-package synthetic CommonJS graphs on Ubuntu x64. For 256 packages,
+native empty-cache builds took 58.45–60.52 s versus 4.44–4.56 s for Node-hosted;
+retained-cache ranges were 48.79–50.13 s and 3.37–3.54 s. Every generated executable
+produced the expected output. Lowering and code generation accounted for
+80.45–82.92% of native traced wall time; enabled/disabled diagnostic-native elapsed
+ratios ranged from 0.96 to 1.01. The dated report retains exact hashes, machine
+details, measured ranges and provenance supplied by the coordinator.
 
-Review repair verified and extracted the complete official Linux x64 archive;
-its executable hash is recorded in the intake receipt. A long hosted dispatch
-was attempted and returned HTTP 404 because GitHub does not expose the new
-workflow. No branch workflow runs exist. The VI Toolkit revision and inputs are
-also still unavailable. A `full-ci` pull-request event now selects the complete
-long measurement plan; the commit-only session cannot create that event.
+The [compiler protocol](docs/compiler-performance.md) and
+[hosted workflow](.github/workflows/compiler-benchmark.yml) also prepare a
+separate, bounded full-load observation of public `pg@8.16.3` and
+`pg-copy-streams@7.0.0`, preserving the exact #672 fixture bytes and source
+revision. New hosted pg results are pending. Compiler elapsed/RSS evidence,
+native/source output agreement and historical ELF divergence from the independent
+Node oracle are separate results; no database connection is needed.
 
-The blocking review finding remains unresolved. Rechecking GitHub at branch
-commit `0bf3810a01a3039b5f0b002f4cc7a1b67723839d` still found zero branch runs
-and no registered `compiler-benchmark` workflow. Passing the synthetic workflow
-alone would not establish reproduction or equivalence to the reported graph.
-The pinned VI Toolkit checkout and completed hosted measurements described in
-the [acceptance evidence checklist](docs/compiler-performance.md#acceptance-evidence-checklist)
-are required before this investigation can be marked complete.
+The VI Toolkit checkout, revision, lockfile, probe sources, full flags and original
+raw artifacts remain unavailable. Synthetic phase attribution and the public pg
+comparison do not explain its reported timeouts or establish a successful port.
+The original-input [acceptance evidence checklist](docs/compiler-performance.md#acceptance-evidence-checklist)
+remains open. Earlier failed-dispatch evidence stays in the intake receipt.
+No performance improvement is claimed; existing runtime measurements below retain
+their original scope.
 
 ## Current release (v0.36.0) against Node.js, Deno and Bun
 

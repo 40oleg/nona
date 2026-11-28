@@ -9,7 +9,7 @@ import {
     mkdirSync,
     chmodSync,
 } from "node:fs";
-import { resolve, join } from "node:path";
+import { resolve, join, matchesGlob } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 
@@ -21,6 +21,289 @@ function scratch(t: { after: (fn: () => void) => void }): string {
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     return dir;
 }
+
+test("pg fixture preserves the supplied #672 source and lock bytes without installing packages", async (t) => {
+    const { copyPgFixture, verifyPgFixture, pgFixtureProvenance } =
+        await moduleAt("fixture.mjs");
+    const dir = join(scratch(t), "pg-load");
+    copyPgFixture(dir);
+    verifyPgFixture(dir);
+    assert.equal(
+        pgFixtureProvenance.sourceRevision,
+        "1565680f4c628ab54c974e06fe559683f721234f",
+    );
+    const lock = JSON.parse(
+        readFileSync(join(dir, "package-lock.json"), "utf8"),
+    );
+    assert.equal(lock.packages["node_modules/pg"].version, "8.16.3");
+    assert.equal(
+        lock.packages["node_modules/pg-copy-streams"].version,
+        "7.0.0",
+    );
+    for (const name of Object.keys(pgFixtureProvenance.files))
+        assert.deepEqual(
+            readFileSync(join(dir, name)),
+            readFileSync(resolve("bench/compiler/fixtures/pg-load", name)),
+        );
+    assert.equal(existsSync(join(dir, "node_modules")), false);
+    assert.throws(() => copyPgFixture(dir), /fresh/);
+    writeFileSync(join(dir, "package-lock.json"), JSON.stringify(lock));
+    assert.throws(() => verifyPgFixture(dir), /bytes changed: package-lock/);
+});
+
+test("pg plans are separate and bounded while the original 96-attempt synthetic plan stays strict", async (t) => {
+    const { prepare } = await moduleAt("prepare.mjs");
+    const { planAttempts, validateObservationPlan } = await moduleAt("run.mjs");
+    const dir = scratch(t);
+    mkdirSync(join(dir, "release-source/dist"), { recursive: true });
+    mkdirSync(join(dir, "release-tools"));
+    mkdirSync(join(dir, "diagnostic-source"));
+    writeFileSync(
+        join(dir, "release-source/dist/cli.js"),
+        "// identity stub\n",
+    );
+    writeFileSync(join(dir, "release-tools/nona"), "identity stub");
+    writeFileSync(
+        join(dir, "diagnostic-source/diagnostic-patch.json"),
+        JSON.stringify({
+            before: { sha256: "before" },
+            after: { sha256: "after" },
+        }),
+    );
+    const synthetic = prepare(dir, { long: true, diagnostics: true });
+    const count = (c: any) =>
+        planAttempts(
+            c.compilers.map((x: any) => x.name),
+            c.cases.map((x: any) => x.name),
+            c.budgets,
+            c.repetitions,
+        ).length;
+    assert.equal(count(synthetic), 96);
+    assert.equal(synthetic.observation, undefined);
+    assert.deepEqual(
+        synthetic.cases.map((c: any) => c.expectedStdout),
+        ["graph 8 95\n", "graph 256 34691\n"],
+    );
+    const originalPlan = readFileSync(join(dir, "config.json"));
+    const pg = prepare(dir, { pgLoad: true, diagnostics: true });
+    assert.equal(count(pg), 48);
+    assert.deepEqual(readFileSync(join(dir, "config.json")), originalPlan);
+    assert.deepEqual(pg.budgets, [90, 300]);
+    assert.equal(pg.repetitions, 2);
+    assert.equal(pg.cases.length, 1);
+    assert.equal(pg.cases[0].entry, join(dir, "inputs/pg-load/load.cjs"));
+    assert.deepEqual(pg.cases[0].oracle, [process.execPath, pg.cases[0].entry]);
+    assert.deepEqual(pg.cases[0].flags, ["--target", "linux-x64"]);
+    assert.equal(
+        pg.cases[0].expectedStdout,
+        "PASS load dns pg.Client pg-copy-streams.from\n",
+    );
+    assert.deepEqual(pg.compilers, synthetic.compilers);
+    assert.equal(count({ ...pg, compilers: pg.compilers.slice(0, 2) }), 16);
+    validateObservationPlan(pg);
+    assert.throws(
+        () =>
+            validateObservationPlan({
+                ...synthetic,
+                observation: pg.observation,
+            }),
+        /pinned pg\/release plan/,
+    );
+    for (const patch of [
+        { entry: join(dir, "inputs/pg-load/node_modules/pg/lib/index.js") },
+        { oracle: [process.execPath, "-e", "console.log('PASS')"] },
+        { flags: ["--target", "linux-x64", "--no-runtime-cache"] },
+        { executionArgs: ["adapted-entry"] },
+    ])
+        assert.throws(
+            () =>
+                validateObservationPlan({
+                    ...pg,
+                    cases: [{ ...pg.cases[0], ...patch }],
+                }),
+            /pinned pg\/release plan/,
+        );
+    assert.throws(
+        () =>
+            validateObservationPlan({
+                ...pg,
+                compilers: pg.compilers.map((c: any) => ({
+                    ...c,
+                    revision: "current-development",
+                })),
+            }),
+        /pinned pg\/release plan/,
+    );
+});
+
+test("compiler workflow excludes Markdown last without excluding mixed code changes", () => {
+    const workflow = readFileSync(
+        resolve(".github/workflows/compiler-benchmark.yml"),
+        "utf8",
+    );
+    const section = workflow.match(
+        /        paths:\r?\n([\s\S]*?)    workflow_dispatch:/,
+    );
+    assert.ok(section);
+    const paths = section[1]!
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => JSON.parse(line.trim().slice(2))) as string[];
+    assert.equal(paths.at(-1), "!**/*.md");
+    const included = (file: string) =>
+        paths.reduce(
+            (match, pattern) =>
+                matchesGlob(file, pattern.replace(/^!/, ""))
+                    ? !pattern.startsWith("!")
+                    : match,
+            false,
+        );
+    const pr = (files: string[]) => files.some(included);
+    assert.equal(
+        pr(["bench/compiler/baselines/2026-11-28-commonjs.md"]),
+        false,
+    );
+    assert.equal(pr(["bench/compiler/fixtures/pg-load/README.md"]), false);
+    assert.equal(pr(["docs/compiler-performance.md"]), false);
+    assert.equal(
+        pr(["bench/compiler/prepare.mjs", "bench/compiler/README.md"]),
+        true,
+    );
+    assert.equal(
+        pr(["bench/compiler/fixtures/pg-load/package-lock.json"]),
+        true,
+    );
+    assert.equal(pr([".github/workflows/compiler-benchmark.yml"]), true);
+});
+
+test("historical pg error agreement stays distinct from Node equivalence and synthetic acceptance", async () => {
+    const {
+        compareResults,
+        acceptableAttempt,
+        sameObservedResult,
+        summarizePgObservation,
+        renderPgObservation,
+    } = await moduleAt("report.mjs");
+    const execution = {
+        status: 1,
+        signal: null,
+        timedOut: false,
+        cleanupComplete: true,
+        stdout: "",
+        stderr: "Error: Cannot find module 'dns'\nRequire stack:\n- /input/load.cjs\n",
+    };
+    const base = {
+        status: 0,
+        signal: null,
+        timedOut: false,
+        cleanupComplete: true,
+        caseName: "pg-load",
+        timeoutSeconds: 90,
+        repetition: 1,
+        cacheState: "empty",
+        outputExists: true,
+        validated: false,
+        execution,
+    };
+    const native = { ...base, compiler: "release-native", elapsedSeconds: 60 };
+    const source = { ...base, compiler: "release-source", elapsedSeconds: 6 };
+    const pairs = [["release-native", "release-source"]];
+    const summarize = (a: any = native, b: any = source) =>
+        summarizePgObservation([a, b], pairs);
+    assert.equal(compareResults(execution, execution), false);
+    assert.equal(acceptableAttempt(native), false);
+    assert.equal(sameObservedResult(execution, execution), true);
+    const result = summarize();
+    assert.equal(result.evidenceOk, true);
+    assert.equal(result.nodeEquivalent, false);
+    assert.equal(result.pairs[0].outputsAgree, true);
+    assert.equal(result.pairs[0].nativeOverSourceBuildElapsed, 10);
+    assert.match(result.pairs[0].classification, /both diverge from Node/);
+    const md = renderPgObservation(
+        [native, source],
+        {
+            "pg-load": {
+                ...execution,
+                status: 0,
+                stdout: "PASS load dns pg.Client pg-copy-streams.from\n",
+                stderr: "",
+            },
+        },
+        result,
+    );
+    assert.match(md, /Node equivalence: false/);
+    assert.match(md, /"status": 1/);
+    assert.ok(md.includes(JSON.stringify(execution.stderr)));
+    assert.match(md, /Node oracle pg-load/);
+    const withFrames = {
+        ...execution,
+        stderr: execution.stderr + "    at require (/input/load.cjs:2:13)\n",
+    };
+    assert.equal(
+        summarize(
+            { ...native, execution: withFrames },
+            { ...source, execution: withFrames },
+        ).evidenceOk,
+        true,
+    );
+    // No path rewriting, byte normalization, success override or broad error allowlist.
+    for (const patch of [
+        { stderr: execution.stderr.replace("/input/", "/different/") },
+        { stderr: execution.stderr + "Error: unrelated failure\n" },
+        { stderrSha256: "different raw bytes" },
+        { status: 2 },
+        { stdout: "unexpected" },
+        { signal: "SIGKILL" },
+        { timedOut: true },
+        { cleanupComplete: false },
+        { interrupted: [15] },
+        { error: "supervisor failed" },
+    ])
+        assert.equal(
+            summarize(native, {
+                ...source,
+                execution: { ...execution, ...patch },
+            }).evidenceOk,
+            false,
+        );
+    const other = { ...execution, stderr: "Error: unrelated failure\n" };
+    assert.equal(
+        summarize(
+            { ...native, execution: other },
+            { ...source, execution: other },
+        ).evidenceOk,
+        false,
+    );
+    assert.equal(summarizePgObservation([native], pairs).evidenceOk, false);
+    const timeout = {
+        ...source,
+        timedOut: true,
+        status: null,
+        outputExists: false,
+        execution: undefined,
+    };
+    const censored = summarize(native, timeout);
+    assert.equal(censored.evidenceOk, true);
+    assert.equal(censored.nodeEquivalent, false);
+    assert.equal(censored.pairs[0].outputsAgree, false);
+    assert.equal(censored.pairs[0].nativeOverSourceBuildElapsed, null);
+    assert.equal(
+        summarize(native, { ...timeout, cleanupComplete: false }).evidenceOk,
+        false,
+    );
+    const good = {
+        ...execution,
+        status: 0,
+        stdout: "PASS load dns pg.Client pg-copy-streams.from\n",
+        stderr: "",
+    };
+    const equivalent = summarize(
+        { ...native, validated: true, execution: good },
+        { ...source, validated: true, execution: good },
+    );
+    assert.equal(equivalent.evidenceOk, true);
+    assert.equal(equivalent.nodeEquivalent, true);
+});
 
 test("CommonJS graph is location-independent, deterministic, and checks shared modules and cycles", async (t) => {
     const { generateFixture } = await moduleAt("fixture.mjs");

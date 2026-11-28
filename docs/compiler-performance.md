@@ -7,7 +7,7 @@ process cleanup and attempt receipts. The report and future performance conclusi
 rely on these guarantees. These tools do not change compiler optimization or runtime
 benchmark results.
 
-## Evidence status: 2026-11-28
+## Evidence status: 2026-11-29
 
 The VI Toolkit port reported that native v0.36.0 exceeded its 90-second probe
 deadline for `pg`, `submodules` and main while the Node-hosted CLI completed.
@@ -41,19 +41,27 @@ it is retained in `work/compiler-release-tools/verified/nona` alongside the
 distribution's license and third-party notices. Placement in VI Toolkit's
 `proto/.tools/nona` remains pending because that checkout has not been supplied.
 
-The VI Toolkit checkout and its probe sources were not available in the searched
-workspace/project directories. Its revision, lockfile, dependency versions, entry
-paths and full flags remain unverified. No hosted comparison or native diagnostic
-bootstrap has run for this change. The remote branch already contains the tooling,
-but GitHub does not list the new workflow, its run history is empty, and an actual
-long-plan dispatch returned HTTP 404 (`Not Found`), as recorded in the intake
-receipt. This session prohibits pushes and PR creation. A subsequent `full-ci`
-pull-request event selects the complete long plan, including both graph sizes and
-both budgets; it can provide evidence before manual dispatch becomes available.
-There are consequently no new hosted run/artifact links,
-phase attribution or overhead numbers to publish. The existing release benchmark
-is not a substitute for compiler measurements. The issue's reproduction and dated
-performance baseline remain open until that evidence exists.
+The coordinator supplied the verified
+[dated CommonJS baseline](../bench/compiler/baselines/2026-11-28-commonjs.md).
+The [hosted run](https://github.com/40oleg/nona/actions/runs/46173399322)
+completed **96/96** planned builds: 32 untouched-release and 64 diagnostic builds,
+all with the expected executable outputs. Its
+[raw artifact](https://github.com/40oleg/nona/actions/runs/46173399322/artifacts/15277220718)
+contains machine identity, input/compiler hashes, cache inventories, timings,
+RSS, executed outputs and exclusive phase traces. On the 256-package graph,
+empty-cache native builds took 58.45–60.52 s versus 4.44–4.56 s for the Node-hosted
+CLI; retained-cache ranges were 48.79–50.13 s and 3.37–3.54 s. Lowering and code
+generation accounted for 80.45–82.92% of native traced wall time. Enabled/disabled
+diagnostic-native elapsed ratios were 0.96–1.01. These are measured synthetic
+results, not attribution of the VI Toolkit timeouts or a claimed optimization.
+
+The historical failed dispatch and pre-run review state remain in the unchanged
+intake receipt; the completed synthetic run supersedes their lack of hosted
+evidence. The VI Toolkit checkout and probe sources are still unavailable.
+Its revision, lockfile, dependency inventory, entry paths and full flags remain
+unverified. A separate public pg load comparison is prepared below; its new
+hosted measurements and actual stderr/exit receipts are **pending**. Neither
+public packages nor the synthetic graph substitute for the original inputs.
 
 ## Acceptance evidence checklist
 
@@ -68,19 +76,17 @@ not complete #670:
   same hosted Linux x64 machine, including machine identity, elapsed times,
   peak RSS, timeout budgets, exit statuses and successful-output comparisons
   for every reported entry.
-- Publish diagnostic traces with measured overhead and supported phase
-  attribution. Keep unmeasured or incomplete phases explicitly unattributed.
+- The synthetic baseline now supplies diagnostic traces, measured overhead and
+  supported exclusive phase attribution for that graph. Obtain corresponding
+  evidence for the original inputs; keep incomplete phases unattributed.
 - Establish the redistributable graph's representativeness from those inputs
   and publish a dated measured baseline with exact run and raw artifact links.
 
-Review rechecking at branch commit
-`0bf3810a01a3039b5f0b002f4cc7a1b67723839d` found no branch workflow runs and
-no registered `compiler-benchmark` workflow. The VI Toolkit repository/commit
-and raw port artifacts are still missing. The session prohibits pushes and PR
-creation, so it cannot create the PR event needed by the new workflow. No
-long local measurements were substituted. The
-[intake receipt](../bench/compiler/baselines/2026-11-28-intake.json) records this
-review disposition. Until this checklist is supported by retained evidence,
+The earlier pre-run review disposition is preserved in the
+[intake receipt](../bench/compiler/baselines/2026-11-28-intake.json); the dated
+synthetic baseline records the subsequent completed run. The VI Toolkit
+repository/commit and raw port artifacts are still missing. Until the remaining
+checklist is supported by retained evidence,
 the harness handoff must describe this branch as `Part of #670`, keep the issue
 open, and must not claim that the blocking review finding was fixed.
 
@@ -129,6 +135,72 @@ maximum job duration is six hours; interruption retains partial receipts rather
 than claiming a complete baseline. Capture the actual machine/runtime versions,
 CPU affinity, governor, memory, measured release SHA and tooling SHA. Hosted
 infrastructure contention is unknown.
+
+### Separate public pg load observation
+
+The unchanged [load entry](../bench/compiler/fixtures/pg-load/load.cjs),
+[package manifest](../bench/compiler/fixtures/pg-load/package.json) and
+[exact lock](../bench/compiler/fixtures/pg-load/package-lock.json) are copied from
+`tests/fixtures/postgres` in [#672](https://github.com/40oleg/nona/pull/672),
+source revision `1565680f4c628ab54c974e06fe559683f721234f`. They load the real
+public `pg@8.16.3` and `pg-copy-streams@7.0.0`, including the full transitive graph
+pinned by that lock. This is a load probe with no connection, database service,
+DNS lookup or credentials. Its explicit `require("dns")` is preserved.
+See the [fixture provenance](../bench/compiler/fixtures/pg-load/README.md) for
+source links and all three byte hashes.
+
+The existing preparation script's `--pg-load` option writes a separate
+`pg-config.json`; it never replaces the synthetic `config.json`. Hosted `npm ci
+--include=optional --ignore-scripts --no-audit --no-fund` installs only into the
+copied `work/compiler/inputs/pg-load` fixture. SHA checks before copying and after
+installation reject source/lock rewrites. The runner hashes every installed
+file, including metadata, into its input identity and rechecks the tree after
+measurement. The artifact includes the entire installed snapshot and dependency
+inventory, so a future install with changed registry availability is distinguishable.
+
+Both unchanged release compilers build exactly that same entry with
+`--target linux-x64`. The pg plan always includes independent 90 s and 300 s
+observations, two empty/retained-cache pairs per compiler and budget (16 release
+builds). Keeping the longer budget even if 90 s completes makes it an independent
+observation, not a retry substituted for a timeout. `full-ci` or `long: true`
+also reuses the existing enabled/disabled diagnostic compilers (48 pg builds).
+The original long synthetic plan remains 96 attempts with its original strict
+validation. All steps remain serial within the same six-hour hosted job;
+exhausting that bound leaves partial evidence, not a completed pg baseline.
+
+Node independently runs the full load entry and must exit zero with
+`PASS load dns pg.Client pg-copy-streams.from` before compiler measurements.
+Every successfully built fresh ELF is executed, including historically
+incompatible outputs. `validated` retains strict successful Node equivalence;
+`completion.ok` keeps the original acceptance of validated builds or clean
+censored build timeouts. Nonzero ELF exits never become passing equivalence checks.
+For this pinned historical pg plan only, `observation.json` and
+`completion.evidenceOk` separately describe usable observation evidence:
+
+- A clean compiler timeout is a censored measurement, with no successful elapsed
+  ratio or output agreement claimed. Launch, interruption and cleanup failures
+  remain invalid.
+- A normally exited ELF with status 1, empty stdout and the specific missing-`dns`
+  error can be classified as historical v0.36.0 incompatibility. This matches the
+  historical runtime's missing-module behavior; it does not predict the actual
+  hosted result. Full raw stderr, status and hashes are retained.
+- If both compiler-produced outputs show that error, native/source agreement
+  requires identical exit status and exact stdout/stderr bytes and hashes.
+  No path rewriting or failure normalization is allowed. The report states both
+  the observed agreement and the real Node divergence. A different result or
+  discrepancy is unexpected and fails the observation evidence check.
+- Node-equivalent output is reported if actually observed. No historical outcome
+  is a verdict about current product compatibility or a successful VI Toolkit port.
+
+Completed compiler elapsed times and peak RSS remain publishable separately from
+ELF compatibility. The pg report labels paired native/source build elapsed ratios
+as compiler measurements; they contribute no runtime ratios. Diagnostic overhead
+pairs may use exact agreement on the documented old error, explicitly distinguished
+from Node-equivalent pairs. Existing exclusive phase accounting, open-span handling
+and diagnostic identity controls remain unchanged. Partial reports, Node oracle
+output, every ELF execution result and unexpected outcomes appear in the artifact
+and the workflow summary. New pg run/artifact links and measured conclusions are
+pending the authorized hosted run.
 
 After preparing the two release compilers, run:
 
@@ -194,8 +266,8 @@ including a detached child, on Linux.
 
 Every attempt has a unique output directory; an output from a failed attempt is
 retained as evidence and never executed. Only a successful build producing a fresh
-file may run. Its exit status, signal, stdout and stderr must match a successful
-Node oracle byte for byte. This makes completed builds from both compilers agree
+file may run. To validate, its exit status, signal, stdout and stderr must match a
+successful Node oracle byte for byte. This makes validated builds from both compilers agree
 through the same oracle; failures and observable mismatches stay visible. Timeouts
 are censored observations, not timings to average with successes. Attempt records
 link compiler/input hashes, cache inventories, executable hash, execution evidence
@@ -244,8 +316,10 @@ Malformed interior records fail reporting, with the raw trace retained.
 
 The long plan measures release, diagnostic-disabled and diagnostic-enabled variants
 on both hosts. `overheads.json` compares enabled/disabled and disabled/release wall
-times for the same case, budget, repetition and cache state. Ratios require verified
-outputs on both sides; censored/failed pairs yield null. Report individual pairs,
+times for the same case, budget, repetition and cache state. Synthetic ratios require
+verified outputs on both sides; censored/failed pairs yield null. The separate pg
+observation can additionally compare exact historical-error agreement as described
+above, without changing synthetic acceptance. Report individual pairs,
 order effects and variation before claiming overhead or dominant phases. A Windows
 functional trace or current-development profile cannot establish historical Linux
 behavior. Optimization proposals are follow-up work after matching-revision evidence.
@@ -256,17 +330,95 @@ Artifacts are uploaded with `always()`, retained for 90 days, and named
 `compiler-benchmark-<tooling-sha>-<run-attempt>`. They include original archive and
 checksums, protocol/machine/tool versions, bootstrap logs, diagnostic patch,
 input manifests/sources, every attempted command/output/status, execution checks,
-trace files, incremental tables, overhead pairs and completeness receipt. Preserve
+trace files, incremental tables, overhead pairs and completeness receipt. Hidden
+files within these explicit artifact paths are included so the installed input
+snapshot retains npm metadata and hidden package files covered by its hash. Preserve
 raw results durably before retention expires. Link the exact workflow run and
-artifact IDs in a dated PERFORMANCE.md section; record measured compiler SHA,
+artifact IDs in a dated report under `bench/compiler/baselines/`, linked from
+`PERFORMANCE.md` and this document; record measured compiler SHA,
 fixture SHA and machine, plus all failures/timeouts and unresolved attribution.
 Do not label an incomplete plan a measured baseline.
 
 Before the harness's CI-triggering push, apply `full-ci` to its PR for hosted
-diagnostic self-hosting validation in `compiler-benchmark`. The existing general
-`self-hosting` workflow's path filters do not match this tooling-only change;
-the dedicated workflow performs the matching historical diagnostic bootstrap.
-No collector, GC roots or production native runtime code
-changes are part of this deliverable, so it does not independently require
-`gc-stress`. The commit-only worker cannot label a PR that has not been created.
-Full validation and native bootstrap remain hosted. Local checks use concurrency 1.
+diagnostic self-hosting validation in `compiler-benchmark`. For #670, the change
+to `tests/suites.json` also matches the general `self-hosting` workflow's PR path
+filters. With `full-ci`, both workflows are selected: `self-hosting` validates
+the current source, while `compiler-benchmark` separately performs the matching
+historical diagnostic bootstrap and enables the bounded long comparisons.
+No collector, GC roots or production native runtime code changes are part of this
+deliverable, so it does not independently require `gc-stress`. This implementation
+stage makes no claims, commits, pushes, labels or other GitHub changes. Full
+validation, native measurements and diagnostic bootstrap remain hosted.
+
+## Targeted local validation: 2026-11-29
+
+The prior implementation-only stage ran no installation, build, test, benchmark
+or native program while another worker held the local slot. The subsequent
+validation pass used the free slot with Node 26.9.0, inherited two-CPU affinity
+(mask 3) and BelowNormal priority. All checks ran **sequentially**. No compiler
+build, bootstrap, pg installation, native output or performance comparison ran
+locally. No issue claim, commit, push, label or other GitHub change was made.
+
+Review repaired artifact retention of hidden input files, formatted six changed
+files with the existing cached Prettier 3.9.10, and clarified the unchanged
+distinction between `validated` and clean censored timeouts in `completion.ok`.
+The fixture's three source files remain excluded from formatting and Git newline
+conversion at their exact paths.
+
+Completed local checks:
+
+- Syntax checks passed for all five changed JavaScript modules below.
+- The selected source/unit tests passed **9/9**. They exercise fixture pins,
+  separate plans, Markdown path filtering, historical-error agreement versus
+  Node equivalence, deterministic synthetic inputs, cache isolation, failure
+  handling and exclusive/open trace accounting. They do not import the compiler
+  or run native outputs.
+- Parsed workflow YAML and compared it with `HEAD`: push/dispatch settings,
+  PR event types, job controls and every original synthetic step were unchanged.
+  The final negative Markdown path filter and retention of hidden input files
+  were checked separately.
+- All three fixture files matched the Git blobs at
+  `1565680f4c628ab54c974e06fe559683f721234f` byte for byte. Their SHA pins,
+  formatter exclusions and Git `-text` attributes were verified.
+- Prettier checked all 14 changed code, workflow and Markdown files after repairs.
+- `npm run check:doc-links` initially failed because this fresh checkout lacked
+  generated site includes. After the existing `site/scripts/sync-docs.mjs`
+  generated 13 ignored reference files, it passed: **1,719 links in 314 documents**.
+  A separate check resolved all **12 relative links** in the benchmark README,
+  fixture README and dated baseline, which the main checker does not scan.
+- `git diff --check` passed.
+
+The P3 review follow-up corrected the workflow-selection description above.
+Under the same local budget, a read-only check confirmed the `tests/suites.json`
+path match, both `full-ci` routes and the existing final Markdown exclusion.
+Prettier, `npm run check:doc-links` (1,719 links in 314 documents) and
+`git diff --check` passed. This documentation correction ran no benchmark and
+triggered no hosted run; the hosted validation listed below remains pending.
+
+The source checks can be repeated without a compiler build:
+
+```sh
+node --check bench/compiler/fixture.mjs
+node --check bench/compiler/prepare.mjs
+node --check bench/compiler/report.mjs
+node --check bench/compiler/run.mjs
+node --check bench/report.mjs
+node --test --test-concurrency=1 --test-name-pattern='pg fixture|pg plans|compiler workflow|historical pg|CommonJS graph is|cache plans|reports keep|censored final|trace accounting' tests/compiler-benchmark.test.ts
+node site/scripts/sync-docs.mjs
+npm run check:doc-links
+git diff --check
+```
+
+**Still pending on GitHub-hosted Ubuntu x64:** the 16 untouched native/source pg
+builds (90/300 s, two repetitions, empty/retained cache), plus 32 pg diagnostic
+builds with enabled/disabled controls when the long plan is selected. The
+independent full-entry Node oracle, every completed ELF's raw status/stdout/stderr,
+exact native/source output comparisons, elapsed/RSS pairs, diagnostic overheads
+and phase traces all need actual hosted receipts and run/artifact links. No pg
+timing or compatibility result is claimed from source/unit checks.
+
+The hosted workflow must also rerun its full focused suite, Linux supervisor and
+descendant cleanup checks, exact-release build/bootstrap and unchanged synthetic
+validation for this tooling revision. The supplied **96/96** synthetic baseline
+remains completed evidence for its recorded revision. The original VI Toolkit
+inputs and timing attribution remain outstanding independently of these checks.

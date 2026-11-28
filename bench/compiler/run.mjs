@@ -3,7 +3,8 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { hashTree } from "./fixture.mjs";
+import { hashTree, verifyPgFixture } from "./fixture.mjs";
+import { revision } from "./prepare.mjs";
 import {
     compareResults,
     successful,
@@ -11,6 +12,10 @@ import {
     summarizeTrace,
     overhead,
     acceptableAttempt,
+    summarizePgObservation,
+    renderPgObservation,
+    sameObservedResult,
+    pgOutcome,
 } from "./report.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -116,6 +121,47 @@ export async function measureAttempt(config) {
     };
 }
 
+export function validateObservationPlan(config) {
+    if (!config.observation) return;
+    const input = config.cases[0];
+    const compilerPairs = config.observation.compilerPairs ?? [];
+    const paired = compilerPairs.flat();
+    const allowedPairs = [
+        ["release-native", "release-source"],
+        ["diagnostic-native-off", "diagnostic-source-off"],
+        ["diagnostic-native-on", "diagnostic-source-on"],
+    ];
+    if (
+        config.observation.kind !== "v0.36.0-pg-load" ||
+        config.cases.length !== 1 ||
+        input.name !== "pg-load" ||
+        input.entry !== join(input.root, "load.cjs") ||
+        input.cwd !== input.root ||
+        JSON.stringify(input.flags) !==
+            JSON.stringify(["--target", "linux-x64"]) ||
+        JSON.stringify(input.oracle) !==
+            JSON.stringify([process.execPath, input.entry]) ||
+        input.expectedStdout !==
+            "PASS load dns pg.Client pg-copy-streams.from\n" ||
+        (input.executionArgs?.length ?? 0) !== 0 ||
+        paired.length !== config.compilers.length ||
+        new Set(paired).size !== config.compilers.length ||
+        paired.some((name) => !config.compilers.some((c) => c.name === name)) ||
+        compilerPairs.some(
+            (pair) =>
+                !allowedPairs.some(
+                    (p) => JSON.stringify(p) === JSON.stringify(pair),
+                ),
+        ) ||
+        !compilerPairs.some((pair) => pair[0] === "release-native") ||
+        config.compilers.some((c) => c.revision !== revision)
+    )
+        throw new Error(
+            "Historical observation requires the pinned pg/release plan",
+        );
+    verifyPgFixture(input.root);
+}
+
 export async function runSuite(config, outputDirectory) {
     if (process.platform !== "linux" || process.arch !== "x64")
         throw new Error("Reference measurements require Linux x64");
@@ -133,6 +179,7 @@ export async function runSuite(config, outputDirectory) {
         cases.size !== config.cases.length
     )
         throw new Error("Duplicate compiler or case name");
+    validateObservationPlan(config);
     const plan = planAttempts(
         [...compilers.keys()],
         [...cases.keys()],
@@ -165,6 +212,28 @@ export async function runSuite(config, outputDirectory) {
     mkdirSync(join(home, "tmp"), { recursive: true });
     const oracle = {},
         attempts = [];
+    let inputsVerified = false;
+    const observation = () => {
+        if (!config.observation) return undefined;
+        const summary = summarizePgObservation(
+            attempts,
+            config.observation.compilerPairs,
+        );
+        const complete = attempts.length === plan.length;
+        return {
+            ...summary,
+            complete,
+            planned: plan.length,
+            recorded: attempts.length,
+            inputsUnchanged: inputsVerified,
+            evidenceOk: complete && inputsVerified && summary.evidenceOk,
+        };
+    };
+    const report = () =>
+        renderReport(attempts) +
+        (config.observation
+            ? renderPgObservation(attempts, oracle, observation())
+            : "");
     for (const [name, input] of cases) {
         oracle[name] = await measureAttempt({
             directory: join(out, "oracle", name),
@@ -173,6 +242,10 @@ export async function runSuite(config, outputDirectory) {
             env: controlledEnvironment(join(out, "oracle-cache"), home),
             timeoutSeconds: input.executionTimeout ?? 10,
         });
+        if (config.observation) {
+            save(join(out, "oracles.json"), oracle);
+            writeFileSync(join(out, "report.md"), report());
+        }
         if (!successful(oracle[name]))
             throw new Error("Node oracle failed: " + name);
         if (
@@ -249,7 +322,9 @@ export async function runSuite(config, outputDirectory) {
         attempts.push(record);
         // Incremental report and receipts survive a later timeout/job cancellation.
         save(join(out, "attempts.json"), attempts);
-        writeFileSync(join(out, "report.md"), renderReport(attempts));
+        writeFileSync(join(out, "report.md"), report());
+        if (config.observation)
+            save(join(out, "observation.json"), observation());
         if (shouldStop(record)) break;
     }
     const overheads = [];
@@ -272,12 +347,30 @@ export async function runSuite(config, outputDirectory) {
             repetition: diagnostic.repetition,
             timeoutSeconds: diagnostic.timeoutSeconds,
             ratio:
-                baseline?.validated && diagnostic.validated
+                (baseline?.validated && diagnostic.validated) ||
+                (config.observation &&
+                    baseline &&
+                    successful(baseline) &&
+                    successful(diagnostic) &&
+                    !pgOutcome(baseline).startsWith("unexpected") &&
+                    !pgOutcome(diagnostic).startsWith("unexpected") &&
+                    sameObservedResult(
+                        baseline.execution,
+                        diagnostic.execution,
+                    ))
                     ? overhead(
                           baseline.elapsedSeconds,
                           diagnostic.elapsedSeconds,
                       )
                     : null,
+            ...(config.observation
+                ? {
+                      basis:
+                          baseline?.validated && diagnostic.validated
+                              ? "Node-equivalent outputs"
+                              : "observed output agreement required; historical compatibility is separate",
+                  }
+                : {}),
         });
     }
     save(join(out, "overheads.json"), overheads);
@@ -290,22 +383,33 @@ export async function runSuite(config, outputDirectory) {
         )
     )
         throw new Error("Inputs changed during measurements");
+    inputsVerified = true;
     const complete = attempts.length === plan.length;
     const ok = complete && attempts.every(acceptableAttempt);
+    const observed = observation();
+    const evidenceOk = observed ? complete && observed.evidenceOk : undefined;
+    if (observed) {
+        save(join(out, "observation.json"), observed);
+        writeFileSync(join(out, "report.md"), report());
+    }
     save(join(out, "completion.json"), {
         complete,
         ok,
         planned: plan.length,
         recorded: attempts.length,
         unsuccessful: attempts.filter((a) => !a.validated).length,
+        ...(observed
+            ? { evidenceOk, nodeEquivalent: observed.nodeEquivalent }
+            : {}),
     });
     return {
         attempts,
         overheads,
-        md: renderReport(attempts),
+        md: report(),
         ratios: [],
         complete,
         ok,
+        ...(observed ? { evidenceOk, observation: observed } : {}),
     };
 }
 
@@ -328,5 +432,5 @@ if (
         out,
     );
     console.log(result.md);
-    if (!result.ok) process.exitCode = 1;
+    if (!(result.evidenceOk ?? result.ok)) process.exitCode = 1;
 }

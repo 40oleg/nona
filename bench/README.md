@@ -9,6 +9,12 @@ It measures untouched native and Node-hosted release CLIs, isolated cold/repeate
 compiler caches, bounded attempts and separately labelled diagnostic builds.
 See [compiler performance](../docs/compiler-performance.md) for guarantees,
 historical input provenance, hosted execution, raw artifacts and evidence gaps.
+The [2026-11-28 measured baseline](compiler/baselines/2026-11-28-commonjs.md)
+records 96/96 completed synthetic builds with run and raw artifact links.
+The separate [public pg full-load observation](../docs/compiler-performance.md#separate-public-pg-load-observation)
+uses the unchanged #672 fixture and lock; hosted results are pending. Historical
+ELF compatibility and compiler performance are reported separately from the
+independent Node oracle and from the outstanding VI Toolkit reproduction.
 The original synthetic graph has an eight-package smoke size (29 files, 3,830
 bytes) and a provisional 256-package scaling size (773 files, 116,700 bytes).
 It exercises package exports/self-reference, shared JSON, subpath imports,
