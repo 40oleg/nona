@@ -25,6 +25,14 @@ workflow. No branch workflow runs exist. The VI Toolkit revision and inputs are
 also still unavailable. A `full-ci` pull-request event now selects the complete
 long measurement plan; the commit-only session cannot create that event.
 
+The blocking review finding remains unresolved. Rechecking GitHub at branch
+commit `0bf3810a01a3039b5f0b002f4cc7a1b67723839d` still found zero branch runs
+and no registered `compiler-benchmark` workflow. Passing the synthetic workflow
+alone would not establish reproduction or equivalence to the reported graph.
+The pinned VI Toolkit checkout and completed hosted measurements described in
+the [acceptance evidence checklist](docs/compiler-performance.md#acceptance-evidence-checklist)
+are required before this investigation can be marked complete.
+
 ## Current release (v0.36.0) against Node.js, Deno and Bun
 
 Measured on 2026-11-23 at [15b7f4b397dc](https://github.com/40oleg/nona/commit/15b7f4b397dc3d20644beb2b0ec8e71e4ffd0e13) in the [hosted benchmark](https://github.com/40oleg/nona/actions/runs/45120442439). The seven suites and both HTTP generators ran on one GitHub-hosted Ubuntu runner with AMD EPYC 9V45 96-Core Processor, 4 vCPUs and 15.6 GiB of RAM (linux 7.0.0-1017-azure x64).

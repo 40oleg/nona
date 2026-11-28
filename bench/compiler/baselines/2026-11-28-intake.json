@@ -40,6 +40,33 @@
         },
         "blocker": "GitHub does not expose the new workflow for dispatch. This session prohibits pushes and PR creation. No hosted measurements or artifact links were produced. A full-ci pull-request event now selects the same long plan as manual long dispatch."
     },
+    "blockingReview": {
+        "date": "2026-11-28",
+        "status": "unresolved",
+        "verifiedRemoteHead": "0bf3810a01a3039b5f0b002f4cc7a1b67723839d",
+        "existingBranchRuns": 0,
+        "workflowListed": false,
+        "releaseGateRechecked": {
+            "tag": "v0.36.0",
+            "publishedNonDraft": true,
+            "releaseRun": "https://github.com/40oleg/nona/actions/runs/45165306295",
+            "headSha": "1eaeb279fdd7305f6dff21299be4e395a6a970ac",
+            "conclusion": "success",
+            "nonemptyNativeArchives": 8,
+            "nonemptyChecksumManifest": true,
+            "milestone": 31,
+            "milestoneState": "closed",
+            "openMilestoneIssues": 0
+        },
+        "missingEvidence": [
+            "Pinned VI Toolkit repository/commit and historical probe inputs/dependencies",
+            "Matching-release hosted cold/repeated comparisons and completed-output validation",
+            "Measured diagnostic overhead, supported phase attribution and representative graph calibration",
+            "Dated measured baseline with raw run/artifact links"
+        ],
+        "executionConstraint": "This session prohibits pushes and PR creation; the new workflow is not registered for manual dispatch. No long measurements were run on the shared Windows host.",
+        "handoff": "Part of #670; keep the issue and blocking review finding open until the acceptance evidence checklist is supported by measurements."
+    },
     "observations": [
         {
             "entry": "pg",

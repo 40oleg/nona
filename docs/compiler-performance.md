@@ -55,6 +55,35 @@ phase attribution or overhead numbers to publish. The existing release benchmark
 is not a substitute for compiler measurements. The issue's reproduction and dated
 performance baseline remain open until that evidence exists.
 
+## Acceptance evidence checklist
+
+The blocking review finding is still open. The following evidence is required
+to resolve it; passing the synthetic fixture or its hosted workflow alone does
+not complete #670:
+
+- Pin the VI Toolkit repository and commit, probe/build scripts, entry files,
+  lockfile, dependency inventory and expanded compiler arguments. Verify the
+  official binary at `proto/.tools/nona` in that checkout.
+- Retain matching-release native/source cold and repeated measurements on the
+  same hosted Linux x64 machine, including machine identity, elapsed times,
+  peak RSS, timeout budgets, exit statuses and successful-output comparisons
+  for every reported entry.
+- Publish diagnostic traces with measured overhead and supported phase
+  attribution. Keep unmeasured or incomplete phases explicitly unattributed.
+- Establish the redistributable graph's representativeness from those inputs
+  and publish a dated measured baseline with exact run and raw artifact links.
+
+Review rechecking at branch commit
+`0bf3810a01a3039b5f0b002f4cc7a1b67723839d` found no branch workflow runs and
+no registered `compiler-benchmark` workflow. The VI Toolkit repository/commit
+and raw port artifacts are still missing. The session prohibits pushes and PR
+creation, so it cannot create the PR event needed by the new workflow. No
+long local measurements were substituted. The
+[intake receipt](../bench/compiler/baselines/2026-11-28-intake.json) records this
+review disposition. Until this checklist is supported by retained evidence,
+the harness handoff must describe this branch as `Part of #670`, keep the issue
+open, and must not claim that the blocking review finding was fixed.
+
 ## Reproduce the historical inputs
 
 From the pinned VI Toolkit checkout, inspect `proto/build-proto` and `proto/probe.py`
