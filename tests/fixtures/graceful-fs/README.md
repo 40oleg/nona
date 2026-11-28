@@ -20,14 +20,52 @@ read a UTF-8 file and receive `ENOENT` for a missing file through callbacks.
 An exit-time count requires both callbacks to finish. The tests do not establish
 stream support, descriptor-exhaustion retry behavior or electron-updater support.
 
+## Review verification (2026-11-28)
+
+Compiler source: `bcc06da078931cb4d686d45b7fdec74ebc19e4e9` (the implementation
+commit for #669). Host: Windows x64, OS `10.0.26300`, Node.js `v26.9.0`.
+All commands ran serially from the Nona checkout, with temporary files kept under
+its ignored `work/` directory:
+
+```powershell
+$env:TEMP = Join-Path (Get-Location) 'work'
+$env:TMP = $env:TEMP
+npm run build
+node --test --test-concurrency=1 --test-name-pattern='constants|graceful-fs' dist/tests/npm.test.js
+```
+
+The build succeeded. The targeted test command exited with status 0:
+
+```text
+✔ constants aliases share an instance and match Node filesystem values and presence (2266.59ms)
+✔ constants supports default and named ES module imports with CommonJS identity (1352.8452ms)
+✔ constants cross-compilation selects target flags and omits absent exports (9.3361ms)
+✔ graceful-fs loads its constants polyfills and reads files through callbacks (8584.6714ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 12651.2688
+```
+
+The native Windows programs executed successfully, resolving the earlier local
+execution-permission gap. The cross-compilation test checks generated module
+values and exports for all eight targets; it does not execute a Linux program.
+
 ## External port verification
 
 The issue reports VI Toolkit on Linux x64 with Nona v0.36.0, source commit
 `1eaeb279fdd7305f6dff21299be4e395a6a970ac`. Its checkout and lockfile were not
-available during this change, so **4.2.11 is the offline regression baseline,
-not a verified VI Toolkit pin**. No Linux execution environment is available on
-the Windows development machine. The exact pinned version and the external
-electron-updater probe remain unverified; no later updater failure is claimed.
+available during implementation or the review verification above, so **4.2.11
+is the offline regression baseline, not a verified VI Toolkit pin**. The
+Windows development machine has no installed WSL distribution or container
+runtime. The VI Toolkit checkout, its lockfile pin and a Linux x64 execution
+environment are still required to resolve the blocking review finding. Neither
+`./proto/build-proto` nor the external electron-updater probe has been run with
+this compiler; no later updater failure is claimed.
 
 From that checkout on Linux x64, select the changed compiler and run:
 
