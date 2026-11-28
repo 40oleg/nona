@@ -300,6 +300,130 @@ Certificate checks, trust anchors and host name checks are those of `node:tls`
 an `error` event on the request with the Node.js code, for example
 `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`.
 
+### HTTPS peer pinning
+
+`crypto.X509Certificate` reads PEM or DER and exposes validity dates,
+`fingerprint256` (SHA-256 of the complete leaf DER) and `checkIP` (IP SAN
+matching). Parsing a certificate establishes no trust: it does not verify its
+signature, its issuer, its current validity or ownership of the private key.
+The application must bind its policy to the certificate of the live connection,
+not just inspect a certificate file before making an unrelated request.
+
+This executable client augments the existing identity check with an IP SAN and
+certificate pin. Save it as `pin-client.mjs`, alongside separately provisioned
+`lan-ca.pem` and `trusted-leaf.pem`. The latter supplies the expected pin; it
+must come from a trusted provisioning channel, never from the response being
+authenticated. Set `PIN_PORT` for a port other than 8443 and replace the example
+loopback IP for a real deployment.
+
+```js
+import https from "node:https";
+import tls from "node:tls";
+import { X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+const expectedIP = "127.0.0.1";
+const expectedPin = new X509Certificate(readFileSync("trusted-leaf.pem"))
+    .fingerprint256;
+const ca = readFileSync("lan-ca.pem");
+
+function reject(code, reason) {
+    const error = new Error(reason);
+    error.code = code;
+    error.reason = reason;
+    return error;
+}
+
+function checkPinnedPeer(hostname, peer) {
+    // Inspect the actual leaf supplied to this connection's identity callback.
+    const cert = new X509Certificate(peer.raw);
+    const now = Date.now();
+    if (now < Date.parse(cert.validFrom) || now > Date.parse(cert.validTo)) {
+        return reject(
+            "ERR_TLS_PIN_VALIDITY",
+            "peer certificate is outside its validity period",
+        );
+    }
+    if (cert.checkIP(expectedIP) !== expectedIP) {
+        return reject(
+            "ERR_TLS_PIN_IP",
+            "peer certificate does not contain the expected IP SAN",
+        );
+    }
+    const identityError = tls.checkServerIdentity(hostname, peer);
+    if (identityError) return identityError;
+    if (cert.fingerprint256 !== expectedPin) {
+        return reject(
+            "ERR_TLS_PIN_SHA256",
+            "peer certificate SHA-256 fingerprint does not match the pin",
+        );
+    }
+    return undefined;
+}
+
+const request = https.get(
+    {
+        host: expectedIP,
+        port: Number(process.env.PIN_PORT || "8443"),
+        ca,
+        rejectUnauthorized: true,
+        checkServerIdentity: checkPinnedPeer,
+        agent: false,
+    },
+    (response) => response.on("data", (chunk) => process.stdout.write(chunk)),
+);
+request.on("error", (error) => {
+    console.error(error.code, error.reason || error.message);
+    process.exitCode = 1;
+});
+```
+
+For a local demonstration, copy `tests/fixtures/tls/ca.pem` to `lan-ca.pem` and
+`tests/fixtures/tls/ec-cert.pem` to `trusted-leaf.pem`. From the repository root,
+start this Node.js server in another terminal, then run `node pin-client.mjs`
+(or compile the client with Nona and run it). Stop the server after the demo.
+No certificate generation or external service is needed; these public test keys
+are only for the demonstration.
+
+```sh
+node -e "const fs = require('node:fs'); require('node:https').createServer({ key: fs.readFileSync('tests/fixtures/tls/ec-key.pem'), cert: fs.readFileSync('tests/fixtures/tls/ec-cert.pem'), minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3' }, (req, res) => res.end('trusted body')).listen(8443, '127.0.0.1');"
+```
+
+The TLS client verifies the CA chain, signatures and validity before calling
+`checkServerIdentity`, as in
+[Node's callback contract](https://nodejs.org/api/tls.html#tlscheckserveridentityhostname-cert).
+The callback replaces the default identity check, so the example explicitly
+calls `tls.checkServerIdentity` to preserve it. Return `undefined` to accept or
+an `Error` to reject. With `rejectUnauthorized: true`, a rejection destroys the
+connection and delivers that error on the HTTPS request before any `response`
+event or body data. Application errors retain their `code`, `reason` and
+message. Chain failures such as `CERT_HAS_EXPIRED`, `SELF_SIGNED_CERT_IN_CHAIN`
+or `CERT_SIGNATURE_FAILURE` skip the callback; read `error.message` when there
+is no `reason`. A matching pin never overrides these failures. The explicit
+validity check documents the application policy but normally cannot see an
+expired peer because TLS has already rejected it.
+
+An HTTPS keep-alive socket is authorized when its handshake completes, not on
+each response. Nona's `https.Agent` separates pools by `checkServerIdentity`
+function identity: distinct callbacks cannot borrow a socket authorized by
+another callback, even when their source text is identical. Reusing the same
+callback permits reuse without calling it again. Keep captured policy values
+immutable; when rotating a pin or changing policy, create a new callback and
+destroy the old Agent. For portable Node.js applications, use one Agent per
+policy, with that callback in the Agent options, or use `agent: false` as above.
+This does not recheck a certificate's dates on every response of an already
+authorized socket.
+
+[`tests/https-pinning.test.ts`](../tests/https-pinning.test.ts) runs the example
+and native/Node controls against loopback TLS 1.3 servers using checked-in
+certificates. It checks the callback's leaf DER against the live socket's DER,
+successful body delivery, and zero response/body delivery for a different valid
+certificate for the same IP, an expired peer with its expected IP and pin, a
+valid wrong-IP peer with its own pin, an untrusted chain, a bad signature and
+an identity mismatch. It also covers keep-alive policy isolation. This is a
+transport trust contract only; manifest verification and package installation
+remain the application's responsibility.
+
 ## Security limitations
 
 Stated plainly, for the TLS client and the `https` module:
@@ -316,7 +440,9 @@ Stated plainly, for the TLS client and the `https` module:
   not run in constant time (X25519, Poly1305 and the tag checks do), so do not
   rely on it where local timing attacks matter.
 - **Trust comes from the operating system**: the Linux bundle or the Windows
-  ROOT store, not the Mozilla roots bundled with Node.js. `rejectUnauthorized: false` and a replaced `checkServerIdentity` turn checks off; that choice is the caller's responsibility.
+  ROOT store, not the Mozilla roots bundled with Node.js. `rejectUnauthorized: false`
+  allows unauthorized peers; replacing `checkServerIdentity` replaces the identity
+  check and must explicitly compose with it when adding pinning.
 - **Client only.** `tls.createServer` and `https.createServer` throw, and there
   is no `fetch` over `https:` yet.
 - **Platforms.** win32-x64 and linux-x64 only.

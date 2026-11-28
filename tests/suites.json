@@ -328,6 +328,7 @@
                 "crypto-x509",
                 "tls-handshake",
                 "https",
+                "https-pinning",
                 "zlib",
                 "x509",
                 "new-target",

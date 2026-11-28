@@ -103,6 +103,10 @@ The output cannot replace any file successfully read for compilation or package 
 
 **Node.js-compatible APIs.** These are written for Nona, not taken from Node.js, and cover the subsets described in the linked pages. HTTP, HTTPS and TCP producers should stop on a false `write()` and resume on `drain`, with terminal error/close handling; see the [buffering limits](docs/network.md#write-backpressure).
 
+HTTPS applications can inspect the live peer with `X509Certificate` and add
+IP SAN and SHA-256 certificate pinning while preserving TLS verification; see
+the [pinning example and trust contract](docs/network.md#https-peer-pinning).
+
 | Module or global                                                                                                | What it covers                                                                                                                                                                                                                                                     | Docs                                                        |
 | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
 | `process`, `node:process`                                                                                       | `argv`, `env`, `cwd`/`chdir`, `exit`, `nextTick`, standard I/O streams, `hrtime`, `cpuUsage`, `memoryUsage`, signals, `kill`, `abort`, `execve` (POSIX), `title`, credentials and groups, diagnostic reports, `getBuiltinModule`, `loadEnvFile`; all eight targets | [process](docs/process.md)                                  |

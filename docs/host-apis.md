@@ -455,8 +455,9 @@ startup. Each is available as `node:<name>` and `<name>`.
   `ERR_NONA_DER`. Inspection uses the shared DER/X.509 parser without loading
   networking, a trust store or TLS. It does not validate signatures, trust,
   current validity or an HTTPS peer; the application must apply its trust
-  policy to the actual peer certificate before accepting a response. Other
-  `X509Certificate` methods are not provided. The
+  policy to the actual peer certificate before accepting a response; see the
+  [executable HTTPS pinning example and trust contract](network.md#https-peer-pinning).
+  Other `X509Certificate` methods are not provided. The
   [oracle regressions](../tests/crypto-x509.test.ts) cover this subset and
   compilation on targets without networking.
   Ciphers, keys, signatures, other key derivation functions and `crypto.subtle` are not provided. The global
