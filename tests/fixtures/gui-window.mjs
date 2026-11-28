@@ -6,18 +6,28 @@ import { spawn } from "node:child_process";
 const fixtureStarted = performance.now();
 let lifecycleStarted = null,
     receipts = 0;
-// Fixed names and numeric counters only; stderr preserves the exact stdout
-// contract. Bound receipt volume even if a platform repeats native events.
+const receiptNames = new Array(48),
+    receiptValues = new Float64Array(48 * 2);
+// Record fixed names/numbers only. Formatting each event under forced GC was
+// part of the measured critical path; flush only on failure or after close.
 function trace(name, count = 0) {
-    if (++receipts > 48) return;
-    console.error(
-        "lifecycle",
-        name,
-        Date.now(),
-        performance.now() - fixtureStarted,
-        lifecycleStarted === null ? -1 : performance.now() - lifecycleStarted,
-        count,
-    );
+    if (receipts >= 48) return;
+    receiptNames[receipts] = name;
+    receiptValues[receipts * 2] = performance.now() - fixtureStarted;
+    receiptValues[receipts * 2 + 1] = count;
+    receipts++;
+}
+function flushTrace() {
+    for (let i = 0; i < receipts; i++)
+        console.error(
+            "lifecycle",
+            receiptNames[i],
+            receiptValues[i * 2],
+            lifecycleStarted === null
+                ? -1
+                : receiptValues[i * 2] - (lifecycleStarted - fixtureStarted),
+            receiptValues[i * 2 + 1],
+        );
 }
 trace("initialization-start");
 const toplevels = define("libgtk-4.so.1", "gtk_window_get_toplevels", "ptr()");
@@ -39,7 +49,23 @@ let ioEnded = false,
     started = false,
     disposalTick = false,
     dataEvents = 0,
-    nativeEvents = 0;
+    nativeEvents = 0,
+    stdoutEnded = false,
+    stdoutClosed = false,
+    childExited = false,
+    fullOutput = false,
+    milestoneAt = 0;
+function progress() {
+    const now = performance.now();
+    if (
+        lifecycleStarted !== null &&
+        (now - milestoneAt >= 4000 || now - lifecycleStarted >= 12000)
+    ) {
+        watchdog();
+        return;
+    }
+    milestoneAt = now;
+}
 const timer = setInterval(() => {
     ticks++;
     if (ticks === 1) trace("timer-first");
@@ -56,15 +82,29 @@ function startChild() {
         child.stdin.write("start\n", (error) => {
             if (error) throw error;
             trace("start-ack-written");
+            progress();
         });
         trace("start-ack-return");
     }
 }
 function finish() {
     if (!disposed || !ioEnded) return;
+    const now = performance.now();
+    if (now - lifecycleStarted >= 12000 || now - milestoneAt >= 4000) {
+        watchdog();
+        return;
+    }
+    if (
+        !stdoutEnded ||
+        !stdoutClosed ||
+        !childExited ||
+        output !== "first\nsecond\nthird\n"
+    )
+        throw new Error("incomplete fixture stdout/EOF/close");
     trace("finished", output.length);
     clearTimeout(deadline);
     clearInterval(timer);
+    flushTrace();
     console.log(
         "progress",
         ticks > 0,
@@ -79,7 +119,10 @@ function finish() {
     Promise.resolve().then(() => console.log("normal exit"));
 }
 process.on("uncaughtException", (error) => {
-    if (error.message !== "GUI fixture handled listener") throw error;
+    if (error.message !== "GUI fixture handled listener") {
+        flushTrace();
+        throw error;
+    }
     console.log("caught listener");
 });
 const peer = new Window({ title: "Nona bridge peer", width: 160, height: 120 });
@@ -105,6 +148,7 @@ const window = new Window({
         if (window.isOpen || closes++)
             throw new Error("invalid close ownership");
         console.log("native close");
+        progress();
         trace("close-reopen-begin");
         window.open().resize(360, 260).show();
         trace("close-reopen-end");
@@ -134,6 +178,7 @@ const window = new Window({
                     throw error;
                 }
                 trace("dispose-ack-finished");
+                progress();
             });
             trace("dispose-ack-return");
             Promise.resolve().then(() => trace("disposal-job"));
@@ -158,6 +203,10 @@ trace("child-spawned");
 let closing = false;
 child.stdout.on("data", (chunk) => {
     output += chunk.toString();
+    if (!fullOutput && output === "first\nsecond\nthird\n") {
+        fullOutput = true;
+        progress();
+    }
     if (++dataEvents <= 4) trace("stdout-data", output.length);
     if (!closing) {
         closing = true;
@@ -169,8 +218,20 @@ child.stdout.on("data", (chunk) => {
         unref(nativeWindow);
     }
 });
-child.stdout.on("end", () => trace("stdout-eof"));
-child.stdout.on("close", () => trace("stdout-pipe-close"));
+child.stdout.on("end", () => {
+    if (!stdoutEnded) {
+        stdoutEnded = true;
+        progress();
+    }
+    trace("stdout-eof");
+});
+child.stdout.on("close", () => {
+    if (!stdoutClosed) {
+        stdoutClosed = true;
+        progress();
+    }
+    trace("stdout-pipe-close");
+});
 child.on("error", (error) => {
     throw error;
 });
@@ -181,11 +242,31 @@ child.on("close", (code) => {
     console.log("stdout ended");
     finish();
 });
-child.on("exit", (code) => trace("child-exit", code === null ? -1 : code));
+child.on("exit", (code) => {
+    if (!childExited) {
+        childExited = true;
+        progress();
+    }
+    trace("child-exit", code === null ? -1 : code);
+});
 // GC stress makes synchronous module/window initialization slow. The native
-// runner bounds startup; this deadline bounds the asynchronous lifecycle.
-const deadline = setTimeout(() => {
+// runner bounds startup. Each finite, genuine milestone has a 4 s stall bound;
+// timers, jobs, duplicate events and partial bytes never renew it. A 12 s hard
+// cap bounds the whole lifecycle even if milestones keep arriving. The retained
+// 1c47090f sample delivered all bytes at +4.030 s, before EOF/close could run;
+// it must get an EOF turn, rather than declaring partial progress a success.
+function watchdog() {
+    const now = performance.now();
+    const remaining = Math.min(
+        4000 - (now - milestoneAt),
+        12000 - (now - lifecycleStarted),
+    );
+    if (remaining > 0) {
+        deadline = setTimeout(watchdog, remaining);
+        return;
+    }
     trace("deadline", output.length);
+    flushTrace();
     console.error(
         "GUI fixture state",
         ticks,
@@ -198,12 +279,16 @@ const deadline = setTimeout(() => {
         child.exitCode,
         child.stdin.writableLength,
         child.stdin.writableFinished,
+        stdoutEnded,
+        stdoutClosed,
     );
     window.dispose();
     peer.dispose();
     child.kill();
     console.error("GUI fixture deadline");
     process.exit(91);
-}, 4000);
+}
+let deadline = setTimeout(watchdog, 4000);
 lifecycleStarted = performance.now();
+milestoneAt = lifecycleStarted;
 trace("async-start");

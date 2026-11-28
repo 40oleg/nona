@@ -94,10 +94,7 @@ stage("shortcut-end");
 stage("process-start");
 const inheritedEnvironment = process.env;
 stage("process-end", Object.keys(inheritedEnvironment).length);
-let spawnReceipts = 0;
-globalThis.__nonaSpawnTrace = (phase, count) => {
-    if (++spawnReceipts <= 12) stage("spawn-" + phase, count);
-};
+// Fixture-boundary timing only: never run observers inside native ownership.
 stage("spawn-start");
 const child = spawn(
     "/bin/sh",
@@ -110,7 +107,6 @@ const child = spawn(
     ],
     { stdio: ["ignore", "pipe", "pipe"] },
 );
-delete globalThis.__nonaSpawnTrace;
 stage("spawn-end");
 child.stdout.on("data", () => {
     lines++;
@@ -133,10 +129,12 @@ function background() {
         if (ticks % 5 === 0) log("background", ticks, jobs, lines);
     });
     if (!finished && !parentDisposed) {
-        log("redraw-start", ticks, Date.now());
+        if (ticks <= 3) log("redraw-start", ticks, Date.now());
         const before = performance.now();
         label.update({ text: "Background " + ticks });
-        log("redraw-end", ticks, Date.now(), performance.now() - before);
+        // The driver observes every real completion during IM preedit. Keep
+        // that marker; avoid JSON/wall-clock formatting on each redraw.
+        log("redraw-end", ticks, performance.now() - before);
     }
     if (!finished) timer = setTimeout(background, 50);
 }

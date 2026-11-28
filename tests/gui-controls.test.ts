@@ -23,7 +23,9 @@ import { executionFailure } from "./helpers/execution.js";
 
 function managed() {
     let poller: any,
-        generation = 0;
+        generation = 0,
+        failure = 0,
+        layouts = 0;
     const events: {
         code: number;
         id?: number;
@@ -46,6 +48,11 @@ function managed() {
         },
         __nonaGui(p: Uint32Array) {
             calls.push(p.slice());
+            if (failure) {
+                const code = failure;
+                failure = 0;
+                return code;
+            }
             if (p[0] === 1) {
                 p[1] = 0;
                 p[2] = ++generation;
@@ -69,13 +76,24 @@ function managed() {
         },
     };
     runInNewContext(
-        guiManagedSource + "\nglobalThis.api = {Window, Element, state};",
-        context,
+        guiManagedSource +
+            "\nconst originalScene=scene; scene=(...args)=>{countLayout();return originalScene(...args);};\nglobalThis.api = {Window, Element, state};",
+        Object.assign(context, {
+            countLayout() {
+                layouts++;
+            },
+        }),
     );
     return {
         ...context.api,
         calls,
         events,
+        get layouts() {
+            return layouts;
+        },
+        fail(code: number) {
+            failure = code;
+        },
         get poller() {
             return poller;
         },
@@ -84,6 +102,140 @@ function managed() {
         },
     };
 }
+
+test("GUI text-only redraw reuses layout and preserves controls transactionally", () => {
+    const m = managed(),
+        label = new m.Element("text", {
+            text: "Background progress",
+            height: 24,
+        });
+    const entry = new m.Element("entry", { text: "initial" });
+    const button = new m.Element("button", { text: "Run" });
+    const root = new m.Element("column", {}, [label, entry, button]);
+    const w = new m.Window().setRoot(root).open();
+    const attached = w._attached,
+        bounds = m.state(entry).bounds;
+    const layouts = m.layouts;
+    const snapshot = label.properties;
+    const packet = () => m.calls.filter((p: Uint32Array) => p[0] === 6).at(-1)!;
+    label.update({ text: "Background 1" });
+    assert.equal(snapshot.text, "Background progress");
+    assert.ok(Object.isFrozen(label.properties));
+    assert.deepEqual(Object.keys(label.properties), Object.keys(snapshot));
+    assert.equal(m.layouts, layouts, "text paint must not walk layout");
+    assert.equal(w._attached, attached);
+    assert.equal(m.state(entry).bounds, bounds);
+    assert.equal(
+        packet()[12],
+        1,
+        "native repaint must bypass GTK reconciliation",
+    );
+    assert.ok(
+        Buffer.from(packet().buffer).includes(Buffer.from("Background 1\0")),
+    );
+    m.fail(-6);
+    assert.throws(
+        () => label.update({ text: "FAILED" }),
+        /scene update failed/,
+    );
+    assert.equal(label.properties.text, "Background 1");
+    label.update({ text: "Background 2" });
+    assert.equal(m.layouts, layouts);
+    assert.ok(
+        Buffer.from(packet().buffer).includes(Buffer.from("Background 2\0")),
+    );
+    label.update({ text: "a\nb" });
+    assert.equal(m.layouts, layouts + 1, "changed line count uses full layout");
+    assert.equal(packet()[12], 0);
+    label.update({ text: "longer text beyond the committed UTF-8 storage\nb" });
+    assert.equal(
+        m.layouts,
+        layouts + 2,
+        "storage growth rebuilds transactionally",
+    );
+    root.update({ gap: 8 });
+    assert.equal(packet()[12], 0);
+    assert.ok(entry.bounds.y > bounds.y);
+    w.close();
+    w.open();
+    assert.equal(packet()[12], 0, "reopen must recreate controls");
+    w.dispose();
+});
+
+test("GUI text update rebuilds after property access reenters rendering", () => {
+    for (const enumerate of [false, true]) {
+        const m = managed(),
+            label = new m.Element("text", { text: "initial" }),
+            w = new m.Window().setRoot(label).open(),
+            layouts = m.layouts;
+        const patch = enumerate
+            ? new Proxy(
+                  { text: "small" },
+                  {
+                      ownKeys(target) {
+                          label.update({ fontSize: 48 });
+                          return Reflect.ownKeys(target);
+                      },
+                  },
+              )
+            : {
+                  get text() {
+                      label.update({ fontSize: 48 });
+                      return "small";
+                  },
+              };
+        label.update(patch);
+        const packet = m.calls.filter((p: Uint32Array) => p[0] === 6).at(-1)!,
+            view = new DataView(packet.buffer),
+            textRecord = Array.from(
+                { length: packet[10]! },
+                (_, i) => 640 + i * 128,
+            ).find((offset) => view.getUint32(offset, true) === 6)!;
+        assert.equal(label.properties.fontSize, 16);
+        assert.equal(view.getFloat64(textRecord + 40, true), 16);
+        assert.equal(label.properties.text, "small");
+        assert.ok(Buffer.from(packet.buffer).includes(Buffer.from("small\0")));
+        assert.equal(packet[12], 0, "reentrant commits require full rendering");
+        assert.equal(m.layouts, layouts + 2);
+        w.dispose();
+    }
+});
+
+test("GUI native close releases cached scene before disposal or reopen", () => {
+    const m = managed();
+    let w: any;
+    w = new m.Window({
+        onEvent(event: any) {
+            if (event.type !== "close") return;
+            assert.equal(w._scene, null);
+            assert.equal(w._scenePacket, null);
+            w.dispose();
+        },
+    })
+        .setRoot(new m.Element("text", { text: "cached" }))
+        .open();
+    assert.ok(w._scenePacket);
+    m.events.push({ code: 1 });
+    m.drain();
+    assert.equal(w._scenePacket, null);
+    assert.equal(w._scene, null);
+});
+
+test("GUI text repaint retries full layout after a failed resize", () => {
+    const m = managed(),
+        label = new m.Element("text", { text: "Background progress" });
+    const w = new m.Window({ width: 400, height: 340 }).setRoot(label).open();
+    const previous = w._scenePacket;
+    m.events.push({ code: 2, width: 420, height: 360 });
+    assert.equal(m.poller.poll(0), 1);
+    m.fail(-6);
+    assert.throws(() => m.poller.run(), /scene update failed/);
+    assert.equal(w._scenePacket, previous);
+    label.update({ text: "Background 1" });
+    assert.equal(w._scenePacket[12], 0);
+    assert.equal(label.bounds.width, 420);
+    w.dispose();
+});
 
 test("GUI initial allocation with unchanged dimensions delivers resize without rebuilding the scene", () => {
     const m = managed(),
@@ -124,6 +276,7 @@ test("GUI controls redraw leaves an I/O opportunity after a slow synchronous upd
         "utf8",
     ).replace(/^import .*;\r?\n/gm, "");
     let now = 0;
+    const redraws: any[][] = [];
     const pending: { callback: () => void; when: number; repeat: number }[] =
         [];
     function schedule(callback: () => void, delay: number, repeat = 0) {
@@ -152,7 +305,11 @@ test("GUI controls redraw leaves an I/O opportunity after a slow synchronous upd
         spawn: () => ({ stdout: { on() {} }, on() {} }),
         process: { env: {} },
         performance: { now: () => now },
-        console: { log() {} },
+        console: {
+            log(...args: any[]) {
+                if (args[0] === "redraw-end") redraws.push(args);
+            },
+        },
         setInterval: (callback: () => void, delay: number) =>
             schedule(callback, delay, delay),
         setTimeout: schedule,
@@ -167,6 +324,17 @@ test("GUI controls redraw leaves an I/O opportunity after a slow synchronous upd
         Math.min(...pending.map((timer) => timer.when)),
         200,
         "the next redraw must be 50 ms after completion, leaving GTK time to dispatch AT-SPI",
+    );
+    for (let i = 0; i < 3; i++) {
+        pending.sort((a, b) => a.when - b.when);
+        const timer = pending.shift()!;
+        now = timer.when;
+        timer.callback();
+    }
+    assert.deepEqual(
+        redraws.map((r) => r[1]),
+        [1, 2, 3, 4],
+        "IME discovery must observe real completions after the first three samples",
     );
 });
 
@@ -458,6 +626,53 @@ w.chooseFolder().then(p=>console.log('disposed',p));w.dispose();console.log('ret
 
 for (const gcStress of [false, true]) {
     test(
+        `GUI text getter reentrancy preserves rendered font size (GC stress ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const source = `${guiWrapper}
+globalThis.__nonaIoLoop=()=>{};
+const label=new Element('text',{text:'initial'});
+const w=new Window().setRoot(label).open();
+label.update({get text(){label.update({fontSize:48});return 'small';}});
+const packet=w._scenePacket,view=new DataView(packet.buffer);
+let font=0;
+for(let i=0;i<packet[10];i++){const start=640+i*128;if(view.getUint32(start,true)===6)font=view.getFloat64(start+40,true);}
+console.log(label.properties.text,label.properties.fontSize,font,packet[12]);
+w.dispose();`;
+            const result = runGuiProbe(guiControlProbe(source, gcStress));
+            assert.equal(result.error, undefined, result.stdout);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            assert.equal(result.stdout, "small 16 16 0\n");
+        },
+    );
+    test(
+        `GUI failed text recording preserves committed controls and retries (GC stress ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const source = `${guiWrapper}
+globalThis.__nonaIoLoop=()=>{};
+const label=new Element('text',{text:'Background progress',height:24}),entry=new Element('entry',{text:'initial'});
+const w=new Window().setRoot(new Element('column',{},[entry,label])).open();
+const packet=w._scenePacket,targets=w._attached,stat=globalThis.guiControlStat;
+const calls=stat(104),draws=globalThis.guiStat(14);
+try {label.update({text:'failed'});} catch(e) {console.log('rollback',label.properties.text==='Background progress',w._scenePacket===packet,w._attached===targets);}
+label.update({text:'Background 2'});
+console.log('retry',label.properties.text==='Background 2',w._attached===targets,stat(104)-calls,globalThis.guiStat(14)-draws);
+w.dispose();`;
+            const result = runGuiProbe(
+                guiControlProbe(source, gcStress, {
+                    failSecondRecording: true,
+                }),
+            );
+            assert.equal(result.error, undefined, result.stdout);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            assert.equal(
+                result.stdout,
+                "rollback true true true\nretry true true 0 1\n",
+            );
+        },
+    );
+    test(
         `GUI caption updates preserve queued native toggle state (GC stress ${gcStress})`,
         { skip: !canRunGuiProbe },
         () => {
@@ -662,23 +877,44 @@ w.dispose();`;
         (t) => {
             const source = `${guiWrapper}
 let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
-const stat=globalThis.guiControlStat,label=new Element('text',{text:'Background',height:24});
+const stat=globalThis.guiControlStat,label=new Element('text',{text:'Background progress',height:24});
 const entry=new Element('entry',{text:'initial'});
 const w=new Window({width:640,height:480}).setRoot(new Element('column',{},[entry,label])).open();
 let before=stat(96);const start=performance.now();
 if(loop.poll(0))loop.run();
 console.log('allocation',stat(96)-before,performance.now()-start);
-before=stat(96);const redraw=performance.now();label.update({text:'Background 1'});
-console.log('redraw',stat(96)-before,performance.now()-redraw,entry.properties.text==='initial');
+before=stat(96);let calls=stat(104);label.update({text:'Background 1',color:'#000000'});
+console.log('full',stat(96)-before,stat(104)-calls);
+before=stat(96);calls=stat(104);const draws=globalThis.guiStat(14),redraw=performance.now();label.update({text:'Background 2'});
+console.log('redraw',stat(96)-before,performance.now()-redraw,entry.properties.text==='initial',stat(104)-calls,globalThis.guiStat(14)-draws);
 w.dispose();`;
             const result = runGuiProbe(guiControlProbe(source, gcStress));
             assert.equal(result.error, undefined, result.stdout);
             assert.equal(result.status, 0, result.stderr + result.stdout);
             const match = result.stdout.match(
-                /^allocation (\d+) [\d.]+\nredraw (\d+) [\d.]+ true\n$/,
+                /^allocation (\d+) [\d.]+\nfull (\d+) (\d+)\nredraw (\d+) [\d.]+ true (\d+) 1\n$/,
             );
             assert.ok(match, result.stdout);
             t.diagnostic(result.stdout.trim());
+            assert.ok(
+                Number(match[3]) > 0,
+                "full path exercises real reconciliation",
+            );
+            assert.equal(
+                Number(match[5]),
+                0,
+                "text paint must call no GTK control setters",
+            );
+            if (gcStress) {
+                assert.ok(
+                    Number(match[4]) < 1000,
+                    "bounded text repaint GC work",
+                );
+                assert.ok(
+                    Number(match[2]) > Number(match[4]) * 5,
+                    "avoid full redraw work",
+                );
+            }
             // First mapping should only dispatch the native allocation, even if
             // collecting at every IR operation. An unnecessary scene took >5900
             // collections on this tiny tree; a real redraw must still do its work.

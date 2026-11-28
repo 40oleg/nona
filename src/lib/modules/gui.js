@@ -7,7 +7,7 @@ import {
     deliverElementEvent,
 } from "nona:internal/gui-elements";
 import { scene, publishBounds } from "nona:internal/gui-layout";
-import { scenePacket } from "nona:internal/gui-scene";
+import { scenePacket, textScenePacket } from "nona:internal/gui-scene";
 export { Element };
 // Private, synchronous buffer borrowing. No managed pointers escape to GTK.
 const native = __nonaGui;
@@ -137,6 +137,8 @@ const poller = {
             sessions[session.slot] = null;
             window._session = null;
             window._hasScene = false;
+            window._scene = null;
+            window._scenePacket = null;
             window._syncedShortcuts = false;
             count--;
             window._attached.clear();
@@ -253,6 +255,8 @@ export class Window {
         this._onEvent = options.onEvent || function () {};
         this._session = null;
         this._disposed = false;
+        this._scene = null;
+        this._scenePacket = null;
         this._root = null;
         this._elements = new Set();
         this._attached = new Map();
@@ -387,6 +391,38 @@ export class Window {
             state(target.element).epoch = target.epoch;
         this._attached = attached;
         this._hasScene = true;
+        this._scene = result;
+        this._scenePacket = packet;
+        this._sceneWidth = this._width;
+        this._sceneHeight = this._height;
+    }
+    _renderText(element) {
+        if (!this._session) return;
+        // A resize observation updates dimensions before recording can fail.
+        // Retry layout rather than reusing geometry from the older viewport.
+        if (
+            this._sceneWidth !== this._width ||
+            this._sceneHeight !== this._height
+        ) {
+            this._render();
+            return;
+        }
+        const packet =
+            this._scene &&
+            textScenePacket(
+                this._scene,
+                this._scenePacket,
+                element,
+                state(element).props.text,
+            );
+        if (!packet) {
+            this._render();
+            return;
+        }
+        const status = native(packet);
+        if (status < 0)
+            throw new Error("GUI scene update failed (" + status + ")");
+        this._scenePacket = packet;
     }
     _focus(element) {
         this._requireOpen();
@@ -526,6 +562,8 @@ export class Window {
         sessions[session.slot] = null;
         this._session = null;
         this._hasScene = false;
+        this._scene = null;
+        this._scenePacket = null;
         this._syncedShortcuts = false;
         this._attached.clear();
         count--;

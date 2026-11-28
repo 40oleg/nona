@@ -213,6 +213,23 @@ draw callback only saves Cairo state, sets the recording as source, paints and
 restores. It never enters JS, retains a borrowed managed buffer, decodes assets,
 rebuilds layout or mutates widgets. Replacement queues drawing outside that
 callback, following [GTK's restrictions](https://docs.gtk.org/gtk4/method.DrawingArea.set_draw_func.html).
+
+For a patch containing only `text` on a text element, the wrapper can reuse the
+committed geometry if the line count is unchanged and UTF-8 bytes fit the existing
+string slots, and property enumeration/validation has not committed another scene
+or changed the owning window. Reentrant scene changes fall back to full rendering
+so the packet matches the outer update's validated property snapshot. This relies
+on this layout model's available-width text and line-count-based intrinsic height;
+it does not apply to font, sizing, tree or
+viewport changes. The private scene packet's word 12 is zero for full replacement
+and one for recording-only replacement of an existing scene. The runtime validates
+that flag and recording, then commits the new Cairo recording without preparing,
+retiring or reconciling GTK controls. Entry/IME and accessibility identities,
+epochs, native text and queued input remain intact. Failure keeps the previous
+recording, packet, properties and controls. Text storage growth or line-count
+changes use the full transaction. See the managed and native CPU regressions in
+[gui-controls.test.ts](../tests/gui-controls.test.ts).
+
 Close disconnects draw entry and clears recording ownership before widget
 destruction; stale draw-area identities are ignored. All graphics/callbacks
 remain on the main runtime thread and perform no managed allocation. Future

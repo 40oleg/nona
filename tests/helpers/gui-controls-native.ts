@@ -17,6 +17,7 @@ export function guiControlProbe(
         failImage?: boolean;
         poisonScene?: boolean;
         controlStrings?: string[];
+        failSecondRecording?: boolean;
     } = {},
 ) {
     const program = guiProbe(source, stress, {
@@ -54,6 +55,16 @@ export function guiControlProbe(
     }
     if (options.failArea)
         replace("gtk_drawing_area_new", (a) => a.mov("rax", 0));
+    if (options.failSecondRecording)
+        replace("cairo_status", (a) => {
+            bump(a, 112);
+            a.cmp("rax", 2);
+            const done = a.unique("done");
+            a.mov("rax", 0);
+            a.jcc("ne", done);
+            a.mov("rax", 1);
+            a.label(done);
+        });
     if (options.poisonScene) {
         const frame = program.functions.find(
             (f) => f.begin === "gui.scene",
@@ -71,6 +82,7 @@ export function guiControlProbe(
         });
     }
     replace("gtk_widget_insert_after", (a) => {
+        bump(a, 104);
         // Observe the real Nona->GTK boundary: child and previous-sibling IDs,
         // with the owning GtkFixed verified. No mock widget ordering is asserted.
         a.lea("r10", { rip: "gui.records" });
@@ -146,6 +158,18 @@ export function guiControlProbe(
         a.lea("rax", { rip: "gui.test.text" }),
     );
     replace("gtk_editable_set_text", (a) => bump(a, 8));
+    // Count actual synchronous GTK reconciliation calls, independently of JS
+    // packet flags. This storage belongs only to the CPU test executable.
+    for (const name of [
+        "gtk_button_set_label",
+        "gtk_check_button_set_label",
+        "gtk_accessible_update_property",
+        "gtk_widget_set_sensitive",
+        "gtk_widget_set_size_request",
+        "gtk_fixed_move",
+        "gtk_widget_set_visible",
+    ])
+        replace(name, (a) => bump(a, 104));
     if (options.controlStrings) {
         const expected = options.controlStrings;
         b.data(

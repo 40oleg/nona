@@ -48,6 +48,7 @@ test("bridge acknowledgement receipts distinguish stream failure from completion
                 },
             },
             trace: (name: string) => receipts.push(name),
+            progress() {},
         });
         if (failed) {
             const error = new Error("synthetic pipe failure");
@@ -61,6 +62,175 @@ test("bridge acknowledgement receipts distinguish stream failure from completion
             assert.deepEqual(receipts, ["dispose-ack-finished"]);
         }
     }
+});
+
+test("bridge watchdog rejects stalled EOF and keeps its hard total cap", () => {
+    const watchdog = fragment(
+        "tests/fixtures/gui-window.mjs",
+        "function watchdog()",
+        "let deadline =",
+    );
+    for (const [now, milestoneAt, fails, delay] of [
+        [4381, 4030, false, 3649], // retained genuine full-output milestone
+        [8030, 4030, true, 0], // timers do not excuse missing EOF/close
+        [12000, 11999, true, 0], // genuine progress cannot extend the hard cap
+        [4000, 0, true, 0], // no initial acknowledgement
+    ] as const) {
+        let status = 0,
+            killed = 0,
+            disposed = 0;
+        const delays: number[] = [];
+        runInNewContext(watchdog + "\nlet deadline; watchdog();", {
+            lifecycleStarted: 0,
+            milestoneAt,
+            performance: { now: () => now },
+            setTimeout(_fn: unknown, ms: number) {
+                delays.push(ms);
+            },
+            trace() {},
+            flushTrace() {},
+            console: { error() {} },
+            output: "first\nsecond\nthird\n",
+            ticks: 50,
+            jobs: 2,
+            closes: 1,
+            observations: 3,
+            started: true,
+            disposed: true,
+            dataEvents: 2,
+            stdoutEnded: false,
+            stdoutClosed: false,
+            child: {
+                exitCode: 0,
+                stdin: { writableLength: 0, writableFinished: true },
+                kill() {
+                    killed++;
+                },
+            },
+            window: {
+                dispose() {
+                    disposed++;
+                },
+            },
+            peer: {
+                dispose() {
+                    disposed++;
+                },
+            },
+            process: {
+                exit(code: number) {
+                    status = code;
+                },
+            },
+        });
+        assert.equal(status, fails ? 91 : 0);
+        assert.equal(killed, fails ? 1 : 0);
+        assert.equal(disposed, fails ? 2 : 0);
+        assert.deepEqual(delays, fails ? [] : [delay]);
+    }
+});
+
+test("bridge completion cannot bypass the hard lifecycle cap before the watchdog turn", () => {
+    const finish = fragment(
+        "tests/fixtures/gui-window.mjs",
+        "function finish()",
+        'process.on("uncaughtException"',
+    );
+    assert.throws(
+        () =>
+            runInNewContext(finish + "\nfinish();", {
+                disposed: true,
+                ioEnded: true,
+                stdoutEnded: true,
+                stdoutClosed: true,
+                childExited: true,
+                output: "first\nsecond\nthird\n",
+                lifecycleStarted: 0,
+                milestoneAt: 11999,
+                performance: { now: () => 12001 },
+                watchdog() {
+                    throw new Error("hard deadline");
+                },
+                trace() {},
+                flushTrace() {},
+                clearTimeout() {},
+                clearInterval() {},
+                deadline: 0,
+                timer: 0,
+                ticks: 1,
+                jobs: 2,
+                closes: 1,
+                observations: 3,
+                window: { isOpen: false },
+                peer: { isOpen: false },
+                console: { log() {} },
+            }),
+        /hard deadline/,
+    );
+});
+
+test("bridge late milestones cannot renew an expired stall bound", () => {
+    const progress = fragment(
+        "tests/fixtures/gui-window.mjs",
+        "function progress()",
+        "const timer = setInterval",
+    );
+    assert.throws(
+        () =>
+            runInNewContext(progress + "\nprogress();", {
+                lifecycleStarted: 0,
+                milestoneAt: 0,
+                performance: { now: () => 4001 },
+                watchdog() {
+                    throw new Error("stalled milestone");
+                },
+            }),
+        /stalled milestone/,
+    );
+});
+
+test("bridge unexpected failures retain buffered lifecycle receipts", () => {
+    const source = readFileSync(
+        "tests/fixtures/gui-window.mjs",
+        "utf8",
+    ).replace(/^import \{[\s\S]*?;\r?\n/gm, "");
+    const process = new EventEmitter(),
+        child = Object.assign(new EventEmitter(), {
+            stdout: new EventEmitter(),
+        });
+    const receipts: any[][] = [];
+    class Window {
+        open() {
+            return this;
+        }
+    }
+    runInNewContext(source, {
+        Window,
+        define: () => () => 0,
+        spawn: () => child,
+        process,
+        performance: { now: () => 0 },
+        console: { log() {}, error: (...args: any[]) => receipts.push(args) },
+        setTimeout() {},
+        setInterval() {},
+    });
+    assert.equal(receipts.length, 0);
+    let failure: unknown;
+    try {
+        child.emit("close", 1);
+    } catch (error) {
+        failure = error;
+    }
+    assert.ok(failure);
+    assert.throws(
+        () => process.emit("uncaughtException", failure),
+        (value) => value === failure,
+    );
+    assert.ok(receipts.some((r) => r[1] === "child-close"));
+    assert.ok(receipts.length <= 48);
+    assert.ok(
+        receipts.every((r) => r.slice(2).every((v) => typeof v === "number")),
+    );
 });
 
 test("bridge receipts distinguish disposal, acknowledgement and close while preserving stdout", async () => {
@@ -101,6 +271,9 @@ test("bridge receipts distinguish disposal, acknowledgement and close while pres
     }
     const child = Object.assign(new EventEmitter(), {
         stdout: new EventEmitter(),
+        kill() {
+            throw new Error("fixture killed a progressing child");
+        },
         stdin: {
             write(text: string, callback: () => void) {
                 writes.push(text);
@@ -112,7 +285,11 @@ test("bridge receipts distinguish disposal, acknowledgement and close while pres
             },
         },
     });
-    const process = new EventEmitter();
+    const process = Object.assign(new EventEmitter(), {
+        exit(code: number) {
+            throw new Error("fixture exited " + code);
+        },
+    });
     const context = {
         Window,
         define(_library: string, name: string) {
@@ -180,14 +357,29 @@ test("bridge receipts distinguish disposal, acknowledgement and close while pres
         "disposed",
     ]);
     assert.ok(!receipts.some((r) => r[1] === "dispose-ack-finished"));
-    now = 20;
+    now = 3205;
     acknowledge();
-    interval();
     await Promise.resolve();
+    now = 3510;
+    child.emit("exit", 0);
+    now = 4030;
     child.stdout.emit("data", Buffer.from("second\nthird\n"));
+    now = 4319;
+    interval();
+    now = 4381;
+    timers[0]!.callback();
+    assert.ok(
+        timers.at(-1)!.delay > 0 && timers.at(-1)!.delay <= 4000,
+        "the retained hosted sample gets a bounded EOF/close turn after real progress",
+    );
+    assert.equal(
+        receipts.length,
+        0,
+        "no stderr formatting in the stressed critical path",
+    );
+    now = 4500;
     child.stdout.emit("end");
     child.stdout.emit("close");
-    child.emit("exit", 0);
     child.emit("close", 0);
     await Promise.resolve();
     assert.equal(
@@ -217,20 +409,14 @@ test("bridge receipts distinguish disposal, acknowledgement and close while pres
     );
 });
 
-test("GUI child argument preparation preserves UTF-8 vectors and reports only aggregate sizes", () => {
+test("GUI child argument preparation preserves UTF-8 vectors without consulting application observers", () => {
     const source = readFileSync(
         "src/lib/modules/child-process-linux.js",
         "utf8",
     ).replace(/^import .*;\r?\n/gm, "");
-    const receipts: [string, number][] = [];
     const copies: Uint8Array[] = [];
     const context: any = {
         TextEncoder,
-        __nonaSpawnTrace(name: string, count: number) {
-            assert.equal(typeof name, "string");
-            assert.equal(typeof count, "number");
-            receipts.push([name, count]);
-        },
         define(_library: string, number: string) {
             return (...args: any[]) => {
                 switch (number) {
@@ -250,21 +436,16 @@ test("GUI child argument preparation preserves UTF-8 vectors and reports only ag
             };
         },
     };
+    Object.defineProperty(context, "__nonaSpawnTrace", {
+        get() {
+            throw new Error("application accessor entered spawn ownership");
+        },
+    });
     runInNewContext(
         source +
             "\nglobalThis.memory=argumentMemory(['sh','ü'],['SECRET=synthetic-🐈'],['/bin/sh']);",
         context,
     );
-    assert.deepEqual(
-        receipts.map(([name]) => name),
-        ["encode-start", "encode-end", "pack-end", "copy-end"],
-    );
-    assert.ok(
-        receipts.every(
-            ([, count]) => Number.isSafeInteger(count) && count >= 0,
-        ),
-    );
-    assert.equal(receipts[0]![1], 1);
     const bytes = Buffer.concat(copies);
     const pointer = (offset: number) =>
         Number(bytes.readBigUInt64LE(offset)) - context.memory.address;
@@ -279,7 +460,106 @@ test("GUI child argument preparation preserves UTF-8 vectors and reports only ag
         string(context.memory.pointers[0] - context.memory.address),
         "/bin/sh",
     );
-    assert.ok(!JSON.stringify(receipts).includes("SECRET"));
+});
+
+test("Linux spawn never enters mutable application hooks while owning native resources", () => {
+    const source = readFileSync(
+        "src/lib/modules/child-process-linux.js",
+        "utf8",
+    ).replace(/^import .*;\r?\n/gm, "");
+    for (const execFails of [false, true]) {
+        for (const accessor of [false, true]) {
+            let nextFd = 10,
+                mapped = false,
+                entered = 0;
+            const fds = new Set<number>();
+            const context: any = {
+                TextEncoder,
+                define(_library: string, number: string) {
+                    return (...args: any[]) => {
+                        switch (number) {
+                            case "9":
+                                mapped = true;
+                                return 0x100000;
+                            case "11":
+                                mapped = false;
+                                return 0;
+                            case "293": {
+                                const ends = [nextFd++, nextFd++];
+                                ends.forEach((fd) => fds.add(fd));
+                                args[0].set(ends);
+                                return 0;
+                            }
+                            case "3":
+                                assert.ok(
+                                    fds.delete(args[0]),
+                                    "descriptor closed once",
+                                );
+                                return 0;
+                            case "1":
+                                return args[2];
+                            case "0":
+                                if (typeof args[1] === "number") return args[2];
+                                args[1][0] = -2;
+                                return execFails ? 4 : 0;
+                            case "57":
+                                return 123;
+                            case "61":
+                                args[1][0] = 0;
+                                return 123;
+                            case "434":
+                                fds.add(500);
+                                return 500;
+                            case "14":
+                            case "72":
+                                return 0;
+                            default:
+                                throw new Error("unexpected syscall " + number);
+                        }
+                    };
+                },
+            };
+            const observer = () => {
+                entered++;
+                // Reentry would reuse the module's scratch pipes/masks.
+                context.platform.spawn({});
+                throw new Error("application callback entered spawn ownership");
+            };
+            Object.defineProperty(
+                context,
+                "__nonaSpawnTrace",
+                accessor
+                    ? {
+                          get() {
+                              entered++;
+                              return observer;
+                          },
+                      }
+                    : { value: observer },
+            );
+            runInNewContext(source + "\nglobalThis.platform=sys;", context);
+            const result = context.platform.spawn({
+                file: "/bin/sh",
+                args: ["sh"],
+                envPairs: ["SYNTHETIC=value"],
+                stdio: ["pipe", "pipe", "pipe"],
+                detached: false,
+            });
+            assert.equal(entered, 0);
+            assert.equal(mapped, false);
+            if (execFails) assert.equal(result, -2);
+            else {
+                assert.equal(result.pid, 123);
+                for (const fd of result.stdio) context.platform.close(fd);
+                context.platform.release(result.process);
+            }
+            assert.deepEqual(
+                [...fds],
+                [10, 11],
+                "only the reusable copy pipe remains",
+            );
+        }
+    }
 });
 
 test(

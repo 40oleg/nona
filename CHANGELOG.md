@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Remove application observers from Linux spawn's native resource lifetime.
+  Keep fixture-scoped timing, buffer bridge diagnostics, and bound stalled
+  milestones plus total lifecycle time while requiring complete stdout/EOF/close.
+  Reuse unchanged text layout and preserve native controls during background
+  redraws; getter reentrancy uses full rendering and public properties remain
+  frozen snapshots. Forced-GC Ubuntu confirmation remains pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce forced-GC startup work in POSIX process-vector decoding and Linux
   child argument encoding. Retain bounded post-open setup and child lifecycle
   timestamps, raw stdout/stderr and executable evidence for both GUI GC modes.

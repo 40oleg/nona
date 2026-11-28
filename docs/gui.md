@@ -552,18 +552,42 @@ records forced-collection counts of 716 → 112 and 252 → 51 respectively, wit
 UTF-8, per-entry BOM and NUL behavior preserved. This identifies avoidable work;
 it does not establish that the hosted pre-loop interval is resolved.
 
-The controls fixture timestamps each listener-registration group, shortcut,
-first process access, spawn and timer setup. Its private, opt-in Linux spawn
-receipts distinguish normalization from argument encoding, packet copying,
-fork/exec waiting and stream setup. Receipts contain fixed phase names and
-aggregate counts/sizes, never environment names or values. The bridge writes
-bounded lifecycle timestamps to stderr: timer/initial native events, stdin
-acknowledgement submission/completion, disposal/reopen, post-disposal job/timer,
-stdout delivery/EOF, child exit and close. Its exact stdout, genuine child,
-pipes, handshake, two windows and 4 s watchdog remain. A small ordinary-GC native
-control verifies child stdout/close after the last GUI-like poller becomes
-inactive; stressed GTK scheduling causality remains open. Diagnostics alone
-are not a fix. The controls 80 s deadline and external 60 s ready limit remain.
+The controls fixture timestamps listener-registration groups, shortcuts, first
+process access, the public spawn call and timer setup. These measurements belong
+entirely to the fixture: production Linux spawn never consults an application
+observer, including an accessor, while it owns argument mappings, descriptors or
+an unregistered child. No spawn receipt API is exposed. Only aggregate counts and
+fixed phases are recorded; argv and environment names/values are never logged.
+The bridge buffers at most 48 lifecycle observations (names and numeric values)
+and formats stderr after close or on watchdog failure, outside the stressed
+critical path. Its exact stdout, genuine child, pipes, handshake and two windows
+remain. The controls 80 s deadline and external 60 s ready limit remain.
+
+Retained bridge run `46197574912`, job `141142156605`, at `1c47090f` has
+104/106 passing tests and zero skips. Archive `15284986882` is 20,265,798 bytes;
+SHA-256 `47e12f12a526a378ab65dd60cabbf9f6cf637df2c06408e022017aadba3f1391`
+was reverified locally. Ordinary GC passes both real X11 cases. With forced GC,
+the bridge acknowledges disposal at +3.205 s, observes exit 0 at +3.510 s and
+all 19 stdout bytes at +4.030 s. The old all-lifecycle watchdog kills it at
++4.381 s, before EOF/close; that receipt does not prove an EOF delivery defect.
+The fixture now allows at most 4 s without a new, finite handshake, native-close,
+exit, full-output or EOF/pipe-close milestone, with a 12 s hard total lifecycle
+cap (three 4 s phase budgets: start/close, disposal/exit, drain). Repeated timers,
+jobs, events and partial output cannot renew it. Missing EOF/close still fails;
+only exact stdout, EOF, pipe close, child exit/close and cleanup permit success.
+Pure replay tests cover the retained sample, stalled EOF and the hard cap.
+
+The same run records real text-label redraws of 4073.4 and 4077.6 ms, then times
+out in AT-SPI discovery during a third redraw. Text-only updates now reuse the
+committed layout/packet when the line count and UTF-8 storage fit. The native
+recording transaction preserves all GTK controls without synchronous control
+reconciliation, including accessibility and IME identity. Public property
+snapshots remain frozen, with updated private text state frozen on first public
+read. Reentrant scene changes during property validation require full rendering.
+The tiny CPU probe counts 14,189 forced collections for a full update versus
+793 for a text repaint, and zero GTK control setters for that repaint; these are
+local CPU-probe counts, not hosted timing. Native Ubuntu confirmation remains
+required; no discovery/input/chooser timeout was widened.
 
 Both GC cases retain source, executable, raw output and result metadata under
 `work/gui-evidence/window-*-gc-*` and `work/gui-evidence/controls-*-gc-*`, before

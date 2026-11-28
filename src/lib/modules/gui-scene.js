@@ -24,6 +24,8 @@ export function scenePacket(result, session) {
                 continue;
             }
             const encoded = sceneEncoder.encode(value);
+            if (c.op === 6 && offsets.length === 0)
+                c.textCapacity = encoded.length + 1;
             offsets.push(bytes);
             strings.push({ offset: bytes, encoded });
             bytes += encoded.length + 1;
@@ -56,5 +58,34 @@ export function scenePacket(result, session) {
         scalars.set(c.args, i * 16 + 1);
     }
     for (const s of strings) raw.set(s.encoded, s.offset);
+    return packet;
+}
+
+// Text width uses the available layout width; only the number of lines affects
+// intrinsic height. Reuse geometry only while that count and UTF-8 storage fit.
+// The copy remains a candidate until native recording succeeds (rollback).
+export function textScenePacket(result, previous, element, text) {
+    const records = result.textRecords.get(element),
+        lines = text.split("\n");
+    if (!records || records.length !== lines.length) return null;
+    const encoded = lines.map((line) => sceneEncoder.encode(line));
+    for (let i = 0; i < records.length; i++)
+        if (
+            !records[i].textCapacity ||
+            encoded[i].length + 1 > records[i].textCapacity
+        )
+            return null;
+    const packet = new Uint32Array(previous.length),
+        raw = new Uint8Array(packet.buffer);
+    // Construction from an iterable walks every scalar; set copies in native
+    // code, keeping forced-collection work independent of the packet length.
+    packet.set(previous);
+    for (let i = 0; i < records.length; i++) {
+        const offset = records[i].offsets[0];
+        raw.set(encoded[i], offset);
+        raw[offset + encoded[i].length] = 0;
+    }
+    // Private scene ABI: recording only; retain all committed GTK controls.
+    packet[12] = 1;
     return packet;
 }

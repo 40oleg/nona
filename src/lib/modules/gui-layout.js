@@ -55,11 +55,14 @@ function rgba(value) {
 export function scene(root, width, height) {
     const commands = [],
         bounds = [];
-    const clips = new Map();
+    const clips = new Map(),
+        textRecords = new Map();
     const push = (op, args = [], text = "", family = "", font = "") => {
         if (commands.length >= 16384)
             throw new RangeError("GUI scene command capacity exceeded");
-        commands.push({ op, args, text, family, font });
+        const command = { op, args, text, family, font };
+        commands.push(command);
+        return command;
     };
     const visit = (element, x, y, w, h, inheritedClip) => {
         const s = state(element),
@@ -107,23 +110,27 @@ export function scene(root, width, height) {
         const cw = Math.max(0, w - p.padding[1] - p.padding[3]),
             ch = Math.max(0, h - p.padding[0] - p.padding[2]);
         if (s.kind === "text") {
-            const lines = p.text.split("\n");
+            const lines = p.text.split("\n"),
+                records = [];
+            textRecords.set(element, records);
             for (let i = 0; i < lines.length; i++)
-                push(
-                    6,
-                    [
-                        cx,
-                        cy + i * p.lineHeight,
-                        cw,
-                        ch,
-                        p.fontSize,
-                        p.lineHeight,
-                        p.fontWeight,
-                        ...rgba(p.color),
-                    ],
-                    lines[i],
-                    p.fontFamily,
-                    p.font || "",
+                records.push(
+                    push(
+                        6,
+                        [
+                            cx,
+                            cy + i * p.lineHeight,
+                            cw,
+                            ch,
+                            p.fontSize,
+                            p.lineHeight,
+                            p.fontWeight,
+                            ...rgba(p.color),
+                        ],
+                        lines[i],
+                        p.fontFamily,
+                        p.font || "",
+                    ),
                 );
         }
         if (s.kind === "image" && p.src)
@@ -254,7 +261,7 @@ export function scene(root, width, height) {
             { x: 0, y: 0, width, height },
         );
     }
-    return { commands, bounds, clips };
+    return { commands, bounds, clips, textRecords };
 }
 export function publishBounds(result) {
     for (const b of result.bounds)

@@ -451,6 +451,19 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.load("rax", { base: "rdx", disp: 44 }, 32);
         a.cmp("rax", "r8");
         a.jcc("ne", invalid);
+        // Private packet[12]: 1 repaints an existing scene while preserving
+        // committed GTK controls. The wrapper proves unchanged layout/state.
+        a.load("rax", { base: "rdx", disp: 48 }, 32);
+        a.cmp("rax", 1);
+        a.jcc("a", invalid);
+        const fullScene = a.unique("fullScene");
+        a.test("rax", "rax");
+        a.jcc("e", fullScene);
+        a.load("r10", slot(64));
+        a.load("rax", { base: "r10", disp: 72 });
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.label(fullScene);
         a.load("rax", { base: "rdx", disp: 40 }, 32);
         a.cmp("rax", 16384);
         a.jcc("a", invalid);
@@ -578,6 +591,11 @@ function sceneRenderer(b: RuntimeBuilder) {
         narrow(a);
         a.test("rax", "rax");
         a.jcc("ne", failed);
+        const controlsCommitted = a.unique("controlsCommitted");
+        a.load("r10", slot(72));
+        a.load("rax", { base: "r10", disp: 48 }, 32);
+        a.test("rax", "rax");
+        a.jcc("ne", controlsCommitted);
         a.load("rcx", slot(64));
         a.load("rdx", slot(72));
         a.call("gui.input.prepare");
@@ -611,6 +629,7 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.call("gui.input.commit");
         a.mov("rax", 0);
         a.store(slot(160), "rax");
+        a.label(controlsCommitted);
         a.load("r10", slot(64));
         a.load("rax", { base: "r10", disp: 72 });
         a.store(slot(152), "rax");

@@ -156,13 +156,13 @@ function drawing(value) {
     }
     return Object.freeze(result);
 }
-function properties(kind, input, previous) {
+function properties(kind, input, previous, keys) {
     if (!input || typeof input !== "object" || Array.isArray(input))
         throw new TypeError("Expected GUI properties");
     const out = previous
         ? { ...previous }
         : { ...defaultProperties, role: controlRoles[kind] || "" };
-    for (const key of Object.keys(input)) {
+    for (const key of keys || Object.keys(input)) {
         const value = input[key];
         if (numeric.includes(key)) {
             if ((key === "fontSize" || key === "lineHeight") && kind !== "text")
@@ -262,7 +262,9 @@ function properties(kind, input, previous) {
         throw new RangeError("Inconsistent GUI sizing constraints");
     if (kind === "entry" && Array.from(out.text).length > 1024)
         throw new RangeError("GUI entry text exceeds 1024 Unicode characters");
-    return Object.freeze(out);
+    // Updated text state stays private until the properties getter publishes
+    // it. Freezing every unchanged field on each background paint is redundant.
+    return kind === "text" && previous ? out : Object.freeze(out);
 }
 export function acceptControlState(element, event) {
     const s = state(element);
@@ -348,6 +350,7 @@ export class Element {
             id: nextElementId++,
             kind,
             props: properties(kind, props),
+            propsFrozen: true,
             children: [],
             parent: null,
             owner: null,
@@ -375,7 +378,12 @@ export class Element {
         return elementState.get(this).disposed;
     }
     get properties() {
-        return state(this).props;
+        const s = state(this);
+        if (!s.propsFrozen) {
+            Object.freeze(s.props);
+            s.propsFrozen = true;
+        }
+        return s.props;
     }
     get children() {
         return state(this).children.slice();
@@ -387,17 +395,35 @@ export class Element {
     update(patch) {
         const s = state(this),
             old = s.props,
-            revision = s.revision;
-        s.props = properties(s.kind, patch, old);
+            revision = s.revision,
+            frozen = s.propsFrozen,
+            owner = s.owner,
+            packet = owner && owner._scenePacket,
+            keys = Object.keys(patch);
+        s.props = properties(s.kind, patch, old, keys);
+        s.propsFrozen = s.kind !== "text";
         if (
             (s.kind === "entry" && patch.text !== undefined) ||
             (s.kind === "toggle" && patch.checked !== undefined)
         )
             s.revision++;
         try {
-            if (s.owner) s.owner._render();
+            if (s.owner) {
+                if (
+                    s.kind === "text" &&
+                    keys.length === 1 &&
+                    keys[0] === "text" &&
+                    // Property access can reenter rendering. The copied old
+                    // properties only match the scene from before validation.
+                    s.owner === owner &&
+                    owner._scenePacket === packet
+                )
+                    s.owner._renderText(this);
+                else s.owner._render();
+            }
         } catch (error) {
             s.props = old;
+            s.propsFrozen = frozen;
             s.revision = revision;
             throw error;
         }
