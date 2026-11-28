@@ -20,6 +20,7 @@ import { TypedArrayKind, TypedArrayLayout } from "./typed-array.js";
 import { ArrayBufferLayout } from "./array-buffer.js";
 import { ProxyKind } from "./proxy.js";
 import { MapEntryLayout } from "./map.js";
+import { emitViewCheck } from "./view-bounds.js";
 
 export function emitDefineProperty(b: RuntimeBuilder): void {
     emitDescriptorValidation(b);
@@ -332,8 +333,7 @@ export function emitDefineProperty(b: RuntimeBuilder): void {
             a.cmp("rax", -2);
             a.jcc("e", no);
             a.load("r10", slot(64));
-            a.load("r11", { base: "r10", disp: TypedArrayLayout.buffer });
-            a.load("r11", { base: "r11", disp: ArrayBufferLayout.detached });
+            emitViewCheck(a, "r10");
             a.test("r11", "r11");
             a.jcc("ne", no);
             a.load("r11", { base: "r10", disp: TypedArrayLayout.length });
@@ -370,6 +370,10 @@ export function emitDefineProperty(b: RuntimeBuilder): void {
                 byteReady = a.unique("byteReady");
             a.load("r10", slot(64));
             a.load("rax", { base: "r10", disp: TypedArrayLayout.elementType });
+            if (b.float16) {
+                a.cmp("rax", 12);
+                a.jcc("e", floating);
+            }
             a.cmp("rax", 10);
             a.jcc("ae", bigint);
             a.cmp("rax", 8);
@@ -390,6 +394,14 @@ export function emitDefineProperty(b: RuntimeBuilder): void {
             a.movsd("xmm0", slot(248));
             a.load("r10", slot(64));
             a.load("r10", { base: "r10", disp: TypedArrayLayout.elementType });
+            if (b.float16) {
+                const single = a.unique("single");
+                a.cmp("r10", 12);
+                a.jcc("ne", single);
+                a.call("rt.float16FromDouble");
+                a.jmp(byteReady);
+                a.label(single);
+            }
             a.cmp("r10", 8);
             const rawFloat = a.unique("rawFloat");
             a.jcc("ne", rawFloat);
@@ -424,6 +436,10 @@ export function emitDefineProperty(b: RuntimeBuilder): void {
             const byteAddress = a.unique("byteAddress"),
                 wordAddress = a.unique("wordAddress"),
                 doubleAddress = a.unique("doubleAddress");
+            if (b.float16) {
+                a.cmp("r11", 12);
+                a.jcc("e", wordAddress);
+            }
             a.cmp("r11", 4);
             a.jcc("b", byteAddress);
             a.cmp("r11", 6);
@@ -441,10 +457,10 @@ export function emitDefineProperty(b: RuntimeBuilder): void {
             a.load("r11", { base: "r10", disp: TypedArrayLayout.byteOffset });
             a.add("rax", "r11");
             // Detached by the value conversion: TypedArraySetElement ignores the write and [[DefineOwnProperty]] succeeds (ES2021+).
-            a.load("rdx", { base: "r10", disp: TypedArrayLayout.buffer });
-            a.load("r11", { base: "rdx", disp: ArrayBufferLayout.detached });
+            emitViewCheck(a, "r10");
             a.test("r11", "r11");
             a.jcc("ne", yes);
+            a.load("rdx", { base: "r10", disp: TypedArrayLayout.buffer });
             a.load("rdx", { base: "rdx", disp: ArrayBufferLayout.bytes });
             a.add("rdx", "rax");
             a.load("rax", slot(200));
@@ -452,6 +468,10 @@ export function emitDefineProperty(b: RuntimeBuilder): void {
             const storeByte = a.unique("storeByte"),
                 storeWord = a.unique("storeWord"),
                 storeDouble = a.unique("storeDouble");
+            if (b.float16) {
+                a.cmp("r10", 12);
+                a.jcc("e", storeWord);
+            }
             a.cmp("r10", 4);
             a.jcc("b", storeByte);
             a.cmp("r10", 6);

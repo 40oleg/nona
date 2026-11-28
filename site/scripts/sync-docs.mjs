@@ -14,6 +14,7 @@ const github = "https://github.com/40oleg/nona/blob/main/";
 
 /** Repository file → generated file name. */
 const sources = {
+    "docs/completeness-audit.md": "completeness-audit.md",
     "docs/host-apis.md": "host-apis.md",
     "docs/native-platforms.md": "native-platforms.md",
     "docs/process.md": "process.md",
@@ -22,6 +23,7 @@ const sources = {
     "docs/npm.md": "npm.md",
     "docs/ffi.md": "ffi.md",
     "docs/windows-executables.md": "windows-executables.md",
+    "docs/win32-settings.md": "win32-settings.md",
     "docs/test262.md": "test262.md",
     "CHANGELOG.md": "changelog.md",
     "PERFORMANCE.md": "performance.md",
@@ -29,6 +31,7 @@ const sources = {
 
 /** Repository file → site page (without base and .html). */
 const pages = {
+    "docs/completeness-audit.md": "/reference/completeness-audit",
     "docs/host-apis.md": "/reference/host-apis",
     "docs/native-platforms.md": "/reference/native-platforms",
     "docs/process.md": "/reference/process",
@@ -37,10 +40,9 @@ const pages = {
     "docs/npm.md": "/reference/npm",
     "docs/ffi.md": "/reference/ffi",
     "docs/windows-executables.md": "/reference/windows-executables",
+    "docs/win32-settings.md": "/reference/win32-settings",
     "docs/test262.md": "/reference/test262",
-    "docs/language-support.md": "/guide/language-support",
     "docs/es2020-contract.md": "/guide/compatibility",
-    "docs/status.md": "/guide/status",
     "docs/matrix-calculator.md": "/examples/matrix-calculator",
     "CHANGELOG.md": "/changelog",
     "PERFORMANCE.md": "/guide/performance",

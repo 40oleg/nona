@@ -4,8 +4,12 @@
 هذه الصفحة ترجمة للصفحة الإنجليزية [Performance](/guide/performance) المولَّدة من [`PERFORMANCE.md`](https://github.com/40oleg/nona/blob/main/PERFORMANCE.md). النسخة الإنجليزية هي المرجع المعتمد وقد تكون أحدث. يعيد الأمر `node bench/run.mjs` إنتاج القياسات.
 :::
 
+::: tip
+المقارنة مع C++ المحسَّن (العمليات الحسابية واستدعاءات الدوال وسلاسل UTF-16؛ 2026-10-20) موجودة في [docs/perf-cpp.md](https://github.com/40oleg/nona/blob/main/docs/perf-cpp.md) (بالإنجليزية).
+:::
+
 ::: warning
-المقارنة الحالية مع Node.js وDeno وBun (2026-10-14) موجودة في [الصفحة الإنجليزية](/guide/performance#current-release-v0130-against-nodejs-deno-and-bun): يبدأ hello world في 2.7 مللي ثانية وحجمه 1.1 ميغابايت، ومعظم الاختبارات الدقيقة للمصفوفات والكائنات والسلاسل والمصفوفات المنمّطة في مستوى Node.js. أدناه ترجمة قياسات v0.7.0.
+نتائج v0.36.0 بتاريخ 2026-11-23 وإصدارات Node.js وDeno وBun ومعرّف الالتزام المقاس وبصمات الملفات المحفوظة موجودة في [الصفحة الإنجليزية](/guide/performance). حُفظت أدناه الترجمة التاريخية لقياسات v0.7.0؛ أرقامها لا تصف الإصدار الحالي.
 :::
 
 قيس بتاريخ 2026-10-01 على Nona ‏`v0.7.0` (الإيداع `b31c4d6`). السكربتات موجودة في [`bench/`](https://github.com/40oleg/nona/blob/main/bench/)؛ ويعيد `node bench/run.mjs` إنتاج كل الجداول أدناه.

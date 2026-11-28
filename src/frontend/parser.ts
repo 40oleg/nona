@@ -3,6 +3,9 @@ import type { Token, TokenStream } from "./token.js";
 import type * as A from "./ast.js";
 import { boundNames } from "./declarations.js";
 import { skipImportAttributes } from "./import-attributes.js";
+import { containsTopLevelAwait } from "./top-level-await.js";
+import { computedMembers, recordProgramUsage } from "./link-usage.js";
+import { precedence } from "./precedence.js";
 
 const reserved = new Set(
     "break case catch continue debugger default delete do else finally for function if in instanceof new return switch this throw try typeof var void while with class const enum export extends import super yield null true false".split(
@@ -19,37 +22,15 @@ export const strictReserved = new Set([
     "public",
     "static",
 ]);
-const precedence: Record<string, number> = {
-    "??": 1,
-    "||": 1,
-    "&&": 2,
-    "|": 3,
-    "^": 4,
-    "&": 5,
-    "==": 6,
-    "!=": 6,
-    "===": 6,
-    "!==": 6,
-    "<": 7,
-    "<=": 7,
-    ">": 7,
-    ">=": 7,
-    in: 7,
-    instanceof: 7,
-    "<<": 8,
-    ">>": 8,
-    ">>>": 8,
-    "+": 9,
-    "-": 9,
-    "*": 10,
-    "/": 10,
-    "%": 10,
-};
 export function parse(
     tokens: TokenStream,
     options: { module?: boolean } = {},
 ): A.Program {
-    return new Parser(tokens, !!options.module).program();
+    const parser = new Parser(tokens, !!options.module),
+        program = parser.program();
+    // What the program can reach of the optional runtime parts (#438).
+    recordProgramUsage(program, computedMembers);
+    return program;
 }
 
 class Parser {
@@ -59,7 +40,6 @@ class Parser {
     private asyncContext = false;
     private awaitIdentifierForbidden = false;
     private parenthesized = new WeakSet<A.Expression>();
-    private computedMembers = new WeakSet<A.Member>();
     constructor(
         private tokens: TokenStream,
         private module = false,
@@ -760,6 +740,8 @@ class Parser {
     }
     program(): A.Program {
         const body: A.Statement[] = [];
+        // The module body is async: top-level await (ES2022 16.2.1.5).
+        this.asyncContext = this.module;
         while (this.token.kind !== "eof")
             body.push(this.module ? this.moduleItem() : this.statement(true));
         const strict = this.module || this.checkDirective(body);
@@ -768,6 +750,9 @@ class Parser {
             body,
             strict,
             ...(this.module ? { module: true } : {}),
+            ...(this.module && containsTopLevelAwait(body)
+                ? { topLevelAwait: true }
+                : {}),
             span: { start: 0, end: this.token.span.end },
             source: this.tokens.source,
         };
@@ -2102,7 +2087,7 @@ class Parser {
                     {
                         kind: "property",
                         property: expression.property,
-                        computed: this.computedMembers.has(expression),
+                        computed: computedMembers.has(expression),
                         optional: false,
                         span: expression.span,
                     },
@@ -2223,7 +2208,7 @@ class Parser {
                     property,
                     span: this.span(start),
                 };
-                this.computedMembers.add(member);
+                computedMembers.add(member);
                 if (
                     expression.kind === "OptionalChain" &&
                     !this.parenthesized.has(expression)

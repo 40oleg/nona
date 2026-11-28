@@ -1,5 +1,6 @@
 import type { ModuleHost } from "./modules.js";
 import { ffiModuleSource } from "../ffi.js";
+import { win32SettingsModuleSource } from "./win32-settings-module.js";
 import { fsModuleSource, fsPromisesModuleSource } from "./fs-module.js";
 import { CompileError } from "../diagnostics.js";
 import { getTarget, type Target } from "../target.js";
@@ -10,14 +11,18 @@ import {
     streamModuleSource,
     streamPromisesModuleSource,
     streamConsumersModuleSource,
+    streamWebModuleSource,
 } from "./stream-module.js";
 import { stringDecoderModuleSource } from "./string-decoder-module.js";
 import { nativeModuleSource } from "./native-module.js";
+import { jsonModuleSource } from "./json-module.js";
 import { netModuleSource } from "./net-module.js";
+import { childProcessModuleSource } from "./child-process-module.js";
 import { httpModuleSource } from "./http-module.js";
-import { pathModuleSourceForTarget } from "./path-module.js";
+import { pathCoreSourceForTarget, pathModuleSource } from "./path-module.js";
 import { networkStreamModuleSource } from "./network-stream-module.js";
 import { commonJsModuleSource } from "./commonjs-module.js";
+import { entropySource } from "../selfhost-adapters.js";
 import { httpsModuleSource } from "./https-module.js";
 import { tlsCryptoModuleSource } from "./tls-crypto-module.js";
 import { tlsModuleSource } from "./tls-module.js";
@@ -122,6 +127,7 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:buffer", () => bufferModuleSource],
     ["nona:ffi", () => ffiModuleSource],
     ["nona:win32", () => win32ModuleSource],
+    ["nona:win32/settings", win32SettingsModuleSource],
     ["nona:fs", fsModuleSource],
     ["node:fs", fsModuleSource],
     ...["node:fs/promises", "nona:fs/promises"].map(
@@ -133,7 +139,12 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:async_hooks", () => asyncHooksModuleSource],
     ["events", eventsModuleForTarget],
     ["nona:events", eventsModuleForTarget],
-    ["node:path", pathModuleSourceForTarget],
+    ["node:path", () => pathModuleSource],
+    ["nona:internal/path-core", pathCoreSourceForTarget],
+    [
+        "nona:internal/entropy",
+        (target) => entropySource(target) + "export { randomBytes };",
+    ],
     ...["posix", "win32"].map(
         (flavor) =>
             [
@@ -154,11 +165,15 @@ const sources = new Map<string, (target: Target) => string>([
         (name) =>
             [name, () => streamConsumersModuleSource] as [string, () => string],
     ),
+    ...["node:stream/web", "nona:stream/web"].map(
+        (name) => [name, () => streamWebModuleSource] as [string, () => string],
+    ),
     ["node:process", () => processModuleSource],
     ["node:string_decoder", () => stringDecoderModuleSource],
     ["nona:string_decoder", () => aliasOf("node:string_decoder")],
     ["nona:internal/stream", () => networkStreamModuleSource],
     ["nona:internal/native", () => nativeModuleSource],
+    ["nona:json", () => jsonModuleSource],
     ["nona:internal/commonjs", () => commonJsModuleSource],
     ["nona:internal/tls-crypto", () => tlsCryptoModuleSource],
     ["nona:internal/x509", () => x509ModuleSource],
@@ -170,6 +185,8 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:zlib", () => aliasOf("node:zlib")],
     ["node:net", netModuleSource],
     ["nona:net", () => aliasOf("node:net")],
+    ["node:child_process", childProcessModuleSource],
+    ["nona:child_process", () => aliasOf("node:child_process")],
     ["node:http", () => httpModuleSource],
     ["nona:http", () => aliasOf("node:http")],
     ["node:tls", () => tlsModuleSource],
@@ -274,7 +291,13 @@ export function withBuiltinModules(
             aliases.get(path)?.source ??
             sources.get(path)?.(target) ??
             host.read(path),
-        builtinAliases: (path) => aliases.get(path)?.aliases,
+        // Internal modules are built-ins without registry names: like the
+        // public ones, their trusted sources skip the getBuiltinModule scan.
+        builtinAliases: (path) =>
+            aliases.get(path)?.aliases ??
+            (path.startsWith("nona:internal/") && sources.has(path)
+                ? []
+                : undefined),
         builtinCandidates: () => inventory.map((record) => record.path),
         ...(host.candidates
             ? { candidates: (referrer: string) => host.candidates!(referrer) }

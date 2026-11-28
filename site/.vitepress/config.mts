@@ -63,6 +63,11 @@ function sidebar(d: Dictionary): DefaultTheme.SidebarItem[] {
                 { text: s.compatibility, link: `${p}/guide/compatibility` },
                 { text: s.performance, link: `${p}/guide/performance` },
                 { text: s.status, link: `${p}/guide/status` },
+                // The audit report is English; all locales share the evidence.
+                {
+                    text: s.completenessAudit,
+                    link: "/reference/completeness-audit",
+                },
                 { text: s.test262, link: `${p}/reference/test262` },
             ],
         },
@@ -89,6 +94,11 @@ function sidebar(d: Dictionary): DefaultTheme.SidebarItem[] {
                 { text: s.fs, link: `${p}/reference/fs` },
                 { text: s.network, link: "/reference/network" },
                 { text: s.ffi, link: `${p}/reference/ffi` },
+                // Shared English contract until the API page is translated.
+                {
+                    text: "Win32 settings (x64)",
+                    link: "/reference/win32-settings",
+                },
             ],
         },
         {

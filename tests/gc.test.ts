@@ -12,10 +12,21 @@ import { lower } from "../src/ir/lower.js";
 import { generate } from "../src/backend/x64/codegen.js";
 import { runOracle } from "./helpers/oracle.js";
 import { expectProgram } from "./helpers/program.js";
+import { RuntimeBuilder } from "../src/runtime/abi.js";
+import { emitProcessMemory } from "../src/runtime/process-memory.js";
+import { HeapLayout as H, HeapKind } from "../src/runtime/heap-layout.js";
+import {
+    ArrayBufferKind,
+    ArrayBufferLayout as B,
+} from "../src/runtime/array-buffer-layout.js";
 
 function native(body: (a: Assembler) => void): void {
     const r = emitRuntime(),
         a = createAssembler("entry");
+    const memory = new RuntimeBuilder();
+    emitProcessMemory(memory);
+    r.fragments.push(...memory.bundle.fragments);
+    r.functions.push(...memory.bundle.functions);
     a.initializeStack();
     a.sub("rsp", 104);
     const prologSize = a.offset;
@@ -59,6 +70,192 @@ function equal(a: Assembler, symbol: string, value: number): void {
     a.cmp("rax", value);
     a.jcc("ne", "test.fail");
 }
+
+// Query a saved payload pointer (possibly interior), checking the actual header
+// or a miss. The expected header comes from the allocator's returned payload.
+function blockAt(
+    a: Assembler,
+    pointerSlot: number,
+    offset: number,
+    found = true,
+): void {
+    a.load("rcx", { base: "rsp", disp: pointerSlot });
+    a.add("rcx", offset);
+    a.call("rt.blockOf");
+    if (found) {
+        a.load("r10", { base: "rsp", disp: pointerSlot });
+        a.sub("r10", H.size);
+        a.cmp("rax", "r10");
+    } else a.cmp("rax", 0);
+    a.jcc("ne", "test.fail");
+}
+
+test("block lookup accepts only requested payload bytes across cell and mapping sizes (#646)", () =>
+    native((a) => {
+        // The table is initially absent; static and null pointers must miss.
+        a.mov("rcx", 0);
+        a.call("rt.blockOf");
+        a.cmp("rax", 0);
+        a.jcc("ne", "test.fail");
+        a.lea("rcx", { rip: "test.roots" });
+        a.call("rt.blockOf");
+        a.cmp("rax", 0);
+        a.jcc("ne", "test.fail");
+        // Includes cell padding, non-power-of-two classes and a large mapping.
+        for (const bytes of [1, 63, 985, 4096, 65400, 150000])
+            for (let cell = 0; cell < 3; cell++) {
+                // Successive cells exercise nonzero cell indices as well.
+                a.mov("rcx", bytes);
+                a.call("rt.alloc");
+                a.store({ base: "rsp", disp: 40 }, "rax");
+                blockAt(a, 40, -H.size, false);
+                blockAt(a, 40, -1, false);
+                blockAt(a, 40, 0);
+                blockAt(a, 40, bytes - 1);
+                blockAt(a, 40, bytes, false);
+                // A mapping header is never a payload, even with a valid page key.
+                a.load("rcx", { base: "rsp", disp: 40 });
+                a.and("rcx", -65536);
+                a.call("rt.blockOf");
+                a.cmp("rax", 0);
+                a.jcc("ne", "test.fail");
+            }
+    }));
+
+test("interior lookup and weak mark queries track collection epochs and cell reuse (#646)", () =>
+    native((a) => {
+        a.mov("rcx", 64);
+        a.call("rt.alloc");
+        a.store({ base: "rsp", disp: 40 }, "rax");
+        a.add("rax", 17);
+        a.store({ rip: "test.roots", addend: 8 }, "rax");
+        a.mov("rax", 4);
+        a.store({ rip: "test.roots" }, "rax");
+        const marked = (expected: number) => {
+            a.load("rcx", { base: "rsp", disp: 40 });
+            a.add("rcx", 17);
+            a.call("rt.gcIsMarkedPointer");
+            a.cmp("rax", expected);
+            a.jcc("ne", "test.fail");
+        };
+        for (let epoch = 0; epoch < 3; epoch++) {
+            a.call("rt.collect");
+            equal(a, "rt.blocks", 1);
+            blockAt(a, 40, 17);
+            marked(1);
+        }
+        // Lazy sweep leaves the dead header present, but its mark is stale.
+        a.mov("rax", 0);
+        a.store({ rip: "test.roots" }, "rax");
+        a.call("rt.collect");
+        marked(0);
+        // Force sweeping so lookup must now reject the free cell itself.
+        a.mov("rax", 1);
+        a.store({ rip: "rt.gcPoison" }, "rax");
+        a.call("rt.collect");
+        blockAt(a, 40, 17, false);
+        equal(a, "rt.blocks", 0);
+        a.mov("rcx", 64);
+        a.call("rt.alloc");
+        a.load("r10", { base: "rsp", disp: 40 });
+        a.cmp("rax", "r10");
+        a.jcc("ne", "test.fail");
+        blockAt(a, 40, 17);
+        marked(1);
+        a.call("rt.collect");
+        blockAt(a, 40, 17, false);
+        equal(a, "rt.blocks", 0);
+        // Preserve weak-key treatment of null and permanently live statics.
+        a.mov("rcx", 0);
+        a.call("rt.gcIsMarkedPointer");
+        a.cmp("rax", 0);
+        a.jcc("ne", "test.fail");
+        a.lea("rcx", { rip: "rt.objectPrototype" });
+        a.call("rt.gcIsMarkedPointer");
+        a.cmp("rax", 1);
+        a.jcc("ne", "test.fail");
+    }));
+
+test("large interior lookup survives page-map growth, tombstones and shorter cached reuse (#646)", () =>
+    native((a) => {
+        // Each mapping spans 49 granules, forcing growth of the initial table.
+        for (const pointerSlot of [40, 48]) {
+            a.mov("rcx", 3 << 20);
+            a.call("rt.alloc");
+            a.store({ base: "rsp", disp: pointerSlot }, "rax");
+            blockAt(a, pointerSlot, 0);
+            blockAt(a, pointerSlot, 65536);
+            blockAt(a, pointerSlot, (3 << 20) - 1);
+        }
+        // Keep only the second mapping via an interior root. Removing all page
+        // keys of the first must not break probes that pass through tombstones.
+        a.load("rax", { base: "rsp", disp: 48 });
+        a.add("rax", 65536);
+        a.store({ rip: "test.roots", addend: 8 }, "rax");
+        a.mov("rax", 4);
+        a.store({ rip: "test.roots" }, "rax");
+        a.call("rt.collect");
+        for (const offset of [0, 65536, (3 << 20) - 1]) {
+            blockAt(a, 40, offset, false);
+            blockAt(a, 48, offset);
+        }
+        // The cached 3 MiB mapping fits a 2 MiB payload; its old tail remains
+        // mapped and registered, but must not be accepted as the new payload.
+        a.mov("rcx", 2 << 20);
+        a.call("rt.alloc");
+        a.load("r10", { base: "rsp", disp: 40 });
+        a.cmp("rax", "r10");
+        a.jcc("ne", "test.fail");
+        blockAt(a, 40, 65536);
+        blockAt(a, 40, (2 << 20) - 1);
+        blockAt(a, 40, 2 << 20, false);
+        blockAt(a, 40, (3 << 20) - 1, false);
+        blockAt(a, 48, (3 << 20) - 1);
+        a.mov("rax", 0);
+        a.store({ rip: "test.roots" }, "rax");
+        a.call("rt.collect");
+        blockAt(a, 40, 65536, false);
+        blockAt(a, 48, 65536, false);
+        equal(a, "rt.blocks", 0);
+    }));
+
+for (const bytes of [64, 9 << 20])
+    test(`heap snapshot excludes unswept dead ArrayBuffers with ${bytes}-byte backing stores (#601)`, () =>
+        native((a) => {
+            // Allocate a real backing store and its owning ArrayBuffer cell.
+            a.mov("rcx", bytes);
+            a.call("rt.alloc");
+            a.store({ base: "rsp", disp: 40 }, "rax");
+            a.mov("rcx", B.size);
+            a.call("rt.alloc");
+            a.mov("r10", HeapKind.object);
+            a.store({ base: "rax", disp: H.kind - H.size }, "r10");
+            a.mov("r10", ArrayBufferKind);
+            a.store({ base: "rax" }, "r10");
+            a.load("r10", { base: "rsp", disp: 40 });
+            a.store({ base: "rax", disp: B.bytes }, "r10");
+            a.mov("r10", bytes);
+            a.store({ base: "rax", disp: B.byteLength }, "r10");
+            a.store({ rip: "test.roots", addend: 8 }, "rax");
+            a.mov("r10", 5);
+            a.store({ rip: "test.roots" }, "r10");
+            const snapshot = (expected: number) => {
+                a.lea("rcx", { base: "rsp", disp: 56 });
+                a.call("process.heapSnapshot.code");
+                a.load("rax", { base: "rsp", disp: 72 });
+                a.cmp("rax", expected);
+                a.jcc("ne", "test.fail");
+            };
+            snapshot(bytes); // Newly allocated buffers count before any GC.
+            a.call("rt.collect");
+            snapshot(bytes); // Rooted buffers still count after marking.
+            a.mov("rax", 0);
+            a.store({ rip: "test.roots" }, "rax");
+            a.call("rt.collect");
+            // Large backing stores are already unmapped; the dead owner cell
+            // still has its old kind and pointer until its class is swept.
+            snapshot(0);
+        }));
 test("large linked graphs are traced without recursive collector stack growth", () => {
     const source =
         "let a=null;for(let i=0;i<40000;i++){a={next:a};}let count=0;while(a){count++;a=a.next;}console.log(count);";

@@ -16,6 +16,7 @@ import {
 import { fullRegexpVmPrelude } from "../src/runtime/regexp-vm-source.js";
 import { runtimeRegExpLink } from "../src/link.js";
 import { collectSourceUsage, lex } from "../src/frontend/lexer.js";
+import { parse } from "../src/frontend/parser.js";
 
 test("Buffer captures the private checked byte-copy adapter", () => {
     let calls = 0;
@@ -78,19 +79,25 @@ test("Buffer captures and removes the private native hex helper", () => {
 });
 
 test("Buffer source links its internal RegExp dependency", () => {
-    const unused = collectSourceUsage(() => lex('console.log("hello")')).usage;
+    const unused = collectSourceUsage(() =>
+        parse(lex('console.log("hello")')),
+    ).usage;
     assert.deepEqual(runtimeRegExpLink(unused), {
         regexp: false,
         unicodeProperties: false,
+        unicodeSets: false,
+        unicodeStringProperties: false,
     });
     const linked = collectSourceUsage(() =>
-        lex('URL.revokeObjectURL("blob:nodedata:missing")'),
+        parse(lex('URL.revokeObjectURL("blob:nodedata:missing")')),
     ).usage;
     assert.equal(linked.regexp, false);
     assert.equal(linked.preludes.buffer, true);
     assert.deepEqual(runtimeRegExpLink(linked), {
         regexp: true,
         unicodeProperties: false,
+        unicodeSets: false,
+        unicodeStringProperties: false,
     });
     // Model the native exec-to-VM bridge instead of delegating to Node's engine.
     const bridge = `Function.prototype.__nonaMarkNativeInternal=function(){};RegExp.prototype.exec=function(s){return __nonaRegexpVm(this,String(s),this.lastIndex,false,this.source,this.flags)};`;
@@ -98,7 +105,12 @@ test("Buffer source links its internal RegExp dependency", () => {
     const run = (regexp: boolean) =>
         runInNewContext(
             bridge +
-                fullRegexpVmPrelude({ regexp, unicodeProperties: false }) +
+                fullRegexpVmPrelude({
+                    regexp,
+                    unicodeProperties: false,
+                    unicodeSets: false,
+                    unicodeStringProperties: false,
+                }) +
                 encodingPreludeSource +
                 bufferPreludeSource +
                 body,
@@ -261,7 +273,7 @@ for (const [index, source] of cases.entries()) {
 }
 
 test("private Web reader and writer rejection handling does not construct species promises", () => {
-    const setup = `var __nonaRegexpVm={isConstructor:function(fn){return typeof fn==='function'},AggregateError:AggregateError};Function.prototype.__nonaSharedQueueInternal=function(){};Function.prototype.__nonaMarkNativeInternal=function(){};Function.prototype.__nonaMarkPromiseInternal=function(){};`;
+    const setup = `var __nonaRegexpVm={isConstructor:function(fn){return typeof fn==='function'},AggregateError:AggregateError};Function.prototype.__nonaMarkNativeInternal=function(){};Function.prototype.__nonaMarkPromiseInternal=function(){};`;
     const body = `var speciesCalls=0;Object.defineProperty(Promise,Symbol.species,{get:function(){speciesCalls++;return Promise},configurable:true});var reader=new Blob(['x']).stream().getReader();reader.releaseLock();var writer=new WritableStream().getWriter();writer.releaseLock();__nonaPromiseDrainJobs();speciesCalls`;
     assert.equal(
         runInNewContext(

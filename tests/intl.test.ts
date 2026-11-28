@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
 import { collectSourceUsage, lex } from "../src/frontend/lexer.js";
+import { parse } from "../src/frontend/parser.js";
 
 // Nona's own Intl for the en locale (#300), compared with Node.js for en-US
 // under GC stress. The programs name their locale: the host's default locale
@@ -148,8 +149,12 @@ let order=[];new Intl.DateTimeFormat("en-US",new Proxy({},{get(t,k){order.push(S
 for (const [name, source] of Object.entries(dateTimePrograms))
     test(`Intl: ${name}`, () => {
         const expected = runOracle(source, { timezone: "UTC" }).stdout;
+        const stress = name === "DateTimeFormat under GC stress";
+        // Intl data setup under GC stress needs far more than the default
+        // allowance on a loaded macOS arm64 runner (#558).
         const run = runOnHost(source, {
-            gcStress: name === "DateTimeFormat under GC stress",
+            gcStress: stress,
+            ...(stress ? { timeoutMs: 600_000 } : {}),
         });
         assert.equal(run.error, undefined);
         assert.equal(run.status, 0, run.stderr);
@@ -195,7 +200,7 @@ console.log(new Intl.NumberFormat("en-u-nu-arab").resolvedOptions().numberingSys
 
 test("Intl: only programs that use it link the prelude", () => {
     const usage = (source: string) =>
-        collectSourceUsage(() => lex(source)).usage;
+        collectSourceUsage(() => parse(lex(source))).usage;
     for (const source of [
         'console.log("hi")',
         "console.log((5).toFixed(2))",
@@ -254,4 +259,20 @@ console.log(Object.keys(globalThis).includes("Intl"), Object.getOwnPropertyDescr
 for (const f of [() => Intl.Segmenter(), () => new Intl.Segmenter("en", { granularity: "x" }), () => new Intl.Segmenter("en", 5),
     () => new Intl.Segmenter("en", { localeMatcher: "x" }), () => Intl.Segmenter.prototype.segment.call({}, "a"), () => segments.containing.call({}, 0)])
     try { f(); console.log("no error"); } catch (e) { console.log(e.constructor.name); }
+`));
+
+// The segmenter validates its locale without a RegExp, so a program without
+// any RegExp can use it (#502).
+test("Intl.Segmenter works in a program without RegExp", () => {
+    const source = String.raw`const s = new Intl.Segmenter("en", { granularity: "grapheme" }); console.log([...s.segment("aé\u{1F44D}\u{1F3FD}")].length);`;
+    const native = runOnHost(source);
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(native.stdout, "3\n");
+    assert.equal(native.stdout, runOracle(source).stdout);
+});
+
+test("Intl.Segmenter validates locales without RegExp", () =>
+    expectOracle(String.raw`
+for (const l of ["", "a", "en-", "-en", "en--US", "en-US-", "e1", "en_US", "abcdefghi", "en-abcdefghi", "en-US", "en-u-ca-gregory"])
+    try { new Intl.Segmenter(l); console.log(JSON.stringify(l), "ok"); } catch (e) { console.log(JSON.stringify(l), e.constructor.name); }
 `));

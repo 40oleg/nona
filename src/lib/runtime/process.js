@@ -139,12 +139,18 @@ ${processReportNetworkIntrinsicsSource}
     var argv=[execPath];
     for(var a=1;a<commandLine.length;a++)argv[argv.length]=commandLine[a];
     var env={};
+    var environmentKeys;
+    if(windows){
+      environmentKeys=createObject(null);
+      // Preserve the initial for-in suppression of inherited enumerable names.
+      for(var inherited in env)environmentKeys[inherited.toUpperCase()]=true
+    }
     for(var e=0;e<environment.length;e++){
       var entry=environment[e],eq=entry.indexOf('=',1);
       // Windows keeps per-drive directories as "=C:=C:\\..."; Node.js hides them.
       if(eq<=0)continue;
       var key=entry.slice(0,eq);
-      if(windows){var upper=key.toUpperCase(),known=false;for(var existing in env)if(existing.toUpperCase()===upper){known=true;break}if(known)continue}
+      if(windows){var upper=key.toUpperCase();if(environmentKeys[upper])continue;environmentKeys[upper]=true}
       defineProperty(env,key,{value:entry.slice(eq+1),writable:true,enumerable:true,configurable:true})
     }
     function exitStatus(code){
@@ -230,9 +236,12 @@ ${processReportSource}
   function flush(){
     do{
       while(tickHead<ticks.length){var job=ticks[tickHead++],context=__nonaRegexpVm.asyncContext,previous=context?context.activeRecord:undefined,captured=job.context||(context?context.defaultRecord:undefined);try{if(context&&captured&&captured!==previous)context.runCaptured(captured,job.callback,undefined,job.args);else apply(job.callback,undefined,job.args)}catch(error){if(typeof __nonaRegexpVm.dispatchUncaught!=='function')throw error;__nonaRegexpVm.dispatchUncaught(error,'uncaughtException')}finally{if(!context){context=__nonaRegexpVm.asyncContext;previous=context?context.defaultRecord:undefined}if(context&&context.activeRecord!==previous)context.restoreRecord(previous)}}
-      ticks=[];tickHead=0;drain();
+      if(ticks.length!==0){ticks=[];tickHead=0}drain();
     }while(ticks.length||(typeof __nonaRegexpVm.hasPendingPromiseJobs==='function'&&__nonaRegexpVm.hasPendingPromiseJobs()));
   }
+  // The event loop (timers.js) flushes with this after every callback and
+  // runs the exit checks below only when it finds nothing left to do.
+  __nonaRegexpVm.flushTicks=flush;
   return function(){
     flush();
     if(created===null)return;
@@ -244,6 +253,8 @@ ${processReportSource}
       if(typeof __nonaRegexpVm.hasPendingIO==='function'&&__nonaRegexpVm.hasPendingIO())return;
       if(typeof __nonaRegexpVm.hasPendingNetworkIO==='function'&&__nonaRegexpVm.hasPendingNetworkIO())return
     }
+    // An entry module whose top-level await never settles (top-level-await.js).
+    if(typeof __nonaRegexpVm.unsettledTopLevelAwait==='function'&&__nonaRegexpVm.unsettledTopLevelAwait())created.exitCode=13;
     var code=created.exitCode;
     if(!exitEmitted){exitEmitted=true;if(exitCallback)exitCallback(code||0)}
     code=created.exitCode;

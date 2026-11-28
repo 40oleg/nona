@@ -55,6 +55,10 @@ export abstract class LowererBase {
         newTarget?: number,
         tail?: boolean,
         hasOwn?: "method" | "call",
+        intrinsic?: "imul",
+        stringIndex?: "charCodeAt" | "charAt",
+        /** The callee expression, for the TypeError message of a callee that is not callable. */
+        calleeNode?: A.Expression,
     ): void;
     protected abstract preludeCall(name: string, args: number[]): number;
     protected blocks: BlockIR[] = [];
@@ -328,6 +332,20 @@ export abstract class LowererBase {
         });
         return prefixed;
     }
+    /** Read the cell of a captured binding; a known function is recorded on the read. */
+    protected readCell(b: StorageBinding, dest: number): void {
+        const fn = b.knownFunction;
+        this.emit({
+            kind: "readCell",
+            dest,
+            cell: this.cellSlot(b),
+            ...(fn
+                ? {
+                      function: `${fn.realmLocal ? "js.rfn" : "js.fn"}.${fn.index}`,
+                  }
+                : {}),
+        });
+    }
     /** Read a hidden storage binding (a with statement's object). */
     protected readStorage(b: StorageBinding): number {
         const dest = this.slot();
@@ -335,8 +353,7 @@ export abstract class LowererBase {
             this.emit({ kind: "loadGlobal", dest, index: b.index });
             return dest;
         }
-        if (b.captured && !this.capturedByValue(b))
-            this.emit({ kind: "readCell", dest, cell: this.cellSlot(b) });
+        if (b.captured && !this.capturedByValue(b)) this.readCell(b, dest);
         else this.emit({ kind: "copy", dest, source: this.cellSlot(b) });
         return dest;
     }
@@ -432,11 +449,7 @@ export abstract class LowererBase {
             case "parameter":
             case "local":
                 if (b.captured && !this.capturedByValue(b))
-                    this.emit({
-                        kind: "readCell",
-                        dest,
-                        cell: this.cellSlot(b),
-                    });
+                    this.readCell(b, dest);
                 else
                     this.emit({ kind: "copy", dest, source: this.cellSlot(b) });
                 break;
@@ -473,7 +486,7 @@ export abstract class LowererBase {
                         (p) => p.kind !== "Identifier",
                     )))
         )
-            this.emit({ kind: "checkInitialized", slot: dest });
+            this.emit({ kind: "checkInitialized", slot: dest, name: id.name });
         return dest;
     }
     protected write(
@@ -503,13 +516,20 @@ export abstract class LowererBase {
         if (!initializing && "silentImmutable" in b) {
             if (b.silentImmutable) return;
             if (b.mutable === false) {
-                this.emit({ kind: "immutableWrite" });
+                this.emit({
+                    kind: "immutableWrite",
+                    message: "Assignment to constant variable.",
+                });
                 return;
             }
         }
         if (!initializing && "lexical" in b && b.lexical) {
             this.read(id);
-            if (!b.mutable) this.emit({ kind: "immutableWrite" });
+            if (!b.mutable)
+                this.emit({
+                    kind: "immutableWrite",
+                    message: "Assignment to constant variable.",
+                });
         }
         this.store(b, source);
     }
@@ -647,6 +667,16 @@ export abstract class LowererBase {
             no: ok.id,
         });
         this.select(fail);
+        // The read throws the TypeError that names the base and the key; the
+        // runtime checks the base before it converts the key, so no user code runs.
+        this.emit({
+            kind: "property",
+            operation: "get",
+            dest: this.slot(),
+            object: ref.object,
+            key: ref.key,
+            ...(ref.keyName !== undefined ? { keyName: ref.keyName } : {}),
+        });
         this.emit({ kind: "immutableWrite" });
         this.end({ kind: "jump", target: ok.id });
         this.select(ok);
@@ -731,10 +761,12 @@ export abstract class LowererBase {
                     this.emit({
                         kind: "checkResolvable",
                         slot: ref.resolvable,
+                        name: ref.id.name,
                     });
                 this.emit({
                     kind: "checkResolvable",
                     slot: this.globalExists(binding.name),
+                    name: binding.name,
                 });
             }
             // The reference was already resolved (with objects included) by reference().

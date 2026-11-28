@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { patchSource } from "../../source-patch.js";
 import { currentNativeTarget } from "../machine/context.js";
 import type { ModuleIR } from "../../ir/model.js";
@@ -20,8 +21,10 @@ import {
 import {
     classElementsPreludeSource,
     evalCodePreludeSource,
+    jsonResponsePreludeSource,
     moduleRecordsPreludeSource,
     promisePreludeSource,
+    topLevelAwaitPreludeSource,
     withStatementPreludeSource,
 } from "../../runtime/promise-source.js";
 import { encodingPreludeSource } from "../../runtime/encoding-source.js";
@@ -33,13 +36,20 @@ import { asyncHooksPreludeSource } from "../../runtime/async-hooks-source.js";
 import { eventEmitterPreludeSource } from "../../runtime/event-emitter-source.js";
 import { streamPreludeForTarget } from "../../runtime/stream-source.js";
 import { timersPreludeSource } from "../../runtime/timers-source.js";
+import { networkPreludeSource } from "../../runtime/network-source.js";
 import { objectAnnexBPreludeSource } from "../../runtime/object-annexb-source.js";
 import { errorStackPreludeSource } from "../../runtime/error-stack-source.js";
 import { regexpProtocolPreludeSource } from "../../runtime/regexp-protocol-source.js";
+import { regexpEscapePreludeSource } from "../../runtime/regexp-escape-source.js";
 import { binaryDataPreludeSource } from "../../runtime/binary-data-source.js";
 import { arraySortPreludeSource } from "../../runtime/array-sort-source.js";
 import { objectIntegrityPreludeSource } from "../../runtime/object-integrity-source.js";
+import { arrayFromAsyncPreludeSource } from "../../runtime/array-from-async-source.js";
 import { es2021PreludeSource } from "../../runtime/es2021-source.js";
+import { iteratorHelpersPreludeSource } from "../../runtime/iterator-helpers-source.js";
+import { setMethodsPreludeSource } from "../../runtime/set-methods-source.js";
+import { wellFormedPreludeSource } from "../../runtime/well-formed-source.js";
+import { structuredClonePreludeSource } from "../../runtime/structured-clone-source.js";
 import { weakRefPreludeSource } from "../../runtime/weakref-source.js";
 import { finalizationRegistryPreludeSource } from "../../runtime/finalization-registry-source.js";
 import { intlPreludeSource } from "../../runtime/intl-source.js";
@@ -85,6 +95,7 @@ export function lowerRuntimePrelude(
         const parts: [OptionalPrelude | null, string][] = [
             [null, regexpVmPrelude(regexpLink)],
             ["regexpProtocol", regexpProtocolPreludeSource],
+            ["regexpEscape", regexpEscapePreludeSource],
             ["binaryData", binaryDataPreludeSource],
             [null, reflectPreludeSource],
             ["objectAnnexB", objectAnnexBPreludeSource],
@@ -93,9 +104,13 @@ export function lowerRuntimePrelude(
             ["objectIntegrity", objectIntegrityPreludeSource],
             ["annexB", annexBBuiltinsPreludeSource],
             ["es2021", es2021PreludeSource],
+            ["iteratorHelpers", iteratorHelpersPreludeSource],
+            ["setMethods", setMethodsPreludeSource],
+            ["wellFormed", wellFormedPreludeSource],
             // After binaryData: it replaces BigInt.prototype.toLocaleString.
             ["intl", linked.includes("intl") ? intlPreludeSource() : ""],
             [null, promiseSource],
+            ["arrayFromAsync", arrayFromAsyncPreludeSource],
             ["weakRef", weakRefPreludeSource],
             // Wraps the drain before timers does, so it sees every checkpoint.
             ["finalizationRegistry", finalizationRegistryPreludeSource],
@@ -103,6 +118,7 @@ export function lowerRuntimePrelude(
             ["evalCode", evalCodePreludeSource],
             ["classElements", classElementsPreludeSource],
             ["moduleRecords", moduleRecordsPreludeSource],
+            ["topLevelAwait", topLevelAwaitPreludeSource],
             ["encoding", encodingPreludeSource],
             ["url", urlPreludeSource],
             [
@@ -118,32 +134,34 @@ export function lowerRuntimePrelude(
             ["events", eventsPreludeSource],
             ["asyncHooks", asyncHooksPreludeSource],
             ["eventEmitter", eventEmitterPreludeSource],
+            ["structuredClone", structuredClonePreludeSource],
             ["stream", streamPreludeForTarget(currentNativeTarget())],
             ["process", processPreludeForTarget(currentNativeTarget())],
             ["timers", timersPreludeSource],
-            ["network", ""],
+            ["network", networkPreludeSource],
+            ["jsonResponse", jsonResponsePreludeSource],
             ["proxy", proxyPreludeSource],
             [null, preludeCleanupSource],
         ];
-        const build = (selected: readonly OptionalPrelude[]) =>
-            lower(
-                bind(
-                    parse(
-                        lex(
-                            parts
-                                .filter(
-                                    ([name]) =>
-                                        name === null ||
-                                        selected.includes(name) ||
-                                        (name === "regexpProtocol" &&
-                                            regexpLink.regexp),
-                                )
-                                .map(([, source]) => source)
-                                .join("\n"),
-                        ),
-                    ),
-                ),
-            );
+        const build = (selected: readonly OptionalPrelude[]) => {
+            const source = parts
+                .filter(
+                    ([name]) =>
+                        name === null ||
+                        selected.includes(name) ||
+                        (name === "regexpProtocol" && regexpLink.regexp),
+                )
+                .map(([, source]) => source)
+                .join("\n");
+            // NONA_FN_NAMES (function-names.ts): the prelude's text, so that the
+            // offsets of its functions can be resolved.
+            if (process.env.NONA_FN_NAMES)
+                writeFileSync(
+                    process.env.NONA_FN_NAMES + ".prelude.js",
+                    source,
+                );
+            return lower(bind(parse(lex(source))));
+        };
         // The preludes themselves may need syntax helper parts (a class with
         // fields in a stream prelude): add them until nothing is missing.
         let selected = [...linked];

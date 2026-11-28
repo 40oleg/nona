@@ -64,6 +64,10 @@ import {
     typedArrayPropertyRoots,
 } from "./typed-array.js";
 import {
+    typedArrayProxyRoots,
+    typedArrayProxyPropertyRoots,
+} from "./typed-array-proxy.js";
+import {
     descriptorRoots,
     descriptorPropertyRoots,
 } from "./property-descriptors.js";
@@ -97,6 +101,12 @@ import {
     generatorPropertyRoots,
 } from "./generator.js";
 import { asyncRoots, asyncPropertyRoots } from "./async.js";
+import {
+    PromiseKind,
+    PromiseLayout,
+    PromiseLists,
+    promiseValueSlots,
+} from "./promise-layout.js";
 import { CellTag, EnvironmentLayout as E } from "./environment-layout.js";
 import { BoxKind, BoxLayout } from "./boxing.js";
 import { callStaticProperties } from "./function-call.js";
@@ -146,6 +156,12 @@ import {
     numberBuiltinPropertyRoots,
 } from "./number-builtins.js";
 import { mathRoots, mathPropertyRoots } from "./math.js";
+import {
+    float16Roots,
+    float16PropertyRoots,
+    float16TypedArrayRoots,
+    float16TypedArrayPropertyRoots,
+} from "./float16.js";
 import { jsonRoots, jsonPropertyRoots } from "./json.js";
 import { bigintRoots, bigintPropertyRoots } from "./bigint.js";
 import { uriRoots, uriPropertyRoots } from "./uri.js";
@@ -175,7 +191,11 @@ export { minimumGcThreshold };
 
 /** No allocation and no recursive graph walk. Called only at compiler safepoints. */
 /** extraRealms: cloned realms (see codegen realm cloning) whose roots must be marked too. */
-export function emitGc(b: RuntimeBuilder, extraRealms = 0): void {
+export function emitGc(
+    b: RuntimeBuilder,
+    extraRealms = 0,
+    float16 = true,
+): void {
     for (const name of [
         "gcGlobals",
         "gcGlobalCount",
@@ -230,7 +250,8 @@ export function emitGc(b: RuntimeBuilder, extraRealms = 0): void {
         a.label(done);
     });
     // A non-heap object (for example an intrinsic prototype) is permanently
-    // reachable. Weak collection keys are always object payload pointers.
+    // reachable, and so is a well-known symbol (static .data). Weak collection
+    // keys are object or unregistered symbol payload pointers.
     b.fn("rt.gcIsMarkedPointer", 56, (a) => {
         const done = a.unique("done"),
             heap = a.unique("heap");
@@ -591,6 +612,15 @@ export function emitGc(b: RuntimeBuilder, extraRealms = 0): void {
         }
         a.jmp(done);
         a.label(notProxy);
+        const notPromise = a.unique("notPromise");
+        a.cmp("rax", PromiseKind);
+        a.jcc("ne", notPromise);
+        a.load("rcx", slot(40));
+        a.add("rcx", PromiseLayout.value);
+        a.mov("rdx", promiseValueSlots);
+        a.call("rt.gcMarkRange");
+        a.jmp(done);
+        a.label(notPromise);
         // Private finalization callbacks are strong during marking. A callback
         // closure that captures its weak target therefore keeps that target live.
         const noFinalization = a.unique("noFinalization");
@@ -1052,6 +1082,9 @@ export function emitGc(b: RuntimeBuilder, extraRealms = 0): void {
         a.lea("rcx", { rip: "rt.preludeGlobals" });
         a.mov("rdx", 3);
         a.call("rt.gcMarkRange");
+        a.lea("rcx", { rip: "rt.promiseRealm" });
+        a.mov("rdx", 3);
+        a.call("rt.gcMarkRange");
         for (const prototype of [
             "objectPrototype",
             "arrayPrototype",
@@ -1084,6 +1117,7 @@ export function emitGc(b: RuntimeBuilder, extraRealms = 0): void {
             "uint32arrayPrototype",
             "int32arrayPrototype",
             "uint32arrayPrototype",
+            ...(float16 ? ["float16arrayPrototype"] : []),
             "float32arrayPrototype",
             "float64arrayPrototype",
             "bigint64arrayPrototype",
@@ -1112,6 +1146,7 @@ export function emitGc(b: RuntimeBuilder, extraRealms = 0): void {
             ...atomicsRoots,
             ...dataViewRoots,
             ...typedArrayRoots,
+            ...typedArrayProxyRoots,
             ...objectMethodRoots,
             ...wrapperMethodRoots,
             ...constructorRoots,
@@ -1136,6 +1171,7 @@ export function emitGc(b: RuntimeBuilder, extraRealms = 0): void {
             ...stringNormalizeRoots,
             ...stringLocaleCompareRoots,
             ...mathRoots,
+            ...(float16 ? [...float16Roots, ...float16TypedArrayRoots] : []),
             ...jsonRoots,
             ...bigintRoots,
             ...inspectionRoots,
@@ -1167,6 +1203,7 @@ export function emitGc(b: RuntimeBuilder, extraRealms = 0): void {
             ...atomicsPropertyRoots,
             ...dataViewPropertyRoots,
             ...typedArrayPropertyRoots,
+            ...typedArrayProxyPropertyRoots,
             ...callStaticProperties,
             ...applyStaticProperties,
             ...bindStaticProperties,
@@ -1197,6 +1234,9 @@ export function emitGc(b: RuntimeBuilder, extraRealms = 0): void {
             ...stringNormalizePropertyRoots,
             ...stringLocaleComparePropertyRoots,
             ...mathPropertyRoots,
+            ...(float16
+                ? [...float16PropertyRoots, ...float16TypedArrayPropertyRoots]
+                : []),
             ...jsonPropertyRoots,
             ...bigintPropertyRoots,
             ...inspectionPropertyRoots,
@@ -1401,8 +1441,8 @@ export function emitGc(b: RuntimeBuilder, extraRealms = 0): void {
         a.lea("rcx", { rip: "rt.tailStaging" });
         a.mov("rdx", tailStagingCapacity);
         a.call("rt.gcMarkRange");
-        a.lea("rcx", { rip: "rt.sharedJobQueue" });
-        a.mov("rdx", 1);
+        a.lea("rcx", { rip: "rt.promiseLists" });
+        a.mov("rdx", PromiseLists.size / 16);
         a.call("rt.gcMarkRange");
         a.call("rt.gcMarkRealm");
         a.call("rt.gcMarkShapes");

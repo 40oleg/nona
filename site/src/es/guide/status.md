@@ -2,7 +2,7 @@
 
 ## Versión actual
 
-**v0.16.0**: consulta el [registro de cambios](/changelog) (en inglés). Nona es experimental: no ha pasado una auditoría de seguridad y no sustituye directamente a Node.js.
+**v0.36.0**: consulta el [registro de cambios](/changelog) (en inglés). Nona es experimental: no ha pasado una auditoría de seguridad y no sustituye directamente a Node.js.
 
 ## Auditoría de Test262
 
@@ -36,7 +36,6 @@ La auditoría de v0.8.0 también encontró siete fallos graves (`Array.prototype
 
 Carencias del lenguaje y de la biblioteca:
 
-- [#11](https://github.com/40oleg/nona/issues/11): `eval` y `Function` con código calculado en tiempo de ejecución.
 - [#44](https://github.com/40oleg/nona/issues/44): reacciones de Promise, con un tipo de promesa propio y un registro por cada `then`.
 
 Rendimiento, la línea principal de la [hoja de ruta](https://github.com/40oleg/nona/blob/main/docs/roadmap.md):
@@ -49,7 +48,7 @@ La lista completa está en [GitHub](https://github.com/40oleg/nona/issues).
 
 ## Informes detallados
 
-- [Estado de ES2020 para 0.17–0.20](https://github.com/40oleg/nona/blob/main/docs/status.md) (en ruso)
+- [Estado de ES2020 para 0.17–0.20](https://github.com/40oleg/nona/blob/main/docs/history/status.md) (en ruso)
 - [Historial de versiones](/changelog) y el [registro de desarrollo](https://github.com/40oleg/nona/blob/main/docs/history/development-log.md) (en ruso)
 - [Hoja de ruta: plan inspirado en V8 y arquitecturas objetivo (en inglés)](https://github.com/40oleg/nona/blob/main/docs/roadmap.md)
 - [Hoja de ruta de versiones 0.4–0.20](https://github.com/40oleg/nona/blob/main/docs/history/release-roadmap-0.4-0.20.md) (en ruso)

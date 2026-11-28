@@ -1,13 +1,15 @@
 import { CompileError } from "../diagnostics.js";
-import {
-    type RuntimeLink,
-    type OptionalPrelude,
-    optionalPreludes,
-    preludeSet,
-    preludeTriggers,
-    reflectiveNames,
-} from "../link.js";
 import type { Token, TokenStream } from "./token.js";
+// Runtime part selection moved to the parsed AST (#438); the names stay
+// importable from the lexer.
+export {
+    collectSourceUsage,
+    mergeSourceUsage,
+    recordKeptUsage,
+    requireRuntimePrelude,
+    type LinkReasons,
+    type SourceUsage,
+} from "./link-usage.js";
 
 /** Throws when a RegExp literal's pattern is invalid for the given (already checked) flags. */
 export type RegExpValidator = (pattern: string, flags: string) => void;
@@ -24,183 +26,6 @@ export function setRegExpValidator(
 }
 function validateRegExpPattern(pattern: string, flags: string): void {
     regExpValidator?.(pattern, flags);
-}
-
-/**
- * What the lexed sources can reach of the optional runtime parts. A RegExp
- * object can only be created by a literal, by the RegExp constructor or by
- * String.prototype.match/matchAll/search with a string argument, so a program
- * whose sources never spell these names (as identifiers, property names or
- * inside string and template literals) cannot run the RegExp engine. The
- * normalization tables are reached only through normalize, localeCompare and
- * Intl.Collator (number formatting through toLocaleString does not need them).
- */
-export type SourceUsage = RuntimeLink;
-const regexpNames = ["RegExp", "match", "matchAll", "search"],
-    normalizationNames = ["normalize", "localeCompare", "Intl", "Collator"];
-const unicodePropertyEscape = /\\[pP]\{/;
-// A group name with a non-ASCII character or an escape is validated against
-// the ID_Start/ID_Continue property tables.
-const unicodeGroupName = /(?:\(\?|\\k)<(?![=!])[^>]*(?:[^\x00-\x7f]|\\u)/;
-let usage: SourceUsage | undefined;
-/** Why each part was linked: the first name that selected it (see LinkReasons). */
-let reasons: LinkReasons | undefined;
-/** Runtime part (regexp, unicodeProperties, unicodeNormalization or a prelude name) → why it is linked. */
-export type LinkReasons = Record<string, string>;
-function note(part: string, why: string): void {
-    if (reasons && !(part in reasons)) reasons[part] = why;
-}
-function linkPrelude(name: OptionalPrelude, why: string): void {
-    if (!usage) return;
-    usage.preludes[name] = true;
-    note(name, why);
-}
-function linkRegExp(why: string, unicodeProperties: boolean): void {
-    if (!usage) return;
-    usage.regexp = true;
-    note("regexp", why);
-    if (unicodeProperties) {
-        usage.unicodeProperties = true;
-        note("unicodeProperties", why);
-    }
-}
-/** Select a runtime dependency discovered from parsed source expressions. */
-export function requireRuntimePrelude(name: OptionalPrelude): void {
-    linkPrelude(name, "used by the program's syntax");
-}
-// Enumeration links every available prelude. Explicit names still request
-// unavailable host adapters, allowing the compiler to diagnose that request.
-let unavailableReflectivePreludes: readonly OptionalPrelude[] = [];
-/** Runs `run` and reports what every source lexed during it can use. */
-export function collectSourceUsage<T>(
-    run: () => T,
-    options: {
-        unavailableReflectivePreludes?: readonly OptionalPrelude[];
-    } = {},
-): { result: T; usage: SourceUsage; reasons: LinkReasons } {
-    const outer = usage,
-        outerReasons = reasons,
-        currentReasons: LinkReasons = {},
-        current: SourceUsage = {
-            regexp: false,
-            unicodeProperties: false,
-            unicodeNormalization: false,
-            preludes: preludeSet(false),
-        };
-    const outerUnavailable = unavailableReflectivePreludes;
-    unavailableReflectivePreludes =
-        options.unavailableReflectivePreludes ?? outerUnavailable;
-    usage = current;
-    reasons = currentReasons;
-    try {
-        return { result: run(), usage: current, reasons: currentReasons };
-    } finally {
-        usage = outer;
-        reasons = outerReasons;
-        if (outerReasons)
-            for (const [part, why] of Object.entries(currentReasons))
-                if (!(part in outerReasons)) outerReasons[part] = why;
-        unavailableReflectivePreludes = outerUnavailable;
-        if (outer) {
-            outer.regexp ||= current.regexp;
-            outer.unicodeProperties ||= current.unicodeProperties;
-            outer.unicodeNormalization ||= current.unicodeNormalization;
-            for (const name of optionalPreludes)
-                outer.preludes[name] ||= current.preludes[name];
-        }
-    }
-}
-/** Trigger name → the preludes it links (see preludeTriggers). */
-const preludeByName = new Map<string, OptionalPrelude[]>();
-for (const name of optionalPreludes)
-    for (const trigger of preludeTriggers[name]) {
-        const list = preludeByName.get(trigger) ?? [];
-        list.push(name);
-        preludeByName.set(trigger, list);
-    }
-// Long trigger names are also found inside strings (template code, messages
-// naming the API); short ones such as 'at' only as a whole string.
-const longTriggers = [...preludeByName.keys()].filter(
-    (name) => name.length >= 6,
-);
-function recordPreludeName(name: string, inString: boolean): void {
-    if (!usage) return;
-    if (
-        reflectiveNames.includes(name) ||
-        (inString &&
-            reflectiveNames.some((reflective) => name.includes(reflective)))
-    ) {
-        for (const prelude of optionalPreludes)
-            if (!unavailableReflectivePreludes.includes(prelude))
-                linkPrelude(
-                    prelude,
-                    `${JSON.stringify(name)} can enumerate built-ins`,
-                );
-    }
-    for (const prelude of preludeByName.get(name) ?? [])
-        linkPrelude(
-            prelude,
-            `${JSON.stringify(name)} ${inString ? "in a string" : "in the source"}`,
-        );
-    if (inString)
-        for (const trigger of longTriggers)
-            if (name.includes(trigger))
-                for (const prelude of preludeByName.get(trigger)!)
-                    linkPrelude(
-                        prelude,
-                        `${JSON.stringify(trigger)} inside a string`,
-                    );
-}
-function recordUsage(tokens: TokenStream): void {
-    if (!usage) return;
-    for (const token of tokens) {
-        if (token.kind === "regexp") {
-            linkRegExp(
-                "a regular expression literal",
-                unicodePropertyEscape.test(token.pattern ?? "") ||
-                    unicodeGroupName.test(token.pattern ?? ""),
-            );
-        } else if (token.kind === "word") {
-            const word = String(token.value);
-            // A pattern built at run time may use any Unicode property.
-            if (regexpNames.includes(word))
-                linkRegExp(`${JSON.stringify(word)} in the source`, true);
-            if (normalizationNames.includes(word)) {
-                usage.unicodeNormalization = true;
-                note(
-                    "unicodeNormalization",
-                    `${JSON.stringify(word)} in the source`,
-                );
-            }
-            recordPreludeName(word, false);
-        } else if (
-            token.kind === "string" ||
-            token.kind.startsWith("template")
-        ) {
-            const text =
-                typeof token.value === "string" ? token.value : token.text;
-            // Names in strings cover computed access (globalThis['RegExp'], s['match']).
-            const regexpName = regexpNames.find((name) => text.includes(name));
-            if (regexpName !== undefined)
-                linkRegExp(
-                    `${JSON.stringify(regexpName)} inside a string`,
-                    true,
-                );
-            else if (unicodePropertyEscape.test(text))
-                linkRegExp("a \\p{…} escape inside a string", true);
-            const normalization = normalizationNames.find((name) =>
-                text.includes(name),
-            );
-            if (normalization !== undefined) {
-                usage.unicodeNormalization = true;
-                note(
-                    "unicodeNormalization",
-                    `${JSON.stringify(normalization)} inside a string`,
-                );
-            }
-            recordPreludeName(text, true);
-        }
-    }
 }
 
 export function lex(
@@ -456,6 +281,11 @@ export function lex(
     };
     while (i < source.length) {
         const c = source[i]!;
+        // ES2023 hashbang comment: only at the very start of the source text.
+        if (i === 0 && source.startsWith("#!")) {
+            while (i < source.length && !newline(source[i]!)) i++;
+            continue;
+        }
         if (/\s/.test(c)) {
             if (newline(c)) lineBreak = true;
             i++;
@@ -710,8 +540,9 @@ export function lex(
                 i += codePoint().length;
             const flags = source.slice(flagStart, i);
             if (
-                !/^[dgimsuy]*$/.test(flags) ||
-                new Set(flags).size !== flags.length
+                !/^[dgimsuvy]*$/.test(flags) ||
+                new Set(flags).size !== flags.length ||
+                (flags.includes("u") && flags.includes("v"))
             )
                 fail("Invalid regular expression flags", flagStart);
             try {
@@ -781,6 +612,5 @@ export function lex(
         span: { start: i, end: i },
         lineBreakBefore: lineBreak,
     });
-    recordUsage(tokens);
     return tokens;
 }

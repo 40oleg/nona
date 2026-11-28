@@ -3,6 +3,7 @@ import { ShapeLayout, emitSlotAddress } from "./shapes.js";
 import { emitShapeGuard } from "./shapes.js";
 import { bumpEpochIfPrototype } from "./property-cache.js";
 import { rootedFn } from "./root-scope.js";
+import { failIfNullish } from "./errors.js";
 import { propertyIndexThreshold } from "./property-index.js";
 import { stringLiteral } from "./value.js";
 import {
@@ -13,6 +14,7 @@ import {
     keyFilterValid,
 } from "./object-layout.js";
 import { HeapLayout as H, HeapKind } from "./heap-layout.js";
+import { emitShapedObjectHeader } from "./object-header.js";
 import { CellTag } from "./environment-layout.js";
 import { BoxLayout } from "./boxing.js";
 import { TypedArrayKind, TypedArrayLayout } from "./typed-array.js";
@@ -20,6 +22,8 @@ import { ArrayBufferLayout } from "./array-buffer.js";
 import { ProxyKind } from "./proxy.js";
 import { ElementsLayout as E, HoleTag } from "./array-elements.js";
 import type { Assembler, Mem } from "../backend/machine/context.js";
+import { emitViewCheck } from "./view-bounds.js";
+import type { SetFailureReason } from "./errors.js";
 
 function copyValue(a: Assembler, to: Mem, from: Mem): void {
     const plus = (m: Mem): Mem =>
@@ -118,23 +122,8 @@ export function emitObjects(b: RuntimeBuilder): void {
         a.shl("rcx", 4);
         a.add("rcx", O.size);
         a.call("rt.allocRaw");
-        a.mov("r10", HeapKind.object);
-        a.store({ base: "rax", disp: H.kind - H.size }, "r10");
-        a.mov("r10", 0);
-        for (const field of [
-            O.kind,
-            O.properties,
-            O.length,
-            O.flags,
-            O.index,
-            O.elements,
-            O.keys,
-        ])
-            a.store({ base: "rax", disp: field }, "r10");
         a.load("rdx", slot(48));
-        a.store({ base: "rax", disp: O.shape }, "rdx");
-        a.lea("r10", { rip: "rt.objectPrototype" });
-        a.store({ base: "rax", disp: O.prototype }, "r10");
+        emitShapedObjectHeader(a, "rdx");
         // Every inline slot undefined.
         {
             const loop = a.unique("slots"),
@@ -402,9 +391,8 @@ export function emitObjects(b: RuntimeBuilder): void {
         a.cmp("rax", -2);
         a.jcc("e", typedMissing);
         a.load("rcx", slot(48));
-        a.load("r10", { base: "rcx", disp: TypedArrayLayout.buffer });
-        a.load("r10", { base: "r10", disp: ArrayBufferLayout.detached });
-        a.test("r10", "r10");
+        emitViewCheck(a, "rcx");
+        a.test("r11", "r11");
         a.jcc("ne", typedMissing);
         a.load("r10", { base: "rcx", disp: TypedArrayLayout.length });
         a.cmp("rax", "r10");
@@ -574,7 +562,7 @@ export function emitObjects(b: RuntimeBuilder): void {
             a.load("r10", { base: "rcx", disp: O.flags });
             a.and("r10", 1);
             a.test("r10", "r10");
-            failIf(a, "ne", "rt.throwTypeError");
+            failIf(a, "ne", "rt.throwTypeError.notExtensible");
             a.lea("r10", { rip: "rt.objectPrototype" });
             a.cmp("rcx", "r10");
             const mutable = a.unique("mutable");
@@ -588,7 +576,7 @@ export function emitObjects(b: RuntimeBuilder): void {
             const write = a.unique("write");
             a.jcc("e", write);
             a.cmp("r10", "rcx");
-            failIf(a, "e", "rt.throwTypeError");
+            failIf(a, "e", "rt.throwTypeError.cyclicPrototype");
             a.load("r10", { base: "r10", disp: O.prototype });
             a.jmp(loop);
             a.label(write);
@@ -627,13 +615,13 @@ export function emitObjects(b: RuntimeBuilder): void {
         a.jcc("p", slow);
         a.test("rax", "rax");
         a.jcc("s", slow);
-        a.load("r11", { base: "r10", disp: TypedArrayLayout.buffer });
-        a.load("r9", { base: "r11", disp: ArrayBufferLayout.detached });
-        a.test("r9", "r9");
+        emitViewCheck(a, "r10");
+        a.test("r11", "r11");
         a.jcc("ne", slow);
         a.load("r9", { base: "r10", disp: TypedArrayLayout.length });
         a.cmp("rax", "r9");
         a.jcc("ae", slow);
+        a.load("r11", { base: "r10", disp: TypedArrayLayout.buffer });
         a.load("r9", { base: "r11", disp: ArrayBufferLayout.bytes });
         a.load("r11", { base: "r10", disp: TypedArrayLayout.byteOffset });
         a.add("r9", "r11");
@@ -1033,7 +1021,8 @@ export function emitObjects(b: RuntimeBuilder): void {
                 if (mode === "get") copyValue(a, slot(128), { base: "r9" });
                 a.load("rax", { base: "rdx" });
                 a.cmp("rax", mode === "has" ? 5 : 1);
-                failIf(a, mode === "has" ? "ne" : "be", "rt.throwTypeError");
+                if (mode === "has") failIf(a, "ne", "rt.throwTypeError");
+                else failIfNullish(a, "be", "get", "rdx", "r8");
                 if (mode === "has") {
                     const slowHas = a.unique("slowHas");
                     a.lea("rcx", slot(80));
@@ -1270,6 +1259,10 @@ export function emitObjects(b: RuntimeBuilder): void {
                     const byteIndex = a.unique("byteIndex"),
                         wordIndex = a.unique("wordIndex"),
                         doubleIndex = a.unique("doubleIndex");
+                    if (b.float16) {
+                        a.cmp("r10", 12);
+                        a.jcc("e", wordIndex);
+                    }
                     a.cmp("r10", 4);
                     a.jcc("b", byteIndex);
                     a.cmp("r10", 6);
@@ -1303,6 +1296,10 @@ export function emitObjects(b: RuntimeBuilder): void {
                         doubleLoad = a.unique("doubleLoad"),
                         loaded = a.unique("loaded"),
                         unsigned = a.unique("unsigned");
+                    if (b.float16) {
+                        a.cmp("r10", 12);
+                        a.jcc("e", wordLoad);
+                    }
                     a.cmp("r10", 4);
                     a.jcc("b", byteLoad);
                     a.cmp("r10", 6);
@@ -1321,7 +1318,12 @@ export function emitObjects(b: RuntimeBuilder): void {
                     a.load("rax", { base: "rdx" }, 8);
                     a.label(loaded);
                     const integer = a.unique("integer"),
-                        bigint = a.unique("bigint");
+                        bigint = a.unique("bigint"),
+                        half = a.unique("half");
+                    if (b.float16) {
+                        a.cmp("r10", 12);
+                        a.jcc("e", half);
+                    }
                     a.cmp("r10", 8);
                     a.jcc("b", integer);
                     a.cmp("r10", 10);
@@ -1335,6 +1337,14 @@ export function emitObjects(b: RuntimeBuilder): void {
                     a.label(float64);
                     a.mov("r10", 3);
                     a.jmp(save + ".tag");
+                    if (b.float16) {
+                        a.label(half);
+                        a.mov("rcx", "rax");
+                        a.call("rt.float16ToDouble");
+                        a.movqFromXmm("rax", "xmm0");
+                        a.mov("r10", 3);
+                        a.jmp(save + ".tag");
+                    }
                     a.label(bigint);
                     a.mov("rdx", "rax");
                     a.mov("r8", 0);
@@ -1449,7 +1459,13 @@ export function emitObjects(b: RuntimeBuilder): void {
             a.store(slot(88), "r9");
             a.and("r9", 1);
             a.store(slot(64), "r9");
+            // A failure jumps to the label of its reason (#511); rejected is "readonly".
             const rejected = a.unique("rejected"),
+                rejectedGetter = a.unique("rejectedGetter"),
+                rejectedExtensible = a.unique("rejectedExtensible"),
+                rejectedLength = a.unique("rejectedLength"),
+                rejectedPrimitive = a.unique("rejectedPrimitive"),
+                rejectedReason = a.unique("rejectedReason"),
                 finish = a.unique("finish"),
                 done = a.unique("done"),
                 normal = a.unique("normal"),
@@ -1459,7 +1475,7 @@ export function emitObjects(b: RuntimeBuilder): void {
                 primitive = a.unique("primitive");
             a.load("rax", { base: "rcx" });
             a.cmp("rax", 1);
-            failIf(a, "be", "rt.throwTypeError");
+            failIfNullish(a, "be", "set", "rcx", "rdx");
             a.cmp("rax", 5);
             a.jcc("ne", primitive);
             const ordinarySet = a.unique("ordinarySet");
@@ -1528,6 +1544,10 @@ export function emitObjects(b: RuntimeBuilder): void {
                 byteReady = a.unique("byteReady");
             a.load("r10", slot(72));
             a.load("rax", { base: "r10", disp: TypedArrayLayout.elementType });
+            if (b.float16) {
+                a.cmp("rax", 12);
+                a.jcc("e", floating);
+            }
             a.cmp("rax", 10);
             a.jcc("ae", bigint);
             a.cmp("rax", 8);
@@ -1551,6 +1571,14 @@ export function emitObjects(b: RuntimeBuilder): void {
             a.movsd("xmm0", slot(104));
             a.load("r10", slot(72));
             a.load("r10", { base: "r10", disp: TypedArrayLayout.elementType });
+            if (b.float16) {
+                const single = a.unique("single");
+                a.cmp("r10", 12);
+                a.jcc("ne", single);
+                a.call("rt.float16FromDouble");
+                a.jmp(byteReady);
+                a.label(single);
+            }
             a.cmp("r10", 8);
             const rawFloat = a.unique("rawFloat");
             a.jcc("ne", rawFloat);
@@ -1583,8 +1611,7 @@ export function emitObjects(b: RuntimeBuilder): void {
             a.cmp("rax", -2);
             a.jcc("e", done);
             a.load("r10", slot(72));
-            a.load("r11", { base: "r10", disp: TypedArrayLayout.buffer });
-            a.load("r11", { base: "r11", disp: ArrayBufferLayout.detached });
+            emitViewCheck(a, "r10");
             a.test("r11", "r11");
             a.jcc("ne", done);
             a.load("r11", { base: "r10", disp: TypedArrayLayout.length });
@@ -1595,6 +1622,10 @@ export function emitObjects(b: RuntimeBuilder): void {
             const byteAddress = a.unique("byteAddress"),
                 wordAddress = a.unique("wordAddress"),
                 doubleAddress = a.unique("doubleAddress");
+            if (b.float16) {
+                a.cmp("r11", 12);
+                a.jcc("e", wordAddress);
+            }
             a.cmp("r11", 4);
             a.jcc("b", byteAddress);
             a.cmp("r11", 6);
@@ -1611,10 +1642,10 @@ export function emitObjects(b: RuntimeBuilder): void {
             a.label(byteAddress);
             a.load("r11", { base: "r10", disp: TypedArrayLayout.byteOffset });
             a.add("rax", "r11");
-            a.load("rdx", { base: "r10", disp: TypedArrayLayout.buffer });
-            a.load("r11", { base: "rdx", disp: ArrayBufferLayout.detached });
+            emitViewCheck(a, "r10");
             a.test("r11", "r11");
             a.jcc("ne", done);
+            a.load("rdx", { base: "r10", disp: TypedArrayLayout.buffer });
             a.load("rdx", { base: "rdx", disp: ArrayBufferLayout.bytes });
             a.add("rdx", "rax");
             a.load("rax", slot(80));
@@ -1622,6 +1653,10 @@ export function emitObjects(b: RuntimeBuilder): void {
             const storeByte = a.unique("storeByte"),
                 storeWord = a.unique("storeWord"),
                 storeDouble = a.unique("storeDouble");
+            if (b.float16) {
+                a.cmp("r10", 12);
+                a.jcc("e", storeWord);
+            }
             a.cmp("r10", 4);
             a.jcc("b", storeByte);
             a.cmp("r10", 6);
@@ -1727,11 +1762,7 @@ export function emitObjects(b: RuntimeBuilder): void {
                 a.cmp("rax", -2);
                 a.jcc("e", done);
                 a.load("r10", slot(80));
-                a.load("r11", { base: "r10", disp: TypedArrayLayout.buffer });
-                a.load("r11", {
-                    base: "r11",
-                    disp: ArrayBufferLayout.detached,
-                });
+                emitViewCheck(a, "r10");
                 a.test("r11", "r11");
                 a.jcc("ne", done);
                 a.load("r11", { base: "r10", disp: TypedArrayLayout.length });
@@ -1830,7 +1861,7 @@ export function emitObjects(b: RuntimeBuilder): void {
             a.load("rax", { base: "r10", disp: O.flags });
             a.and("rax", 1);
             a.test("rax", "rax");
-            a.jcc("ne", rejected);
+            a.jcc("ne", rejectedExtensible);
             a.load("rax", { base: "r10", disp: O.kind });
             a.cmp("rax", 1);
             a.jcc("ne", extensible);
@@ -1846,7 +1877,7 @@ export function emitObjects(b: RuntimeBuilder): void {
             a.load("r10", { base: "r10", disp: O.flags });
             a.and("r10", 2);
             a.test("r10", "r10");
-            a.jcc("ne", rejected);
+            a.jcc("ne", rejectedLength);
             a.label(extensible);
             a.load("r10", slot(72));
             bumpEpochIfPrototype(a, "r10");
@@ -1980,13 +2011,13 @@ export function emitObjects(b: RuntimeBuilder): void {
             a.load("rdx", { base: "rdx", disp: 8 });
             a.call("rt.lookupProperty");
             a.cmp("rax", 5);
-            a.jcc("be", rejected);
+            a.jcc("be", rejectedPrimitive);
             a.cmp("rax", 7);
-            a.jcc("e", rejected);
+            a.jcc("e", rejectedPrimitive);
             a.load("r10", { base: "rax", disp: P.attributes });
             a.and("r10", A.accessor);
             a.test("r10", "r10");
-            a.jcc("e", rejected);
+            a.jcc("e", rejectedPrimitive);
             a.label(setter);
             a.load("r10", slot(64));
             a.test("r10", "r10");
@@ -2014,7 +2045,7 @@ export function emitObjects(b: RuntimeBuilder): void {
             copyValue(a, slot(112), { base: "r10", disp: P.setter });
             a.load("rax", slot(112));
             a.test("rax", "rax");
-            a.jcc("e", rejected);
+            a.jcc("e", rejectedGetter);
             a.load("rdx", slot(40));
             copyValue(a, slot(128), { base: "rdx" });
             a.load("rdx", slot(56));
@@ -2029,11 +2060,31 @@ export function emitObjects(b: RuntimeBuilder): void {
             a.label(done);
             a.mov("rax", 1);
             a.jmp(finish);
-            a.label(rejected);
+            for (const [label, reason] of [
+                [rejectedGetter, "getter"],
+                [rejectedExtensible, "extensible"],
+                [rejectedLength, "length"],
+                [rejectedPrimitive, "primitive"],
+                [rejected, "readonly"],
+            ] as const satisfies readonly (readonly [
+                string,
+                SetFailureReason,
+            ])[]) {
+                a.label(label);
+                a.lea("r11", { rip: "rt.str.setFailure." + reason });
+                a.jmp(rejectedReason);
+            }
+            a.label(rejectedReason);
             a.load("rax", slot(88));
             a.and("rax", 2);
             a.test("rax", "rax");
-            failIf(a, "ne", "rt.throwTypeError");
+            const silent = a.unique("silent");
+            a.jcc("e", silent);
+            a.mov("rcx", "r11");
+            a.load("rdx", slot(40));
+            a.load("r8", slot(48));
+            a.call("rt.throwSetFailure");
+            a.label(silent);
             a.mov("rax", 0);
             a.label(finish);
         },
@@ -2138,8 +2189,7 @@ export function emitObjects(b: RuntimeBuilder): void {
             a.cmp("rax", -2);
             a.jcc("e", yes);
             a.load("r10", slot(72));
-            a.load("r11", { base: "r10", disp: TypedArrayLayout.buffer });
-            a.load("r11", { base: "r11", disp: ArrayBufferLayout.detached });
+            emitViewCheck(a, "r10");
             a.test("r11", "r11");
             a.jcc("ne", yes);
             a.load("r10", { base: "r10", disp: TypedArrayLayout.length });

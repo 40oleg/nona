@@ -17,9 +17,19 @@ exactly.
 - **Claim an issue before you start**: add the `blocked` label ("Taken by an
   agent; do not start in parallel"). Never start an issue that already has the
   `blocked` label, even if it looks abandoned; ask the owner instead.
-- Also add a type label (`enhancement`, `bug`, `documentation`, …).
-- Remove `blocked` when you give the issue up. When the pull request is merged,
-  the issue is closed by `Closes #N`.
+- **Every issue and every pull request has a type label and a milestone.**
+  Give it exactly one type label when you create it: `bug`, `enhancement` or
+  `documentation` (releases and docs-only work are `documentation`). Add
+  `complex` for large work. Set the milestone of the version it is planned for
+  (`vX.Y.0`; create the milestone if it does not exist yet). The pull request
+  takes the type label and milestone of its issue.
+- When the issue is closed, its milestone must be the release that ships it:
+  if it is merged after the planned version was released, move the issue and
+  the pull request to the next open milestone. Close a milestone when its
+  release is published.
+- Remove `blocked` when you give the issue up and when the issue is closed
+  (merged or not). When the pull request is merged, the issue is closed by
+  `Closes #N`; check that it is closed and has no `blocked` label left.
 
 ## Commits
 
@@ -62,9 +72,10 @@ exactly.
   generated files). CI fails when `npm run format:check` does.
 - `npm run check` (build + full test suite). The CI runs it on Windows with
   Node.js 26; native PE tests only run on Windows, ELF tests on Linux.
-- A pull request that changes only Markdown files (`**/*.md`) runs no CI:
-  every workflow ignores it, and `main` checks it after the merge. Merge it
-  once the text is reviewed; do not wait for checks that will not start.
+- PR validation workflows exclude Markdown-only changes (`**/*.md`); their
+  `main` push triggers are unchanged. PR-close cleanup remains enabled. Review the
+  text before merging and do not wait for validation runs excluded by these
+  filters. See [CI filtering and its limits](docs/ci-runners.md#pull-request-validation-filters).
 - CI on a pull request runs `check`, `program corpus`, `formal-verification`
   and `pages`. The platform suites (`native-platforms`: arm64, macOS, Linux
   distributions, BSD; `self-hosting`) run on `main` after the merge, on the
@@ -72,6 +83,17 @@ exactly.
   `full-ci` label. Add `full-ci` when a change touches code generation or the
   runtime of a target other than linux-x64 and win32-x64, the loaders,
   self-hosting or packaging (#353).
+- The Test262 directory jobs of `check` (`windows-<group>-test262`) run on a
+  pull request only when it changes `src/`, the Test262 runner, package files
+  or `check.yml`, or has `full-ci` (#371). The label is read when the run
+  starts: add it before pushing, or push again after adding it.
+- On a pull request, CI runs the test files without GC stress except those in
+  `tests/gc-stress.json`, and the program corpus once without it (#372); `main`
+  runs everything under GC stress. Add the `gc-stress` label (before pushing)
+  when a change touches the collector, GC roots, `rootedFn`, allocation or the
+  runtime's native code. Local `npm run check` keeps GC stress everywhere.
+- `npm run check:doc-links` when you change Markdown documents or site pages
+  (relative links and anchors).
 - `npm run compare` when runtime behaviour visible to programs changes.
 - Add tests next to the existing ones in `tests/` (`*.test.ts`). Prefer
   `runOnHost` with the Node.js oracle (`runOracle`) so the same test runs on
@@ -87,20 +109,69 @@ exactly.
   `site/src/<locale>/` too, or at least keep them consistent with it (see
   `site/README.md`).
 
+## Subsystem guarantees
+
+Contributors and harness workers must update the relevant reference in the same
+PR whenever a change introduces or alters a guarantee that another component,
+tool or contributor relies on. This applies across Nona, including IR, GC,
+calling conventions, executable formats and release tooling.
+
+- Start at the [documentation index](docs/README.md): existing references include
+  [architecture and IR](docs/architecture.md#ir-optimization),
+  [runtime memory and GC](docs/runtime-memory.md),
+  [calling conventions](docs/architecture.md#code-generation-and-calling-convention),
+  [Windows executables](docs/windows-executables.md) and
+  [native platforms](docs/native-platforms.md); see also the [release rules](#releases).
+  Extend the relevant reference where possible. If none fits, create a focused
+  reference under `docs/` and link it from `docs/README.md`.
+- Before recording a previously undocumented guarantee, confirm its intended
+  behavior against the design, tests or an owner decision. If implementation and
+  documentation disagree and intent is unclear, surface the discrepancy for a
+  decision. A refactor preserving a documented guarantee needs no specification edit.
+- Describe who establishes the guarantee, who relies on it and where it does not
+  apply; link an existing check or test when available. See the
+  [numeric IR example](docs/architecture.md#numeric-ir-guarantee).
+- Follow the [Lean proof scope and acceptance criteria](docs/formal-verification.md)
+  for compiler rules covered by formal verification. Whenever a covered rule
+  changes, review its assumptions, matching production tests and Lean statement
+  in the same PR. Keep checked model guarantees distinct from planned production
+  correspondence and numeric proofs.
+
 ## Releases
 
+- Finish the current release before starting issue implementation, PR maintenance
+  or release preparation for any later milestone. For Nona this applies from
+  v0.34.0 onward. The `nona-agent` queue label does not bypass this gate; preserve
+  already-created future PRs while they wait.
+- A release is complete only after its non-draft GitHub release is published,
+  the release workflow succeeds on the exact tag commit, all eight native archives
+  and `SHA256SUMS` are uploaded and nonempty, every milestone issue is closed and
+  the milestone is closed. A merged release PR or tag alone is insufficient.
+  Missing, running, failed, cancelled or unavailable evidence blocks later work.
+  Never enable work-ahead or disable release completion to continue later work
+  without a new owner instruction. Prioritize the current release's CI repair.
 - A release bumps the version in `package.json`, moves the `## Unreleased`
   entries of `CHANGELOG.md` under the new version and tags `vX.Y.Z`.
-- The release commit (version bump and changelog) ends its subject with
-  `[skip ci]`, so its pull request starts no workflow; `main` runs the full
-  CI on the merge commit, and the tag goes on that commit once it is green.
-  Keep `[skip ci]` out of the pull request title: the merge commit message
-  contains the title.
+- The final release PR head, containing only release metadata and documentation,
+  ends its commit subject with `[skip ci]` to suppress automatic `push` and
+  `pull_request` validation. Never use this to skip functional changes. Obtain
+  required hosted benchmarks via `release-benchmark` manual dispatch; retain
+  their measured source commit and raw artifacts. This checkout does not contain
+  the external harness that prepares release commits or accepts absent PR checks;
+  its coordinator must verify support for this convention before relying on it.
+- Merge the release with a merge commit whose entire message contains no skip
+  directive, including copied commit text. Keep `[skip ci]` out of the PR title
+  and do not squash or rebase the skipped head onto `main`. Wait for required
+  `main` CI on that exact merge commit before tagging it. Manual/reusable
+  workflows and the release completion gates above remain in force.
 - **Refresh `PERFORMANCE.md` for every release.** Re-run the benchmarks
-  (`node bench/run.mjs`, protocol in `bench/README.md`) against the current
+  (`node bench/report.mjs`, protocol in `bench/README.md`) against the current
   Node.js, Deno and Bun on one machine, add a dated section for the new
   version at the top of `PERFORMANCE.md` (machine, runtime versions, commit),
   and mark the section it replaces _superseded_. Keep the old sections.
+  Full release measurements run on GitHub-hosted runners; retain raw benchmark
+  artifacts and record the measured source commit. On the owner's PC use at most
+  three workers and targeted tests with concurrency 1; never run full/long suites.
 - Update the figures quoted elsewhere to the new measurement: `README.md`,
   `README.ru.md` and the site's performance pages under `site/src/` (the
   translated pages at least link the new numbers).

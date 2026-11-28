@@ -2,7 +2,7 @@
 
 ## الإصدار الحالي
 
-**v0.16.0**: راجع [سجل التغييرات](/changelog) (بالإنجليزية). Nona مشروع تجريبي: لم يخضع لتدقيق أمني وليس بديلًا مباشرًا لـ Node.js.
+**v0.36.0**: راجع [سجل التغييرات](/changelog) (بالإنجليزية). Nona مشروع تجريبي: لم يخضع لتدقيق أمني وليس بديلًا مباشرًا لـ Node.js.
 
 ## تدقيق Test262
 
@@ -36,7 +36,6 @@
 
 فجوات اللغة والمكتبة:
 
-- [#11](https://github.com/40oleg/nona/issues/11): ‏`eval` و`Function` بشيفرة محسوبة وقت التشغيل.
 - [#44](https://github.com/40oleg/nona/issues/44): ردود فعل Promise: نوع مخصص للوعود وسجل واحد لكل `then`.
 
 الأداء، وهو الخط الرئيسي في [خارطة الطريق](https://github.com/40oleg/nona/blob/main/docs/roadmap.md):
@@ -49,7 +48,7 @@
 
 ## تقارير تفصيلية
 
-- [حالة ES2020 للإصدارات 0.17–0.20](https://github.com/40oleg/nona/blob/main/docs/status.md) (بالروسية)
+- [حالة ES2020 للإصدارات 0.17–0.20](https://github.com/40oleg/nona/blob/main/docs/history/status.md) (بالروسية)
 - [سجل الإصدارات](/changelog) و[سجل التطوير](https://github.com/40oleg/nona/blob/main/docs/history/development-log.md) (بالروسية)
 - [خارطة الطريق: خطة مستوحاة من V8 والمعماريات المستهدفة (بالإنجليزية)](https://github.com/40oleg/nona/blob/main/docs/roadmap.md)
 - [خارطة طريق الإصدارات 0.4–0.20](https://github.com/40oleg/nona/blob/main/docs/history/release-roadmap-0.4-0.20.md) (بالروسية)

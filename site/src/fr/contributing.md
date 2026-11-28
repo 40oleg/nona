@@ -38,7 +38,7 @@ Chaque fichier de tests appartient à exactement une suite de `tests/suites.json
 
 ## Profilage et benchmarks
 
-`node bench/run.mjs` lance les benchmarks de la page [Performances](/fr/guide/performance). `scripts/profile-runtime.mjs` compte les instructions exécutées par chaque routine du runtime (une trace QEMU), et `--call-stats` sur la [ligne de commande](/fr/reference/cli#options) compte les appels effectués par un programme.
+`node bench/run.mjs` lance les benchmarks de la page [Performances](/fr/guide/performance). `scripts/profile-runtime.mjs` compte les instructions exécutées par chaque routine du runtime (une trace QEMU), et `--call-stats` sur la [ligne de commande](/fr/reference/cli) compte les appels effectués par un programme.
 
 ## Documentation
 
@@ -51,7 +51,7 @@ Lorsqu’une fonctionnalité modifie un comportement visible par les programmes,
 
 ## Site de documentation
 
-Le site est construit avec [VitePress](https://vitepress.dev) à partir de `site/` :
+Le site est construit avec [VitePress](https://github.com/vuejs/vitepress) à partir de `site/` :
 
 ```sh
 npm run build              # the compiler, needed to check the samples

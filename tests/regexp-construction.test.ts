@@ -65,7 +65,7 @@ test("legacy RegExp identity escapes match punctuation", () =>
 test("RegExp constructor rejects invalid and repeated flags", () =>
     expectProgram(
         `
-  for(let flags of ['gg','z','v','uii']){
+  for(let flags of ['gg','z','x','uii']){
     try{new RegExp('x',flags)}catch(error){console.log(error.name)}
   }
 `,
@@ -515,7 +515,8 @@ test("ASCII named RegExp captures avoid Unicode table setup under stress GC", ()
     const source = `let re=/(?<word>ab)\\k<word>/g;let m=re.exec('xabab');console.log(m[0],m.groups.word,m.index,re.lastIndex);`;
     const run = runNative(
         linkHost(generate(compileToIR(source), { gcStress: true })),
-        30000,
+        // arm64 takes about twice as long as x64 under gcStress.
+        120_000,
     );
     assert.equal(run.error, undefined);
     assert.equal(run.status, 0, run.stderr.toString());

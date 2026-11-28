@@ -1,6 +1,13 @@
-__nonaPromiseDrainJobs = (function (drain) {
+__nonaPromiseDrainJobs = (function (fullDrain) {
     // Cloned realms (Test262) have no host primitives; they share the first realm's loop.
-    if (typeof __nonaHostNow !== "function") return drain;
+    if (typeof __nonaHostNow !== "function") return fullDrain;
+    // fullDrain (process.js) also decides whether the program is done
+    // (beforeExit, exit); after a callback only the tick and job queues are
+    // flushed, and fullDrain runs when the loop finds nothing left (quit).
+    var drain =
+        typeof __nonaRegexpVm.flushTicks === "function"
+            ? __nonaRegexpVm.flushTicks
+            : fullDrain;
     var hostNow = __nonaHostNow,
         hostWait = __nonaHostWait;
     delete globalThis.__nonaHostNow;
@@ -250,8 +257,14 @@ __nonaPromiseDrainJobs = (function (drain) {
             throw new TypeError(
                 'The "callback" argument must be of type function',
             );
-        var context = __nonaRegexpVm.asyncContext,
-            snapshot = context ? context.activeRecord : undefined;
+        var context = __nonaRegexpVm.asyncContext;
+        // Without async_hooks there is no context to carry: the callback is
+        // the job (no closure per call).
+        if (context === undefined) {
+            enqueueJob(callback);
+            return;
+        }
+        var snapshot = context.activeRecord;
         enqueueJob(function () {
             var active = __nonaRegexpVm.asyncContext,
                 previous = active ? active.activeRecord : undefined,
@@ -281,6 +294,175 @@ __nonaPromiseDrainJobs = (function (drain) {
         enumerable: true,
         configurable: true,
     });
+    var timeOrigin = Date.now() - now();
+    var entries = [];
+    class PerformanceEntry {
+        constructor(name, entryType, startTime, duration, detail) {
+            defineProperty(this, "name", {
+                value: String(name),
+                enumerable: true,
+                configurable: true,
+            });
+            defineProperty(this, "entryType", {
+                value: entryType,
+                enumerable: true,
+                configurable: true,
+            });
+            defineProperty(this, "startTime", {
+                value: startTime,
+                enumerable: true,
+                configurable: true,
+            });
+            defineProperty(this, "duration", {
+                value: duration,
+                enumerable: true,
+                configurable: true,
+            });
+            defineProperty(this, "detail", {
+                value: detail === undefined ? null : detail,
+                enumerable: true,
+                configurable: true,
+            });
+        }
+        toJSON() {
+            return {
+                name: this.name,
+                entryType: this.entryType,
+                startTime: this.startTime,
+                duration: this.duration,
+                detail: this.detail,
+            };
+        }
+    }
+    class PerformanceMark extends PerformanceEntry {
+        constructor(name, options) {
+            var startTime =
+                options && options.startTime !== undefined
+                    ? toNumber(options.startTime)
+                    : now();
+            super(name, "mark", startTime, 0, options && options.detail);
+        }
+    }
+    class PerformanceMeasure extends PerformanceEntry {}
+    function markTime(name) {
+        for (var i = entries.length - 1; i >= 0; i--) {
+            if (entries[i].entryType === "mark" && entries[i].name === name)
+                return entries[i].startTime;
+        }
+        var error = new SyntaxError(
+            'The "' + name + '" performance mark has not been set',
+        );
+        error.code = "ERR_INVALID_PERFORMANCE_MARK";
+        throw error;
+    }
+    function timeOf(value, fallback) {
+        if (value === undefined) return fallback;
+        if (typeof value === "number") return value;
+        return markTime(String(value));
+    }
+    function mark(name, options) {
+        var entry = new PerformanceMark(name, options);
+        entries.push(entry);
+        return entry;
+    }
+    function measure(name, startOrOptions, endMark) {
+        var start, end, detail;
+        if (startOrOptions !== null && typeof startOrOptions === "object") {
+            var hasStart = startOrOptions.start !== undefined,
+                hasEnd = startOrOptions.end !== undefined,
+                duration = startOrOptions.duration;
+            detail = startOrOptions.detail;
+            if (duration !== undefined && hasStart && hasEnd)
+                throw new TypeError(
+                    'The "options" argument cannot have start, end and duration together',
+                );
+            if (hasStart) {
+                start = timeOf(startOrOptions.start);
+                end = hasEnd
+                    ? timeOf(startOrOptions.end)
+                    : duration !== undefined
+                      ? start + toNumber(duration)
+                      : now();
+            } else if (hasEnd) {
+                end = timeOf(startOrOptions.end);
+                start = duration !== undefined ? end - toNumber(duration) : 0;
+            } else {
+                end = now();
+                start = duration !== undefined ? end - toNumber(duration) : 0;
+            }
+        } else {
+            end = timeOf(endMark, now());
+            start = timeOf(startOrOptions, 0);
+        }
+        var entry = new PerformanceMeasure(
+            name,
+            "measure",
+            start,
+            end - start,
+            detail,
+        );
+        entries.push(entry);
+        return entry;
+    }
+    function getEntries() {
+        return entries.slice().sort(function (a, b) {
+            return a.startTime - b.startTime;
+        });
+    }
+    function clearEntries(type, name) {
+        entries = entries.filter(function (entry) {
+            return !(
+                entry.entryType === type &&
+                (name === undefined || entry.name === String(name))
+            );
+        });
+    }
+    var performanceMethods = {
+        mark: mark,
+        measure: measure,
+        getEntries: getEntries,
+        getEntriesByName: function (name, type) {
+            name = String(name);
+            return getEntries().filter(function (entry) {
+                return (
+                    entry.name === name &&
+                    (type === undefined || entry.entryType === type)
+                );
+            });
+        },
+        getEntriesByType: function (type) {
+            return getEntries().filter(function (entry) {
+                return entry.entryType === type;
+            });
+        },
+        clearMarks: function (name) {
+            clearEntries("mark", name);
+        },
+        clearMeasures: function (name) {
+            clearEntries("measure", name);
+        },
+        toJSON: function () {
+            return {
+                nodeTiming: {},
+                timeOrigin: timeOrigin,
+                eventLoopUtilization: {},
+            };
+        },
+    };
+    for (var methodName in performanceMethods) {
+        defineProperty(performance, methodName, {
+            value: performanceMethods[methodName],
+            writable: true,
+            enumerable: true,
+            configurable: true,
+        });
+    }
+    defineProperty(performance, "timeOrigin", {
+        value: timeOrigin,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+    });
     function install(name, value) {
         defineProperty(globalThis, name, {
             value: value,
@@ -289,6 +471,9 @@ __nonaPromiseDrainJobs = (function (drain) {
             configurable: true,
         });
     }
+    install("PerformanceEntry", PerformanceEntry);
+    install("PerformanceMark", PerformanceMark);
+    install("PerformanceMeasure", PerformanceMeasure);
     install("setTimeout", setTimeout);
     install("setInterval", setInterval);
     install("clearTimeout", clearTimeout);
@@ -351,29 +536,38 @@ __nonaPromiseDrainJobs = (function (drain) {
             immediateHead = 0;
         }
     }
-    // The network module registers its native readiness poller on first use.
-    var io = null;
+    // Native I/O modules (node:net, node:child_process) register a readiness
+    // poller on first use: {active(), total(), poll(timeout), run(i)}. active()
+    // counts what keeps the program alive, total() everything to watch, poll()
+    // waits at most timeout ms (-1: forever) and returns the number of ready
+    // entries, and run(i) dispatches one of them. The hook stays installed so
+    // that every module can register.
+    var pollers = [],
+        IO_SLICE = 10;
     defineProperty(globalThis, "__nonaIoLoop", {
         value: function (poller) {
-            io = poller;
+            for (var i = 0; i < pollers.length; i++)
+                if (pollers[i] === poller) return;
+            append(pollers, poller);
         },
         writable: true,
         configurable: true,
     });
     function networkAlive() {
-        return io !== null && io.active() > 0;
+        for (var i = 0; i < pollers.length; i++)
+            if (pollers[i].active() > 0) return true;
+        return false;
+    }
+    function ioWatching() {
+        for (var i = 0; i < pollers.length; i++)
+            if (pollers[i].total() > 0) return true;
+        return false;
     }
     __nonaRegexpVm.hasPendingNetworkIO = networkAlive;
-    // The poller fires socket inactivity timeouts only when they are due
-    // before the earliest timer: Node.js runs both from one timer queue.
-    function pollNetwork(timeout) {
-        var ready = io.poll(
-            timeout,
-            heap.length > 0 ? heap[0].when - origin : Infinity,
-        );
+    function runReady(poller, ready) {
         for (var i = 0; i < ready; i++) {
             try {
-                io.run(i);
+                poller.run(i);
             } catch (error) {
                 if (typeof __nonaRegexpVm.dispatchUncaught !== "function")
                     throw error;
@@ -381,6 +575,60 @@ __nonaPromiseDrainJobs = (function (drain) {
             }
             drain();
         }
+    }
+    // Only one poller can block. With several, the others are polled without
+    // waiting first and the blocking wait is cut into short slices, so that no
+    // poller starves while another one sleeps.
+    // The pollers fire socket inactivity timeouts only when they are due
+    // before the earliest timer: Node.js runs both from one timer queue.
+    function pollNetwork(timeout) {
+        // One poller (node:net alone): no list of the live ones.
+        if (pollers.length === 1) {
+            var only = pollers[0];
+            if (only.total() === 0) {
+                if (timeout !== 0) hostWait(timeout < 0 ? IO_SLICE : timeout);
+                return;
+            }
+            var count = only.poll(
+                timeout,
+                heap.length > 0 ? heap[0].when - origin : Infinity,
+            );
+            if (count > 0) runReady(only, count);
+            return;
+        }
+        var live = [];
+        for (var i = 0; i < pollers.length; i++)
+            if (pollers[i].total() > 0) append(live, pollers[i]);
+        if (live.length === 0) {
+            if (timeout !== 0) hostWait(timeout < 0 ? IO_SLICE : timeout);
+            return;
+        }
+        if (live.length > 1 && (timeout < 0 || timeout > IO_SLICE))
+            timeout = IO_SLICE;
+        var any = false;
+        for (var j = 0; j < live.length; j++) {
+            var ready = live[j].poll(
+                j === live.length - 1 && !any ? timeout : 0,
+                heap.length > 0 ? heap[0].when - origin : Infinity,
+            );
+            if (ready > 0) {
+                any = true;
+                runReady(live[j], ready);
+            }
+        }
+    }
+    // Nothing is left to do: the full drain emits beforeExit and exit; work
+    // scheduled by beforeExit (which counts as referenced) continues the loop.
+    function quit() {
+        fullDrain();
+        return (
+            referenced === 0 &&
+            !networkAlive() &&
+            !(
+                typeof __nonaRegexpVm.hasPendingIO === "function" &&
+                __nonaRegexpVm.hasPendingIO()
+            )
+        );
     }
     return function eventLoop() {
         drain();
@@ -390,7 +638,8 @@ __nonaPromiseDrainJobs = (function (drain) {
             !(
                 typeof __nonaRegexpVm.hasPendingIO === "function" &&
                 __nonaRegexpVm.hasPendingIO()
-            )
+            ) &&
+            quit()
         )
             return;
         for (;;) {
@@ -418,8 +667,7 @@ __nonaPromiseDrainJobs = (function (drain) {
                 readableIO = __nonaRegexpVm.hasReadableIO();
             }
             if (
-                io !== null &&
-                io.total() > 0 &&
+                ioWatching() &&
                 (heap.length === 0 || heap[0].when > hostNow())
             ) {
                 pollNetwork(0);
@@ -446,7 +694,8 @@ __nonaPromiseDrainJobs = (function (drain) {
                     hostWait(5);
                     continue;
                 }
-                return;
+                if (quit()) return;
+                continue;
             }
             var timer = heap[0];
             if (timer.cancelled) {
@@ -455,7 +704,10 @@ __nonaPromiseDrainJobs = (function (drain) {
             }
             var remaining = timer.when - hostNow();
             if (remaining > 0) {
-                if (referenced === 0 && !pendingIO && !networkAlive()) return;
+                if (referenced === 0 && !pendingIO && !networkAlive()) {
+                    if (quit()) return;
+                    continue;
+                }
                 if (immediateHead < immediates.length) {
                     immediatePhase();
                     continue;
@@ -467,7 +719,7 @@ __nonaPromiseDrainJobs = (function (drain) {
                         readableIO || signals
                             ? Math.min(5, ceil(remaining))
                             : ceil(remaining);
-                if (io !== null && io.total() > 0) pollNetwork(timeout);
+                if (ioWatching()) pollNetwork(timeout);
                 else hostWait(timeout);
                 continue;
             }
@@ -491,9 +743,15 @@ __nonaPromiseDrainJobs = (function (drain) {
                 !(
                     typeof __nonaRegexpVm.hasPendingIO === "function" &&
                     __nonaRegexpVm.hasPendingIO()
-                )
+                ) &&
+                quit()
             )
                 return;
+            // A repeating callback can take longer than its interval. Give
+            // native I/O one nonblocking turn after each due-timer batch even
+            // when the next timer is already overdue (modeless GUI, #649).
+            // Preserve the exit decision above for unreferenced I/O watches.
+            if (ioWatching()) pollNetwork(0);
         }
     };
 })(__nonaPromiseDrainJobs);

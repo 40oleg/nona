@@ -1,8 +1,11 @@
 import { RuntimeBuilder, slot } from "./abi.js";
 import { ObjectLayout as O } from "./object-layout.js";
 import { TypedArrayKind, TypedArrayLayout as T } from "./typed-array.js";
-import { ArrayBufferLayout as AB } from "./array-buffer.js";
+import { ArrayBufferKind, ArrayBufferLayout as AB } from "./array-buffer.js";
+import { HeapKind, HeapLayout as H } from "./heap-layout.js";
+import { ElementsLayout as EL } from "./array-elements.js";
 import type { Assembler, Reg } from "../backend/machine/context.js";
+import { emitViewCheck } from "./view-bounds.js";
 
 /**
  * Native helpers of the node:http and node:net modules.
@@ -46,6 +49,15 @@ import type { Assembler, Reg } from "../backend/machine/context.js";
  * to both arrays) and returns the number of bytes copied. TypedArray slice,
  * subarray and set go through the species protocol and cost microseconds;
  * the server copies request heads and body chunks on every request. *
+ * __nonaNetSlice(source, start, end, prototype, mode): a new Uint8Array holding a
+ * copy of source[start, end), with the given prototype object (Buffer's) or
+ * Uint8Array's. The request head, body chunks and raw socket reads are
+ * copied into fresh buffers on every read; the constructor path costs
+ * thousands of instructions for each. Mode 1 makes a view of source's own
+ * buffer instead of a copy (node:net's read arena hands large request body
+ * chunks out without copying them); mode 2 allocates a buffer of that length
+ * whose bytes are not initialized (a new read arena, which only ever exposes
+ * bytes a read has written). *
  * __nonaNetCheck(string, kind): the index of the first character that is not
  * allowed, or -1. Kind 0: an HTTP token (RFC 9110 tchar); kind 1: a header
  * field value (HTAB, visible ASCII, space and 0x80-0xff); kind 2: a request
@@ -105,10 +117,14 @@ export function emitHttpNative(b: RuntimeBuilder): void {
             a.cmp("rax", 7);
             a.jcc("ne", bad);
         }
-        a.load(base, { base: count, disp: T.buffer });
-        a.load("rax", { base, disp: AB.detached });
+        // Detached or out of bounds of a resizable buffer: not usable.
+        a.mov(base, count);
+        emitViewCheck(a, base);
+        a.mov("rax", "r11");
+        a.mov(count, base);
         a.test("rax", "rax");
         a.jcc("ne", bad);
+        a.load(base, { base: count, disp: T.buffer });
         a.load(base, { base, disp: AB.bytes });
         a.load("rax", { base: count, disp: T.byteOffset });
         a.add(base, "rax");
@@ -136,9 +152,10 @@ export function emitHttpNative(b: RuntimeBuilder): void {
         a.store({ base: "rcx", disp: 8 }, "rax");
     };
 
-    b.fn("rt.netParse.code", 120, (a) => {
+    b.fn("rt.netParse.code", 136, (a) => {
         // Frame: 48 bytes, 56 out (int32*), 64 header capacity, 72 name start,
-        // 80 value start, 88 value end, 96 header count, 104 flags, 112 length.
+        // 80 value start, 88 value end, 96 header count, 104 flags, 112 length,
+        // 120 name end (while a value is scanned).
         a.store(slot(40), "rcx");
         const bad = a.unique("bad"),
             done = a.unique("done"),
@@ -327,14 +344,43 @@ export function emitHttpNative(b: RuntimeBuilder): void {
         a.store(slot(72), "rcx");
         {
             const loop = a.unique("name"),
+                bytewise = a.unique("nameByte"),
                 end = a.unique("nameEnd");
+            // Eight bytes per step while they are in the input (no bounds
+            // check per byte), then byte by byte.
             a.label(loop);
+            a.lea("rax", { base: "rcx", disp: 8 });
+            a.cmp("rax", "r11");
+            a.jcc("g", bytewise);
+            a.mov("r8", "r10");
+            a.add("r8", "rcx");
+            a.lea("rdx", { rip: "rt.net.tchar" });
+            const colons: string[] = [];
+            for (let k = 0; k < 8; k++) {
+                const colon = a.unique("colon");
+                colons.push(colon);
+                a.load("rax", { base: "r8", disp: k }, 8);
+                a.cmp("rax", 58);
+                a.jcc("e", colon);
+                a.add("rax", "rdx");
+                a.load("rax", { base: "rax" }, 8);
+                a.test("rax", "rax");
+                a.jcc("e", badHeader);
+            }
+            a.add("rcx", 8);
+            a.jmp(loop);
+            colons.forEach((colon, k) => {
+                a.label(colon);
+                if (k) a.add("rcx", k);
+                a.jmp(end);
+            });
+            a.label(bytewise);
             peek();
             a.cmp("rax", 58);
             a.jcc("e", end);
             isToken("rax", badHeader);
             a.add("rcx", 1);
-            a.jmp(loop);
+            a.jmp(bytewise);
             a.label(end);
             a.load("rax", slot(72));
             a.cmp("rax", "rcx");
@@ -365,9 +411,41 @@ export function emitHttpNative(b: RuntimeBuilder): void {
         }
         {
             const loop = a.unique("valueLoop"),
+                step = a.unique("valueByte"),
                 end = a.unique("valueEnd"),
                 ok = a.unique("valueOk");
+            // Eight bytes at a time while none of them can end the value or
+            // be invalid: with b & 0x7f in every byte, none is below 0x20
+            // (the lowest flagged byte is exact, borrows only flag bytes above
+            // it) and none is 0x7f. Bytes 0x80-0x9f and 0xff are flagged too
+            // and take the byte step, which starts at the lowest flagged byte.
+            const flagged = a.unique("flagged");
+            a.store(slot(120), "r8");
             a.label(loop);
+            a.lea("rax", { base: "rcx", disp: 8 });
+            a.cmp("rax", "r11");
+            a.jcc("g", step);
+            a.mov("rax", "r10");
+            a.add("rax", "rcx");
+            a.load("rax", { base: "rax" });
+            a.mov("r8", 0x7f7f7f7f7f7f7f7fn);
+            a.and("rax", "r8");
+            a.mov("r8", 0x0101010101010101n);
+            a.mov("rdx", "rax");
+            a.add("rdx", "r8");
+            a.mov("r8", 0x2020202020202020n);
+            a.sub("rax", "r8");
+            a.or("rax", "rdx");
+            a.mov("r8", 0x8080808080808080n);
+            a.and("rax", "r8");
+            a.jcc("ne", flagged);
+            a.add("rcx", 8);
+            a.jmp(loop);
+            a.label(flagged);
+            a.bitScanForward("rax", "rax");
+            a.shr("rax", 3);
+            a.add("rcx", "rax");
+            a.label(step);
             peek();
             a.cmp("rax", 13);
             a.jcc("e", end);
@@ -381,6 +459,7 @@ export function emitHttpNative(b: RuntimeBuilder): void {
             a.add("rcx", 1);
             a.jmp(loop);
             a.label(end);
+            a.load("r8", slot(120));
         }
         // Trim trailing whitespace: RDX = value end.
         {
@@ -667,38 +746,206 @@ export function emitHttpNative(b: RuntimeBuilder): void {
         }
         a.sub("r11", "rax");
         a.add("r10", "rax");
-        a.store(slot(48), "r10");
-        a.store(slot(56), "r11");
-        a.mov("rcx", "r11");
-        a.add("rcx", "rcx");
-        a.add("rcx", 8);
-        a.call("rt.allocRaw");
-        a.load("r11", slot(56));
-        a.store({ base: "rax" }, "r11");
-        a.load("r10", slot(48));
-        a.lea("r9", { base: "rax", disp: 8 });
-        {
+        a.call("rt.netLatin1String");
+        a.load("rcx", slot(40));
+        a.mov("rdx", 4);
+        a.store({ base: "rcx" }, "rdx");
+        a.store({ base: "rcx", disp: 8 }, "rax");
+        a.jmp(done);
+        a.label(bad);
+        undefinedResult(a);
+        a.label(done);
+    });
+    // R10 bytes, R11 count -> RAX a new string record of the bytes as code
+    // units (not yet in any Value: the caller publishes it before a safepoint).
+    // rt.netLatin1Lower is the same with ASCII letters folded to lower case
+    // (header names, whose lookups are by lower-case key).
+    for (const lower of [false, true])
+        b.fn(lower ? "rt.netLatin1Lower" : "rt.netLatin1String", 72, (a) => {
+            // Frame: 40 bytes, 48 count, 56 the record.
+            a.store(slot(40), "r10");
+            a.store(slot(48), "r11");
+            a.mov("rcx", "r11");
+            a.add("rcx", "rcx");
+            a.add("rcx", 8);
+            a.call("rt.allocRaw");
+            a.store(slot(56), "rax");
+            a.load("r11", slot(48));
+            a.store({ base: "rax" }, "r11");
+            a.load("r10", slot(40));
+            a.lea("r9", { base: "rax", disp: 8 });
+            // Eight bytes per step: one load, then each byte stored as a unit.
             const loop = a.unique("copy"),
+                tail = a.unique("tail"),
+                tailLoop = a.unique("tailLoop"),
                 end = a.unique("copied");
+            const fold = (reg: "rdx" | "r8") => {
+                if (!lower) return;
+                const keep = a.unique("keep");
+                a.cmp(reg, 0x41);
+                a.jcc("b", keep);
+                a.cmp(reg, 0x5a);
+                a.jcc("a", keep);
+                a.or(reg, 0x20);
+                a.label(keep);
+            };
             a.mov("rcx", 0);
             a.label(loop);
+            a.lea("rax", { base: "rcx", disp: 8 });
+            a.cmp("rax", "r11");
+            a.jcc("a", tail);
+            a.mov("rax", "r10");
+            a.add("rax", "rcx");
+            a.load("r8", { base: "rax" });
+            for (let k = 0; k < 8; k++) {
+                a.mov("rdx", "r8");
+                if (k) a.shr("rdx", 8 * k);
+                a.and("rdx", 0xff);
+                fold("rdx");
+                a.store({ base: "r9", disp: 2 * k }, "rdx", 16);
+            }
+            a.add("r9", 16);
+            a.add("rcx", 8);
+            a.jmp(loop);
+            a.label(tail);
+            a.label(tailLoop);
             a.cmp("rcx", "r11");
             a.jcc("ae", end);
             a.mov("rdx", "r10");
             a.add("rdx", "rcx");
             a.load("rdx", { base: "rdx" }, 8);
-            a.mov("r8", "rcx");
-            a.add("r8", "r8");
-            a.add("r8", "r9");
-            a.store({ base: "r8" }, "rdx", 16);
+            fold("rdx");
+            a.store({ base: "r9" }, "rdx", 16);
+            a.add("r9", 2);
             a.add("rcx", 1);
-            a.jmp(loop);
+            a.jmp(tailLoop);
             a.label(end);
+            a.load("rax", slot(56));
+        });
+    // __nonaNetHeadLines(bytes, out): the header names and values that the
+    // last __nonaNetParse of these bytes left in out (see above), as an array
+    // [name, value, ...] of strings. One call makes 2N strings; one call per
+    // string cost more than the parse itself. With a third argument, the
+    // module's keep array, the strings of recent fields are reused
+    // (http-field-cache.ts).
+    b.fn("rt.netHeadLines.code", 136, (a) => {
+        // Frame: 48 bytes pointer, 56 byte count, 64 out pointer, 72 header
+        // count, 80 index, 88 the array Value (16 bytes, published to the result
+        // before return), 104 a string Value being appended, 120 the field's
+        // cache entry, 128 the keep array's element table (0: no cache).
+        a.store(slot(40), "rcx");
+        const bad = a.unique("bad"),
+            done = a.unique("done"),
+            loop = a.unique("loop"),
+            end = a.unique("end");
+        a.cmp("rdx", 2);
+        a.jcc("b", bad);
+        a.mov("rax", 0);
+        a.store(slot(128), "rax");
+        {
+            const none = a.unique("noKeep");
+            a.cmp("rdx", 3);
+            a.jcc("b", none);
+            a.store(slot(48), "r8");
+            a.lea("rcx", { base: "r8", disp: 32 });
+            a.call("rt.netFieldKeep");
+            a.store(slot(128), "rax");
+            a.load("r8", slot(48));
+            a.label(none);
         }
+        a.mov("rdx", "r8");
+        bytesOf(a, bad);
+        a.store(slot(48), "r10");
+        a.store(slot(56), "r11");
+        a.lea("rdx", { base: "r8", disp: 16 });
+        bytesOf(a, bad, "r10", "r11", "int32");
+        a.store(slot(64), "r10");
+        a.cmp("r11", 11);
+        a.jcc("b", bad);
+        a.loadSigned32("rax", { base: "r10", disp: 24 });
+        a.test("rax", "rax");
+        a.jcc("s", bad);
+        // 11 + 4 * count entries must exist.
+        a.mov("r9", "rax");
+        a.shl("r9", 2);
+        a.add("r9", 11);
+        a.cmp("r9", "r11");
+        a.jcc("a", bad);
+        a.store(slot(72), "rax");
+        // The array, 2 * count elements (undefined until each is stored).
+        {
+            const empty = a.unique("empty"),
+                made = a.unique("made");
+            a.test("rax", "rax");
+            a.jcc("e", empty);
+            a.lea("rcx", slot(88));
+            a.mov("rdx", "rax");
+            a.add("rdx", "rdx");
+            a.call("rt.newArrayLiteral");
+            a.jmp(made);
+            a.label(empty);
+            a.lea("rcx", slot(88));
+            a.mov("rdx", 1);
+            a.mov("r8", 0);
+            a.call("rt.newObject");
+            a.label(made);
+        }
+        a.mov("rax", 0);
+        a.store(slot(80), "rax");
+        a.label(loop);
+        a.load("rax", slot(80));
+        a.load("r9", slot(72));
+        a.cmp("rax", "r9");
+        a.jcc("ae", end);
+        // Two strings: [start, end) pairs at out[11 + 4 i] and out[13 + 4 i],
+        // stored into elements 2 i and 2 i + 1.
+        for (const part of [0, 8]) {
+            a.load("rax", slot(80));
+            a.shl("rax", 4);
+            a.add("rax", 44 + part);
+            a.load("r9", slot(64));
+            a.add("r9", "rax");
+            a.loadSigned32("r10", { base: "r9" });
+            a.loadSigned32("r11", { base: "r9", disp: 4 });
+            // Clamp to the bytes.
+            a.test("r10", "r10");
+            a.jcc("s", bad);
+            a.cmp("r11", "r10");
+            a.jcc("l", bad);
+            a.load("rax", slot(56));
+            a.cmp("r11", "rax");
+            a.jcc("g", bad);
+            a.sub("r11", "r10");
+            a.load("rax", slot(48));
+            a.add("r10", "rax");
+            a.load("r9", slot(128));
+            if (part === 0) {
+                a.load("r8", slot(80));
+                a.call("rt.netFieldName");
+                a.store(slot(120), "rdx");
+            } else {
+                a.load("r8", slot(120));
+                a.call("rt.netFieldValue");
+            }
+            a.load("r10", slot(96));
+            a.load("r10", { base: "r10", disp: O.elements });
+            a.load("r11", slot(80));
+            a.shl("r11", 5);
+            a.add("r10", "r11");
+            a.mov("r11", 4);
+            a.store({ base: "r10", disp: EL.values + part * 2 }, "r11");
+            a.store({ base: "r10", disp: EL.values + part * 2 + 8 }, "rax");
+        }
+        a.load("rax", slot(80));
+        a.add("rax", 1);
+        a.store(slot(80), "rax");
+        a.jmp(loop);
+        a.label(end);
         a.load("rcx", slot(40));
-        a.mov("rdx", 4);
-        a.store({ base: "rcx" }, "rdx");
-        a.store({ base: "rcx", disp: 8 }, "rax");
+        for (const part of [0, 8]) {
+            a.load("rax", slot(88 + part));
+            a.store({ base: "rcx", disp: part }, "rax");
+        }
         a.jmp(done);
         a.label(bad);
         undefinedResult(a);
@@ -1032,6 +1279,170 @@ export function emitHttpNative(b: RuntimeBuilder): void {
         a.label(done);
     });
 
+    // __nonaNetSlice(source, start, end, prototype): a new Uint8Array over
+    // its own buffer holding source[start, end) (clamped), whose prototype is
+    // the given object (Buffer.prototype) or %Uint8Array.prototype%. The
+    // constructor path (new Uint8Array(n) and Buffer.allocUnsafe) costs
+    // thousands of instructions in prototype resolution and argument
+    // coercion; this is three allocations and a block copy. No safepoint is
+    // reached between them (the collector runs only at compiled code's
+    // safepoints), so the blocks need no roots before the result is stored.
+    b.fn("rt.netSlice.code", 104, (a) => {
+        // Frame: 48 source pointer + start, 56 count, 64 prototype, 72 bytes
+        // block, 80 buffer object, 88 mode, 96 byte offset of the view.
+        a.store(slot(40), "rcx");
+        const bad = a.unique("bad"),
+            done = a.unique("done");
+        a.cmp("rdx", 3);
+        a.jcc("b", bad);
+        a.store(slot(32), "rdx");
+        {
+            const plain = a.unique("plain");
+            a.mov("rax", 0);
+            a.store(slot(88), "rax");
+            a.cmp("rdx", 5);
+            a.jcc("b", plain);
+            a.load("rax", { base: "r8", disp: 64 });
+            a.cmp("rax", 3);
+            a.jcc("ne", plain);
+            a.movsd("xmm0", { base: "r8", disp: 72 });
+            a.cvttsd2si("rax", "xmm0");
+            a.store(slot(88), "rax");
+            a.label(plain);
+        }
+        a.mov("rdx", "r8");
+        bytesOf(a, bad);
+        a.mov("r9", "r11");
+        intArg(a, 2, bad);
+        a.cmp("rax", "r9");
+        {
+            const ok = a.unique("ok");
+            a.jcc("le", ok);
+            a.mov("rax", "r9");
+            a.label(ok);
+        }
+        a.mov("r11", "rax");
+        intArg(a, 1, bad);
+        a.test("rax", "rax");
+        a.jcc("l", bad);
+        a.cmp("rax", "r11");
+        {
+            const ok = a.unique("ok");
+            a.jcc("le", ok);
+            a.mov("rax", "r11");
+            a.label(ok);
+        }
+        a.sub("r11", "rax");
+        a.add("r10", "rax");
+        a.store(slot(48), "r10");
+        a.store(slot(56), "r11");
+        {
+            const given = a.unique("given"),
+                chosen = a.unique("chosen");
+            a.lea("rax", { rip: "rt.uint8arrayPrototype" });
+            a.load("r9", slot(32));
+            a.cmp("r9", 4);
+            a.jcc("b", chosen);
+            a.load("r9", { base: "r8", disp: 48 });
+            a.cmp("r9", 5);
+            a.jcc("ne", chosen);
+            a.load("rax", { base: "r8", disp: 56 });
+            a.label(chosen);
+            a.store(slot(64), "rax");
+            a.label(given);
+        }
+        a.mov("rax", 0);
+        a.store(slot(96), "rax");
+        const own = a.unique("own"),
+            copied = a.unique("copied");
+        a.load("rax", slot(88));
+        a.cmp("rax", 1);
+        a.jcc("ne", own);
+        {
+            // A view of the source's buffer: its offset is the start's
+            // address relative to the buffer's bytes.
+            a.load("r9", { base: "r8", disp: 8 });
+            a.load("r9", { base: "r9", disp: T.buffer });
+            a.store(slot(80), "r9");
+            a.load("rax", slot(48));
+            a.load("r10", { base: "r9", disp: AB.bytes });
+            a.sub("rax", "r10");
+            a.store(slot(96), "rax");
+            a.jmp(copied);
+        }
+        a.label(own);
+        // The bytes: a raw block, not zeroed (it is overwritten here, or in
+        // mode 2 by the caller).
+        a.load("rcx", slot(56));
+        a.call("rt.allocRaw");
+        a.store(slot(72), "rax");
+        a.load("r10", slot(88));
+        a.cmp("r10", 2);
+        const buffer = a.unique("buffer");
+        a.jcc("e", buffer);
+        a.push("rsi");
+        a.push("rdi");
+        a.load("rsi", slot(48 + 16));
+        a.mov("rdi", "rax");
+        a.load("rcx", slot(56 + 16));
+        a.repMovsb();
+        a.pop("rdi");
+        a.pop("rsi");
+        a.label(buffer);
+        // The ArrayBuffer object (as rt.ArrayBuffer.construct lays it out).
+        a.mov("rcx", AB.size);
+        a.call("rt.alloc");
+        a.mov("r10", HeapKind.object);
+        a.store({ base: "rax", disp: H.kind - H.size }, "r10");
+        a.mov("r10", ArrayBufferKind);
+        a.store({ base: "rax", disp: O.kind }, "r10");
+        a.mov("r10", 0);
+        for (const offset of [O.properties, O.length, O.shape, O.flags])
+            a.store({ base: "rax", disp: offset }, "r10");
+        a.lea("r10", { rip: "rt.arraybufferPrototype" });
+        a.store({ base: "rax", disp: O.prototype }, "r10");
+        a.load("r10", slot(72));
+        a.store({ base: "rax", disp: AB.bytes }, "r10");
+        a.load("r10", slot(56));
+        a.store({ base: "rax", disp: AB.byteLength }, "r10");
+        a.mov("r10", 0);
+        a.store({ base: "rax", disp: AB.detached }, "r10");
+        a.mov("r10", -1);
+        a.store({ base: "rax", disp: AB.maxByteLength }, "r10");
+        a.store(slot(80), "rax");
+        a.label(copied);
+        // The view (as the typed array constructors lay it out).
+        a.mov("rcx", T.size);
+        a.call("rt.alloc");
+        a.mov("r10", HeapKind.object);
+        a.store({ base: "rax", disp: H.kind - H.size }, "r10");
+        a.mov("r10", TypedArrayKind);
+        a.store({ base: "rax", disp: O.kind }, "r10");
+        a.mov("r10", 0);
+        for (const offset of [O.properties, O.length, O.shape, O.flags])
+            a.store({ base: "rax", disp: offset }, "r10");
+        a.load("r10", slot(64));
+        a.store({ base: "rax", disp: O.prototype }, "r10");
+        a.load("r10", slot(80));
+        a.store({ base: "rax", disp: T.buffer }, "r10");
+        a.load("r10", slot(96));
+        a.store({ base: "rax", disp: T.byteOffset }, "r10");
+        a.load("r10", slot(56));
+        a.store({ base: "rax", disp: T.byteLength }, "r10");
+        a.store({ base: "rax", disp: T.length }, "r10");
+        a.store({ base: "rax", disp: T.fixedByteLength }, "r10");
+        a.mov("r10", 1);
+        a.store({ base: "rax", disp: T.elementType }, "r10");
+        a.load("rcx", slot(40));
+        a.mov("r10", 5);
+        a.store({ base: "rcx" }, "r10");
+        a.store({ base: "rcx", disp: 8 }, "rax");
+        a.jmp(done);
+        a.label(bad);
+        undefinedResult(a);
+        a.label(done);
+    });
+
     b.fn("rt.netCheck.code", 40, (a) => {
         a.store(slot(32), "rcx");
         const bad = a.unique("bad"),
@@ -1053,6 +1464,39 @@ export function emitHttpNative(b: RuntimeBuilder): void {
         // RCX index, R10 units, R11 count, R9 kind.
         a.mov("rcx", 0);
         a.label(loop);
+        // A field value four units at a time while each of them is 0x20-0x7e
+        // (as netParse does with bytes: a unit 0x80-0x9f or 0xff is flagged
+        // too and takes the unit step).
+        {
+            const unit = a.unique("unit");
+            a.cmp("r9", 1);
+            a.jcc("ne", unit);
+            a.lea("rax", { base: "rcx", disp: 4 });
+            a.cmp("rax", "r11");
+            a.jcc("a", unit);
+            a.mov("rax", "rcx");
+            a.add("rax", "rax");
+            a.add("rax", "r10");
+            a.load("rax", { base: "rax" });
+            a.mov("r8", 0xff00ff00ff00ff00n);
+            a.mov("rdx", "rax");
+            a.and("rdx", "r8");
+            a.jcc("ne", unit);
+            a.mov("r8", 0x007f007f007f007fn);
+            a.and("rax", "r8");
+            a.mov("r8", 0x0001000100010001n);
+            a.mov("rdx", "rax");
+            a.add("rdx", "r8");
+            a.mov("r8", 0x0020002000200020n);
+            a.sub("rax", "r8");
+            a.or("rax", "rdx");
+            a.mov("r8", 0x0080008000800080n);
+            a.and("rax", "r8");
+            a.jcc("ne", unit);
+            a.add("rcx", 4);
+            a.jmp(loop);
+            a.label(unit);
+        }
         a.cmp("rcx", "r11");
         {
             const end = a.unique("end");

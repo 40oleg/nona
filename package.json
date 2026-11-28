@@ -1,6 +1,6 @@
 {
     "name": "nona",
-    "version": "0.16.0",
+    "version": "0.36.0",
     "description": "Experimental JavaScript subset AOT compiler for native Windows, Linux, macOS and BSD executables",
     "private": true,
     "license": "MIT",
@@ -27,13 +27,20 @@
         "format:check": "prettier --check .",
         "check:proofs": "lake -d verification build",
         "check:programs": "npm run build && node --test --test-concurrency=4 dist/tests/program-corpus*.test.js",
+        "check:doc-links": "node scripts/check-doc-links.mjs",
         "compare": "npm run build && node scripts/compare.mjs",
         "compare:linux": "npm run build && node scripts/compare.mjs --linux",
         "test262:smoke": "npm run build && node scripts/test262-smoke.mjs",
         "check:weak-memory": "npm run build && node scripts/check-weak-memory.mjs",
         "site:dev": "npm --prefix site run dev",
         "site:build": "npm --prefix site run build",
-        "snapshot:programs": "npm run build && node scripts/snapshot-program-corpus.mjs"
+        "snapshot:programs": "npm run build && node scripts/snapshot-program-corpus.mjs",
+        "replay:inventory": "node scripts/semantic-replay/run.mjs --inventory pr",
+        "replay:public": "node scripts/semantic-replay/run.mjs pr",
+        "replay:candidate": "node scripts/semantic-replay/run.mjs candidate",
+        "test:replay-unit": "node --test --test-concurrency=1 tests/semantic-replay.test.ts",
+        "check:replay-types": "tsc -p scripts/semantic-replay/tsconfig.json",
+        "soak:http": "npm run build && node scripts/http-soak.mjs"
     },
     "devDependencies": {
         "@types/node": "^26.6.2",

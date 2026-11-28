@@ -4,8 +4,12 @@
 本页译自英文页面 [Performance](/guide/performance)，其内容来自 [`PERFORMANCE.md`](https://github.com/40oleg/nona/blob/main/PERFORMANCE.md)。英文版为准，且可能更新。`node bench/run.mjs` 可复现这些测量结果。
 :::
 
+::: tip
+与优化 C++ 的对比（算术、函数调用、UTF-16 字符串；2026-10-20）见 [docs/perf-cpp.md](https://github.com/40oleg/nona/blob/main/docs/perf-cpp.md)（英文）。
+:::
+
 ::: warning
-与 Node.js、Deno 和 Bun 的最新对比（2026-10-14）见[英文页面](/guide/performance#current-release-v0130-against-nodejs-deno-and-bun)：hello world 启动 2.7 ms、大小 1.1 MB，数组、对象、字符串和类型化数组的大多数微基准与 Node.js 持平。以下是 v0.7.0 测量结果的译文。
+v0.36.0 于 2026-11-23 测得的结果、Node.js、Deno 和 Bun 版本、测量所用提交及原始产物的哈希值见[英文页面](/guide/performance)。下方保留 v0.7.0 测量的历史译文，其中的数字不代表当前版本。
 :::
 
 测量于 2026-10-01，对象为 Nona `v0.7.0`（提交 `b31c4d6`）。脚本位于 [`bench/`](https://github.com/40oleg/nona/blob/main/bench/)；`node bench/run.mjs` 可以复现下面的每一张表。

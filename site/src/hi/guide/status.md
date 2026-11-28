@@ -2,7 +2,7 @@
 
 ## मौजूदा रिलीज़
 
-**v0.16.0** — देखें [चेंजलॉग](/changelog) (अंग्रेज़ी में)। Nona प्रयोगात्मक है: इसका सुरक्षा ऑडिट नहीं हुआ है और यह Node.js का सीधा विकल्प नहीं है।
+**v0.36.0** — देखें [चेंजलॉग](/changelog) (अंग्रेज़ी में)। Nona प्रयोगात्मक है: इसका सुरक्षा ऑडिट नहीं हुआ है और यह Node.js का सीधा विकल्प नहीं है।
 
 ## Test262 ऑडिट
 
@@ -36,7 +36,6 @@ v0.8.0 के ऑडिट में सात क्रैश भी मिल�
 
 भाषा और लाइब्रेरी की कमियाँ:
 
-- [#11](https://github.com/40oleg/nona/issues/11) — रनटाइम पर बने सोर्स के साथ `eval` और `Function`।
 - [#44](https://github.com/40oleg/nona/issues/44) — Promise रिएक्शन: समर्पित promise प्रकार और हर `then` के लिए एक रिकॉर्ड।
 
 प्रदर्शन, [रोडमैप](https://github.com/40oleg/nona/blob/main/docs/roadmap.md) की मुख्य दिशा:
@@ -49,7 +48,7 @@ v0.8.0 के ऑडिट में सात क्रैश भी मिल�
 
 ## विस्तृत रिपोर्ट
 
-- [0.17–0.20 के लिए ES2020 स्थिति](https://github.com/40oleg/nona/blob/main/docs/status.md) (रूसी में)
+- [0.17–0.20 के लिए ES2020 स्थिति](https://github.com/40oleg/nona/blob/main/docs/history/status.md) (रूसी में)
 - [रिलीज़ इतिहास](/changelog) और [डेवलपमेंट लॉग](https://github.com/40oleg/nona/blob/main/docs/history/development-log.md) (रूसी में)
 - [रोडमैप: V8 से प्रेरित योजना और लक्ष्य आर्किटेक्चर (अंग्रेज़ी में)](https://github.com/40oleg/nona/blob/main/docs/roadmap.md)
 - [रिलीज़ रोडमैप 0.4–0.20](https://github.com/40oleg/nona/blob/main/docs/history/release-roadmap-0.4-0.20.md) (रूसी में)

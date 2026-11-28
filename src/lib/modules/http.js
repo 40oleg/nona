@@ -1,14 +1,22 @@
-import { EventEmitter } from "node:events";
+import { EventEmitter, captureRejections } from "node:events";
 import { Buffer } from "node:buffer";
 import * as net from "node:net";
-import { Readable, defaults } from "nona:internal/stream";
+import { Readable, defaults, clock, defer } from "nona:internal/stream";
 import {
     parse as parseHead,
     latin1,
     write as writeString,
     copy as copyBytes,
     check as checkChars,
+    slice as sliceBytes,
+    headLines as nativeHeadLines,
+    lowerNames as nativeLowerNames,
+    headers as nativeHeaders,
+    rememberHeaders,
+    jsonBytes,
+    registerHttpJson,
 } from "nona:internal/native";
+const bufferPrototype = Buffer.prototype;
 
 export const METHODS = [
     "ACL",
@@ -195,8 +203,20 @@ function methodHash(text) {
         h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
     return h;
 }
-const methodByHash = new Map();
-for (const method of METHODS) methodByHash.set(methodHash(method), method);
+// A table indexed by the hash modulo its size (no two methods collide at
+// 512; a collision would make the longer-method check below fail, so the
+// size is checked when the module loads).
+const METHOD_TABLE = 512;
+const methodByHash = new Array(METHOD_TABLE).fill(undefined),
+    methodHashes = new Int32Array(METHOD_TABLE);
+for (const method of METHODS) {
+    const hash = methodHash(method),
+        slot = (hash >>> 0) % METHOD_TABLE;
+    if (methodByHash[slot] !== undefined)
+        throw new Error("HTTP method hash collision");
+    methodByHash[slot] = method;
+    methodHashes[slot] = hash;
+}
 // Lower-case header names: programs set the same few names over and over.
 const lowerNames = new Map();
 function lowerName(name) {
@@ -207,27 +227,42 @@ function lowerName(name) {
     }
     return lower;
 }
-const statusLines = new Map();
-function statusLine(code, message) {
-    if (message === STATUS_CODES[code]) {
-        let line = statusLines.get(code);
-        if (line === undefined) {
-            line = "HTTP/1.1 " + code + " " + message + "\r\n";
-            statusLines.set(code, line);
-        }
-        return line;
+// Status lines by code, for the standard reason phrase: {message, line}.
+// STATUS_CODES is read once per code (a program that edits it does so
+// before it serves).
+const statusLines = new Array(1000).fill(undefined);
+function standardStatus(code) {
+    let entry = statusLines[code];
+    if (entry === undefined) {
+        const message = STATUS_CODES[code] || "unknown";
+        entry = { message, line: "HTTP/1.1 " + code + " " + message + "\r\n" };
+        statusLines[code] = entry;
     }
+    return entry;
+}
+function statusLine(code, message) {
+    const standard = standardStatus(code);
+    if (message === standard.message) return standard.line;
     return "HTTP/1.1 " + code + " " + message + "\r\n";
 }
 let dateSecond = -1,
-    dateField = "";
-/** The Date header field, formatted once per second. */
+    dateField = "",
+    dateExpiry = 0;
+/**
+ * The Date header field, formatted once per second. The clock is read again
+ * when the event loop's time (one clock read per poll) says the second has
+ * passed; without a loop (clock.now is 0) it is read every time.
+ */
 function dateLine() {
-    const now = Date.now(),
-        second = (now / 1000) | 0;
-    if (second !== dateSecond) {
-        dateSecond = second;
-        dateField = "Date: " + new Date(now).toUTCString() + "\r\n";
+    const loop = clock.now;
+    if (loop >= dateExpiry) {
+        const now = Date.now(),
+            second = (now / 1000) | 0;
+        dateExpiry = loop === 0 ? 0 : loop + (1000 - (now - second * 1000));
+        if (second !== dateSecond) {
+            dateSecond = second;
+            dateField = "Date: " + new Date(now).toUTCString() + "\r\n";
+        }
     }
     return dateField;
 }
@@ -270,6 +305,7 @@ function runLater() {
     }
 }
 function hasListener(emitter, type) {
+    if (emitter._eventsCount === 0) return false;
     const events = emitter._events;
     return events !== undefined && events[type] !== undefined;
 }
@@ -295,7 +331,46 @@ const firstWins = new Set([
     "server",
     "user-agent",
 ]);
+/**
+ * The lower-case names of a raw header array, one per field: natively when
+ * it is a plain array of strings with distinct names (the usual request),
+ * else null and the caller merges repeated fields itself.
+ */
+const internedNames = [];
+// The strings of recent header fields, kept alive for the native field
+// cache: 128 entries of {name, value} (src/runtime/http-field-cache.ts).
+const fieldStrings = [];
+for (let i = 0; i < 256; i++) fieldStrings.push(undefined);
+function distinctLowerNames(raw) {
+    const lower = nativeLowerNames(raw, internedNames);
+    return lower === undefined ? null : lower;
+}
 function mergeHeaders(raw, joinDuplicates) {
+    const lower = distinctLowerNames(raw);
+    if (lower !== null) {
+        // No repeated names: every field is set once. The same names as a
+        // recent request give the same object natively (its shape is
+        // remembered when the fields are all strings).
+        let out = nativeHeaders(lower, raw);
+        if (out !== undefined) return out;
+        out = {};
+        let strings = true;
+        for (let i = 0; i < raw.length; i += 2) {
+            const field = lower[i >> 1],
+                value = raw[i + 1];
+            if (field === "set-cookie") {
+                strings = false;
+                out[field] = [value];
+            } else {
+                // An inherited name (a method, or a setter that defines the
+                // property itself) must keep being assigned.
+                if (field in Object.prototype) strings = false;
+                out[field] = value;
+            }
+        }
+        if (strings) rememberHeaders(out, lower);
+        return out;
+    }
     const out = {};
     for (let i = 0; i < raw.length; i += 2) {
         const field = lowerName(raw[i]),
@@ -318,25 +393,30 @@ function distinctHeaders(raw) {
     }
     return out;
 }
-/** The header lines of a request head copied by the server, as [name, value, ...]. */
-function headLines(head) {
-    const end = parseHead(head, 0, head.length, OUT),
-        raw = [];
-    if (end > 0)
-        for (let i = 0, n = OUT[6]; i < n; i++) {
-            const k = 11 + 4 * i;
-            raw.push(
-                latin1(head, OUT[k], OUT[k + 1]),
-                latin1(head, OUT[k + 2], OUT[k + 3]),
-            );
-        }
-    return raw;
-}
 
+// The message classes are base classes whose prototype chains are set
+// afterwards (as in Node.js, where they are functions): a derived
+// constructor pays for every level of super(), and a request creates two
+// messages. Their constructors initialize the emitter themselves (the base
+// constructors of Readable and EventEmitter do nothing else for them).
+// (Inlined in the hot constructors: a call is about 150 instructions.)
+function initEmitter(emitter) {
+    if (captureRejections) EventEmitter.call(emitter);
+    else {
+        emitter._events = { __proto__: null };
+        emitter._eventsCount = 0;
+        emitter._maxListeners = undefined;
+    }
+}
 // ---- IncomingMessage -----------------------------------------------------------
-export class IncomingMessage extends Readable {
+export class IncomingMessage {
     constructor(socket) {
-        super();
+        if (captureRejections) EventEmitter.call(this);
+        else {
+            this._events = { __proto__: null };
+            this._eventsCount = 0;
+            this._maxListeners = undefined;
+        }
         this.socket = socket;
     }
     get connection() {
@@ -346,8 +426,7 @@ export class IncomingMessage extends Readable {
         this.socket = value;
     }
     get rawHeaders() {
-        if (this._raw === null)
-            this._raw = this._head === null ? [] : headLines(this._head);
+        if (this._raw === null) this._raw = [];
         return this._raw;
     }
     set rawHeaders(value) {
@@ -413,7 +492,17 @@ export class IncomingMessage extends Readable {
     }
     // Like Node.js, a message destroys itself (and emits 'close') after 'end'.
     _ended_() {
-        if (!this._destroyed) this.destroy();
+        if (this._destroyed) return;
+        // A complete message with the stock destroy path: what destroy()
+        // would do, without its callback closure.
+        if (
+            this.complete &&
+            this.destroy === readableDestroy &&
+            this._destroy === IncomingMessage.prototype._destroy
+        ) {
+            this._destroyed = true;
+            defer(this, "_closeTask");
+        } else this.destroy();
     }
     /** The request's response is done: unread data is discarded. */
     _dump() {
@@ -446,6 +535,10 @@ export class IncomingMessage extends Readable {
         callback(error && this.listenerCount("error") > 0 ? error : null);
     }
 }
+Object.setPrototypeOf(IncomingMessage.prototype, Readable.prototype);
+const readableDestroy = Readable.prototype.destroy,
+    readablePush = Readable.prototype.push;
+Object.setPrototypeOf(IncomingMessage, Readable);
 defaults(IncomingMessage.prototype, {
     httpVersionMajor: 1,
     httpVersionMinor: 1,
@@ -460,7 +553,6 @@ defaults(IncomingMessage.prototype, {
     joinDuplicateHeaders: false,
     socket: null,
     _rawTrailers: null,
-    _head: null,
     _raw: null,
     _headers: null,
     _trailers: null,
@@ -475,9 +567,9 @@ defaults(IncomingMessage.prototype, {
  * name as given, value); messages carry a handful, so a linear search beats
  * any table. The head is composed once, when the first bytes are written.
  */
-export class OutgoingMessage extends EventEmitter {
+export class OutgoingMessage {
     constructor() {
-        super();
+        initEmitter(this);
     }
     get connection() {
         return this.socket;
@@ -498,20 +590,121 @@ export class OutgoingMessage extends EventEmitter {
         return false;
     }
     get writableCorked() {
-        return 0;
+        return this._corked;
     }
     get writableHighWaterMark() {
         return 16384;
     }
     get writableLength() {
+        let buffered = this._chunkLength;
+        if (buffered !== 0)
+            buffered +=
+                buffered.toString(16).length +
+                4 +
+                (!this._headerSent && this._header !== null
+                    ? this._header.length
+                    : 0);
         return (
-            this._outputSize + (this.socket ? this.socket.writableLength : 0)
+            this._outputSize +
+            buffered +
+            (this.socket && this.socket._httpMessage === this
+                ? this.socket.writableLength
+                : 0)
         );
     }
     get writableNeedDrain() {
-        return (
-            !this.destroyed && !this.finished && this.writableLength >= 16384
-        );
+        return !this.destroyed && !this.finished && this._needDrain;
+    }
+    /** A false public write owes one deferred drain, even if uncork sends it all. */
+    _writeResult(ok) {
+        if (this.socket !== null && this.socket.destroyed) return false;
+        if (!ok || this.writableLength >= this.writableHighWaterMark) {
+            this._needDrain = true;
+            this._watchDrain();
+            return false;
+        }
+        return true;
+    }
+    _watchDrain() {
+        // Waiting pipelined responses are activated by _flushOutput; they
+        // must not subscribe to another message's socket drain meanwhile.
+        const socket =
+            this.socket !== null && this.socket._httpMessage === this
+                ? this.socket
+                : null;
+        // A corked message can cross its HWM while a partial send leaves a
+        // socket tail below the socket HWM. That tail still owes us a drain.
+        if (socket !== null && socket.writableLength > 0)
+            socket._requestDrain();
+        if (socket !== this._drainSocket) {
+            this._unwatchDrain();
+            if (socket !== null && !socket.destroyed) {
+                this._drainSocket = socket;
+                this._onDrain = () => this._scheduleDrain();
+                this._onDrainError = (error) => this._cancelWrites(error);
+                this._onDrainClose = () => this._cancelWrites();
+                socket.on("drain", this._onDrain);
+                socket.on("error", this._onDrainError);
+                socket.on("close", this._onDrainClose);
+            }
+        }
+        this._scheduleDrain();
+    }
+    _unwatchDrain() {
+        const socket = this._drainSocket;
+        if (socket !== null) {
+            socket.removeListener("drain", this._onDrain);
+            socket.removeListener("error", this._onDrainError);
+            socket.removeListener("close", this._onDrainClose);
+            this._drainSocket = null;
+            this._onDrain = this._onDrainError = this._onDrainClose = null;
+        }
+    }
+    _scheduleDrain() {
+        if (!this._needDrain || this._drainScheduled) return;
+        this._drainScheduled = true;
+        queueMicrotask(() => {
+            this._drainScheduled = false;
+            const socket = this.socket;
+            if (
+                this.destroyed ||
+                this.finished ||
+                (socket && socket.destroyed)
+            ) {
+                this._needDrain = false;
+                this._unwatchDrain();
+            } else if (
+                this._needDrain &&
+                socket !== null &&
+                socket._httpMessage === this &&
+                !socket.connecting &&
+                !socket.writableNeedDrain &&
+                this.writableLength === 0
+            ) {
+                this._needDrain = false;
+                this._unwatchDrain();
+                this.emit("drain");
+            }
+        });
+    }
+    _cancelWrites(error) {
+        this._needDrain = false;
+        this._unwatchDrain();
+        error =
+            error ||
+            codedError(
+                "ERR_STREAM_DESTROYED",
+                "Cannot call write after a stream was destroyed",
+            );
+        if (this._chunks !== null) this._flushChunks(error);
+        const output = this._output;
+        this._output = null;
+        this._outputSize = 0;
+        if (output !== null)
+            for (let i = 1; i < output.length; i += 2) {
+                const callback = output[i];
+                if (callback) queueMicrotask(() => done(callback, error));
+            }
     }
     get closed() {
         return this._closed;
@@ -519,27 +712,97 @@ export class OutgoingMessage extends EventEmitter {
     get errored() {
         return null;
     }
-    /** Index of the field's entry in _fields ([key, name, value, ...]), or -1. */
+    /**
+     * Index of the field's entry in _fields ([key, name, value, info, ...];
+     * info is the name's record in fieldNames), or -1. The entries end at
+     * _fieldEnd: the array has room for more (undefined elements), so that
+     * adding a field stores into existing elements instead of appending.
+     */
     _find(key) {
         const fields = this._fields;
         if (fields !== null)
-            for (let i = 0; i < fields.length; i += 3)
+            for (let i = 0, end = this._fieldEnd; i < end; i += 4)
                 if (fields[i] === key) return i;
         return -1;
     }
     setHeader(name, value) {
         if (this._header !== null) throw headersSentError("set");
-        validateHeaderName(name);
-        validateHeaderValue(name, value);
-        const key = lowerName(name),
-            index = this._find(key);
-        const special = specialFields.get(key);
-        if (special !== undefined) this._special |= special;
+        // A name seen before (validated then): its key and special flags.
+        let info = fieldNames[name];
+        if (info === undefined) {
+            validateHeaderName(name);
+            const key = lowerName(name),
+                special = specialFields.get(key);
+            info = {
+                key,
+                special: special === undefined ? 0 : special,
+                checked: undefined,
+                bit: fieldKeyBit(key),
+                // The last line fieldLines composed for the name and value.
+                line: "",
+                lineValue: undefined,
+            };
+            if (fieldNameCount < 512) {
+                fieldNames[name] = info;
+                fieldNameCount++;
+            }
+        }
+        // The last string value validated for the name (the same literal
+        // is set on every response) is not checked again.
+        if (typeof value === "string") {
+            if (value !== info.checked) {
+                if (checkChars(value, 1) >= 0)
+                    throw codedError(
+                        "ERR_INVALID_CHAR",
+                        'Invalid character in header content ["' + name + '"]',
+                        TypeError,
+                    );
+                info.checked = value;
+            }
+        } else validateHeaderValue(name, value);
+        const key = info.key,
+            fields = this._fields,
+            bit = info.bit;
+        if (info.special !== 0) this._special |= info.special;
+        if (fields === null) {
+            this._fields = [key, name, value, info];
+            this._fieldEnd = 4;
+            this._keys = bit;
+            return this;
+        }
+        const end = this._fieldEnd;
+        // _keys has the bit of every key in _fields (removeHeader leaves
+        // it): a clear bit means the key is not there.
+        let index = -1;
+        if (bit !== 0 && (this._keys & bit) === 0) this._keys |= bit;
+        else
+            for (let i = 0; i < end; i += 4)
+                if (fields[i] === key) {
+                    index = i;
+                    break;
+                }
         if (index >= 0) {
-            this._fields[index + 1] = name;
-            this._fields[index + 2] = value;
-        } else if (this._fields === null) this._fields = [key, name, value];
-        else this._fields.push(key, name, value);
+            fields[index + 1] = name;
+            fields[index + 2] = value;
+            fields[index + 3] = info;
+        } else {
+            if (end < fields.length) {
+                fields[end] = key;
+                fields[end + 1] = name;
+                fields[end + 2] = value;
+                fields[end + 3] = info;
+            } else if (end === 4) {
+                // The second field: room for four.
+                // prettier-ignore
+                this._fields = [
+                    fields[0], fields[1], fields[2], fields[3],
+                    key, name, value, info,
+                    undefined, undefined, undefined, undefined,
+                    undefined, undefined, undefined, undefined,
+                ];
+            } else fields.push(key, name, value, info);
+            this._fieldEnd = end + 4;
+        }
         return this;
     }
     appendHeader(name, value) {
@@ -575,21 +838,21 @@ export class OutgoingMessage extends EventEmitter {
     getHeaderNames() {
         const out = [];
         if (this._fields !== null)
-            for (let i = 0; i < this._fields.length; i += 3)
+            for (let i = 0; i < this._fieldEnd; i += 4)
                 out.push(this._fields[i]);
         return out;
     }
     getRawHeaderNames() {
         const out = [];
         if (this._fields !== null)
-            for (let i = 1; i < this._fields.length; i += 3)
+            for (let i = 1; i < this._fieldEnd; i += 4)
                 out.push(this._fields[i]);
         return out;
     }
     getHeaders() {
         const out = Object.create(null);
         if (this._fields !== null)
-            for (let i = 0; i < this._fields.length; i += 3)
+            for (let i = 0; i < this._fieldEnd; i += 4)
                 out[this._fields[i]] = this._fields[i + 2];
         return out;
     }
@@ -609,7 +872,10 @@ export class OutgoingMessage extends EventEmitter {
         else if (key === "transfer-encoding") this._removedTE = true;
         else if (key === "date") this.sendDate = false;
         const index = this._find(key);
-        if (index >= 0) this._fields.splice(index, 3);
+        if (index >= 0) {
+            this._fields.splice(index, 4);
+            this._fieldEnd -= 4;
+        }
     }
     /**
      * Composes the head: the first line, the given fields (this message's own,
@@ -629,7 +895,7 @@ export class OutgoingMessage extends EventEmitter {
         if (fields === this) {
             const own = this._fields;
             if (own !== null)
-                for (let i = 0; i < own.length; i += 3)
+                for (let i = 0; i < this._fieldEnd; i += 4)
                     this._field(state, own[i + 1], own[i + 2], false);
         } else if (Array.isArray(fields)) {
             if (fields.length && Array.isArray(fields[0]))
@@ -676,10 +942,7 @@ export class OutgoingMessage extends EventEmitter {
                         server.keepAliveTimeout &&
                         this._defaultKeepAlive
                     )
-                        head += keepAliveLines(
-                            server.keepAliveTimeout,
-                            server.maxRequestsPerSocket,
-                        );
+                        head += keepAliveLines(server);
                     else head += "Connection: keep-alive\r\n";
                 }
             } else {
@@ -827,19 +1090,20 @@ export class OutgoingMessage extends EventEmitter {
             return socket._sendNow(bytes, length, callback);
         }
         if (socket !== null && socket._destroyed) {
-            if (callback && typeof callback === "function")
+            if (callback)
                 queueMicrotask(() =>
-                    callback(
-                        codedError(
-                            "ERR_STREAM_DESTROYED",
-                            "Cannot call write after a stream was destroyed",
-                        ),
+                    done(
+                        callback,
+                        socket.errored ||
+                            codedError(
+                                "ERR_STREAM_DESTROYED",
+                                "Cannot call write after a stream was destroyed",
+                            ),
                     ),
                 );
             return false;
         }
-        const copy = new Uint8Array(length);
-        copyBytes(bytes, 0, length, copy, 0);
+        const copy = sliceBytes(bytes, 0, length);
         if (this._output === null) this._output = [];
         this._output.push(copy, callback);
         this._outputSize += length;
@@ -860,6 +1124,7 @@ export class OutgoingMessage extends EventEmitter {
             }
             ok = socket._sendNow(bytes, bytes.length, callback);
         }
+        if (this._needDrain) this._watchDrain();
         return ok;
     }
     _implicitHeader() {
@@ -873,7 +1138,9 @@ export class OutgoingMessage extends EventEmitter {
             callback = encoding;
             encoding = null;
         }
-        return this._write(chunk, encoding, callback, false);
+        const ok = this._write(chunk, encoding, callback, false);
+        if (this.destroyed || this.finished) return false;
+        return this._writeResult(ok);
     }
     _write(chunk, encoding, callback, fromEnd) {
         if (typeof callback !== "function") callback = undefined;
@@ -914,6 +1181,20 @@ export class OutgoingMessage extends EventEmitter {
         }
         if (this.chunkedEncoding) {
             const length = byteLength(chunk, encoding);
+            // As in Node.js, a write corks the message until the next tick;
+            // the chunks written meanwhile go out as one chunk (uncork, end).
+            if (!fromEnd && this._corked === 0 && this.socket !== null) {
+                this._corked = 1;
+                queueMicrotask(() => {
+                    if (this._corked !== 0) this.uncork();
+                });
+            }
+            if (this._corked !== 0 && (length !== 0 || this._chunks !== null)) {
+                if (this._chunks === null) this._chunks = [];
+                this._chunks.push(chunk, encoding, callback);
+                this._chunkLength += length;
+                return this.writableLength < this.writableHighWaterMark;
+            }
             if (length === 0)
                 return this._headerSent
                     ? true
@@ -998,6 +1279,22 @@ export class OutgoingMessage extends EventEmitter {
             this._implicitHeader();
         }
         this.finished = true;
+        this._needDrain = false;
+        this._unwatchDrain();
+        if (this._corked !== 0) {
+            // The last data joins the chunks written in this tick (Node.js).
+            if (this._hasBody && this.chunkedEncoding && chunk) {
+                const length = byteLength(chunk, encoding);
+                if (length !== 0) {
+                    if (this._chunks === null) this._chunks = [];
+                    this._chunks.push(chunk, encoding, undefined);
+                    this._chunkLength += length;
+                }
+                chunk = null;
+            }
+            this._corked = 0;
+            if (this._chunks !== null) this._flushChunks();
+        }
         // Head, last data and terminator go out in one write.
         const done = this;
         if (chunk && this._hasBody) {
@@ -1031,6 +1328,17 @@ export class OutgoingMessage extends EventEmitter {
         else this._emit(null, null, null, null, done);
         return this;
     }
+    /**
+     * end(JSON.stringify(value, replacer, space)) without the intermediate
+     * string (#155): the JSON text is serialized straight into UTF-8 bytes, so
+     * Content-Length is their count and nothing is encoded again. A cycle or a
+     * BigInt throws before anything is sent; a value JSON.stringify returns
+     * undefined for ends the message without a body. The lowering sends
+     * x.end(JSON.stringify(...)) here when x.end is this method.
+     */
+    _endJson(value, replacer, space) {
+        return this.end(jsonBytes(value, replacer, space));
+    }
     /** Write completion when the message itself is the callback (no closure per message). */
     _sent(error) {
         if (!error) this._finished();
@@ -1057,6 +1365,7 @@ export class OutgoingMessage extends EventEmitter {
     destroy(error) {
         if (this.destroyed) return this;
         this.destroyed = true;
+        this._cancelWrites(error);
         if (this.socket) this.socket.destroy(error);
         else this.once("socket", (socket) => socket.destroy(error));
         return this;
@@ -1067,12 +1376,64 @@ export class OutgoingMessage extends EventEmitter {
             codedError("ERR_STREAM_CANNOT_PIPE", "Cannot pipe, not readable"),
         );
     }
-    cork() {}
-    uncork() {}
+    cork() {
+        this._corked++;
+    }
+    uncork() {
+        if (this._corked === 0) return;
+        if (--this._corked === 0 && this._chunks !== null) this._flushChunks();
+    }
+    /**
+     * Sends the chunks written while the message was corked as one chunk; a
+     * destroyed message reports the error to their callbacks instead.
+     */
+    _flushChunks(error) {
+        const chunks = this._chunks,
+            length = this._chunkLength;
+        this._chunks = null;
+        this._chunkLength = 0;
+        if (this.destroyed || error) {
+            if (!error)
+                error = codedError(
+                    "ERR_STREAM_DESTROYED",
+                    "Cannot call write after a stream was destroyed",
+                );
+            for (let i = 2; i < chunks.length; i += 3) {
+                const callback = chunks[i];
+                if (callback) queueMicrotask(() => callback(error));
+            }
+            return;
+        }
+        let prefix = length.toString(16) + "\r\n";
+        for (let i = 0; i < chunks.length; i += 3) {
+            this._emit(
+                prefix,
+                chunks[i],
+                chunks[i + 1],
+                i + 3 === chunks.length ? "\r\n" : null,
+                chunks[i + 2],
+            );
+            prefix = null;
+        }
+        if (this._needDrain) this._watchDrain();
+    }
 }
+Object.setPrototypeOf(OutgoingMessage.prototype, EventEmitter.prototype);
+Object.setPrototypeOf(OutgoingMessage, EventEmitter);
 defaults(OutgoingMessage.prototype, {
     _special: 0,
+    _corked: 0,
+    _chunks: null,
+    _chunkLength: 0,
+    _needDrain: false,
+    _drainScheduled: false,
+    _drainSocket: null,
+    _onDrain: null,
+    _onDrainError: null,
+    _onDrainClose: null,
     _fields: null,
+    _fieldEnd: 0,
+    _keys: 0,
     _connection: null,
     _header: null,
     _headerSent: false,
@@ -1119,6 +1480,21 @@ function byteLength(chunk, encoding) {
 // whose fields include none of them can use ServerResponse's fast path.
 const SPECIAL_ARRAY = 256,
     SPECIAL_REMOVED = 512;
+/** Header names given to setHeader: {key (lower case), special}. */
+// (A null-prototype object: a lookup by a name that is the same string
+// object as before, as literals are, hits the key hash cache.)
+const fieldNames = { __proto__: null };
+let fieldNameCount = 0;
+// One bit per lower-case key for the first 30 keys (OutgoingMessage._keys),
+// 0 for the others.
+const fieldKeyBits = { __proto__: null };
+let fieldKeyCount = 0;
+function fieldKeyBit(key) {
+    const bit = fieldKeyBits[key];
+    if (bit !== undefined) return bit;
+    if (fieldKeyCount >= 30) return 0;
+    return (fieldKeyBits[key] = 1 << fieldKeyCount++);
+}
 const specialFields = new Map([
     ["connection", 1],
     ["transfer-encoding", 2],
@@ -1129,27 +1505,66 @@ const specialFields = new Map([
     ["keep-alive", 64],
     ["cookie", 128],
 ]);
-/** The lines of one header field set with setHeader (validated then). */
-function fieldLines(name, value) {
-    if (!Array.isArray(value)) return name + ": " + value + "\r\n";
-    let lines = "";
-    for (let i = 0; i < value.length; i++)
-        lines += name + ": " + value[i] + "\r\n";
-    return lines;
+/** "Content-Length: N" and the end of the head, kept for small lengths. */
+const contentLengthLines = new Array(4096).fill(undefined);
+function contentLengthLine(length) {
+    if (length < 4096) {
+        let line = contentLengthLines[length];
+        if (line === undefined) {
+            line = "Content-Length: " + length + "\r\n\r\n";
+            contentLengthLines[length] = line;
+        }
+        return line;
+    }
+    return "Content-Length: " + length + "\r\n\r\n";
 }
-const keepAliveCache = new Map();
-function keepAliveLines(timeout, maxRequests) {
-    const key = timeout * 65536 + (~~maxRequests > 0 ? maxRequests : 0);
-    let lines = keepAliveCache.get(key);
-    if (lines === undefined) {
-        lines =
+/**
+ * The lines of one header field set with setHeader (validated then), info
+ * being the name's record. A program sets the same few fields with the same
+ * values on every response: the last line composed for a name is kept on
+ * its record and reused while its value is the same string.
+ */
+function fieldLines(info, name, value) {
+    if (Array.isArray(value)) {
+        let lines = "";
+        for (let i = 0; i < value.length; i++)
+            lines += name + ": " + value[i] + "\r\n";
+        return lines;
+    }
+    if (info.lineValue !== value) {
+        info.lineValue = value;
+        info.line = name + ": " + value + "\r\n";
+    }
+    return info.line;
+}
+/**
+ * The last head end() composed, its parts and its bytes. A server sends the
+ * same head on most responses (the same status line, field lines, Date,
+ * Connection and Content-Length lines): when every part is the same string
+ * as last time, the head is reused flat and its bytes are copied instead of
+ * concatenated and encoded again.
+ */
+let headParts = [],
+    headText = "",
+    headBytes = null;
+/** The Connection and Keep-Alive lines of a server, kept on it for its current settings. */
+function keepAliveLines(server) {
+    const timeout = server.keepAliveTimeout,
+        maxRequests = server.maxRequestsPerSocket;
+    if (
+        server._keepAliveLines === undefined ||
+        server._keepAliveFor !== timeout ||
+        server._keepAliveMax !== maxRequests
+    ) {
+        server._keepAliveFor = timeout;
+        server._keepAliveMax = maxRequests;
+        server._keepAliveLines =
             "Connection: keep-alive\r\nKeep-Alive: timeout=" +
             ((timeout / 1000) | 0) +
             (~~maxRequests > 0 ? ", max=" + maxRequests : "") +
             "\r\n";
-        keepAliveCache.set(key, lines);
     }
-    return lines;
+    return server._keepAliveLines;
 }
 
 // ---- Parse errors ------------------------------------------------------------------
@@ -1196,11 +1611,21 @@ function parseError(code, data, start, end, message) {
 }
 
 // ---- Chunked bodies --------------------------------------------------------------
+/** Server body chunks from this size on are views of node:net's read arena. */
+const shareBytes = 8192;
+/**
+ * During ServerConnection.onData with node:net's read arena: the end of the
+ * last shared chunk, 0 before one, or -1 when chunks must be copied. A module
+ * variable rather than a field: reads are never nested.
+ */
+let readShared = -1;
 /**
  * Decodes a chunked body fed in pieces. Partial size and trailer lines are
  * kept as text, so every byte offered is consumed until the message ends.
  * feed() returns the offset after the last byte of the message, -1 when the
- * piece was consumed and more is needed, or -2 on a malformed body.
+ * piece was consumed and more is needed, or -2 on a malformed body. With
+ * shared >= 0 (see ServerConnection.onData) large chunks are views of data
+ * and shared becomes the end of the last one.
  */
 class ChunkedDecoder {
     constructor(onChunk) {
@@ -1209,14 +1634,18 @@ class ChunkedDecoder {
         this.remaining = 0;
         this.line = "";
         this.trailers = [];
+        this.shared = -1;
     }
     feed(data, start, end) {
         let i = start;
         while (i < end) {
             if (this.state === 1) {
                 const n = Math.min(this.remaining, end - i);
-                const chunk = Buffer.allocUnsafe(n);
-                copyBytes(data, i, i + n, chunk, 0);
+                let chunk;
+                if (n >= shareBytes && this.shared >= 0) {
+                    chunk = sliceBytes(data, i, i + n, bufferPrototype, 1);
+                    this.shared = i + n;
+                } else chunk = sliceBytes(data, i, i + n, bufferPrototype);
                 i += n;
                 this.remaining -= n;
                 this.onChunk(chunk);
@@ -1263,9 +1692,14 @@ class ChunkedDecoder {
 }
 
 // ---- ServerResponse ----------------------------------------------------------------
-export class ServerResponse extends OutgoingMessage {
+export class ServerResponse {
     constructor(req, options) {
-        super();
+        if (captureRejections) EventEmitter.call(this);
+        else {
+            this._events = { __proto__: null };
+            this._eventsCount = 0;
+            this._maxListeners = undefined;
+        }
         this.req = req;
         if (req.method === "HEAD") this._hasBody = false;
         if (req.httpVersionMajor < 1 || req.httpVersionMinor < 1) {
@@ -1285,8 +1719,10 @@ export class ServerResponse extends OutgoingMessage {
         this.socket = socket;
         if (hasListener(this, "socket")) this.emit("socket", socket);
         if (this._output !== null) this._flushOutput();
+        else if (this._needDrain) this._watchDrain();
     }
     detachSocket(socket) {
+        this._unwatchDrain();
         if (socket._httpMessage === this) socket._httpMessage = null;
         this.socket = null;
     }
@@ -1386,7 +1822,8 @@ export class ServerResponse extends OutgoingMessage {
             !this.useChunkedEncodingByDefault ||
             (chunk !== undefined &&
                 chunk !== null &&
-                typeof chunk !== "string") ||
+                typeof chunk !== "string" &&
+                !(chunk instanceof Uint8Array)) ||
             this.finished ||
             this.destroyed
         )
@@ -1394,26 +1831,28 @@ export class ServerResponse extends OutgoingMessage {
         const code = this.statusCode | 0;
         if (code < 100 || code > 999 || code !== this.statusCode)
             return super.end(chunk, encoding, callback);
-        let message = this.statusMessage;
+        let standard = statusLines[code];
+        if (standard === undefined) standard = standardStatus(code);
+        let message = this.statusMessage,
+            head;
         if (!message) {
-            message = STATUS_CODES[code] || "unknown";
-            this.statusMessage = message;
-        } else if (
-            message !== STATUS_CODES[code] &&
-            checkChars(message, 1) >= 0
-        )
+            this.statusMessage = standard.message;
+            head = standard.line;
+        } else if (message === standard.message) head = standard.line;
+        else if (checkChars(message, 1) >= 0)
             return super.end(chunk, encoding, callback);
-        let head = statusLine(code, message);
-        const fields = this._fields;
-        if (fields !== null)
-            for (let i = 1; i < fields.length; i += 3)
-                head += fieldLines(fields[i], fields[i + 1]);
-        if (this.sendDate) head += dateLine();
+        else head = "HTTP/1.1 " + code + " " + message + "\r\n";
+        const date = !this.sendDate
+            ? ""
+            : clock.now < dateExpiry
+              ? dateField
+              : dateLine();
+        let connection;
         if (!this.shouldKeepAlive) {
             this._last = true;
-            head += "Connection: close\r\n";
+            connection = "Connection: close\r\n";
         } else if (this.maxRequestsOnConnectionReached)
-            head += "Connection: close\r\n";
+            connection = "Connection: close\r\n";
         else {
             const server =
                 this._connection === null ? null : this._connection.server;
@@ -1422,11 +1861,12 @@ export class ServerResponse extends OutgoingMessage {
                 server.keepAliveTimeout &&
                 this._defaultKeepAlive
             )
-                head += keepAliveLines(
-                    server.keepAliveTimeout,
-                    server.maxRequestsPerSocket,
-                );
-            else head += "Connection: keep-alive\r\n";
+                connection =
+                    server._keepAliveFor === server.keepAliveTimeout &&
+                    server._keepAliveMax === server.maxRequestsPerSocket
+                        ? server._keepAliveLines
+                        : keepAliveLines(server);
+            else connection = "Connection: keep-alive\r\n";
         }
         const hasBody =
             this._hasBody &&
@@ -1435,29 +1875,98 @@ export class ServerResponse extends OutgoingMessage {
             (code < 100 || code > 199);
         if (!hasBody) this._hasBody = false;
         const body = hasBody && chunk ? chunk : "";
+        // Bytes (a Buffer, or the UTF-8 of _endJson) are copied as they are.
+        const bytes = typeof body !== "string";
         // A large body that was just sent is likely sent again (a cached page):
         // its bytes are kept and copied instead of encoded twice per response.
-        const cached = body.length >= 2048 && body === lastBody;
-        const length =
-            body === ""
-                ? 0
-                : cached
-                  ? lastBytes.length
-                  : writeString(body, undefined, 0, false);
+        const cached = !bytes && body.length >= 2048 && body === lastBody;
+        const length = bytes
+            ? body.length
+            : body === ""
+              ? 0
+              : cached
+                ? lastBytes.length
+                : writeString(body, undefined, 0, false);
         this._contentLength = chunk
             ? typeof chunk === "string"
                 ? length || writeString(chunk, undefined, 0, false)
                 : chunk.length
             : 0;
-        if (hasBody)
-            head += "Content-Length: " + this._contentLength + "\r\n\r\n";
-        else head += "\r\n";
+        let ending = "\r\n";
+        if (hasBody) {
+            const length = this._contentLength,
+                line = length < 4096 ? contentLengthLines[length] : undefined;
+            ending = line !== undefined ? line : contentLengthLine(length);
+        }
+        // The head: the status line, the field lines, Date, Connection and
+        // the end (the last head when they are the same strings).
+        const fields = this._fields,
+            count = this._fieldEnd >> 2,
+            parts = headParts;
+        let same =
+            parts.length === count + 4 &&
+            parts[0] === head &&
+            parts[count + 1] === date &&
+            parts[count + 2] === connection &&
+            parts[count + 3] === ending;
+        // A field's line is the last head's when its record composed that
+        // line for the same value (array values compose new lines).
+        if (same)
+            for (let i = 0, k = 1; k <= count; i += 4, k++) {
+                const info = fields[i + 3];
+                if (
+                    info.lineValue !== fields[i + 2] ||
+                    parts[k] !== info.line
+                ) {
+                    same = false;
+                    break;
+                }
+            }
+        let reuse = false;
+        if (same) {
+            head = headText;
+            reuse = headBytes !== null;
+        } else {
+            if (parts.length !== count + 4) parts.length = count + 4;
+            parts[0] = head;
+            for (let i = 0, k = 1; k <= count; i += 4, k++) {
+                const line = fieldLines(
+                    fields[i + 3],
+                    fields[i + 1],
+                    fields[i + 2],
+                );
+                parts[k] = line;
+                head += line;
+            }
+            parts[count + 1] = date;
+            parts[count + 2] = connection;
+            parts[count + 3] = ending;
+            head += date;
+            head += connection;
+            head += ending;
+            headText = head;
+            headBytes = null;
+        }
         this._header = head;
         this.finished = true;
         const out = reserve(head.length + length);
-        let size = writeString(head, out, 0, true);
+        let size;
+        if (reuse) {
+            size = headBytes.length;
+            copyBytes(headBytes, 0, size, out, 0);
+        } else {
+            size = writeString(head, out, 0, true);
+            // A head sent a second time keeps its bytes.
+            if (same) {
+                headBytes = new Uint8Array(size);
+                copyBytes(out, 0, size, headBytes, 0);
+            }
+        }
         this._headerSent = true;
-        if (cached) {
+        if (bytes) {
+            copyBytes(body, 0, length, out, size);
+            size += length;
+        } else if (cached) {
             copyBytes(lastBytes, 0, length, out, size);
             size += length;
         } else if (length > 0) {
@@ -1469,13 +1978,36 @@ export class ServerResponse extends OutgoingMessage {
             }
             size += written;
         }
-        this._writeOut(out, size, this);
+        // The socket takes the bytes directly when it is this message's turn
+        // (what _writeOut would do, without its own call).
+        const socket = this.socket;
+        if (
+            socket !== null &&
+            socket._httpMessage === this &&
+            this._output === null &&
+            !socket.connecting &&
+            !socket._destroyed
+        )
+            socket._sendNow(out, size, this);
+        else this._writeOut(out, size, this);
         return this;
+    }
+    /** Write completion (the message is its own write callback): the connection moves on. */
+    _sent(error) {
+        if (error) return;
+        const socket = this.socket;
+        if (socket !== null && socket._hadError) return;
+        if (this._eventsCount !== 0 && hasListener(this, "finish"))
+            later(this, 0);
+        else this.writableFinished = true;
+        if (this._connection !== null) this._connection.finished(this);
     }
     _afterFinish() {
         if (this._connection !== null) this._connection.finished(this);
     }
 }
+Object.setPrototypeOf(ServerResponse.prototype, OutgoingMessage.prototype);
+Object.setPrototypeOf(ServerResponse, OutgoingMessage);
 defaults(ServerResponse.prototype, {
     statusCode: 200,
     statusMessage: undefined,
@@ -1484,6 +2016,19 @@ defaults(ServerResponse.prototype, {
     _expect_continue: false,
     req: null,
 });
+
+// The lowering's x.end(JSON.stringify(...)) (#155, json-response prelude):
+// end is one of the two end methods above, already read from x.
+if (registerHttpJson !== undefined) {
+    const apply = Reflect.apply;
+    registerHttpJson({
+        end: OutgoingMessage.prototype.end,
+        serverEnd: ServerResponse.prototype.end,
+        endJson(receiver, end, value, replacer, space) {
+            return apply(end, receiver, [jsonBytes(value, replacer, space)]);
+        },
+    });
+}
 
 // ---- Server --------------------------------------------------------------------------
 export class Server extends net.Server {
@@ -1542,14 +2087,21 @@ export class Server extends net.Server {
         for (const socket of this._connections.values()) socket.destroy();
     }
     closeIdleConnections() {
+        // As in Node.js, a connection is idle when no request is being
+        // received and its response has ended (end() was called), even if
+        // the write that completes it has not reported back yet; such a
+        // socket closes once its queued bytes are out.
         for (const socket of this._connections.values()) {
             const connection = socket._httpConnection;
-            if (
-                connection &&
-                connection.incoming.length === 0 &&
-                !socket._httpMessage
-            )
-                socket.destroy();
+            if (!connection || connection.waiting.length > 0) continue;
+            const incoming = connection.incoming,
+                message = socket._httpMessage;
+            if (incoming.length > 0 && !incoming[incoming.length - 1].complete)
+                continue;
+            if (message) {
+                if (!message.finished) continue;
+                socket.destroySoon();
+            } else if (incoming.length === 0) socket.destroy();
         }
     }
 }
@@ -1560,6 +2112,18 @@ export function createServer(options, requestListener) {
 const badRequest = "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n";
 const fieldsTooLarge =
     "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n";
+/**
+ * A request's body is complete: req.push(null), done here for the stock
+ * push (its property reads are shared by every kind of stream).
+ */
+function completeRequest(req) {
+    req.complete = true;
+    if (req.push !== readablePush) req.push(null);
+    else if (!req._destroyed && !req._ended) {
+        req._ended = true;
+        req._scheduleFlush();
+    }
+}
 /**
  * One accepted connection. The socket hands it every read directly
  * (socket._consumer); bytes that do not complete a head stay in pending.
@@ -1587,11 +2151,19 @@ class ServerConnection {
         socket.on("timeout", onServerSocketTimeout);
         if (server.timeout) socket.setTimeout(server.timeout);
     }
-    onData(bytes, n) {
+    /**
+     * bytes[0, n) were read. With arena (node:net's read arena) large body
+     * chunks are views of bytes instead of copies; the result is then how
+     * many bytes from the start the views cover (see keepRead in node:net).
+     */
+    onData(bytes, n, arena) {
         let data = bytes,
             end = n,
             start = 0;
-        if (this.pendingLength > 0) {
+        if (this.pendingLength === 0) readShared = arena ? 0 : -1;
+        else {
+            // Bytes copied into pending are never shared: pending is reused.
+            readShared = -1;
             const total = this.pendingLength + n;
             if (this.pending.length < total) {
                 const grown = new Uint8Array(
@@ -1627,22 +2199,22 @@ class ServerConnection {
                     this.fail(
                         parseError("HPE_HEADER_OVERFLOW", data, start, end),
                     );
-                    return;
+                    return readShared;
                 }
                 break;
             }
             if (result < 0) {
                 this.fail(parseError(nativeErrors[-result], data, start, end));
-                return;
+                return readShared;
             }
             if (
                 result - OUT[10] >
                 (this.server.maxHeaderSize || maxHeaderSize)
             ) {
                 this.fail(parseError("HPE_HEADER_OVERFLOW", data, start, end));
-                return;
+                return readShared;
             }
-            if (!this.request(data, start, result, end)) return;
+            if (!this.request(data, start, result, end)) return readShared;
             start = result;
         }
         if (start < end && !this.stopped) {
@@ -1655,13 +2227,20 @@ class ServerConnection {
             }
             this.pendingLength = rest;
         }
+        return readShared;
     }
     /** A complete head in data[start, headEnd): creates the request and its response. Returns false to stop reading. */
     request(data, start, headEnd, end) {
         const server = this.server,
             socket = this.socket;
-        const method = methodByHash.get(OUT[9]);
-        if (method === undefined || method.length !== OUT[1] - OUT[0]) {
+        const hash = OUT[9],
+            slot = (hash >>> 0) % METHOD_TABLE,
+            method = methodByHash[slot];
+        if (
+            method === undefined ||
+            methodHashes[slot] !== hash ||
+            method.length !== OUT[1] - OUT[0]
+        ) {
             this.fail(parseError("HPE_INVALID_METHOD", data, start, end));
             return false;
         }
@@ -1682,10 +2261,9 @@ class ServerConnection {
             req.httpVersionMinor = minor;
             req.httpVersion = major + "." + minor;
         }
-        const lineStart = OUT[10],
-            head = new Uint8Array(headEnd - lineStart);
-        copyBytes(data, lineStart, headEnd, head, 0);
-        req._head = head;
+        // The header lines as strings now (one native call): the bytes
+        // belong to the shared read buffer.
+        req._raw = nativeHeadLines(data, OUT, fieldStrings);
         if (server.joinDuplicateHeaders) req.joinDuplicateHeaders = true;
         // Body framing.
         let chunked = false,
@@ -1757,7 +2335,7 @@ class ServerConnection {
             }
         }
         if (this.keepAliveSet) {
-            socket.setTimeout(server.timeout || 0);
+            socket._idleTimeout(server.timeout || 0);
             this.keepAliveSet = false;
         }
         this.incoming.push(req);
@@ -1775,8 +2353,7 @@ class ServerConnection {
             this.decoder = null;
             this.bodyRemaining = length;
         } else {
-            req.complete = true;
-            req.push(null);
+            completeRequest(req);
         }
         if (major === 1 && minor === 1) {
             if (server.requireHostHeader && (flags & F_HOST) === 0) {
@@ -1818,31 +2395,47 @@ class ServerConnection {
     }
     deliver(chunk) {
         const req = this.body;
+        if (req._destroyed) return;
+        // A flowing request with nothing queued and no decoder gets the
+        // chunk at once, as push() would give it.
         if (
-            !req._destroyed &&
-            req.push(chunk) === false &&
-            !this.socket.isPaused()
+            req._flowing === true &&
+            req._queued === 0 &&
+            !req._flushScheduled &&
+            req._decoder === null &&
+            !req._ended &&
+            req.push === readablePush
         ) {
+            req.emit("data", chunk);
+            return;
+        }
+        if (req.push(chunk) === false && !this.socket.isPaused()) {
             req._socketPaused = true;
             this.socket.pause();
         }
     }
     fixedBody(data, start, end) {
-        const n = Math.min(this.bodyRemaining, end - start);
-        const chunk = Buffer.allocUnsafe(n);
-        copyBytes(data, start, start + n, chunk, 0);
+        const n =
+            this.bodyRemaining < end - start ? this.bodyRemaining : end - start;
+        let chunk;
+        if (n >= shareBytes && readShared >= 0) {
+            chunk = sliceBytes(data, start, start + n, bufferPrototype, 1);
+            readShared = start + n;
+        } else chunk = sliceBytes(data, start, start + n, bufferPrototype);
         this.bodyRemaining -= n;
         this.deliver(chunk);
         if (this.bodyRemaining === 0) {
             const req = this.body;
             this.body = null;
-            req.complete = true;
-            req.push(null);
+            completeRequest(req);
         }
         return start + n;
     }
     chunkedBody(data, start, end) {
-        const result = this.decoder.feed(data, start, end);
+        const decoder = this.decoder;
+        decoder.shared = readShared;
+        const result = decoder.feed(data, start, end);
+        readShared = decoder.shared;
         if (result === -2) {
             this.fail(parseError("HPE_INVALID_CHUNK_SIZE", data, start, end));
             return -1;
@@ -1852,8 +2445,7 @@ class ServerConnection {
         req.rawTrailers = this.decoder.trailers;
         this.body = null;
         this.decoder = null;
-        req.complete = true;
-        req.push(null);
+        completeRequest(req);
         return result;
     }
     onEnd() {
@@ -1894,15 +2486,17 @@ class ServerConnection {
         const req = res.req,
             socket = this.socket,
             server = this.server;
-        if (this.incoming[0] === req) this.incoming.shift();
+        const incoming = this.incoming;
+        if (incoming.length === 1 && incoming[0] === req) incoming.pop();
+        else if (incoming[0] === req) incoming.shift();
         else {
-            const index = this.incoming.indexOf(req);
-            if (index >= 0) this.incoming.splice(index, 1);
+            const index = incoming.indexOf(req);
+            if (index >= 0) incoming.splice(index, 1);
         }
         if (!req._consuming) req._dump();
         if (socket._httpMessage === res) socket._httpMessage = null;
         res.socket = null;
-        if (hasListener(res, "close")) later(res, 1);
+        if (res._eventsCount !== 0 && hasListener(res, "close")) later(res, 1);
         else res._closed = true;
         if (res._last) socket.destroySoon();
         else if (this.waiting.length > 0) {
@@ -1911,7 +2505,7 @@ class ServerConnection {
             socket._httpMessage = next;
             if (next._output !== null) next._flushOutput();
         } else if (server.keepAliveTimeout) {
-            socket.setTimeout(
+            socket._idleTimeout(
                 server.keepAliveTimeout + server.keepAliveTimeoutBuffer,
             );
             this.keepAliveSet = true;
@@ -1934,12 +2528,14 @@ function onServerSocketClose() {
     const active = this._httpMessage;
     if (active) {
         active.destroyed = true;
+        active._cancelWrites();
         active._closed = true;
         active.emit("close");
     }
     while (connection.waiting.length > 0) {
         const res = connection.waiting.shift();
         res.destroyed = true;
+        res._cancelWrites();
         res._closed = true;
         res.emit("close");
     }
@@ -1980,6 +2576,11 @@ export class Agent extends EventEmitter {
         this.scheduling = this.options.scheduling || "lifo";
         this.maxTotalSockets = this.options.maxTotalSockets || Infinity;
         this.totalSocketCount = 0;
+        this._releasedSockets = [];
+        this._cancelledRequests = Object.create(null);
+        this._queueNames = Object.create(null);
+        this._queueOrder = 0;
+        this._draining = false;
     }
     static get defaultMaxSockets() {
         return Infinity;
@@ -2000,30 +2601,149 @@ export class Agent extends EventEmitter {
         return name;
     }
     addRequest(req, options) {
+        if (req.destroyed) return;
         options = Object.assign({ __proto__: null }, options, this.options);
         const name = this.getName(options);
-        const free = this.freeSockets[name];
-        let socket;
-        while (free !== undefined && free.length > 0) {
-            const candidate =
-                this.scheduling === "fifo" ? free.shift() : free.pop();
-            if (free.length === 0) delete this.freeSockets[name];
-            if (!candidate.destroyed) {
-                socket = candidate;
-                break;
-            }
-        }
-        if (socket !== undefined) {
-            this.reuseSocket(socket, req);
-            list(this.sockets, name).push(socket);
-            assignSocket(this, req, socket);
-        } else if (
-            (this.sockets[name] === undefined ||
-                this.sockets[name].length < this.maxSockets) &&
-            this.totalSocketCount < this.maxTotalSockets
+        req._queuedAgentName = name;
+        req._queuedAgentOptions = options;
+        req._agentQueueOrder = ++this._queueOrder;
+        this._queueNames[name] = true;
+        list(this.requests, name).push(req);
+        this._drain(name);
+    }
+    removeRequest(req) {
+        const name = req._queuedAgentName;
+        if (name !== undefined) removeFrom(this.requests, name, req);
+        req._queuedAgentName = undefined;
+        req._queuedAgentOptions = undefined;
+        req._agentQueueOrder = undefined;
+        if (
+            name !== undefined &&
+            !this.requests[name] &&
+            !this._cancelledRequests[name]
+        )
+            delete this._queueNames[name];
+    }
+    _cancelRequest(req) {
+        const name = req._queuedAgentName;
+        const cancelled = list(this._cancelledRequests, name);
+        let index = cancelled.length;
+        while (index > 0 && cancelled[index - 1].order > req._agentQueueOrder)
+            index--;
+        cancelled.splice(index, 0, {
+            order: req._agentQueueOrder,
+            req,
+        });
+        this.removeRequest(req);
+        // Node reports queued cancellation when a socket can be offered. Keep
+        // just the terminal notification, without connection options/payloads.
+        this._drain(name);
+    }
+    _nextRequest(name, offered) {
+        const waiting = this.requests[name];
+        while (
+            waiting !== undefined &&
+            waiting.length > 0 &&
+            waiting[0].destroyed
+        )
+            this.removeRequest(waiting[0]);
+        const cancelled = this._cancelledRequests[name];
+        while (
+            cancelled !== undefined &&
+            cancelled.length > 0 &&
+            (!waiting ||
+                waiting.length === 0 ||
+                cancelled[0].order < waiting[0]._agentQueueOrder)
         ) {
-            assignSocket(this, req, this.createSocket(req, options));
-        } else list(this.requests, name).push(req);
+            const active = this.sockets[name] || [],
+                free = this.freeSockets[name] || [];
+            if (
+                offered !== name &&
+                free.length === 0 &&
+                (active.length >= this.maxSockets ||
+                    (offered === undefined &&
+                        this.totalSocketCount >= this.maxTotalSockets))
+            )
+                return undefined;
+            const entry = cancelled.shift();
+            if (cancelled.length === 0) {
+                delete this._cancelledRequests[name];
+                if (!this.requests[name]) delete this._queueNames[name];
+            }
+            defer(entry.req, "_finishDestroy");
+        }
+        if (waiting !== undefined && waiting.length > 0) {
+            const req = waiting[0];
+            return req;
+        }
+        return undefined;
+    }
+    /** One iterative pump also covers synchronous/reentrant socket callbacks. */
+    _drain(preferred) {
+        this._drainAgain = true;
+        if (preferred !== undefined) this._drainPreferred = preferred;
+        if (this._draining) return;
+        this._draining = true;
+        try {
+            while (this._drainAgain) {
+                this._drainAgain = false;
+                while (this._releasedSockets.length > 0)
+                    this._releaseOne(this._releasedSockets.shift());
+                const names = Object.keys(this._queueNames);
+                const preferred = this._drainPreferred;
+                this._drainPreferred = undefined;
+                if (preferred !== undefined) {
+                    const index = names.indexOf(preferred);
+                    if (index >= 0) names.splice(index, 1);
+                    names.unshift(preferred);
+                }
+                for (const name of names) {
+                    let req;
+                    while ((req = this._nextRequest(name)) !== undefined) {
+                        const free = this.freeSockets[name];
+                        let socket;
+                        while (free !== undefined && free.length > 0) {
+                            const candidate =
+                                this.scheduling === "fifo"
+                                    ? free[0]
+                                    : free[free.length - 1];
+                            if (!candidate.destroyed) {
+                                removeFrom(this.freeSockets, name, candidate);
+                                socket = candidate;
+                                break;
+                            }
+                            this.removeSocket(candidate);
+                        }
+                        if (socket !== undefined) {
+                            this.reuseSocket(socket, req);
+                            list(this.sockets, name).push(socket);
+                        } else {
+                            const active = this.sockets[name];
+                            if (
+                                (active !== undefined &&
+                                    active.length >= this.maxSockets) ||
+                                this.totalSocketCount >= this.maxTotalSockets
+                            )
+                                break;
+                            try {
+                                socket = this.createSocket(
+                                    req,
+                                    req._queuedAgentOptions,
+                                );
+                            } catch (error) {
+                                this.removeRequest(req);
+                                throw error;
+                            }
+                        }
+                        this.removeRequest(req);
+                        assignSocket(this, req, socket);
+                        if (this._releasedSockets.length > 0) break;
+                    }
+                }
+            }
+        } finally {
+            this._draining = false;
+        }
     }
     createSocket(req, options) {
         options = Object.assign({ __proto__: null }, options, this.options);
@@ -2041,16 +2761,35 @@ export class Agent extends EventEmitter {
     }
     /** The response on socket is complete and its request finished. */
     _release(socket) {
+        const active = this.sockets[socket._agentName];
+        if (
+            socket._agentReleased ||
+            active === undefined ||
+            active.indexOf(socket) < 0
+        )
+            return;
+        socket._agentReleased = true;
+        this._releasedSockets.push(socket);
+        this._drain(socket._agentName);
+    }
+    _releaseOne(socket) {
         const name = socket._agentName;
+        const active = this.sockets[name];
+        if (active === undefined || active.indexOf(socket) < 0) {
+            socket._agentReleased = false;
+            return;
+        }
         this.emit("free", socket, socket._agentOptions);
+        socket._agentReleased = false;
+        if (active.indexOf(socket) < 0) return;
         if (!socket.writable || socket.destroyed) {
             socket.destroy();
             return;
         }
-        const waiting = this.requests[name];
-        if (waiting !== undefined && waiting.length > 0) {
-            const req = waiting.shift();
-            if (waiting.length === 0) delete this.requests[name];
+        const waiting = this._nextRequest(name, name);
+        if (waiting !== undefined) {
+            const req = waiting;
+            this.removeRequest(req);
             assignSocket(this, req, socket);
             return;
         }
@@ -2073,28 +2812,24 @@ export class Agent extends EventEmitter {
         removeFrom(this.sockets, name, socket);
         free.push(socket);
         socket.once("error", freeSocketError);
+        // Node can offer an idle connection to cross-origin cancellation. Only
+        // terminal notifications use this opportunity: idle sockets still count,
+        // and an earlier eligible live request retains its turn.
+        for (const pending of Object.keys(this._queueNames)) {
+            const active = this.sockets[pending] || [];
+            if (pending !== name && active.length >= this.maxSockets) continue;
+            if (this._nextRequest(pending, name) !== undefined) break;
+        }
     }
     removeSocket(socket) {
         const name = socket._agentName;
         if (
             removeFrom(this.sockets, name, socket) |
             removeFrom(this.freeSockets, name, socket)
-        )
-            this.totalSocketCount--;
-        const waiting = this.requests[name];
-        if (
-            waiting !== undefined &&
-            waiting.length > 0 &&
-            (this.sockets[name] === undefined ||
-                this.sockets[name].length < this.maxSockets)
         ) {
-            const req = waiting.shift();
-            if (waiting.length === 0) delete this.requests[name];
-            assignSocket(
-                this,
-                req,
-                this.createSocket(req, socket._agentOptions),
-            );
+            this.totalSocketCount--;
+            socket.removeListener("error", freeSocketError);
+            this._drain(name);
         }
     }
     keepSocketAlive(socket) {
@@ -2375,8 +3110,11 @@ export class ClientRequest extends OutgoingMessage {
                         codedError("ABORT_ERR", "The operation was aborted"),
                     );
             if (signal.aborted) abort();
-            else if (typeof signal.addEventListener === "function")
+            else if (typeof signal.addEventListener === "function") {
+                this._abortSignal = signal;
+                this._abortListener = abort;
                 signal.addEventListener("abort", abort, { once: true });
+            }
         }
     }
     _implicitHeader() {
@@ -2386,42 +3124,137 @@ export class ClientRequest extends OutgoingMessage {
     abort() {
         if (this.aborted) return;
         this.aborted = true;
-        queueMicrotask(() => this.emit("abort"));
+        defer(this, "_abortTask");
         this.destroy();
+    }
+    _abortTask() {
+        this.emit("abort");
     }
     destroy(error) {
         if (this.destroyed) return this;
         this.destroyed = true;
         if (this.res) this.res._dump();
         this._destroyError = error;
+        if (this.socket && this._chunks !== null) {
+            this._destroyChunks = this._chunks;
+            // Stream tasks run before the socket's close task, including when
+            // destroy is called from its deferred assignment or abort task.
+            defer(this, "_finishDestroyWrites");
+        }
+        if (this.socket) {
+            // Corked callbacks belong to the deferred completion above; cancel
+            // encoded output and drain listeners without flushing that batch.
+            this._chunks = null;
+            this._chunkLength = 0;
+            this._cancelWrites(error);
+        }
+        this._clearRequest();
+        if (!this.socket) this._cancelWrites(error);
         if (this.socket) this.socket.destroy(error);
-        else
-            queueMicrotask(() => {
-                this._error(
-                    error || (this.res ? null : hangUp("socket hang up")),
-                );
-                this._closed = true;
-                this.emit("close");
-            });
+        else if (this._queuedAgentName !== undefined)
+            this.agent._cancelRequest(this);
+        else if (!this._offeredSocket) defer(this, "_finishDestroy");
         return this;
+    }
+    _flushChunks(error) {
+        // Auto-uncork may run before a destroyed socket's error/close task.
+        // Leave its batch for that task so the original error and ordering
+        // survive instead of sending it to an already destroyed transport.
+        if (this.socket && this.socket.destroyed && !this.destroyed) return;
+        super._flushChunks(error);
+    }
+    _cancelWrites(error) {
+        // Encoded request output is still message-owned until _flushOutput
+        // detaches it for the socket. Discard it without completing unsent
+        // callbacks, even if a socket has already been assigned.
+        this._output = null;
+        this._outputSize = 0;
+        super._cancelWrites(error);
+    }
+    _finishDestroyWrites(error) {
+        const chunks = this._destroyChunks || this._chunks;
+        this._destroyChunks = null;
+        // Detach corked callbacks before cancelling output/drain state, so
+        // socket error/close retains their original error and callback order.
+        this._chunks = null;
+        this._chunkLength = 0;
+        this._cancelWrites(error || this._destroyError);
+        this._clearRequest();
+        if (!chunks) return;
+        // Socket error/close tasks also run before auto-uncork. Detach the
+        // batch before user callbacks can destroy or uncork the request again.
+        const emitError = error || this._destroyError;
+        if (!error)
+            error =
+                this._destroyError ||
+                codedError(
+                    "ERR_STREAM_DESTROYED",
+                    "Cannot call write after a stream was destroyed",
+                );
+        if (emitError) this._error(error);
+        for (let i = 2; i < chunks.length; i += 3) {
+            const callback = chunks[i];
+            if (callback) callback(error);
+        }
+    }
+    _clearRequest() {
+        // Queued writes have no socket to complete their callbacks. Assigned
+        // corked writes keep their completion task across this cleanup.
+        this._output = null;
+        this._outputSize = 0;
+        this._chunks = null;
+        this._chunkLength = 0;
+        if (this._connectListener && this.socket)
+            this.socket.removeListener("connect", this._connectListener);
+        this._connectListener = null;
+        if (this._abortSignal) {
+            this._abortSignal.removeEventListener("abort", this._abortListener);
+            this._abortSignal = null;
+            this._abortListener = null;
+        }
+        if (this.destroyed) {
+            this.removeAllListeners("response");
+            this.removeAllListeners("finish");
+            this.removeAllListeners("socket");
+            this.removeAllListeners("timeout");
+        }
+    }
+    _finishDestroy() {
+        if (this._closed) return;
+        const error = this._destroyError;
+        this._destroyError = null;
+        this._error(
+            error ||
+                (!this.res && (!this.aborted || this.socket)
+                    ? hangUp("socket hang up")
+                    : null),
+        );
+        this._closed = true;
+        this.emit("close");
     }
     _error(error) {
         if (error === null || this._errorEmitted) return;
         this._errorEmitted = true;
         this.emit("error", error);
     }
+    // A deferred stream task, like the process.nextTick Node.js uses: it runs
+    // before the 'close' of a response whose 'end' freed the socket.
     onSocket(socket) {
-        queueMicrotask(() => this._useSocket(socket));
+        this._offeredSocket = socket;
+        defer(this, "_offeredSocketTask");
+    }
+    _offeredSocketTask() {
+        const socket = this._offeredSocket;
+        this._offeredSocket = null;
+        this._useSocket(socket);
     }
     _useSocket(socket) {
         if (this.destroyed) {
+            // The offer itself is deferred. Cancellation may have happened
+            // after the Agent dequeued us but before this task could run.
             if (this.agent) this.agent._release(socket);
             else socket.destroy();
-            if (!this._closed) {
-                this._error(this._destroyError || null);
-                this._closed = true;
-                this.emit("close");
-            }
+            this._finishDestroy();
             return;
         }
         this.socket = socket;
@@ -2432,15 +3265,19 @@ export class ClientRequest extends OutgoingMessage {
         if (this.timeout !== undefined)
             socket.on("timeout", onClientSocketTimeout);
         this.emit("socket", socket);
-        if (socket.connecting)
-            socket.once("connect", () => this._flushWhenReady());
-        else this._flushWhenReady();
+        if (this.destroyed) return;
+        if (socket.connecting) {
+            this._connectListener = () => this._flushWhenReady();
+            socket.once("connect", this._connectListener);
+        } else this._flushWhenReady();
     }
     _flushWhenReady() {
+        this._connectListener = null;
         const socket = this.socket;
         if (socket === null || socket._httpMessage !== this || socket.destroyed)
             return;
         if (this._output !== null) this._flushOutput();
+        else if (this._needDrain) this._watchDrain();
     }
     _afterFinish() {
         this._requestDone = true;
@@ -2450,6 +3287,7 @@ export class ClientRequest extends OutgoingMessage {
     _release() {
         if (this._released) return;
         this._released = true;
+        this._clearRequest();
         const socket = this.socket;
         socket.removeListener("error", onClientSocketError);
         socket.removeListener("close", onClientSocketClose);
@@ -2458,8 +3296,10 @@ export class ClientRequest extends OutgoingMessage {
         if (this.timeout !== undefined) socket.setTimeout(0);
         if (this.res) this.res.socket = null;
         queueMicrotask(() => {
-            this._closed = true;
-            this.emit("close");
+            if (!this._closed) {
+                this._closed = true;
+                this.emit("close");
+            }
             if (this.agent) this.agent._release(socket);
             else socket.destroy();
         });
@@ -2492,25 +3332,27 @@ function onClientSocketError(error) {
     const req = this._httpMessage;
     if (!req) return;
     this._hadError = true;
+    req._destroyError = error;
+    req._finishDestroyWrites(error);
     req._error(error);
 }
 function onClientSocketClose() {
     const req = this._httpMessage;
     if (!req || req.socket !== this) return;
+    this._httpMessage = null;
+    this._consumer = null;
+    this.removeListener("error", onClientSocketError);
+    this.removeListener("close", onClientSocketClose);
+    this.removeListener("timeout", onClientSocketTimeout);
     req.destroyed = true;
+    req._finishDestroyWrites();
     const res = req.res;
     if (res) {
         if (!res.complete) res.destroy(hangUp("aborted"));
-        req._closed = true;
-        req.emit("close");
+        req._finishDestroy();
         if (!res.aborted && res.readable) res.push(null);
     } else {
-        if (!this._hadError) {
-            this._hadError = true;
-            req._error(hangUp("socket hang up"));
-        }
-        req._closed = true;
-        req.emit("close");
+        req._finishDestroy();
     }
 }
 function onClientSocketTimeout() {
@@ -2558,8 +3400,12 @@ class ResponseReader {
                 if (next === -2) continue; // informational response: read the next head
             } else if (this.mode === 1) {
                 const take = Math.min(this.remaining, n - start);
-                const chunk = Buffer.allocUnsafe(take);
-                copyBytes(data, start, start + take, chunk, 0);
+                const chunk = sliceBytes(
+                    data,
+                    start,
+                    start + take,
+                    bufferPrototype,
+                );
                 start += take;
                 this.remaining -= take;
                 this.deliver(chunk);
@@ -2576,8 +3422,7 @@ class ResponseReader {
                 start = result;
                 this.complete(this.decoder.trailers);
             } else {
-                const chunk = Buffer.allocUnsafe(n - start);
-                copyBytes(data, start, n, chunk, 0);
+                const chunk = sliceBytes(data, start, n, bufferPrototype);
                 start = n;
                 this.deliver(chunk);
             }
@@ -2688,14 +3533,11 @@ class ResponseReader {
             copyBytes(data, bodyStart, end, head, 0);
             if (hasListener(req, event)) {
                 if (socket._agent) {
-                    removeFrom(
-                        socket._agent.sockets,
-                        socket._agentName,
-                        socket,
-                    ) && socket._agent.totalSocketCount--;
                     socket.removeListener("close", onAgentSocketClose);
                     socket.removeListener("timeout", onAgentSocketTimeout);
+                    socket._agent.removeSocket(socket);
                 }
+                req._clearRequest();
                 req.emit(event, res, socket, head);
                 req.destroyed = true;
                 req._closed = true;

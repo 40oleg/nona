@@ -55,7 +55,8 @@ node scripts/test262-summary.mjs work/test262-audit --compare work/previous-audi
 
 The summary classifies each failure as `eval` (the test uses eval; with
 compile-time eval sources these are mostly run-time sources, `$262.evalScript`
-or other realms), `post` (post-ES2020 semantics under an older or missing
+or other realms; run-time sources are the intentional exception of
+[`es2020-contract.md`](es2020-contract.md), [#11](https://github.com/40oleg/nona/issues/11)), `post` (post-ES2020 semantics under an older or missing
 feature tag) or `other`, and lists `other` files (`--evals <file>` lists the
 eval ones). `TEST262_FILE_LIST=<file>` restricts a run of
 `scripts/test262-smoke.mjs <group>` to the listed paths, for example to rerun
@@ -107,11 +108,18 @@ Following Test262:
   no effect and a valid one is OrdinarySet on the Receiver.
 - `String.prototype.{replace,split,match,matchAll,search}` do not look up
   Symbol-keyed methods on primitive arguments (ES2025).
+- RegExp duplicate named groups in different alternatives (ES2025, #319). Of
+  the 19 tests with the `regexp-duplicate-named-groups` feature tag, 16 pass;
+  the three that also need match indices (`regexp-match-indices`, the `d`
+  flag, not implemented) are classified `post`:
+  `built-ins/RegExp/named-groups/duplicate-names-match-indices.js`,
+  `built-ins/RegExp/prototype/exec/duplicate-named-indices-groups-properties.js`
+  and `built-ins/String/prototype/match/duplicate-named-indices-groups-properties.js`.
 - Annex B call-expression assignment targets throw ReferenceError at run time
   in sloppy code and are early errors in strict code (ES2022 web reality).
 
-Kept at ES2020 (failures classified `post`): `Error.prototype.stack`, RegExp `v` flag, top-level
-await, and the other features in `postEs2020Features`. Remaining known
+Kept at ES2020 (failures classified `post`): `Error.prototype.stack`,
+and the other features in `postEs2020Features`. Remaining known
 deviations are listed per catalog in `docs/history/pr5-es2020-remaining-work.md` and
 the release status. RegExp match indices (`d` flag, ES2022) are supported; see below.
 
@@ -135,6 +143,48 @@ Those three fail at compile time (`E_LEX`: the flag or the pattern is
 rejected). Both features are in `postEs2020Features`, so
 `TEST262_EXCLUDE_FEATURES=post-es2020` skips them and `test262-summary.mjs`
 classifies them `post`.
+
+Top-level await (ES2022, [#306](https://github.com/40oleg/nona/issues/306)) is
+implemented and no longer classified `post`. With `TEST262_RUN_ASYNC=1`,
+`language/module-code/top-level-await` passes 244 of 251 tests:
+
+- `fulfillment-order.js`, `rejection-order.js` and
+  `unobservable-global-async-evaluation-count-reset.js` use
+  `Promise.withResolvers` (ES2024, feature `promise-with-resolvers`). With a
+  local replacement for it they produce the order Test262 expects (Node.js 22
+  differs in the last two).
+- `await-dynamic-import-rejection.js`, `module-import-rejection.js`,
+  `module-import-rejection-body.js` and `module-import-rejection-tick.js` are
+  runtime-negative tests, which the adapter skips. Imported with `import()`
+  they reject with the expected error type.
+
+`language/expressions/dynamic-import` and the rest of `language/module-code`
+fail only tests of later proposals (`import-defer`, `source-phase-imports`,
+the `import()` options argument and duplicate keys of `import-attributes`).
+
+The RegExp `v` flag (`unicodeSets`, #314) is supported. Every test with
+`features: [regexp-v-flag]` (187 files, `built-ins/RegExp/unicodeSets`,
+`property-escapes/generated/strings`, `prototype/unicodeSets` and the
+String and `flags` tests) passes except two (185/187):
+`prototype/flags/this-val-regexp.js` and
+`prototype/unicodeSets/this-val-regexp.js` also use the `d` flag, so they stay
+classified `post`.
+
+Iterator helpers (ES2025, #322) are implemented, so `iterator-helpers` is no
+longer in `postEs2020Features` (`iterator-sequencing`, `joint-iteration`,
+`iterator-chunking`, `iterator-includes` and `Iterator.prototype.join` still
+are). On the pinned revision (Windows x64, 2026-10-16) with
+`TEST262_EXCLUDE_FEATURES=post-es2020`:
+
+- `built-ins/Iterator`: 394 pass, 0 fail.
+- The other files tagged `iterator-helpers`:
+  `built-ins/Object/prototype/toString` 4 pass; `staging/sm/Iterator` 172
+  pass, 2 fail. Both failures (`from/wrap-functions-on-other-global.js`,
+  `prototype/iterator-helpers-from-other-global.js`) call one realm's helper
+  methods on another realm's Iterator Helper or wrapper object. The internal
+  slots live in a per-realm table, so the brand check throws a TypeError;
+  sharing them across realms would need a native hook like the one the Promise
+  job queue uses.
 
 RegExp pattern modifiers (ES2025, `regexp-modifiers`, issue #320) are supported
 and no longer in `postEs2020Features`: `built-ins/RegExp/regexp-modifiers`, the
@@ -184,8 +234,10 @@ Broader raw groups on the pinned revision have 72 pass / 26 fail for
 142 pass / 607 fail / 2 skip for `language/statements/for-of`. These groups
 include cases outside the implemented subset and cases added after ES2020;
 the raw counts are diagnostic, not ES2020 conformance percentages.
-`built-ins/Array/prototype/includes` has 26 pass / 4 fail / 0 skip;
-the failing cases use Proxy or resizable ArrayBuffers.
+`built-ins/Array/prototype/includes` has 27 pass / 3 fail / 0 skip; the
+three failing cases include `resizableArrayBufferUtils.js`, which builds its
+typed array subclasses with `new Function` (the documented `eval` exception),
+and pass with that helper replaced by class expressions.
 `built-ins/Math/pow` has 28 pass / 0 fail / 0 skip after adding the
 ES2020 Math constants.
 `built-ins/Math/min` and `built-ins/Math/max` each have 10 pass / 0 fail /
@@ -199,10 +251,10 @@ remaining cases depend on `eval` or BigInt.
 `built-ins/String/prototype/lastIndexOf` has 25 pass / 0 fail / 0 skip.
 `built-ins/String/fromCharCode` has 16 pass / 1 fail / 0 skip;
 the remaining case requires BigInt.
-`built-ins/Array/prototype/indexOf` has 193 pass / 8 fail / 0 skip, and
-`lastIndexOf` has 189 pass / 9 fail / 0 skip after adding global `isNaN`.
-The remaining cases use Date, RegExp, JSON, Proxy, resizable buffers/typed
-arrays, or `eval`.
+`built-ins/Array/prototype/indexOf` has 197 pass / 4 fail / 0 skip, and
+`lastIndexOf` has 195 pass / 3 fail / 0 skip. Every remaining case includes
+`resizableArrayBufferUtils.js` (the `eval` exception above); with the helper
+replaced by class expressions both directories pass completely.
 Global `isFinite` has 15 pass / 0 fail / 0 skip. Global `isNaN` has 14 pass /
 1 fail / 0 skip; the remaining case uses `Array.prototype.forEach` in its
 test harness body.
@@ -254,6 +306,10 @@ which have since been fixed. The repeat full Array run has 2640 pass,
 [the v0.4 deferral list](history/v0.4-array-deferred.json): 150 post-ES2020 API
 cases, 72 resizable-buffer cases, and 130 other future dependencies or
 the documented `eval` exception. The positive manifest passes 100/100.
+Since [#315](https://github.com/40oleg/nona/issues/315) the 82
+`resizable-arraybuffer` tests in `built-ins/Array` pass 11/82; the other 71
+include `resizableArrayBufferUtils.js` and are classified `eval` (they pass
+with the helper replaced by class expressions).
 
 After v0.4.0, the complete `built-ins/String/fromCodePoint` group passes
 11/11. One case is retained in the pinned smoke manifest; the manifest
@@ -340,7 +396,7 @@ The complete `Math.sinh`, `Math.cosh`, and `Math.tanh` groups pass
 on Windows and Linux.
 
 A full `built-ins/Math` run now has 312 passes and 15 failures out of 327. All 15 failures concern `Math.f16round` and `Math.sumPrecise`,
-which are later than ES2020. This does not measure transcendental accuracy for arbitrary finite
+which were later than ES2020 at the time; `Math.f16round` is implemented now (see below). This does not measure transcendental accuracy for arbitrary finite
 inputs. Large-angle reduction for `sin`, `cos`, and `tan` was added
 after this run and verified against Node.js 26 across binary exponents.
 
@@ -366,3 +422,39 @@ examples pass 74/74 on Windows and Linux.
 search, functional replacement, replacement patterns, and custom
 `Symbol.replace` are covered. Positive smoke is 140/140; compatible
 examples pass 75/75 on Windows and Linux.
+
+Resizable and transferable ArrayBuffers and growable SharedArrayBuffers
+([#315](https://github.com/40oleg/nona/issues/315)) are supported, so
+`resizable-arraybuffer` and `arraybuffer-transfer` are no longer in
+`postEs2020Features`. With `TEST262_EXCLUDE_FEATURES=post-es2020`,
+`built-ins/ArrayBuffer` passes 192/192, `built-ins/SharedArrayBuffer` 104/104,
+`built-ins/DataView` 506/506 and `built-ins/Atomics` 272/272 (2 skips). The
+whole `built-ins/TypedArray` directory, without exclusions, passed 1304/1453 before the change-by-copy methods landed:
+98 tests include
+`resizableArrayBufferUtils.js`, whose `subClass` helper creates
+`MyUint8Array`, `MyFloat32Array` and `MyBigInt64Array` with `new Function` from a
+string built at run time (the documented dynamic function exception;
+`scripts/test262-summary.mjs` classifies them `eval`). With that helper
+replaced by class expressions, all 304 tests that use the feature in
+`built-ins/Array`, `built-ins/TypedArray` and `built-ins/TypedArrayConstructors`
+pass except the 10 `TypedArray.prototype.with` tests. The Array
+`includes`, `indexOf`, `lastIndexOf`, `sort` and `toLocaleString` cases
+attributed to resizable buffers above are among them.
+
+Symbols as WeakMap keys and WeakSet values (ES2023, [#310](https://github.com/40oleg/nona/issues/310)):
+the `symbols-as-weakmap-keys` tag is no longer in `postEs2020Features`.
+On 2026-10-16 (Windows x64, `TEST262_EXCLUDE_FEATURES=post-es2020`)
+`built-ins/WeakMap` passes 102/102 and `built-ins/WeakSet` 85/85, with no
+failures or skips. `WeakRef` and `FinalizationRegistry` remain excluded
+because those globals do not exist.
+
+## Half-precision floats ([#321](https://github.com/40oleg/nona/issues/321))
+
+The `Float16Array` feature tag is no longer excluded by `post-es2020`, and the
+harness includes `Float16Array` in every `testWithTypedArrayConstructors` run.
+At the pinned revision on Windows x64 (`TEST262_EXCLUDE_FEATURES=post-es2020`):
+`built-ins/Math/f16round` 5/5, `built-ins/DataView/prototype/getFloat16` 20/20,
+`setFloat16` 22/22, `built-ins/DataView` 520/520,
+`built-ins/TypedArrayConstructors` 728/728 and `built-ins/TypedArray` 1192/1192,
+with no failures to classify. Tests that need resizable or immutable
+ArrayBuffers are not part of these counts: those features stay excluded.

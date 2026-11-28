@@ -107,7 +107,9 @@ test("native process heap snapshot reads actual allocator state without calls", 
     assert.ok(
         !fragment.fixups.some(
             (item) =>
-                item.target === "rt.alloc" || item.target.startsWith("rt.gc"),
+                item.target === "rt.alloc" ||
+                (item.target.startsWith("rt.gc") &&
+                    item.target !== "rt.gcEpoch"),
         ),
     );
 });
@@ -1735,7 +1737,7 @@ test("nextTick boundary drains nested ticks before jobs and later ticks after th
 });
 
 const promiseMockBootstrap =
-    'Function.prototype.__nonaSharedQueueInternal=function(){};Function.prototype.__nonaMarkNativeInternal=function(){};Function.prototype.__nonaMarkPromiseInternal=function(){};__nonaRegexpVm.isConstructor=function(value){return typeof value==="function"};__nonaRegexpVm.AggregateError=AggregateError;' +
+    'Function.prototype.__nonaMarkNativeInternal=function(){};Function.prototype.__nonaMarkPromiseInternal=function(){};__nonaRegexpVm.isConstructor=function(value){return typeof value==="function"};__nonaRegexpVm.AggregateError=AggregateError;' +
     promisePreludeSource.replace("__NONA_FAIL_ON_UNHANDLED__", "true");
 test("native process exception probes match Node26 stdout and fatal statuses", () => {
     for (const probe of processExceptionProbes) {
@@ -1768,7 +1770,7 @@ test("native process entry retains thrown Values and restores the existing handl
             5,
     );
     const key = program.fragments.find(
-        (fragment) => fragment.name === "process.dispatchKey",
+        (fragment) => fragment.name === "entry.dispatchKey",
     )!;
     assert.equal(key.bytes[0], 4);
     assert.equal(key.fixups[0]!.offset, 8);

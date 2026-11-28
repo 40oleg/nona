@@ -4,8 +4,12 @@
 Esta página é uma tradução da página em inglês [Performance](/guide/performance), gerada a partir de [`PERFORMANCE.md`](https://github.com/40oleg/nona/blob/main/PERFORMANCE.md). A versão em inglês é a de referência e pode ser mais recente. `node bench/run.mjs` reproduz as medições.
 :::
 
+::: tip
+A comparação com C++ otimizado (aritmética, chamadas e strings UTF-16; 2026-10-20) está em [docs/perf-cpp.md](https://github.com/40oleg/nona/blob/main/docs/perf-cpp.md) (em inglês).
+:::
+
 ::: warning
-A comparação atual com Node.js, Deno e Bun (2026-10-14) está na [página em inglês](/guide/performance#current-release-v0130-against-nodejs-deno-and-bun): o hello world inicia em 2,7 ms e tem 1,1 MB, e a maioria dos micro-benchmarks de arrays, objetos, strings e arrays tipados está no nível do Node.js. Abaixo, a tradução das medições da v0.7.0.
+Os resultados da v0.36.0 de 2026-11-23, as versões de Node.js, Deno e Bun, o commit medido e os hashes dos artefatos estão na [página em inglês](/guide/performance). A tradução histórica das medições de v0.7.0 foi preservada abaixo; seus números não descrevem a versão atual.
 :::
 
 Medido em 2026-10-01 com o Nona `v0.7.0` (commit `b31c4d6`). Os scripts ficam em [`bench/`](https://github.com/40oleg/nona/blob/main/bench/); `node bench/run.mjs` reproduz todas as tabelas abaixo.

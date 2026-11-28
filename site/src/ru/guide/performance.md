@@ -4,8 +4,12 @@
 Это перевод английской страницы [Performance](/guide/performance), созданной из [`PERFORMANCE.md`](https://github.com/40oleg/nona/blob/main/PERFORMANCE.md). Английская версия — основная и может быть новее. `node bench/run.mjs` воспроизводит измерения.
 :::
 
+::: tip
+Сравнение с оптимизированным C++ (арифметика, вызовы, строки UTF-16; 2026-10-20) — в [docs/perf-cpp.md](https://github.com/40oleg/nona/blob/main/docs/perf-cpp.md) (англ.).
+:::
+
 ::: warning
-Актуальное сравнение с Node.js, Deno и Bun от 2026-10-14 есть на [английской странице](/guide/performance#current-release-v0130-against-nodejs-deno-and-bun): hello world запускается за 2,7 мс и весит 1,1 МБ, большинство микротестов массивов, объектов, строк и typed arrays — на уровне Node.js. Ниже — перевод замеров v0.7.0.
+Результаты v0.36.0 от 2026-11-23, версии Node.js, Deno и Bun, исходный коммит и хеши артефактов приведены на [английской странице](/guide/performance). Ниже сохранён исторический перевод измерений v0.7.0; его цифры не относятся к текущему выпуску.
 :::
 
 Измерено 2026-10-01 на Nona `v0.7.0` (коммит `b31c4d6`). Скрипты лежат в [`bench/`](https://github.com/40oleg/nona/blob/main/bench/); `node bench/run.mjs` воспроизводит все таблицы ниже.

@@ -1,7 +1,9 @@
+import { rangeErrorThrower } from "./range-error-thrower.js";
 import { realmTable } from "./constructor-prototype.js";
 import { FunctionKind } from "./functions.js";
 import { RuntimeBuilder, slot, failIf } from "./abi.js";
 import { rootedFn } from "./root-scope.js";
+import { emitToLength } from "./to-length.js";
 import {
     ObjectLayout as O,
     PropertyLayout as P,
@@ -456,7 +458,7 @@ export function emitArrayBuiltins(b: RuntimeBuilder): void {
             a.load("rax", slot(64));
             a.mov("r10", 0xffffffff);
             a.cmp("rax", "r10");
-            failIf(a, "a", "rt.throwRangeError");
+            failIf(a, "a", rangeErrorThrower(b, "Invalid array length"));
             a.load("rcx", slot(48));
             a.mov("rdx", 1);
             a.load("r8", slot(64));
@@ -1178,25 +1180,10 @@ export function emitArrayBuiltins(b: RuntimeBuilder): void {
                 a.lea("rdx", slot(112));
                 a.call("rt.toNumber");
                 a.movsd("xmm0", slot(136));
-                const zeroLength = a.unique("zeroLength"),
-                    lengthReady = a.unique("lengthReady"),
-                    notFound = a.unique("notFound"),
+                const notFound = a.unique("notFound"),
                     found = a.unique("found"),
                     result = a.unique("result");
-                a.mov("rax", 0);
-                a.movqToXmm("xmm1", "rax");
-                a.ucomisd("xmm0", "xmm1");
-                a.jcc("p", zeroLength);
-                a.jcc("be", zeroLength);
-                a.mov("rax", 9007199254740991n);
-                a.cvtsi2sd("xmm1", "rax");
-                a.ucomisd("xmm0", "xmm1");
-                a.jcc("ae", lengthReady);
-                a.cvttsd2si("rax", "xmm0");
-                a.jmp(lengthReady);
-                a.label(zeroLength);
-                a.mov("rax", 0);
-                a.label(lengthReady);
+                emitToLength(a);
                 a.store(slot(72), "rax");
                 a.test("rax", "rax");
                 a.jcc("e", notFound);
@@ -1247,7 +1234,10 @@ export function emitArrayBuiltins(b: RuntimeBuilder): void {
                 a.store(slot(64), "rax");
                 a.jmp(startReady);
                 a.label(negative);
+                // lastIndexOf finds nothing below -length (its integer part
+                // -length still starts at index 0); indexOf starts at 0.
                 a.load("rax", slot(72));
+                if (name === "lastIndexOf") a.add("rax", 1);
                 a.neg("rax");
                 a.cvtsi2sd("xmm1", "rax");
                 a.ucomisd("xmm0", "xmm1");
@@ -2448,14 +2438,38 @@ export function emitArrayBuiltins(b: RuntimeBuilder): void {
             a.cmp("rax", "r11");
             failIf(a, "a", "rt.throwTypeError");
             a.store(slot(232), "rax");
-            a.load("rax", slot(72));
-            a.store(slot(64), "rax");
             const moveLoop = a.unique("moveLoop"),
                 insert = a.unique("insert"),
                 absent = a.unique("absent"),
                 moveNext = a.unique("moveNext"),
                 insertLoop = a.unique("insertLoop"),
                 finish = a.unique("finish");
+            // A dense array shifts its elements right in one block move;
+            // unshifting element by element was quadratic.
+            {
+                const generic = a.unique("moveGeneric");
+                a.load("rax", slot(48));
+                a.test("rax", "rax");
+                a.jcc("e", generic);
+                a.load("rax", slot(80));
+                a.cmp("rax", 5);
+                a.jcc("ne", generic);
+                a.load("r10", slot(88));
+                a.load("rax", { base: "r10", disp: O.length });
+                a.load("r11", slot(72));
+                a.cmp("rax", "r11");
+                a.jcc("ne", generic);
+                a.lea("rcx", slot(80));
+                a.mov("rdx", 0);
+                a.mov("r8", 0);
+                a.load("r9", slot(48));
+                a.call("rt.elementsSpliceDense");
+                a.test("rax", "rax");
+                a.jcc("ne", insert);
+                a.label(generic);
+            }
+            a.load("rax", slot(72));
+            a.store(slot(64), "rax");
             a.label(moveLoop);
             a.load("rax", slot(48));
             a.test("rax", "rax");

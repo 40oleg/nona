@@ -9,8 +9,14 @@ export interface RuntimeLink {
     regexp: boolean;
     /** Unicode property tables for \p{…} and \P{…} in RegExp patterns. */
     unicodeProperties: boolean;
+    /** The v flag (unicodeSets) class syntax: set operations, nested classes, \q{…}. */
+    unicodeSets: boolean;
+    /** Emoji sequence data for the properties of strings (\p{RGI_Emoji} …) of v-mode patterns. */
+    unicodeStringProperties: boolean;
     /** Unicode normalization tables for String.prototype.normalize, localeCompare and Intl.Collator. */
     unicodeNormalization: boolean;
+    /** Half-precision conversions: Math.f16round and DataView get/setFloat16. */
+    float16: boolean;
     /** Optional JavaScript preludes (see preludeTriggers). */
     preludes: Record<OptionalPrelude, boolean>;
 }
@@ -53,9 +59,13 @@ export const preludeTriggers = {
         "nona.events.internal",
     ],
     proxy: ["Proxy"],
+    // structuredClone throws the DOMException of the events prelude.
+    structuredClone: ["structuredClone"],
     errorStack: ["captureStackTrace", "stackTraceLimit", "prepareStackTrace"],
     // Also linked whenever the RegExp engine is (see lowerRuntimePrelude).
     regexpProtocol: ["replaceAll"],
+    // RegExp.escape: needs the RegExp constructor, so it is linked with the engine.
+    regexpEscape: ["escape"],
     // The JavaScript methods of ArrayBuffer, DataView and the typed arrays. Built-in
     // modules and preludes that hand out binary data name these types in their own
     // sources, and the preludes that do (see preludeDependencies) depend on it.
@@ -71,6 +81,7 @@ export const preludeTriggers = {
         "Uint16Array",
         "Int32Array",
         "Uint32Array",
+        "Float16Array",
         "Float32Array",
         "Float64Array",
         "BigInt64Array",
@@ -83,6 +94,8 @@ export const preludeTriggers = {
         "Buffer",
         "Blob",
         "File",
+        "atob",
+        "btoa",
         "URL",
         "ReadableStream",
         "ReadableStreamDefaultReader",
@@ -126,14 +139,32 @@ export const preludeTriggers = {
         "toSpliced",
         "with",
         "hasOwn",
+        "groupBy",
         "AggregateError",
         "any",
         "unscopables",
+        "toSorted",
+        "toReversed",
+        "with",
     ],
+    setMethods: [
+        "union",
+        "intersection",
+        "difference",
+        "symmetricDifference",
+        "isSubsetOf",
+        "isSupersetOf",
+        "isDisjointFrom",
+    ],
+    wellFormed: ["isWellFormed", "toWellFormed"],
     // WeakRef and its microtask-checkpoint hook; the native part is linked with it.
     weakRef: ["WeakRef"],
     // FinalizationRegistry and its cleanup jobs; shares the native part of WeakRef.
     finalizationRegistry: ["FinalizationRegistry"],
+    // map, filter, reduce, forEach, some, every and find are in almost every
+    // program, so only the rarer names select the iterator helpers: a program
+    // that calls nothing but e.g. gen().map(f) needs --link iteratorHelpers.
+    iteratorHelpers: ["Iterator", "toArray", "take", "drop", "flatMap"],
     annexB: [
         "escape",
         "unescape",
@@ -155,6 +186,7 @@ export const preludeTriggers = {
         "sub",
         "sup",
     ],
+    arrayFromAsync: ["fromAsync"],
     // toSorted of the es2021 prelude sorts with the built-in sort.
     arraySort: ["sort", "toSorted"],
     objectIntegrity: ["freeze", "seal", "isFrozen", "isSealed"],
@@ -164,13 +196,16 @@ export const preludeTriggers = {
         "__lookupGetter__",
         "__lookupSetter__",
     ],
-    // Native helpers of node:net and node:http (no prelude code, only host functions).
+    // Native helpers of node:net and node:http, and the hook node:http
+    // registers its JSON response path with (#155).
     network: ["__nonaNetParse"],
     // Helpers that syntax needs (#278): no names select them; syntaxHelperParts does.
     withStatement: [],
     evalCode: [],
     classElements: [],
     moduleRecords: [],
+    topLevelAwait: [],
+    jsonResponse: [],
 } as const satisfies Record<string, readonly string[]>;
 export type OptionalPrelude = keyof typeof preludeTriggers;
 export const optionalPreludes = Object.keys(
@@ -181,13 +216,16 @@ export const preludeDependencies: Partial<
     Record<OptionalPrelude, readonly OptionalPrelude[]>
 > = {
     process: ["encoding", "proxy", "timers", "eventEmitter", "binaryData"],
-    buffer: ["encoding", "url", "binaryData"],
+    buffer: ["encoding", "url", "binaryData", "events"],
     url: ["encoding"],
     encoding: ["binaryData"],
+    es2021: ["binaryData"],
     events: ["timers"],
+    structuredClone: ["events", "binaryData"],
     asyncHooks: ["events", "timers"],
     eventEmitter: ["events", "asyncHooks"],
     stream: ["eventEmitter", "buffer", "process"],
+    topLevelAwait: ["moduleRecords"],
 };
 /** Process parses dotenv/memory text and validates masks with original regexes. */
 export function runtimeRegExpLink(
@@ -196,7 +234,13 @@ export function runtimeRegExpLink(
 ) {
     const regexp =
         link.regexp || link.preludes.buffer || linked.includes("process");
-    return { regexp, unicodeProperties: regexp && link.unicodeProperties };
+    return {
+        regexp,
+        unicodeProperties: regexp && link.unicodeProperties,
+        unicodeSets:
+            regexp && (link.unicodeSets || link.unicodeStringProperties),
+        unicodeStringProperties: regexp && link.unicodeStringProperties,
+    };
 }
 /**
  * Names that enumerate built-ins: a program using one could observe a missing
@@ -207,6 +251,14 @@ export const reflectiveNames: readonly string[] = [
     "getOwnPropertyDescriptors",
     "ownKeys",
 ];
+/**
+ * Preludes that add no built-ins, so enumerating built-ins cannot observe
+ * them: they are linked only by the syntax that needs them.
+ */
+export const syntaxOnlyPreludes: readonly OptionalPrelude[] = [
+    "topLevelAwait",
+    "jsonResponse",
+];
 export function preludeSet(value: boolean): Record<OptionalPrelude, boolean> {
     return Object.fromEntries(
         optionalPreludes.map((name) => [name, value]),
@@ -215,7 +267,10 @@ export function preludeSet(value: boolean): Record<OptionalPrelude, boolean> {
 export const fullRuntimeLink: RuntimeLink = {
     regexp: true,
     unicodeProperties: true,
+    unicodeSets: true,
+    unicodeStringProperties: true,
     unicodeNormalization: true,
+    float16: true,
     preludes: preludeSet(true),
 };
 /** The hint every "not linked" error ends with. */
@@ -225,14 +280,18 @@ export const fullRuntimeHint =
 export const runtimePartNames: readonly string[] = [
     "regexp",
     "unicodeProperties",
+    "unicodeSets",
+    "unicodeStringProperties",
     "unicodeNormalization",
+    "float16",
     ...optionalPreludes,
 ];
 /**
  * `link` with the named parts added (`--link`, compile option `link`). A
  * program that reaches a part only through names built at run time can link
- * that one part instead of the whole runtime. Unicode properties bring the
- * RegExp engine with them.
+ * that one part instead of the whole runtime. Unicode properties, the v flag
+ * syntax and properties of strings bring the RegExp engine with them;
+ * properties of strings bring the v flag syntax.
  */
 export function requestLink(
     link: RuntimeLink,
@@ -243,8 +302,16 @@ export function requestLink(
         if (part === "regexp") result.regexp = true;
         else if (part === "unicodeProperties")
             result.regexp = result.unicodeProperties = true;
+        else if (part === "unicodeSets")
+            result.regexp = result.unicodeSets = true;
+        else if (part === "unicodeStringProperties")
+            result.regexp =
+                result.unicodeSets =
+                result.unicodeStringProperties =
+                    true;
         else if (part === "unicodeNormalization")
             result.unicodeNormalization = true;
+        else if (part === "float16") result.float16 = true;
         else result.preludes[part as OptionalPrelude] = true;
     }
     return result;
@@ -272,6 +339,12 @@ export function linkReport(
     for (const part of requested) set(part, "requested with --link");
     if (requested.includes("unicodeProperties"))
         set("regexp", "needed by unicodeProperties");
+    if (requested.includes("unicodeSets"))
+        set("regexp", "needed by unicodeSets");
+    if (requested.includes("unicodeStringProperties")) {
+        set("regexp", "needed by unicodeStringProperties");
+        set("unicodeSets", "needed by unicodeStringProperties");
+    }
     const selected = optionalPreludes.filter((name) => link.preludes[name]);
     for (const name of selected)
         set(name, full ? "--full-runtime" : (reasons[name] ?? "requested"));
@@ -301,12 +374,34 @@ export function linkReport(
                 ? "--full-runtime"
                 : (reasons.unicodeProperties ?? "requested"),
         );
+    if (regexp.unicodeSets)
+        set(
+            "unicodeSets",
+            full
+                ? "--full-runtime"
+                : (reasons.unicodeSets ??
+                      (link.unicodeSets
+                          ? "requested"
+                          : "needed by unicodeStringProperties")),
+        );
+    if (regexp.unicodeStringProperties)
+        set(
+            "unicodeStringProperties",
+            full
+                ? "--full-runtime"
+                : (reasons.unicodeStringProperties ?? "requested"),
+        );
     if (link.unicodeNormalization)
         set(
             "unicodeNormalization",
             full
                 ? "--full-runtime"
                 : (reasons.unicodeNormalization ?? "requested"),
+        );
+    if (link.float16)
+        set(
+            "float16",
+            full ? "--full-runtime" : (reasons.float16 ?? "requested"),
         );
     // The RegExp protocol methods come with the engine (backend preludes.ts).
     if (regexp.regexp && !linked.has("regexpProtocol")) {
@@ -316,7 +411,10 @@ export function linkReport(
     const present = new Set<string>(linkedList);
     if (regexp.regexp) present.add("regexp");
     if (regexp.unicodeProperties) present.add("unicodeProperties");
+    if (regexp.unicodeSets) present.add("unicodeSets");
+    if (regexp.unicodeStringProperties) present.add("unicodeStringProperties");
     if (link.unicodeNormalization) present.add("unicodeNormalization");
+    if (link.float16) present.add("float16");
     return runtimePartNames
         .filter((part) => present.has(part))
         .map((part) => ({ part, reason: why.get(part)! }));
@@ -351,6 +449,7 @@ export const syntaxHelperParts: Readonly<Record<string, OptionalPrelude>> = {
     registerModule: "moduleRecords",
     registerScript: "moduleRecords",
     dynamicImport: "moduleRecords",
+    endJson: "jsonResponse",
 };
 /** The syntax helper parts that calls in `modules` need. */
 export function requiredSyntaxParts(
@@ -368,6 +467,13 @@ export function requiredSyntaxParts(
                         const part = syntaxHelperParts[op.target.slice(11)];
                         if (part) parts.add(part);
                     }
+                    // A module body with top-level await is an async function (#306).
+                    else if (
+                        op.kind === "newFunction" &&
+                        op.async &&
+                        op.target.startsWith("js.module.")
+                    )
+                        parts.add("topLevelAwait");
     return parts;
 }
 /** `link` with the syntax helper parts that the calls of `module` need. */

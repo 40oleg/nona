@@ -38,7 +38,7 @@ npm run format           # Prettier; CI runs npm run format:check
 
 ## التحليل والقياس
 
-يشغّل `node bench/run.mjs` المقاييس التي تقوم عليها صفحة [الأداء](/ar/guide/performance). ويحصي `scripts/profile-runtime.mjs` التعليمات التي ينفّذها كل روتين في بيئة التشغيل (أثر QEMU)، ويحصي الخيار `--call-stats` في [سطر الأوامر](/ar/reference/cli#options) الاستدعاءات التي يجريها البرنامج.
+يشغّل `node bench/run.mjs` المقاييس التي تقوم عليها صفحة [الأداء](/ar/guide/performance). ويحصي `scripts/profile-runtime.mjs` التعليمات التي ينفّذها كل روتين في بيئة التشغيل (أثر QEMU)، ويحصي الخيار `--call-stats` في [سطر الأوامر](/ar/reference/cli) الاستدعاءات التي يجريها البرنامج.
 
 ## التوثيق
 
@@ -51,7 +51,7 @@ npm run format           # Prettier; CI runs npm run format:check
 
 ## موقع التوثيق
 
-يُبنى الموقع باستخدام [VitePress](https://vitepress.dev) من `site/`:
+يُبنى الموقع باستخدام [VitePress](https://github.com/vuejs/vitepress) من `site/`:
 
 ```sh
 npm run build              # the compiler, needed to check the samples

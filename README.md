@@ -2,7 +2,7 @@
 
 **Nona is an ahead-of-time compiler that turns JavaScript (ES2020, with documented exceptions) into small standalone native executables for Windows, Linux, macOS, FreeBSD and OpenBSD.**
 
-[Documentation](https://40oleg.github.io/nona/) · [Playground](https://40oleg.github.io/nona/playground) · [Releases](https://github.com/40oleg/nona/releases) · [Русская версия](README.ru.md) · [Language support](docs/language-support.md) · [Performance](PERFORMANCE.md) · [Changelog](CHANGELOG.md) · [All docs](docs/README.md)
+[Documentation](https://40oleg.github.io/nona/) · [Playground](https://40oleg.github.io/nona/playground) · [Releases](https://github.com/40oleg/nona/releases) · [Русская версия](README.ru.md) · [Language support](https://40oleg.github.io/nona/guide/language-support) · [Performance](PERFORMANCE.md) · [Changelog](CHANGELOG.md) · [All docs](docs/README.md)
 
 ```sh
 $ nona build hello.js -o hello
@@ -12,26 +12,26 @@ Hello, from Nona!
 
 The executable contains your program's machine code and Nona's runtime, and nothing else. It does not embed Node.js, V8 or an interpreter, and building it needs no C/C++ toolchain or LLVM.
 
-> **Status:** `v0.16.0`, experimental. In the Test262 audit of v0.8.0 the pinned suite (ES2020 features and the supported later ones, such as ES2022 class elements) passes **22436/22492** language, **15868/15933** built-in, **268/268** Atomics and **996/1016** Annex B tests on Windows x64. Every remaining failure is classified on the [status page](https://40oleg.github.io/nona/guide/status). Nona is not a drop-in replacement for Node.js and has not had a security audit.
+> **Status:** version `0.36.0`, experimental. The last full Test262 audit (v0.8.0; later releases have not repeated it) passed on the pinned suite (ES2020 features and the supported later ones, such as ES2022 class elements) passes **22436/22492** language, **15868/15933** built-in, **268/268** Atomics and **996/1016** Annex B tests on Windows x64. Every remaining failure is classified on the [status page](https://40oleg.github.io/nona/guide/status). Nona is not a drop-in replacement for Node.js and has not had a security audit.
 
 ## Why Nona
 
-- **Small and fast to start.** A hello world is about 1.1 MB, because the RegExp engine, Unicode tables and libraries such as `Proxy`, timers or `process` are linked only when the program can reach them. It starts in about 3 ms with about 1 MB of peak memory (Node.js: 47 ms and 44 MB, Deno: 41 ms, Bun: 6 ms; see [PERFORMANCE.md](PERFORMANCE.md#current-release-v0130-against-nodejs-deno-and-bun)).
-- **No dependencies at run time.** Windows executables import only `KERNEL32.dll` (plus DLLs you call through FFI). Linux, BSD and Intel macOS executables make direct kernel calls without libc; a program that declares shared library functions through FFI is linked dynamically against those libraries only. Apple Silicon output uses the system dyld and libSystem.
+- **Small and fast to start.** In the v0.36.0 Linux x64 measurement (2026-11-23), hello world is 1.24 MiB, starts in 0.565 ms and uses 1.32 MiB peak RSS (Node.js took 18.6 ms and used 47.6 MiB, Deno took 13.5 ms and Bun took 3.26 ms, [measurement](PERFORMANCE.md#current-release-v0360-against-nodejs-deno-and-bun)). Only reachable runtime parts are linked, including the RegExp engine, Unicode tables and built-in modules ([pruning](docs/builtin-module-pruning.md), [filesystem dependencies](docs/fs-path-dependencies.md)).
+- **No dependencies at run time.** Windows executables import system DLLs required by their selected services. Default Linux/BSD output uses direct kernel calls without libc; macOS may use the system dyld and libSystem. Explicit shared-library FFI adds loader/library dependencies.
 - **Eight targets from any host.** Cross-compile with `--target`; one Linux binary per CPU runs on Mint, Ubuntu, Debian, Fedora and Alpine.
 - **Self-hosting.** The compiler compiles itself. The released `nona` is a native executable built by Nona, with no Node.js inside. On Windows and Linux x64 it rebuilds itself into a byte-identical second stage ([bootstrap](docs/self-hosting.md)).
 - **Real programs.** Besides the language and its standard library: `process`, `fs`, `path`, `Buffer`, events, streams, timers, HTTP servers and clients, TCP sockets and FFI (DLLs on Windows, shared libraries on Linux and macOS).
 
 ## Install
 
-Download the build for your system from the [latest release](https://github.com/40oleg/nona/releases/latest), extract it and run `nona --help` (`./nona --help` on Linux, macOS and BSD). The archive contains the executable, the license and a version file; nothing else needs to be installed.
+Download the build for your system from the [latest release](https://github.com/40oleg/nona/releases/latest), extract it and run `nona --help` (`./nona --help` on Linux, macOS and BSD). The archive contains the executable (`nona.exe` on Windows, `nona` elsewhere), `LICENSE`, `VERSION`, `README.txt` and `THIRD_PARTY_NOTICES.md`; nothing else needs to be installed. In the archive names below, `<version>` is the release version.
 
-| OS                          | Release build                                  | Target name                  | Output format |
-| --------------------------- | ---------------------------------------------- | ---------------------------- | ------------- |
-| Windows x64 / ARM64         | `nona-win32-x64.zip`, `nona-win32-arm64.zip`   | `win32-x64`, `win32-arm64`   | PE32+         |
-| Linux x64 / ARM64           | `nona-linux-x64.zip`, `nona-linux-arm64.zip`   | `linux-x64`, `linux-arm64`   | ELF64         |
-| macOS Intel / Apple Silicon | `nona-darwin-x64.zip`, `nona-darwin-arm64.zip` | `darwin-x64`, `darwin-arm64` | Mach-O64      |
-| FreeBSD / OpenBSD x64       | `nona-freebsd-x64.zip`, `nona-openbsd-x64.zip` | `freebsd-x64`, `openbsd-x64` | ELF64         |
+| OS                          | Release build                                                            | Target name                  | Output format |
+| --------------------------- | ------------------------------------------------------------------------ | ---------------------------- | ------------- |
+| Windows x64 / ARM64         | `nona-<version>-win32-x64.zip`, `nona-<version>-win32-arm64.zip`         | `win32-x64`, `win32-arm64`   | PE32+         |
+| Linux x64 / ARM64           | `nona-<version>-linux-x64.tar.gz`, `nona-<version>-linux-arm64.tar.gz`   | `linux-x64`, `linux-arm64`   | ELF64         |
+| macOS Intel / Apple Silicon | `nona-<version>-darwin-x64.tar.gz`, `nona-<version>-darwin-arm64.tar.gz` | `darwin-x64`, `darwin-arm64` | Mach-O64      |
+| FreeBSD / OpenBSD x64       | `nona-<version>-freebsd-x64.tar.gz`, `nona-<version>-openbsd-x64.tar.gz` | `freebsd-x64`, `openbsd-x64` | ELF64         |
 
 On POSIX systems, run `chmod +x nona` if your archive tool drops the permission. The [browser playground](https://40oleg.github.io/nona/playground) compiles and downloads programs for all eight targets without installing anything.
 
@@ -66,7 +66,7 @@ A small HTTP server:
 
 ```js
 // server.mjs
-import http from "node:http";
+import http from "nona:http";
 
 http.createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
@@ -91,15 +91,17 @@ nona --help | --version
 
 `.mjs` inputs (or `--module`) are compiled as ES modules, together with the modules they import. A CommonJS input is compiled with everything it `require`s, and a package directory builds its `"bin"` command or `"main"` module. `--full-runtime` links every runtime part instead of only the reachable ones; `--link part,...` adds single parts and `--print-link` shows what was linked and why. `--print-asm` prints the x86-64 assembly generated for the program's own functions (`-o` may then be omitted). The [CLI reference](https://40oleg.github.io/nona/reference/cli) describes every option, and the `examples` directory has more programs, including a [matrix calculator](docs/matrix-calculator.md).
 
+The output cannot replace any file successfully read for compilation or package resolution, including imported or required sources, JSON modules, `package.json` files and explicit icon, manifest or version information files. Canonical paths and hard-link identity protect aliases too; a refused build preserves the existing files and removes temporary output.
+
 ## What is supported
 
-**Language: ES2020.** Classes and `super`, generators, async functions and async generators, `for await`, destructuring, spread, optional chaining, `??`, BigInt, Symbols, iterators, proper tail calls, sloppy-mode `with` and Annex B web-compatibility semantics. ES modules with cycles, live bindings, `import.meta` and dynamic `import()` of modules known at compile time. Later additions that are supported: class fields, private methods and static blocks (ES2022), the RegExp `d` flag with match indices (ES2022), numeric separators, logical assignment, `Promise.any`/`AggregateError`, `Promise.withResolvers`, `.at()`, `findLast`/`findLastIndex`, `Object.hasOwn`, `String.prototype.replaceAll`, Error `cause`, `WeakRef`, `FinalizationRegistry`, RegExp pattern modifiers (`(?i:…)`, ES2025), and the ES2023 change-by-copy array methods `toSorted`, `toReversed`, `toSpliced` and `with`.
+**Language: ES2020.** Classes and `super`, generators, async functions and async generators, `for await`, destructuring, spread, optional chaining, `??`, BigInt, Symbols, iterators, proper tail calls, sloppy-mode `with` and Annex B web-compatibility semantics. ES modules with cycles, live bindings, `import.meta` and dynamic `import()` of modules known at compile time. Later additions that are supported: resizable ArrayBuffer and growable SharedArrayBuffer (ES2024), class fields, private methods and static blocks and top-level `await` in ES modules (ES2022), the RegExp `d` flag with match indices (ES2022), numeric separators, logical assignment, `Promise.any`/`AggregateError`, `Promise.try`, `Promise.withResolvers`, iterator helpers (`Iterator`, `Iterator.from`, `map`/`filter`/`take`/`drop`/`flatMap`/`toArray`, …), `Array.fromAsync`, `.at()`, `findLast`/`findLastIndex`, TypedArray `toSorted`/`toReversed`/`with` (ES2023), `Object.hasOwn`, `Object.groupBy`/`Map.groupBy`, `String.prototype.replaceAll`, `String.prototype.isWellFormed`/`toWellFormed` (ES2024), Error `cause`, symbols as WeakMap keys and WeakSet values (ES2023), `WeakRef`, `FinalizationRegistry`, the RegExp `v` flag (ES2024), duplicate named capture groups in different alternatives, `RegExp.escape` (ES2025), RegExp pattern modifiers (`(?i:…)`, ES2025), the ES2025 Set methods (`union`, `intersection`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf`, `isDisjointFrom`), and the ES2023 change-by-copy array methods `toSorted`, `toReversed`, `toSpliced` and `with`, and half-precision floats (`Float16Array`, `Math.f16round`, `DataView` `getFloat16`/`setFloat16`).
 
-**Standard library: ES2020.** Object, Function, Array, String, Number, Math, Date, JSON, RegExp (named groups, lookbehind, `s` and `u` flags, Unicode property escapes), Map, Set, WeakMap, WeakSet, ArrayBuffer, DataView and all typed arrays, SharedArrayBuffer and Atomics (with worker agents), Proxy, Reflect, and Promise.
+**Standard library: ES2020.** Object, Function, Array, String, Number, Math, Date, JSON, RegExp (named groups, lookbehind, `s`, `u` and `v` flags, Unicode property escapes, properties of strings), Map, Set, WeakMap, WeakSet, ArrayBuffer, DataView and all typed arrays, SharedArrayBuffer and Atomics (with worker agents), Proxy, Reflect, and Promise.
 
 **`eval` and `Function`** work when their source text is known at compile time: a string literal, a concatenation of literals, or a variable only ever given such constants. That source is compiled ahead of time with full direct and indirect `eval` semantics. Source computed at run time throws `EvalError`; this is the one deliberate exception ([contract](docs/es2020-contract.md)).
 
-**Node.js-compatible APIs.** These are written for Nona, not taken from Node.js, and cover the subsets described in the linked pages:
+**Node.js-compatible APIs.** These are written for Nona, not taken from Node.js, and cover the subsets described in the linked pages. HTTP, HTTPS and TCP producers should stop on a false `write()` and resume on `drain`, with terminal error/close handling; see the [buffering limits](docs/network.md#write-backpressure).
 
 | Module or global                                                                                                | What it covers                                                                                                                                                                                                                                                     | Docs                                                        |
 | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
@@ -109,10 +111,14 @@ nona --help | --version
 | `node:async_hooks`                                                                                              | `AsyncLocalStorage` and `AsyncResource`, carried through promises, timers and microtasks                                                                                                                                                                           | [host APIs](docs/host-apis.md)                              |
 | `node:stream`                                                                                                   | Readable, Writable, Duplex, Transform, pipelines, backpressure, async iteration, Web stream adapters                                                                                                                                                               | [streams](docs/host-apis.md#streams)                        |
 | `node:zlib`, `zlib`, `nona:zlib`                                                                                | deflate, inflate, gzip, gunzip and raw DEFLATE: sync, callback and stream APIs, `crc32`; Brotli is not provided                                                                                                                                                    | [zlib](docs/host-apis.md#zlib)                              |
+| `node:perf_hooks`, `node:module`, `node:worker_threads`                                                         | `performance` (`now`, `mark`, `measure`, `timeOrigin`); `builtinModules`, `isBuiltin`, `createRequire`; `isMainThread` only (`Worker` throws `ERR_NONA_UNSUPPORTED`)                                                                                               | [support modules](docs/host-apis.md#nodejs-support-modules) |
+| `structuredClone`, `atob`, `btoa`                                                                               | globals; `structuredClone` copies plain data, collections, dates, RegExp, typed arrays                                                                                                                                                                             | [host APIs](docs/host-apis.md)                              |
+| `nona:json`                                                                                                     | `stringifyToBuffer(value, replacer, space)`: `JSON.stringify` straight into a UTF-8 Buffer, without the intermediate string                                                                                                                                        | [JSON to bytes](docs/host-apis.md#json-to-utf-8-bytes)      |
 | `node:fs`, `node:fs/promises`                                                                                   | synchronous file and directory operations, with callback and `node:fs/promises` forms, on all eight targets                                                                                                                                                        | [file system](docs/fs.md)                                   |
 | `node:path`                                                                                                     | POSIX and Windows variants, parsing, resolution, glob matching                                                                                                                                                                                                     | [paths](docs/path.md)                                       |
 | `Buffer`, `Blob`, `File`, `node:buffer`                                                                         | byte storage, standard encodings, numeric access; `TextEncoder`/`TextDecoder`                                                                                                                                                                                      | [binary data](docs/host-apis.md#buffer-and-binary-data)     |
 | `node:http`, `node:net`, `node:tls`, `node:https`, `node:string_decoder`                                        | HTTP/1.1 servers, clients and keep-alive agents; TCP sockets and servers; TLS 1.3 client sockets and the https client (Linux and Windows x64; no TLS 1.2, no TLS or https server)                                                                                  | [networking](docs/network.md)                               |
+| `node:child_process`                                                                                            | `spawn`, `exec`, `execFile` and the sync variants, piped stdio as streams, `kill`, `cwd`/`env`/`shell` (all eight targets; no `fork`)                                                                                                                              | [child processes](docs/host-apis.md#child-processes)        |
 | `URL`, `URLSearchParams`, `node:url`                                                                            | URL Standard parsing and serialization, `fileURLToPath`, `pathToFileURL`                                                                                                                                                                                           | [URL](docs/host-apis.md#url)                                |
 | `node:os`, `node:tty`, `node:util`, `node:assert`, `node:crypto`, `node:querystring`, `node:timers/promises`, … | what npm packages use: `util.format`/`inspect`/`inherits`/`promisify`, `os.EOL`/`homedir`, `tty.isatty`, assertions, random values (also the global `crypto`), hashes and HMAC                                                                                     | [support modules](docs/host-apis.md#nodejs-support-modules) |
 | `nona:ffi`, `nona:win32`                                                                                        | calls to any DLL export on Windows, shared library (`.so`, `.dylib`) function on Linux and macOS, portable declarations keyed by OS                                                                                                                                | [FFI](docs/ffi.md)                                          |
@@ -121,23 +127,41 @@ nona --help | --version
 
 **Windows executables** can be GUI programs without a console (`--subsystem windows`) and can embed an icon, a manifest and version information ([Windows executables](docs/windows-executables.md)).
 
-The [language support matrix](docs/language-support.md) lists exact behaviour and test coverage. Unsupported syntax is rejected at compile time.
+The `win32-x64` target also supports a [modeless settings window](docs/win32-settings.md)
+with a checkbox, seven choices and Save/Cancel. The [GUI sample](site/samples/settings.win32.mjs)
+keeps a background timer running, discards cancelled drafts and reopens safely.
+
+The [language support matrix](https://40oleg.github.io/nona/guide/language-support) lists exact behaviour and test coverage. Unsupported syntax is rejected at compile time.
 
 ## Performance
 
-Nona wins where an executable without a runtime should: startup, size and memory. Inside the program, plain computation is still several times to tens of times slower than V8's JIT, and closing that gap is the main line of the [roadmap](docs/roadmap.md).
+Nona's strengths are startup time, executable size and memory use. Inside the program, computation is still typically several times to tens of times slower than V8's JIT, and closing that gap is the main line of the [roadmap](docs/roadmap.md).
 
-Nona's own HTTP server against Node.js on the same program ([bench/http](bench/http/server.mjs), Linux x64, measured for v0.9.0):
+Geometric mean of Nona / Node.js time ratios by category: v0.36.0 measured on 2026-11-23 on one GitHub-hosted Linux x64 machine against Node.js 26.9.0, Deno 2.9.8 and Bun 1.4.5 (below 1 favors Nona; [full tables and method](PERFORMANCE.md#current-release-v0360-against-nodejs-deno-and-bun)). Cases count operation timings; startup includes ten complete corpus programs:
 
-| Case                       | Node.js req/s | Nona req/s | Memory, Node.js / Nona |
-| -------------------------- | ------------- | ---------- | ---------------------- |
-| hello (keep-alive)         | 71–72k        | 61–70k     | 80 / 16 MB             |
-| JSON response              | 66–68k        | 55–61k     | 79 / 16 MB             |
-| new connection per request | 25–27k        | 22–26k     | 70 / 18 MB             |
-| 64 KiB response            | 20–21k        | **33–38k** | 91 / 16 MB             |
-| 16 KiB request body        | 49–54k        | 41k        | 78 / 16 MB             |
+| Category                                        | Cases | Nona / Node |
+| ----------------------------------------------- | ----- | ----------- |
+| Start-up (hello world, lodash, corpus programs) | 12    | ×0.1        |
+| Compute (calls, numbers, typed arrays)          | 17    | ×2.3        |
+| Allocation, objects and collections             | 10    | ×2.1        |
+| Strings, RegExp and JSON                        | 26    | ×3.6        |
+| I/O and the event loop                          | 5     | ×2.5        |
+| Real programs                                   | 9     | ×13         |
+| Are-We-Fast-Yet (steady state)                  | 14    | ×17         |
+| Benchmarks Game (whole process)                 | 9     | ×8.8        |
 
-[PERFORMANCE.md](PERFORMANCE.md) has the full comparison with Node.js, Deno and Bun, the method and the known slow spots.
+The same-program HTTP comparison below was measured on 2026-11-23 with Node.js v26.9.0 and Nona v0.36.0 on the same hosted Linux machine. It uses wrk, 32 connections and median throughput of five three-second runs after warm-up, with server and generator pinned to different CPUs. All connection counts, both generators, spread, latency, raw evidence and protocol are in [the release HTTP section](PERFORMANCE.md#release-http-server).
+
+| Case                       | Node.js req/s | Nona req/s | Nona / Node | RSS Node.js / Nona, MiB |
+| -------------------------- | ------------- | ---------- | ----------- | ----------------------- |
+| hello (keep-alive)         | 73.5k         | 93.5k      | ×1.27       | 96 / 19                 |
+| JSON response              | 72.9k         | 77.4k      | ×1.06       | 99 / 18                 |
+| ten headers read, five set | 58.7k         | 75.6k      | ×1.29       | 93 / 25                 |
+| new connection per request | 19.2k         | 19.1k      | ×1.00       | 145 / 18                |
+| 16 KiB request body        | 63.4k         | 58.3k      | ×0.92       | 113 / 18                |
+| 64 KiB response            | 36.7k         | 39.5k      | ×1.08       | 119 / 18                |
+
+[PERFORMANCE.md](PERFORMANCE.md) retains the complete comparison and documented limitations, including Deno's lodash import failure. The [optimized C++ comparison](docs/perf-cpp.md) is a separate historical measurement from 2026-10-20.
 
 ## How it works
 
@@ -159,9 +183,10 @@ The compiler is written in TypeScript. It is developed and bootstrapped on Node.
 ## Limitations
 
 - `eval`, `Function`, `GeneratorFunction` and `AsyncFunction` need source text known at compile time.
-- Most features newer than ES2020 that are not listed above (top-level `await`, …) are not supported.
-- Node.js modules outside the table above (`dns`, `dgram`, …), Brotli and child processes (`node:http2` and `node:child_process` load, but their functions throw), npm packages that need them, native add-ons and browser APIs are not available. `Intl` is Nona's own and knows only the `en`/`en-US` locale ([docs/intl.md](docs/intl.md)). Networking runs on Linux and Windows; TLS and https are client-only and TLS 1.3-only, see [networking](docs/network.md#security-limitations).
+- Later additions are supported individually; the list above is not a claim of complete newer ECMAScript editions.
+- Node.js modules outside the table above (`dns`, `dgram`, `readline`, `vm`, …), `fetch`, `worker_threads` workers, Brotli and `fork()` (`node:http2` loads, but its functions throw), npm packages that need them, native add-ons and browser APIs are not available. `Intl` is Nona's own and knows only the `en`/`en-US` locale ([docs/intl.md](docs/intl.md)). Networking runs on Linux and Windows; TLS and https are client-only and TLS 1.3-only, see [networking](docs/network.md#security-limitations).
 - Plain computation is much slower than in a JIT.
+- Broader npm and platform readiness is not established; see the [completeness audit](docs/completeness-audit.md) (v0.20.0) and its [independent review](docs/completeness-review.md#step-6-final-independent-review).
 
 ## Development
 
@@ -174,7 +199,7 @@ npm run compare          # compile the compatibility examples and compare with N
 
 The tests compile and run real executables, many of them under GC stress (a collection at every allocation), and compare their output with Node.js. CI runs them on all eight targets, including FreeBSD and OpenBSD guests, and checks that the native compiler rebuilds itself. Test262 audits use `scripts/test262-audit.ps1` (Windows) and `scripts/test262-audit.sh` (Linux); see [Test262](docs/test262.md). The [program corpus](programs/README.md) holds 1,000 small applications with recorded results.
 
-A [Lean proof prototype](docs/formal-verification.md) checks selected IR move rules and a modeled dead-move optimizer. Run `npm run check:proofs` with Lean/elan installed. This proves the specified pure IR fragment; the production compiler is not yet formally verified.
+A [Lean proof prototype](docs/formal-verification.md) checks selected IR move rules and a modeled dead-move optimizer. Run `npm run check:proofs` with Lean/elan installed. This proves the specified pure IR fragment; the production compiler is not yet formally verified. The policy documents future production correspondence and numeric coverage; it does not add those proofs.
 
 ```text
 src/frontend       lexer, parser, early errors, scope binding, compile-time eval/Function, built-in modules
@@ -195,6 +220,6 @@ Nona has not had a security audit. Do not compile untrusted source code, and do 
 
 ## License
 
-[MIT](LICENSE). Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Include both files when distributing programs generated by Nona: the shared runtime includes nondecimal numeric formatting and cube-root support covered by these notices, RegExp and Intl support imports generated Unicode data, and ARM64 output also uses the software logarithm and exponential helpers.
 
 I want this to be used someday in a mission to Mars.

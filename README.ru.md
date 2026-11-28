@@ -2,7 +2,7 @@
 
 **Nona — компилятор ahead-of-time, который превращает JavaScript (ES2020 с документированными исключениями) в небольшие самостоятельные исполняемые файлы для Windows, Linux, macOS, FreeBSD и OpenBSD.**
 
-[Документация](https://40oleg.github.io/nona/) (англ.) · [Песочница](https://40oleg.github.io/nona/playground) · [Релизы](https://github.com/40oleg/nona/releases) · [English](README.md) · [Поддержка языка](docs/language-support.md) · [Производительность](PERFORMANCE.md) (англ.) · [Изменения](CHANGELOG.md) · [Все документы](docs/README.md)
+[Документация](https://40oleg.github.io/nona/) (англ.) · [Песочница](https://40oleg.github.io/nona/playground) · [Релизы](https://github.com/40oleg/nona/releases) · [English](README.md) · [Поддержка языка](https://40oleg.github.io/nona/guide/language-support) · [Производительность](PERFORMANCE.md) (англ.) · [Изменения](CHANGELOG.md) · [Все документы](docs/README.md)
 
 ```sh
 $ nona build hello.js -o hello
@@ -12,26 +12,26 @@ Hello, from Nona!
 
 В исполняемом файле только машинный код вашей программы и среда выполнения Nona. Внутри нет Node.js, V8 или интерпретатора, а для сборки не нужны C/C++-компилятор и LLVM.
 
-> **Статус:** `v0.16.0`, экспериментальный. По аудиту v0.8.0 закреплённый Test262 (возможности ES2020 и поддержанные более поздние, например элементы классов ES2022) на Windows x64: language **22436/22492**, built-ins **15868/15933**, Atomics **268/268**, Annex B **996/1016**. Каждый оставшийся отказ разобран на [странице статуса](https://40oleg.github.io/nona/guide/status). Nona не заменяет Node.js и не проходила аудит безопасности.
+> **Статус:** версия `0.36.0`, экспериментальная. Последний полный аудит Test262 (v0.8.0; позднее его не повторяли): закреплённый Test262 (возможности ES2020 и поддержанные более поздние, например элементы классов ES2022) на Windows x64: language **22436/22492**, built-ins **15868/15933**, Atomics **268/268**, Annex B **996/1016**. Каждый оставшийся отказ разобран на [странице статуса](https://40oleg.github.io/nona/guide/status). Nona не заменяет Node.js и не проходила аудит безопасности.
 
 ## Зачем Nona
 
-- **Маленькие и быстро стартуют.** Hello world весит около 1,1 МБ: движок RegExp, таблицы Unicode и библиотеки вроде `Proxy`, таймеров или `process` попадают в файл, только если программа может до них дойти. Запуск занимает около 3 мс, пик памяти около 1 МБ (у Node.js 47 мс и 44 МБ, у Deno 41 мс, у Bun 6 мс; см. [PERFORMANCE.md](PERFORMANCE.md#current-release-v0130-against-nodejs-deno-and-bun)).
-- **Никаких зависимостей при запуске.** Файлы для Windows импортируют только `KERNEL32.dll` (и DLL, которые вы вызываете через FFI). Файлы для Linux, BSD и macOS на Intel обращаются к ядру напрямую, без libc; программа, объявившая функции разделяемых библиотек через FFI, линкуется динамически только с этими библиотеками. Для Apple Silicon используются системные dyld и libSystem.
+- **Маленькие и быстро стартуют.** В замере v0.36.0 на Linux x64 (2026-11-23) hello world весит 1,24 МиБ, запускается за 0,565 мс и использует 1,32 МиБ пиковой памяти (Node.js — 18,6 мс и 47,6 МиБ, Deno — 13,5 мс, Bun — 3,26 мс, [замер](PERFORMANCE.md#current-release-v0360-against-nodejs-deno-and-bun)). В файл попадают только достижимые части среды выполнения, включая движок RegExp, таблицы Unicode и встроенные модули ([исключение лишнего кода](docs/builtin-module-pruning.md), [зависимости файловой системы](docs/fs-path-dependencies.md)).
+- **Никаких зависимостей при запуске.** Файлы для Windows импортируют системные DLL, необходимые выбранным сервисам. Обычный вывод для Linux/BSD использует прямые вызовы ядра без libc; macOS может использовать системные dyld и libSystem. Явный FFI к разделяемым библиотекам добавляет зависимости от загрузчика и библиотек.
 - **Восемь целей с любой машины.** Кросс-компиляция через `--target`; один файл для Linux на каждый процессор работает в Mint, Ubuntu, Debian, Fedora и Alpine.
 - **Самосборка.** Компилятор собирает сам себя. Выпущенный `nona` — нативный исполняемый файл, собранный Nona, без Node.js внутри. На Windows и Linux x64 он пересобирает себя во вторую стадию, совпадающую побайтно ([bootstrap](docs/self-hosting.md)).
 - **Настоящие программы.** Кроме языка и его стандартной библиотеки: `process`, `fs`, `path`, `Buffer`, события, потоки, таймеры, HTTP-серверы и клиенты, TCP-сокеты и FFI (DLL в Windows, разделяемые библиотеки в Linux и macOS).
 
 ## Установка
 
-Скачайте сборку для своей системы из [последнего релиза](https://github.com/40oleg/nona/releases/latest), распакуйте и запустите `nona --help` (`./nona --help` в Linux, macOS и BSD). В архиве только исполняемый файл, лицензия и файл с версией; больше ничего ставить не нужно.
+Скачайте сборку для своей системы из [последнего релиза](https://github.com/40oleg/nona/releases/latest), распакуйте и запустите `nona --help` (`./nona --help` в Linux, macOS и BSD). В архиве лежат исполняемый файл (`nona.exe` в Windows, `nona` в остальных системах), `LICENSE`, `VERSION`, `README.txt` и `THIRD_PARTY_NOTICES.md`; больше ничего ставить не нужно. В именах архивов ниже `<version>` обозначает версию релиза.
 
-| ОС                          | Сборка в релизе                                | Имя цели                     | Формат файлов |
-| --------------------------- | ---------------------------------------------- | ---------------------------- | ------------- |
-| Windows x64 / ARM64         | `nona-win32-x64.zip`, `nona-win32-arm64.zip`   | `win32-x64`, `win32-arm64`   | PE32+         |
-| Linux x64 / ARM64           | `nona-linux-x64.zip`, `nona-linux-arm64.zip`   | `linux-x64`, `linux-arm64`   | ELF64         |
-| macOS Intel / Apple Silicon | `nona-darwin-x64.zip`, `nona-darwin-arm64.zip` | `darwin-x64`, `darwin-arm64` | Mach-O64      |
-| FreeBSD / OpenBSD x64       | `nona-freebsd-x64.zip`, `nona-openbsd-x64.zip` | `freebsd-x64`, `openbsd-x64` | ELF64         |
+| ОС                          | Сборка в релизе                                                          | Имя цели                     | Формат файлов |
+| --------------------------- | ------------------------------------------------------------------------ | ---------------------------- | ------------- |
+| Windows x64 / ARM64         | `nona-<version>-win32-x64.zip`, `nona-<version>-win32-arm64.zip`         | `win32-x64`, `win32-arm64`   | PE32+         |
+| Linux x64 / ARM64           | `nona-<version>-linux-x64.tar.gz`, `nona-<version>-linux-arm64.tar.gz`   | `linux-x64`, `linux-arm64`   | ELF64         |
+| macOS Intel / Apple Silicon | `nona-<version>-darwin-x64.tar.gz`, `nona-<version>-darwin-arm64.tar.gz` | `darwin-x64`, `darwin-arm64` | Mach-O64      |
+| FreeBSD / OpenBSD x64       | `nona-<version>-freebsd-x64.tar.gz`, `nona-<version>-openbsd-x64.tar.gz` | `freebsd-x64`, `openbsd-x64` | ELF64         |
 
 В POSIX-системах выполните `chmod +x nona`, если архиватор потерял права. [Песочница в браузере](https://40oleg.github.io/nona/playground) компилирует и скачивает программы для всех восьми целей без установки.
 
@@ -66,7 +66,7 @@ nona build hello.js -o hello --target darwin-arm64      # кросс-компи�
 
 ```js
 // server.mjs
-import http from "node:http";
+import http from "nona:http";
 
 http.createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
@@ -91,15 +91,17 @@ nona --help | --version
 
 Файлы `.mjs` (или `--module`) компилируются как ES-модули вместе со всем, что они импортируют. Входной файл CommonJS компилируется со всем, что он подключает через `require`, а каталог пакета собирает его команду из `"bin"` или модуль `"main"`. `--full-runtime` подключает всю среду выполнения, а не только достижимые части; `--link часть,...` добавляет отдельные части, а `--print-link` показывает, что подключено и почему. `--print-asm` выводит ассемблер x86-64, сгенерированный для собственных функций программы (`-o` тогда можно не указывать). Все параметры описаны в [справочнике CLI](https://40oleg.github.io/nona/reference/cli), а в каталоге `examples` есть другие программы, например [матричный калькулятор](docs/matrix-calculator.md).
 
+Выходной файл не может заменить ни один файл, успешно прочитанный при компиляции или разрешении пакетов, включая импортируемые и подключаемые через `require` исходники, JSON-модули, файлы `package.json` и явно указанные файлы значка, манифеста или сведений о версии. Проверяются канонические пути и идентичность жёстких ссылок, поэтому защищены и псевдонимы; при отказе существующие файлы сохраняются, а временный выходной файл удаляется.
+
 ## Что поддерживается
 
-**Язык: ES2020.** Классы и `super`, генераторы, async-функции и async-генераторы, `for await`, деструктуризация, spread, optional chaining, `??`, BigInt, Symbol, итераторы, proper tail calls, `with` в нестрогом режиме и семантика Annex B. ES-модули с циклами, live bindings, `import.meta` и динамическим `import()` модулей, известных при компиляции. Из более поздних стандартов поддержаны поля, приватные методы и статические блоки классов (ES2022), флаг RegExp `d` с индексами совпадений (ES2022), разделители в числах, логическое присваивание, `Promise.any`/`AggregateError`, `Promise.withResolvers`, `.at()`, `findLast`/`findLastIndex`, `Object.hasOwn`, `String.prototype.replaceAll`, `cause` у Error, `WeakRef`, `FinalizationRegistry`, модификаторы шаблона RegExp (`(?i:…)`, ES2025), а также методы копирующего изменения массивов ES2023 `toSorted`, `toReversed`, `toSpliced` и `with`.
+**Язык: ES2020.** Классы и `super`, генераторы, async-функции и async-генераторы, `for await`, деструктуризация, spread, optional chaining, `??`, BigInt, Symbol, итераторы, proper tail calls, `with` в нестрогом режиме и семантика Annex B. ES-модули с циклами, live bindings, `import.meta` и динамическим `import()` модулей, известных при компиляции. Из более поздних стандартов поддержаны поля, приватные методы и статические блоки классов и `await` верхнего уровня в ES-модулях (ES2022), флаг RegExp `d` с индексами совпадений (ES2022), разделители в числах, логическое присваивание, `Promise.any`/`AggregateError`, `Promise.try`, `Promise.withResolvers`, помощники итераторов (`Iterator`, `Iterator.from`, `map`/`filter`/`take`/`drop`/`flatMap`/`toArray`, …), `Array.fromAsync`, `.at()`, `findLast`/`findLastIndex`, `toSorted`/`toReversed`/`with` у typed arrays (ES2023), `Object.hasOwn`, `Object.groupBy`/`Map.groupBy`, `String.prototype.replaceAll`, `cause` у Error, символы как ключи WeakMap и значения WeakSet (ES2023), `WeakRef`, `FinalizationRegistry`, флаг `v` у RegExp (ES2024), повторяющиеся именованные группы в разных альтернативах, `RegExp.escape` (ES2025), модификаторы шаблона RegExp (`(?i:…)`, ES2025), методы Set ES2025 (`union`, `intersection`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf`, `isDisjointFrom`), а также методы копирующего изменения массивов ES2023 `toSorted`, `toReversed`, `toSpliced` и `with`, и числа половинной точности (`Float16Array`, `Math.f16round`, `getFloat16`/`setFloat16` у `DataView`).
 
-**Стандартная библиотека: ES2020.** Object, Function, Array, String, Number, Math, Date, JSON, RegExp (именованные группы, lookbehind, флаги `s` и `u`, Unicode property escapes), Map, Set, WeakMap, WeakSet, ArrayBuffer, DataView и все typed arrays, SharedArrayBuffer и Atomics (с агентами-потоками), Proxy, Reflect и Promise.
+**Стандартная библиотека: ES2020.** Object, Function, Array, String, Number, Math, Date, JSON, RegExp (именованные группы, lookbehind, флаги `s`, `u` и `v`, Unicode property escapes, свойства строк), Map, Set, WeakMap, WeakSet, ArrayBuffer, DataView и все typed arrays, SharedArrayBuffer и Atomics (с агентами-потоками), Proxy, Reflect и Promise.
 
 **`eval` и `Function`** работают, если исходный текст известен при компиляции: строковый литерал, конкатенация литералов или переменная, которой присваиваются только такие константы. Такой код компилируется заранее с полной семантикой прямого и косвенного `eval`. Код, вычисленный во время выполнения, бросает `EvalError`; это единственное намеренное исключение ([контракт](docs/es2020-contract.md)).
 
-**API, совместимые с Node.js.** Они написаны для Nona, а не взяты из Node.js, и покрывают подмножества, описанные по ссылкам:
+**API, совместимые с Node.js.** Они написаны для Nona, а не взяты из Node.js, и покрывают подмножества, описанные по ссылкам. Для HTTP, HTTPS и TCP нужно останавливать запись при `write() === false`, продолжать по `drain` и обрабатывать завершение с error/close; см. [границы буферизации](docs/network.md#write-backpressure).
 
 | Модуль или глобальный объект                                                                                    | Что покрывает                                                                                                                                                                                                                                                                     | Документы                                                          |
 | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
@@ -109,10 +111,14 @@ nona --help | --version
 | `node:async_hooks`                                                                                              | `AsyncLocalStorage` и `AsyncResource`, контекст переносится через промисы, таймеры и микрозадачи                                                                                                                                                                                  | [host APIs](docs/host-apis.md)                                     |
 | `node:stream`                                                                                                   | Readable, Writable, Duplex, Transform, pipeline, backpressure, асинхронная итерация, адаптеры Web streams                                                                                                                                                                         | [потоки](docs/host-apis.md#streams)                                |
 | `node:zlib`, `zlib`, `nona:zlib`                                                                                | deflate, inflate, gzip, gunzip и «сырой» DEFLATE: синхронный, callback- и потоковый API, `crc32`; Brotli не поддерживается                                                                                                                                                        | [zlib](docs/host-apis.md#zlib)                                     |
+| `node:perf_hooks`, `node:module`, `node:worker_threads`                                                         | `performance` (`now`, `mark`, `measure`, `timeOrigin`); `builtinModules`, `isBuiltin`, `createRequire`; только `isMainThread` (`Worker` бросает `ERR_NONA_UNSUPPORTED`)                                                                                                           | [модули поддержки](docs/host-apis.md#nodejs-support-modules)       |
+| `structuredClone`, `atob`, `btoa`                                                                               | глобальные функции; `structuredClone` копирует обычные данные, коллекции, даты, RegExp, типизированные массивы                                                                                                                                                                    | [host APIs](docs/host-apis.md)                                     |
+| `nona:json`                                                                                                     | `stringifyToBuffer(value, replacer, space)`: `JSON.stringify` сразу в Buffer с UTF-8, без промежуточной строки                                                                                                                                                                    | [JSON to bytes](docs/host-apis.md#json-to-utf-8-bytes)             |
 | `node:fs`, `node:fs/promises`                                                                                   | синхронные операции с файлами и каталогами, а также их варианты с колбэками и `node:fs/promises`, на всех восьми целях                                                                                                                                                            | [файловая система](docs/fs.md)                                     |
 | `node:path`                                                                                                     | варианты POSIX и Windows, разбор, разрешение путей, glob                                                                                                                                                                                                                          | [пути](docs/path.md)                                               |
 | `Buffer`, `Blob`, `File`, `node:buffer`                                                                         | хранение байтов, стандартные кодировки, числовой доступ; `TextEncoder`/`TextDecoder`                                                                                                                                                                                              | [двоичные данные](docs/host-apis.md#buffer-and-binary-data)        |
 | `node:http`, `node:net`, `node:tls`, `node:https`, `node:string_decoder`                                        | HTTP/1.1-серверы, клиенты и keep-alive-агенты; TCP-сокеты и серверы; TLS 1.3-клиентские сокеты и https-клиент (Linux и Windows x64; без TLS 1.2, без TLS- и https-серверов)                                                                                                       | [сеть](docs/network.md)                                            |
+| `node:child_process`                                                                                            | `spawn`, `exec`, `execFile` и синхронные варианты, потоки stdio через каналы, `kill`, `cwd`/`env`/`shell` (все восемь целей; без `fork`)                                                                                                                                          | [дочерние процессы](docs/host-apis.md#child-processes)             |
 | `URL`, `URLSearchParams`, `node:url`                                                                            | разбор и сериализация по URL Standard, `fileURLToPath`, `pathToFileURL`                                                                                                                                                                                                           | [URL](docs/host-apis.md#url)                                       |
 | `node:os`, `node:tty`, `node:util`, `node:assert`, `node:crypto`, `node:querystring`, `node:timers/promises`, … | то, что используют npm-пакеты: `util.format`/`inspect`/`inherits`/`promisify`, `os.EOL`/`homedir`, `tty.isatty`, проверки, случайные значения (и глобальный `crypto`), хеши и HMAC                                                                                                | [вспомогательные модули](docs/host-apis.md#nodejs-support-modules) |
 | `nona:ffi`, `nona:win32`                                                                                        | вызов любых экспортов DLL в Windows, функций разделяемых библиотек (`.so`, `.dylib`) в Linux и macOS, переносимые объявления по ОС                                                                                                                                                | [FFI](docs/ffi.md)                                                 |
@@ -121,23 +127,42 @@ nona --help | --version
 
 **Программы для Windows** могут быть оконными, без консоли (`--subsystem windows`), и содержать иконку, манифест и сведения о версии ([исполняемые файлы Windows](docs/windows-executables.md)).
 
-Точное поведение и покрытие тестами — в [матрице поддержки языка](docs/language-support.md). Неподдерживаемый синтаксис отклоняется при компиляции.
+Цель `win32-x64` также поддерживает [немодальное окно настроек](docs/win32-settings.md)
+с флажком, семью вариантами и кнопками Save/Cancel. [Пример](site/samples/settings.win32.mjs)
+показывает работу фонового таймера, отмену изменений, повторное открытие и
+явное освобождение ресурсов. Windows ARM64 и другие цели отклоняют этот API.
+
+Точное поведение и покрытие тестами — в [матрице поддержки языка](https://40oleg.github.io/nona/guide/language-support). Неподдерживаемый синтаксис отклоняется при компиляции.
 
 ## Производительность
 
-Nona выигрывает там, где и должен выигрывать исполняемый файл без среды выполнения: запуск, размер и память. Внутри программы обычные вычисления пока в разы и в десятки раз медленнее JIT V8; сокращение этого разрыва — основная линия [дорожной карты](docs/roadmap.md).
+Сильные стороны Nona — время запуска, размер исполняемого файла и расход памяти. Внутри программы вычисления обычно пока в разы и в десятки раз медленнее JIT V8; сокращение этого разрыва — основная линия [дорожной карты](docs/roadmap.md).
 
-Собственный HTTP-сервер Nona против Node.js на одной и той же программе ([bench/http](bench/http/server.mjs), Linux x64, замер для v0.9.0):
+Среднее геометрическое отношения времени Nona / Node.js по категориям: v0.36.0, замеры от 2026-11-23 на одной облачной машине GitHub с Linux x64, Node.js 26.9.0, Deno 2.9.8 и Bun 1.4.5 (меньше 1 — выигрыш Nona; [полные таблицы и методика](PERFORMANCE.md#current-release-v0360-against-nodejs-deno-and-bun), англ.). Число случаев — количество измеряемых операций; группа запуска включает десять программ корпуса:
 
-| Сценарий                   | Node.js, запр./с | Nona, запр./с | Память, Node.js / Nona |
-| -------------------------- | ---------------- | ------------- | ---------------------- |
-| hello (keep-alive)         | 71–72k           | 61–70k        | 80 / 16 МБ             |
-| ответ JSON                 | 66–68k           | 55–61k        | 79 / 16 МБ             |
-| новое соединение на запрос | 25–27k           | 22–26k        | 70 / 18 МБ             |
-| ответ 64 КиБ               | 20–21k           | **33–38k**    | 91 / 16 МБ             |
-| тело запроса 16 КиБ        | 49–54k           | 41k           | 78 / 16 МБ             |
+| Категория                                       | Случаев | Nona / Node |
+| ----------------------------------------------- | ------- | ----------- |
+| Запуск (hello world, lodash, программы корпуса) | 12      | ×0,1        |
+| Вычисления (вызовы, числа, typed arrays)        | 17      | ×2,3        |
+| Выделение памяти, объекты и коллекции           | 10      | ×2,1        |
+| Строки, RegExp и JSON                           | 26      | ×3,6        |
+| Ввод-вывод и цикл событий                       | 5       | ×2,5        |
+| Реальные программы                              | 9       | ×13         |
+| Are-We-Fast-Yet, установившийся режим           | 14      | ×17         |
+| Benchmarks Game, весь процесс                   | 9       | ×8,8        |
 
-Полное сравнение с Node.js, Deno и Bun, методика и известные медленные места — в [PERFORMANCE.md](PERFORMANCE.md).
+HTTP-сравнение одной и той же программы ниже измерено 2026-11-23 с Node.js v26.9.0 и Nona v0.36.0 на той же облачной Linux-машине. Использованы wrk, 32 соединения и медиана пяти трёхсекундных запусков после прогрева; сервер и генератор закреплены за разными процессорами. Все числа соединений, оба генератора, разброс, задержки, исходные данные и методика — в [разделе HTTP текущего выпуска](PERFORMANCE.md#release-http-server), англ.
+
+| Сценарий                   | Node.js, запр./с | Nona, запр./с | Nona / Node | RSS Node.js / Nona, МиБ |
+| -------------------------- | ---------------- | ------------- | ----------- | ----------------------- |
+| hello (keep-alive)         | 73,5k            | 93,5k         | ×1,27       | 96 / 19                 |
+| ответ JSON                 | 72,9k            | 77,4k         | ×1,06       | 99 / 18                 |
+| 10 заголовков, 5 заданных  | 58,7k            | 75,6k         | ×1,29       | 93 / 25                 |
+| новое соединение на запрос | 19,2k            | 19,1k         | ×1,00       | 145 / 18                |
+| тело запроса 16 КиБ        | 63,4k            | 58,3k         | ×0,92       | 113 / 18                |
+| ответ 64 КиБ               | 36,7k            | 39,5k         | ×1,08       | 119 / 18                |
+
+[PERFORMANCE.md](PERFORMANCE.md) содержит полное сравнение и ограничения, включая ошибку импорта lodash в Deno. [Сравнение с оптимизированным C++](docs/perf-cpp.md) — отдельное историческое измерение от 2026-10-20.
 
 ## Как это устроено
 
@@ -159,9 +184,10 @@ Nona выигрывает там, где и должен выигрывать и
 ## Ограничения
 
 - `eval`, `Function`, `GeneratorFunction` и `AsyncFunction` требуют исходный текст, известный при компиляции.
-- Большинство возможностей новее ES2020, которых нет в списке выше (`await` верхнего уровня, …), не поддерживаются.
-- Модули Node.js вне таблицы выше (`dns`, `dgram`, …), Brotli и дочерние процессы (`node:http2` и `node:child_process` загружаются, но их функции бросают исключение), npm-пакеты, которым они нужны, нативные аддоны и браузерные API недоступны. `Intl` собственный и знает только локаль `en`/`en-US` ([docs/intl.md](docs/intl.md)). Сеть работает в Linux и Windows; TLS и https только клиентские и только TLS 1.3, см. [сеть](docs/network.md#security-limitations).
+- Более поздние возможности поддерживаются по отдельности; список выше не означает полной поддержки новых редакций ECMAScript.
+- Модули Node.js вне таблицы выше (`dns`, `dgram`, `readline`, `vm`, …), `fetch`, воркеры `worker_threads`, Brotli и `fork()` (`node:http2` загружается, но его функции бросают исключение), npm-пакеты, которым они нужны, нативные аддоны и браузерные API недоступны. `Intl` собственный и знает только локаль `en`/`en-US` ([docs/intl.md](docs/intl.md)). Сеть работает в Linux и Windows; TLS и https только клиентские и только TLS 1.3, см. [сеть](docs/network.md#security-limitations).
 - Обычные вычисления намного медленнее, чем в JIT.
+- Общая совместимость npm и платформ не подтверждена; см. [аудит полноты](docs/completeness-audit.md) (v0.20.0, англ.) и [запись независимого ревью](docs/completeness-review.md#step-6-final-independent-review).
 
 ## Разработка
 
@@ -174,7 +200,7 @@ npm run compare          # компиляция примеров совмест�
 
 Тесты компилируют и запускают настоящие исполняемые файлы, многие в режиме GC stress (сборка мусора при каждом выделении памяти), и сравнивают вывод с Node.js. CI прогоняет их на всех восьми целях, включая гостевые FreeBSD и OpenBSD, и проверяет, что нативный компилятор пересобирает сам себя. Аудиты Test262 запускаются через `scripts/test262-audit.ps1` (Windows) и `scripts/test262-audit.sh` (Linux); см. [Test262](docs/test262.md). [Корпус программ](programs/README.md) содержит 1000 небольших приложений с записанными результатами.
 
-A [Lean proof prototype](docs/formal-verification.md) checks selected IR move rules and a modeled dead-move optimizer (`npm run check:proofs`, Lean/elan required). The production compiler is not yet formally verified.
+[Прототип доказательств Lean](docs/formal-verification.md) проверяет отдельные правила перемещения IR и модель оптимизатора удаления мёртвых перемещений (`npm run check:proofs`, нужны Lean/elan). Производственный компилятор пока не верифицирован формально. Политика описывает будущее доказательство соответствия производственному коду и числовые доказательства; сами эти доказательства ещё не добавлены.
 
 ```text
 src/frontend       лексер, парсер, ранние ошибки, связывание областей, eval/Function при компиляции, встроенные модули
@@ -195,4 +221,4 @@ Nona не проходила аудит безопасности. Не комп�
 
 ## Лицензия
 
-[MIT](LICENSE). Сторонние уведомления — в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). Сторонние уведомления — в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Включайте оба файла при распространении программ, собранных Nona: общая среда выполнения содержит форматирование чисел в недесятичных системах счисления и вычисление кубического корня, к которым относятся эти уведомления, поддержка RegExp и Intl импортирует сгенерированные данные Unicode, а результат для ARM64 также использует программные функции логарифма и экспоненты.

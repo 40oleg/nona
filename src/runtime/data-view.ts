@@ -1,3 +1,4 @@
+import { rangeErrorThrower } from "./range-error-thrower.js";
 import { RuntimeBuilder, slot, failIf } from "./abi.js";
 import {
     selectNativeConstructPrototype,
@@ -19,14 +20,12 @@ import {
 import { stringLiteral } from "./value.js";
 import { ArrayBufferKind, ArrayBufferLayout } from "./array-buffer.js";
 import { SharedArrayBufferKind } from "./shared-array-buffer.js";
+import { float16DataViewMethods } from "./float16.js";
+import { DataViewLayout } from "./array-buffer-layout.js";
+import { emitBufferLength, emitViewCheck } from "./view-bounds.js";
 
 export const DataViewKind = 12;
-export const DataViewLayout = {
-    buffer: O.size,
-    byteOffset: O.size + 8,
-    byteLength: O.size + 16,
-    size: O.size + 24,
-} as const;
+export { DataViewLayout };
 const byteMethods = ["getInt8", "getUint8", "setInt8", "setUint8"] as const;
 const wordMethods = [
     "getInt16",
@@ -107,7 +106,7 @@ export function emitDataViewPrototype(b: RuntimeBuilder): void {
     });
 }
 
-export function emitDataView(b: RuntimeBuilder): void {
+export function emitDataView(b: RuntimeBuilder, float16 = true): void {
     const prototype = b.bundle.fragments.find(
         (f) => f.name === "rt.dataviewPrototype",
     )!;
@@ -178,12 +177,9 @@ export function emitDataView(b: RuntimeBuilder): void {
             a.cmp("rax", DataViewKind);
             failIf(a, "ne", "rt.throwTypeError");
             if (name !== "buffer") {
-                a.load("r10", { base: "rdx", disp: DataViewLayout.buffer });
-                a.load("r10", {
-                    base: "r10",
-                    disp: ArrayBufferLayout.detached,
-                });
-                a.test("r10", "r10");
+                // Detached or out of bounds (ES2024 25.3.4.2-3).
+                emitViewCheck(a, "rdx", true);
+                a.test("r11", "r11");
                 failIf(a, "ne", "rt.throwTypeError");
             }
             a.load("rax", { base: "rdx", disp: offset });
@@ -259,11 +255,25 @@ export function emitDataView(b: RuntimeBuilder): void {
                 a.mov("rax", -1);
                 a.cvtsi2sd("xmm1", "rax");
                 a.ucomisd("xmm0", "xmm1");
-                failIf(a, "be", "rt.throwRangeError");
+                failIf(
+                    a,
+                    "be",
+                    rangeErrorThrower(
+                        b,
+                        "Offset is outside the bounds of the DataView",
+                    ),
+                );
                 a.mov("rax", 0x7fffffff);
                 a.cvtsi2sd("xmm1", "rax");
                 a.ucomisd("xmm0", "xmm1");
-                failIf(a, "a", "rt.throwRangeError");
+                failIf(
+                    a,
+                    "a",
+                    rangeErrorThrower(
+                        b,
+                        "Offset is outside the bounds of the DataView",
+                    ),
+                );
                 a.cvttsd2si("rax", "xmm0");
                 a.jmp(ready);
                 a.label(zero);
@@ -289,17 +299,21 @@ export function emitDataView(b: RuntimeBuilder): void {
                     a.store(slot(64), "rax");
                 }
                 a.load("rdx", slot(88));
-                a.load("r10", { base: "rdx", disp: DataViewLayout.buffer });
-                a.load("r10", {
-                    base: "r10",
-                    disp: ArrayBufferLayout.detached,
-                });
-                a.test("r10", "r10");
+                // GetViewValue / SetViewValue: detached or out of bounds.
+                emitViewCheck(a, "rdx", true);
+                a.test("r11", "r11");
                 failIf(a, "ne", "rt.throwTypeError");
                 a.load("rax", slot(72));
                 a.load("r10", { base: "rdx", disp: DataViewLayout.byteLength });
                 a.cmp("rax", "r10");
-                failIf(a, "ae", "rt.throwRangeError");
+                failIf(
+                    a,
+                    "ae",
+                    rangeErrorThrower(
+                        b,
+                        "Offset is outside the bounds of the DataView",
+                    ),
+                );
                 a.load("r10", { base: "rdx", disp: DataViewLayout.byteOffset });
                 a.add("rax", "r10");
                 a.load("rdx", { base: "rdx", disp: DataViewLayout.buffer });
@@ -327,7 +341,11 @@ export function emitDataView(b: RuntimeBuilder): void {
             },
         );
     }
-    for (const name of [...wordMethods, ...floatMethods]) {
+    for (const name of [
+        ...wordMethods,
+        ...floatMethods,
+        ...(float16 ? float16DataViewMethods : []),
+    ]) {
         const write = name.startsWith("set"),
             signed = name.includes("Int") && !name.includes("Uint"),
             floating = name.includes("Float");
@@ -390,11 +408,25 @@ export function emitDataView(b: RuntimeBuilder): void {
                 a.mov("rax", -1);
                 a.cvtsi2sd("xmm1", "rax");
                 a.ucomisd("xmm0", "xmm1");
-                failIf(a, "be", "rt.throwRangeError");
+                failIf(
+                    a,
+                    "be",
+                    rangeErrorThrower(
+                        b,
+                        "Offset is outside the bounds of the DataView",
+                    ),
+                );
                 a.mov("rax", 0x7fffffff);
                 a.cvtsi2sd("xmm1", "rax");
                 a.ucomisd("xmm0", "xmm1");
-                failIf(a, "a", "rt.throwRangeError");
+                failIf(
+                    a,
+                    "a",
+                    rangeErrorThrower(
+                        b,
+                        "Offset is outside the bounds of the DataView",
+                    ),
+                );
                 a.cvttsd2si("rax", "xmm0");
                 a.jmp(ready);
                 a.label(zero);
@@ -426,7 +458,8 @@ export function emitDataView(b: RuntimeBuilder): void {
                         a.call("rt.toNumber");
                         a.movsd("xmm0", slot(120));
                         if (width === 4) a.cvtsd2ss("xmm0", "xmm0");
-                        a.movqFromXmm("rax", "xmm0");
+                        if (width === 2) a.call("rt.float16FromDouble");
+                        else a.movqFromXmm("rax", "xmm0");
                         a.store(slot(128), "rax");
                     } else {
                         a.call("rt.toInt32");
@@ -445,20 +478,31 @@ export function emitDataView(b: RuntimeBuilder): void {
                 a.store(slot(64), "rax");
                 a.label(noEndian);
                 a.load("rdx", slot(88));
-                a.load("r10", { base: "rdx", disp: DataViewLayout.buffer });
-                a.load("r10", {
-                    base: "r10",
-                    disp: ArrayBufferLayout.detached,
-                });
-                a.test("r10", "r10");
+                // GetViewValue / SetViewValue: detached or out of bounds.
+                emitViewCheck(a, "rdx", true);
+                a.test("r11", "r11");
                 failIf(a, "ne", "rt.throwTypeError");
                 a.load("rax", { base: "rdx", disp: DataViewLayout.byteLength });
                 a.cmp("rax", width);
-                failIf(a, "b", "rt.throwRangeError");
+                failIf(
+                    a,
+                    "b",
+                    rangeErrorThrower(
+                        b,
+                        "Offset is outside the bounds of the DataView",
+                    ),
+                );
                 a.sub("rax", width);
                 a.load("r10", slot(72));
                 a.cmp("r10", "rax");
-                failIf(a, "a", "rt.throwRangeError");
+                failIf(
+                    a,
+                    "a",
+                    rangeErrorThrower(
+                        b,
+                        "Offset is outside the bounds of the DataView",
+                    ),
+                );
                 a.load("rax", { base: "rdx", disp: DataViewLayout.byteOffset });
                 a.add("rax", "r10");
                 a.load("rdx", { base: "rdx", disp: DataViewLayout.buffer });
@@ -508,7 +552,11 @@ export function emitDataView(b: RuntimeBuilder): void {
                     a.store({ base: "rcx" }, "rax");
                     a.store({ base: "rcx", disp: 8 }, "rax");
                 } else {
-                    if (floating) {
+                    if (floating && width === 2) {
+                        a.mov("rcx", "rax");
+                        a.call("rt.float16ToDouble");
+                        a.load("rcx", slot(40));
+                    } else if (floating) {
                         a.movqToXmm("xmm0", "rax");
                         if (width === 4) a.cvtss2sd("xmm0", "xmm0");
                     } else {
@@ -585,11 +633,25 @@ export function emitDataView(b: RuntimeBuilder): void {
                 a.mov("rax", -1);
                 a.cvtsi2sd("xmm1", "rax");
                 a.ucomisd("xmm0", "xmm1");
-                failIf(a, "be", "rt.throwRangeError");
+                failIf(
+                    a,
+                    "be",
+                    rangeErrorThrower(
+                        b,
+                        "Offset is outside the bounds of the DataView",
+                    ),
+                );
                 a.mov("rax", 0x7fffffff);
                 a.cvtsi2sd("xmm1", "rax");
                 a.ucomisd("xmm0", "xmm1");
-                failIf(a, "a", "rt.throwRangeError");
+                failIf(
+                    a,
+                    "a",
+                    rangeErrorThrower(
+                        b,
+                        "Offset is outside the bounds of the DataView",
+                    ),
+                );
                 a.cvttsd2si("rax", "xmm0");
                 a.jmp(ready);
                 a.label(zero);
@@ -623,20 +685,31 @@ export function emitDataView(b: RuntimeBuilder): void {
                 a.store(slot(64), "rax");
                 a.label(noEndian);
                 a.load("rdx", slot(88));
-                a.load("r10", { base: "rdx", disp: DataViewLayout.buffer });
-                a.load("r10", {
-                    base: "r10",
-                    disp: ArrayBufferLayout.detached,
-                });
-                a.test("r10", "r10");
+                // GetViewValue / SetViewValue: detached or out of bounds.
+                emitViewCheck(a, "rdx", true);
+                a.test("r11", "r11");
                 failIf(a, "ne", "rt.throwTypeError");
                 a.load("rax", { base: "rdx", disp: DataViewLayout.byteLength });
                 a.cmp("rax", 8);
-                failIf(a, "b", "rt.throwRangeError");
+                failIf(
+                    a,
+                    "b",
+                    rangeErrorThrower(
+                        b,
+                        "Offset is outside the bounds of the DataView",
+                    ),
+                );
                 a.sub("rax", 8);
                 a.load("r10", slot(72));
                 a.cmp("r10", "rax");
-                failIf(a, "a", "rt.throwRangeError");
+                failIf(
+                    a,
+                    "a",
+                    rangeErrorThrower(
+                        b,
+                        "Offset is outside the bounds of the DataView",
+                    ),
+                );
                 a.load("rax", { base: "rdx", disp: DataViewLayout.byteOffset });
                 a.add("rax", "r10");
                 a.load("rdx", { base: "rdx", disp: DataViewLayout.buffer });
@@ -755,6 +828,8 @@ export function emitDataView(b: RuntimeBuilder): void {
             a.mov("rax", 0);
             a.store(slot(72), "rax");
             a.store(slot(80), "rax");
+            // slot 128: whether byteLength was given.
+            a.store(slot(128), "rax");
             const haveOffset = a.unique("haveOffset"),
                 haveLength = a.unique("haveLength");
             a.load("rax", slot(48));
@@ -776,11 +851,25 @@ export function emitDataView(b: RuntimeBuilder): void {
             a.mov("rax", -1);
             a.cvtsi2sd("xmm1", "rax");
             a.ucomisd("xmm0", "xmm1");
-            failIf(a, "be", "rt.throwRangeError");
+            failIf(
+                a,
+                "be",
+                rangeErrorThrower(
+                    b,
+                    "Start offset is outside the bounds of the buffer",
+                ),
+            );
             a.mov("rax", 0x7fffffff);
             a.cvtsi2sd("xmm1", "rax");
             a.ucomisd("xmm0", "xmm1");
-            failIf(a, "a", "rt.throwRangeError");
+            failIf(
+                a,
+                "a",
+                rangeErrorThrower(
+                    b,
+                    "Start offset is outside the bounds of the buffer",
+                ),
+            );
             a.cvttsd2si("rax", "xmm0");
             a.store(slot(72), "rax");
             a.label(zero);
@@ -790,10 +879,18 @@ export function emitDataView(b: RuntimeBuilder): void {
             a.load("r10", { base: "rax", disp: ArrayBufferLayout.detached });
             a.test("r10", "r10");
             failIf(a, "ne", "rt.throwTypeError");
-            a.load("rax", { base: "rax", disp: ArrayBufferLayout.byteLength });
+            emitBufferLength(a, "rax", "r11");
+            a.mov("rax", "r11");
             a.load("r10", slot(72));
             a.cmp("r10", "rax");
-            failIf(a, "a", "rt.throwRangeError");
+            failIf(
+                a,
+                "a",
+                rangeErrorThrower(
+                    b,
+                    "Start offset is outside the bounds of the buffer",
+                ),
+            );
             a.sub("rax", "r10");
             a.store(slot(80), "rax");
             a.load("rax", slot(48));
@@ -804,6 +901,8 @@ export function emitDataView(b: RuntimeBuilder): void {
             a.load("rax", { base: "rax" });
             a.test("rax", "rax");
             a.jcc("e", haveLength);
+            a.mov("rax", 1);
+            a.store(slot(128), "rax");
             a.lea("rcx", slot(88));
             a.load("rdx", slot(56));
             a.add("rdx", 32);
@@ -819,15 +918,15 @@ export function emitDataView(b: RuntimeBuilder): void {
             a.mov("rax", -1);
             a.cvtsi2sd("xmm1", "rax");
             a.ucomisd("xmm0", "xmm1");
-            failIf(a, "be", "rt.throwRangeError");
+            failIf(a, "be", rangeErrorThrower(b, "Invalid DataView length"));
             a.mov("rax", 0x7fffffff);
             a.cvtsi2sd("xmm1", "rax");
             a.ucomisd("xmm0", "xmm1");
-            failIf(a, "a", "rt.throwRangeError");
+            failIf(a, "a", rangeErrorThrower(b, "Invalid DataView length"));
             a.cvttsd2si("rax", "xmm0");
             a.load("r10", slot(80));
             a.cmp("rax", "r10");
-            failIf(a, "a", "rt.throwRangeError");
+            failIf(a, "a", rangeErrorThrower(b, "Invalid DataView length"));
             a.store(slot(80), "rax");
             a.label(haveLength);
             a.load("r10", slot(112));
@@ -871,6 +970,49 @@ export function emitDataView(b: RuntimeBuilder): void {
             a.load("r10", { base: "r10", disp: ArrayBufferLayout.detached });
             a.test("r10", "r10");
             failIf(a, "ne", "rt.throwTypeError");
+            // ES2024 25.3.2.1 steps 12-14: the prototype lookup may have
+            // resized the buffer. Without a byteLength, a view of a resizable
+            // buffer tracks its length (slot 136: the fixed byte length or -1).
+            {
+                const given = a.unique("given"),
+                    checked = a.unique("checked");
+                a.load("r10", slot(112));
+                emitBufferLength(a, "r10", "rax");
+                a.load("r11", slot(72));
+                a.cmp("r11", "rax");
+                failIf(
+                    a,
+                    "a",
+                    rangeErrorThrower(
+                        b,
+                        "Start offset is outside the bounds of the buffer",
+                    ),
+                );
+                a.load("r11", slot(80));
+                a.store(slot(136), "r11");
+                a.load("r11", slot(128));
+                a.test("r11", "r11");
+                a.jcc("ne", given);
+                a.load("r11", {
+                    base: "r10",
+                    disp: ArrayBufferLayout.maxByteLength,
+                });
+                a.test("r11", "r11");
+                a.jcc("s", checked);
+                a.mov("r11", -1);
+                a.store(slot(136), "r11");
+                a.load("r11", slot(72));
+                a.sub("rax", "r11");
+                a.store(slot(80), "rax");
+                a.jmp(checked);
+                a.label(given);
+                a.load("r11", slot(72));
+                a.load("r10", slot(80));
+                a.add("r11", "r10");
+                a.cmp("r11", "rax");
+                failIf(a, "a", rangeErrorThrower(b, "Invalid DataView length"));
+                a.label(checked);
+            }
             a.mov("rcx", DataViewLayout.size);
             a.call("rt.alloc");
             a.mov("r10", HeapKind.object);
@@ -907,6 +1049,11 @@ export function emitDataView(b: RuntimeBuilder): void {
             a.store({ base: "rax", disp: DataViewLayout.byteOffset }, "r10");
             a.load("r10", slot(80));
             a.store({ base: "rax", disp: DataViewLayout.byteLength }, "r10");
+            a.load("r10", slot(136));
+            a.store(
+                { base: "rax", disp: DataViewLayout.fixedByteLength },
+                "r10",
+            );
             a.load("rcx", slot(40));
             a.mov("r10", 5);
             a.store({ base: "rcx" }, "r10");

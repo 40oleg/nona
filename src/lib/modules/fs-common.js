@@ -1,4 +1,5 @@
-import { resolve, join, dirname } from "node:path";
+import { resolve, join, dirname } from "nona:internal/path-core";
+import { randomBytes } from "nona:internal/entropy";
 const encoder = new TextEncoder(),
     decoder = new TextDecoder();
 const descriptions = {
@@ -14,6 +15,7 @@ const descriptions = {
     EBADF: "bad file descriptor",
     EXDEV: "cross-device link not permitted",
     EIO: "i/o error",
+    EROFS: "read-only file system",
     UNKNOWN: "unknown error",
 };
 function fail(code, syscall, path, dest) {
@@ -28,6 +30,7 @@ function fail(code, syscall, path, dest) {
     if (path !== undefined) message += " '" + path + "'";
     if (dest !== undefined) message += " -> '" + dest + "'";
     const error = new Error(message);
+    error.errno = errnos[code] !== undefined ? errnos[code] : errnos.UNKNOWN;
     error.code = code;
     error.syscall = syscall;
     if (path !== undefined) error.path = path;
@@ -45,11 +48,34 @@ function pathString(path, name) {
         return path;
     }
     if (path instanceof Uint8Array) return decoder.decode(path);
-    throw new TypeError(
+    throw typeError(
         'The "' +
             name +
-            '" argument must be of type string or an instance of Uint8Array',
+            '" argument must be of type string or an instance of Buffer or Uint8Array',
     );
+}
+function typeError(message) {
+    const error = new TypeError(message);
+    error.code = "ERR_INVALID_ARG_TYPE";
+    return error;
+}
+/** Whether the argument is a file descriptor; only 0, 1 and 2 are supported. */
+function isFd(fd, syscall) {
+    if (typeof fd !== "number") return false;
+    if (!Number.isInteger(fd))
+        throw typeError(
+            'The "fd" argument must be of type integer. Received ' + fd,
+        );
+    if (fd < 0 || fd > 2147483647) {
+        const error = new RangeError(
+            'The value of "fd" is out of range. It must be an integer >= 0 && <= 2147483647. Received ' +
+                fd,
+        );
+        error.code = "ERR_OUT_OF_RANGE";
+        throw error;
+    }
+    if (fd > 2) fail("EBADF", syscall);
+    return true;
 }
 function encodingOf(options) {
     if (typeof options === "string") return options;
@@ -72,7 +98,7 @@ function bytesOf(data) {
     if (ArrayBuffer.isView(data))
         return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     if (data instanceof ArrayBuffer) return new Uint8Array(data);
-    throw new TypeError(
+    throw typeError(
         'The "data" argument must be of type string or an instance of Uint8Array, TypedArray or DataView',
     );
 }
@@ -107,11 +133,30 @@ function readChunks(sizeHint, readInto) {
     return concat(chunks, total);
 }
 export class Stats {
-    constructor(kind, size, mtimeMs, mode) {
-        this.size = size;
+    // r is a platform stat result; fields a platform lacks fall back to
+    // mtime (times) or 0 (the rest), and dev/ino are filled in by statsOf.
+    constructor(kind, r, bigint) {
+        const mtimeMs = r.mtimeMs,
+            number = (value) => (value === undefined ? 0 : value),
+            time = (value) => (value === undefined ? mtimeMs : value);
+        this.dev = bigint ? r.dev : Number(r.dev);
+        this.mode = r.mode;
+        this.nlink = number(r.nlink);
+        this.uid = number(r.uid);
+        this.gid = number(r.gid);
+        this.rdev = number(r.rdev);
+        this.blksize = number(r.blksize);
+        this.ino = bigint ? r.ino : Number(r.ino);
+        this.size = r.size;
+        this.blocks = number(r.blocks);
+        this.atimeMs = time(r.atimeMs);
         this.mtimeMs = mtimeMs;
-        this.mode = mode;
+        this.ctimeMs = time(r.ctimeMs);
+        this.birthtimeMs = time(r.birthtimeMs);
+        this.atime = new Date(this.atimeMs);
         this.mtime = new Date(mtimeMs);
+        this.ctime = new Date(this.ctimeMs);
+        this.birthtime = new Date(this.birthtimeMs);
         Object.defineProperty(this, "_kind", { value: kind });
     }
     isFile() {
@@ -121,7 +166,7 @@ export class Stats {
         return this._kind === "dir";
     }
     isSymbolicLink() {
-        return this._kind === "link";
+        return this._kind === "symlink";
     }
     isBlockDevice() {
         return typeOf(this._kind, this.mode) === 0o060000;
@@ -155,7 +200,7 @@ export class Dirent {
         return this._kind === "dir";
     }
     isSymbolicLink() {
-        return this._kind === "link";
+        return this._kind === "symlink";
     }
     isBlockDevice() {
         return typeOf(this._kind, this._mode) === 0o060000;
@@ -171,24 +216,21 @@ export class Dirent {
     }
 }
 function statsOf(result, options) {
-    const value = new Stats(
-        result.kind,
-        result.size,
-        result.mtimeMs,
-        result.mode,
-    );
-    value.dev = options && options.bigint ? result.dev : Number(result.dev);
-    value.ino = options && options.bigint ? result.ino : Number(result.ino);
-    return value;
+    return new Stats(result.kind, result, !!(options && options.bigint));
 }
 export function readFileSync(path, options) {
-    path = pathString(path, "path");
+    const fd = isFd(path, "read");
+    if (!fd) path = pathString(path, "path");
     const encoding = encodingOf(options);
     checkEncoding(encoding);
-    const bytes = sys.readAll(path);
+    const bytes = fd ? sys.readAllFd(path) : sys.readAll(path);
     return encoding === null ? bytes : decoder.decode(bytes);
 }
 export function writeFileSync(path, data, options) {
+    if (isFd(path, "write")) {
+        sys.writeAllFd(path, bytesOf(data));
+        return;
+    }
     path = pathString(path, "path");
     const flag =
         options !== null && typeof options === "object"
@@ -205,6 +247,10 @@ export function writeFileSync(path, data, options) {
     sys.writeAll(path, bytesOf(data), flag === "a", flag === "wx", mode);
 }
 export function appendFileSync(path, data) {
+    if (isFd(path, "write")) {
+        sys.writeAllFd(path, bytesOf(data));
+        return;
+    }
     sys.writeAll(pathString(path, "path"), bytesOf(data), true);
 }
 export function accessSync(path, mode) {
@@ -241,6 +287,11 @@ export function readlinkSync(path, options) {
     checkEncoding(encodingOf(options));
     return sys.readlink(path);
 }
+export function symlinkSync(target, path, type) {
+    target = pathString(target, "target");
+    path = pathString(path, "path");
+    sys.symlink(target, path, type);
+}
 export function realpathSync(path, options) {
     checkEncoding(encodingOf(options));
     return sys.realpath(resolve(pathString(path, "path")));
@@ -248,15 +299,45 @@ export function realpathSync(path, options) {
 realpathSync.native = realpathSync;
 export function readdirSync(path, options) {
     path = pathString(path, "path");
-    const names = sys.readdir(path);
-    if (options && typeof options === "object" && options.withFileTypes)
-        return names.map((name) => {
-            const info = sys.lstat(join(path, name));
-            return info === null
-                ? new Dirent(name, path, "other", 0)
-                : new Dirent(name, path, info.kind, info.mode);
-        });
-    return names;
+    const object = options && typeof options === "object";
+    const withFileTypes = object && options.withFileTypes;
+    const recursive = object && options.recursive;
+    if (!recursive) {
+        const names = sys.readdir(path);
+        if (withFileTypes)
+            return names.map((name) => {
+                const info = sys.lstat(join(path, name));
+                return info === null
+                    ? new Dirent(name, path, "other", 0)
+                    : new Dirent(name, path, info.kind, info.mode);
+            });
+        return names;
+    }
+    // Depth-first walk; a directory is listed before its children and symbolic
+    // links to directories are entered like directories, as Node.js does.
+    const result = [];
+    const walk = (relative) => {
+        const directory = relative === "" ? path : join(path, relative);
+        for (const name of sys.readdir(directory)) {
+            const info = sys.lstat(join(directory, name));
+            const entry = relative === "" ? name : join(relative, name);
+            result.push(
+                withFileTypes
+                    ? info === null
+                        ? new Dirent(name, directory, "other", 0)
+                        : new Dirent(name, directory, info.kind, info.mode)
+                    : entry,
+            );
+            if (info === null) continue;
+            if (info.kind === "dir") walk(entry);
+            else if (info.kind === "symlink") {
+                const target = sys.stat(join(directory, name));
+                if (target !== null && target.kind === "dir") walk(entry);
+            }
+        }
+    };
+    walk("");
+    return result;
 }
 export function mkdirSync(path, options) {
     path = pathString(path, "path");
@@ -297,6 +378,34 @@ export function mkdirSync(path, options) {
     }
     return parts.length ? parts[parts.length - 1] : undefined;
 }
+const tempAlphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+/** Six characters of [A-Za-z0-9] from OS entropy; bytes >= 248 are rejected to avoid modulo bias. */
+function tempSuffix() {
+    let out = "";
+    while (out.length < 6) {
+        const bytes = randomBytes(12);
+        for (let i = 0; i < bytes.length && out.length < 6; i++)
+            if (bytes[i] < 248) out += tempAlphabet[bytes[i] % 62];
+    }
+    return out;
+}
+export function mkdtempSync(prefix, options) {
+    prefix = pathString(prefix, "prefix");
+    const encoding = encodingOf(options);
+    if (encoding !== null && encoding !== "buffer") checkEncoding(encoding);
+    for (let attempt = 0; ; attempt++) {
+        const path = prefix + tempSuffix();
+        try {
+            sys.mkdir(path, 0o700);
+        } catch (e) {
+            if (e.code === "EEXIST" && attempt < 100) continue;
+            if (e.code === "EEXIST" || e.syscall !== "mkdir") throw e;
+            fail(e.code, "mkdtemp", prefix + "XXXXXX");
+        }
+        return encoding === "buffer" ? encoder.encode(path) : path;
+    }
+}
 export function rmSync(path, options) {
     path = pathString(path, "path");
     const recursive = !!(options && options.recursive),
@@ -319,7 +428,13 @@ export function rmSync(path, options) {
     }
     for (const name of sys.readdir(path))
         rmSync(join(path, name), { recursive: true, force });
-    sys.rmdir(path);
+    try {
+        sys.rmdir(path);
+    } catch (e) {
+        // A path through ".." (e.g. "a/b/..") stops resolving on POSIX once its
+        // child "b" is removed; Node.js treats the directory as already gone.
+        if (e.code !== "ENOENT") throw e;
+    }
     return undefined;
 }
 export function rmdirSync(path) {
@@ -328,8 +443,72 @@ export function rmdirSync(path) {
 export function unlinkSync(path) {
     sys.unlink(pathString(path, "path"));
 }
+export function truncateSync(path, len = 0) {
+    path = pathString(path, "path");
+    if (typeof len !== "number") {
+        const error = new TypeError(
+            'The "len" argument must be of type number. Received ' +
+                (len === null ? "null" : "type " + typeof len),
+        );
+        error.code = "ERR_INVALID_ARG_TYPE";
+        throw error;
+    }
+    if (!Number.isInteger(len) || Math.abs(len) > Number.MAX_SAFE_INTEGER) {
+        const error = new RangeError(
+            'The value of "len" is out of range. It must be an integer. Received ' +
+                len,
+        );
+        error.code = "ERR_OUT_OF_RANGE";
+        throw error;
+    }
+    sys.truncate(path, len < 0 ? 0 : len);
+}
 export function renameSync(from, to) {
     sys.rename(pathString(from, "oldPath"), pathString(to, "newPath"));
+}
+function invalidArg(message) {
+    const error = new TypeError(message);
+    error.code = "ERR_INVALID_ARG_TYPE";
+    return error;
+}
+function isOctal(text) {
+    if (text.length === 0) return false;
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        if (c < 48 || c > 55) return false;
+    }
+    return true;
+}
+export function chmodSync(path, mode) {
+    path = pathString(path, "path");
+    if (typeof mode === "string" && isOctal(mode)) mode = parseInt(mode, 8);
+    if (typeof mode !== "number" || !Number.isInteger(mode) || mode < 0)
+        throw invalidArg(
+            'The "mode" argument must be of type number or an octal string',
+        );
+    sys.chmod(path, mode & 0o7777);
+}
+/** Seconds since the epoch of a number, a numeric string or a Date. */
+function timeSeconds(value, name) {
+    let seconds = NaN;
+    if (typeof value === "number") seconds = value;
+    else if (value instanceof Date) seconds = value.getTime() / 1000;
+    else if (typeof value === "string" && value !== "") seconds = Number(value);
+    if (
+        typeof seconds !== "number" ||
+        seconds !== seconds ||
+        !isFinite(seconds)
+    )
+        throw invalidArg(
+            'The "' +
+                name +
+                '" argument must be of type number, string or an instance of Date',
+        );
+    return seconds;
+}
+export function utimesSync(path, atime, mtime) {
+    path = pathString(path, "path");
+    sys.utimes(path, timeSeconds(atime, "atime"), timeSeconds(mtime, "mtime"));
 }
 export function copyFileSync(from, to, mode) {
     from = pathString(from, "src");
@@ -369,23 +548,6 @@ function promiseForm(operation) {
         return new Promise((resolve) => resolve(operation(...args)));
     };
 }
-const synchronous = {
-    readFile: readFileSync,
-    writeFile: writeFileSync,
-    appendFile: appendFileSync,
-    access: accessSync,
-    stat: statSync,
-    lstat: lstatSync,
-    readlink: readlinkSync,
-    realpath: realpathSync,
-    readdir: readdirSync,
-    mkdir: mkdirSync,
-    rm: rmSync,
-    rmdir: rmdirSync,
-    unlink: unlinkSync,
-    rename: renameSync,
-    copyFile: copyFileSync,
-};
 export const readFile = callbackForm(readFileSync),
     writeFile = callbackForm(writeFileSync),
     appendFile = callbackForm(appendFileSync),
@@ -396,27 +558,45 @@ export const readFile = callbackForm(readFileSync),
     realpath = callbackForm(realpathSync),
     readdir = callbackForm(readdirSync),
     mkdir = callbackForm(mkdirSync),
+    mkdtemp = callbackForm(mkdtempSync),
     rm = callbackForm(rmSync),
     rmdir = callbackForm(rmdirSync),
     unlink = callbackForm(unlinkSync),
     rename = callbackForm(renameSync),
-    copyFile = callbackForm(copyFileSync);
+    chmod = callbackForm(chmodSync),
+    utimes = callbackForm(utimesSync),
+    truncate = callbackForm(truncateSync),
+    copyFile = callbackForm(copyFileSync),
+    symlink = callbackForm(symlinkSync);
 realpath.native = realpath;
 export function exists(path, callback) {
     const result = existsSync(path);
     setImmediate(() => callback(result));
 }
-/** fs.promises, also the node:fs/promises module. */
-export const promises = {};
-for (const name of Object.keys(synchronous))
-    promises[name] = promiseForm(synchronous[name]);
-export const constants = {
-    COPYFILE_EXCL: 1,
-    F_OK: 0,
-    R_OK: 4,
-    W_OK: 2,
-    X_OK: 1,
+/** fs.promises, also the node:fs/promises module (a literal, so unused code can be pruned, #440). */
+export const promises = {
+    readFile: promiseForm(readFileSync),
+    writeFile: promiseForm(writeFileSync),
+    appendFile: promiseForm(appendFileSync),
+    access: promiseForm(accessSync),
+    stat: promiseForm(statSync),
+    lstat: promiseForm(lstatSync),
+    readlink: promiseForm(readlinkSync),
+    realpath: promiseForm(realpathSync),
+    readdir: promiseForm(readdirSync),
+    mkdir: promiseForm(mkdirSync),
+    mkdtemp: promiseForm(mkdtempSync),
+    rm: promiseForm(rmSync),
+    rmdir: promiseForm(rmdirSync),
+    unlink: promiseForm(unlinkSync),
+    rename: promiseForm(renameSync),
+    chmod: promiseForm(chmodSync),
+    utimes: promiseForm(utimesSync),
+    truncate: promiseForm(truncateSync),
+    copyFile: promiseForm(copyFileSync),
+    symlink: promiseForm(symlinkSync),
 };
+export const constants = fsConstants;
 export default {
     readFileSync,
     writeFileSync,
@@ -429,11 +609,16 @@ export default {
     realpathSync,
     readdirSync,
     mkdirSync,
+    mkdtempSync,
     rmSync,
     rmdirSync,
     unlinkSync,
     renameSync,
+    chmodSync,
+    utimesSync,
+    truncateSync,
     copyFileSync,
+    symlinkSync,
     readFile,
     writeFile,
     appendFile,
@@ -445,11 +630,16 @@ export default {
     realpath,
     readdir,
     mkdir,
+    mkdtemp,
     rm,
     rmdir,
     unlink,
     rename,
+    chmod,
+    utimes,
+    truncate,
     copyFile,
+    symlink,
     promises,
     Dirent,
     Stats,

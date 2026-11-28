@@ -50,7 +50,10 @@ import { cloneRealms, realmSymbol } from "../realms.js";
 import { mergeAgentPrograms, agentSymbol } from "../agents.js";
 import { stringLiteral } from "../../runtime/value.js";
 import { emitFfi } from "../../runtime/ffi.js";
+import { win32SettingsHelpers } from "../../runtime/win32-settings.js";
+import { CompileError } from "../../diagnostics.js";
 import { emitFunction as emitFunctionCode } from "./operations.js";
+import { recordName } from "./function-names.js";
 import { linkedPreludes, lowerRuntimePrelude } from "./preludes.js";
 import {
     baseImages,
@@ -61,6 +64,11 @@ import {
 export type { BaseImage, BaseImageCache } from "./base-image.js";
 
 const stack = (disp: number): Mem => ({ base: "rsp", disp });
+
+// NONA_GC_STRESS=off turns the tests' gcStress builds into normal ones: CI
+// on pull requests runs most suites without GC stress and main runs them
+// all with it (#372).
+const gcStressDisabled = globalThis.process?.env?.NONA_GC_STRESS === "off";
 
 /**
  * `callStats` counts every call by target and prints the counts when the
@@ -81,6 +89,8 @@ export function generate(
         listing?: boolean;
     } = {},
 ): NativeProgram {
+    if (options.gcStress && gcStressDisabled)
+        options = { ...options, gcStress: false };
     if (!options.callStats && !options.coverage)
         return generateImage(module, options);
     if (!options.callStats)
@@ -90,8 +100,10 @@ export function generate(
             options.coverage!,
         );
     const counted = new Set<string>();
-    setCallCounter((target) => {
-        if (target === "rt.callStatsReport") return undefined;
+    setCallCounter((call) => {
+        if (call === "rt.callStatsReport") return undefined;
+        // A direct entry (`<id>.direct`, #47) counts as a call of its function.
+        const target = call.endsWith(".direct") ? call.slice(0, -7) : call;
         counted.add(target);
         return "stats." + target;
     });
@@ -184,6 +196,7 @@ function generateImage(
         realms,
         regexpLink,
         unicodeNormalization: link.unicodeNormalization,
+        float16: link.float16,
         linked,
     });
     // A call-statistics build counts the runtime's calls too: it is generated afresh.
@@ -223,6 +236,8 @@ function generateImage(
                     }
                     if (op.kind === "invoke" && op.direct)
                         return { ...op, direct: prefix(op.direct) };
+                    if (op.kind === "isFunctionCode")
+                        return { ...op, target: prefix(op.target) };
                     if (op.kind === "loadGlobal" || op.kind === "storeGlobal")
                         return { ...op, prelude: true };
                     return op;
@@ -251,6 +266,7 @@ function generateImage(
             operations: new Set(),
             realms,
             unicodeNormalization: link.unicodeNormalization,
+            float16: link.float16,
         });
         fragments = [...runtime.fragments];
         functions = [...runtime.functions];
@@ -465,6 +481,7 @@ function generateImage(
         });
     }
     function emitFunction(fn: FunctionIR): void {
+        recordName(fn);
         emitFunctionCode(
             {
                 fragments,
@@ -723,6 +740,33 @@ function generateImage(
         hostGlobal("__nonaHostNow", "rt.hostNow.code", 0);
         hostGlobal("__nonaHostWait", "rt.agentSleep.code", 1);
     }
+    if (
+        module.functions.some((fn) =>
+            fn.blocks.some((block) =>
+                block.operations.some(
+                    (op) =>
+                        op.kind === "readGlobalProperty" &&
+                        op.name === "__nonaWin32Settings",
+                ),
+            ),
+        )
+    ) {
+        if (currentNativeTarget() !== "win32-x64" || options.agent)
+            throw new CompileError([
+                {
+                    code: "E_HOST_MODULE",
+                    message:
+                        "Win32 settings requires the main Windows x64 JavaScript thread",
+                    file: "nona:win32/settings",
+                    span: { start: 0, end: 0 },
+                },
+            ]);
+        const helpers = win32SettingsHelpers().bundle;
+        fragments.push(...helpers.fragments);
+        functions.push(...helpers.functions);
+        runtime.imports.push(...helpers.imports);
+        hostGlobal("__nonaWin32Settings", "win32.settings.code", 1);
+    }
     if (hasPrelude && linked.includes("encoding")) {
         // UTF-8 transcoding, captured and removed from the global object by the encoding prelude.
         hostGlobal("__nonaUtf8Encode", "rt.utf8Encode.code", 2);
@@ -751,6 +795,9 @@ function generateImage(
     if (hasPrelude && regexpLink.regexp)
         // First-unit scan of the RegExp engine (#258), captured and removed by the prelude.
         hostGlobal("__nonaRegexpScan", "rt.regexpScan.code", 3);
+    if (hasPrelude && (regexpLink.regexp || linked.includes("regexpProtocol")))
+        // Literal replaceAll (#387), captured and removed by the RegExp protocol prelude.
+        hostGlobal("__nonaReplaceAllInternal", "rt.replaceAllUnits.code", 3);
     if (hasPrelude && linked.includes("network")) {
         // Captured and removed from the global object by nona:internal/native.
         hostGlobal("__nonaNetParse", "rt.netParse.code", 4);
@@ -758,6 +805,13 @@ function generateImage(
         hostGlobal("__nonaNetWrite", "rt.netWrite.code", 4);
         hostGlobal("__nonaNetCopy", "rt.netCopy.code", 5);
         hostGlobal("__nonaNetCheck", "rt.netCheck.code", 2);
+        hostGlobal("__nonaNetSlice", "rt.netSlice.code", 4);
+        hostGlobal("__nonaNetHeadLines", "rt.netHeadLines.code", 3);
+        hostGlobal("__nonaNetLowerNames", "rt.netLowerNames.code", 2);
+        hostGlobal("__nonaNetHeaders", "rt.netHeaders.code", 2);
+        hostGlobal("__nonaNetHeadersRemember", "rt.netHeadersRemember.code", 2);
+        // JSON.stringify into UTF-8 bytes (#155), for node:http and nona:json.
+        hostGlobal("__nonaJsonStringifyBytes", "rt.jsonStringifyBytes.code", 3);
     }
     const agentPrograms = options.agentPrograms ?? [];
     if (options.agent) {
@@ -864,13 +918,15 @@ function generateImage(
     if (!options.agent) entry.initializeStack();
     if (!options.agent && hostFfi.length)
         captureProcessStartup(entry, currentNativeTarget() ?? "win32-x64");
-    const processBoundary = hasPrelude && linked.includes("process"),
-        entryFrame = processBoundary ? 424 : 72;
-    if (processBoundary) {
+    // The prelude reports uncaught throws: process-exceptions.js when process
+    // is linked, else the fallback of regexp-vm-prelude.js (#501).
+    const uncaughtBoundary = hasPrelude,
+        entryFrame = uncaughtBoundary ? 424 : 72;
+    if (uncaughtBoundary) {
         const bytes = new Uint8Array(16);
         bytes[0] = 4;
         fragments.push({
-            name: "process.dispatchKey",
+            name: "entry.dispatchKey",
             section: ".rdata",
             alignment: 8,
             bytes,
@@ -970,7 +1026,7 @@ function generateImage(
         entry.load("rax", stack(96 + H.next));
         entry.store({ rip: "rt.exceptionHandler" }, "rax");
     };
-    if (processBoundary) {
+    if (uncaughtBoundary) {
         entry.mov("rax", 0);
         for (const offset of [64, 72, 80, 88])
             entry.store(stack(offset), "rax");
@@ -985,17 +1041,17 @@ function generateImage(
         pushEntryHandler();
     }
     entry.call("js.main");
-    if (processBoundary) popEntryHandler();
+    if (uncaughtBoundary) popEntryHandler();
     entry.label(drainStart);
-    if (processBoundary) pushEntryHandler();
+    if (uncaughtBoundary) pushEntryHandler();
     if (hasPrelude) drain();
-    if (processBoundary) {
+    if (uncaughtBoundary) {
         popEntryHandler();
         entry.jmp(drained);
         entry.label(uncaught);
         entry.lea("rcx", stack(64));
         entry.lea("rdx", { rip: "rt.preludeGlobals" });
-        entry.lea("r8", { rip: "process.dispatchKey" });
+        entry.lea("r8", { rip: "entry.dispatchKey" });
         entry.call("rt.getProperty");
         entry.load("rax", stack(64));
         entry.cmp("rax", 5);

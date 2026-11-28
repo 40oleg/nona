@@ -150,6 +150,32 @@ test("Proxy forwarding to Promise validates executor before newTarget prototype"
  try{Reflect.construct(boundWrapped,[],newTarget)}catch(error){console.log('bound',error.name)}
 `));
 
+test("Promise.try runs a callback and settles with its result", () =>
+    expectStress(`
+ console.log(Promise.try.length,Promise.try.name,Object.getOwnPropertyDescriptor(Promise,'try').enumerable);
+ var log=[];
+ Promise.try((a,b)=>{log.push('call');return [a,b]},1,2).then(v=>console.log('sync',JSON.stringify(v)));
+ log.push('after');
+ Promise.try(()=>{throw new RangeError('boom')}).catch(e=>console.log('throw',e.name,e.message));
+ Promise.try(()=>Promise.resolve(5)).then(v=>console.log('promise',v));
+ Promise.try(()=>({then(f){f('thenable')}})).then(v=>console.log(v));
+ Promise.try(function(){'use strict';return this}).then(v=>console.log('this',v));
+ Promise.try(1).catch(e=>console.log('noncallable',e.name));
+ class P extends Promise{}
+ var p=P.try(()=>1);
+ console.log(p instanceof P,p.constructor===P);
+ try{Promise.try.call(1,()=>1)}catch(e){console.log('nonobject',e.name)}
+ try{Promise.try.call(undefined,()=>1)}catch(e){console.log('undef',e.name)}
+ try{Promise.try.call({},()=>1)}catch(e){console.log('notctor',e.name)}
+ console.log(log.join());
+`));
+
+test("Promise.any rejects with AggregateError having message 'All promises were rejected'", () =>
+    expectStress(`
+ Promise.any([Promise.reject(new Error("a"))]).catch((e) => console.log(e.name, JSON.stringify(e.message), e.errors.length, Object.prototype.hasOwnProperty.call(e, "message")));
+ Promise.any([]).catch((e) => console.log(e.name, JSON.stringify(e.message), Object.prototype.hasOwnProperty.call(e, "message")));
+`));
+
 test("Promise.withResolvers resolves, rejects and honours subclasses", () =>
     expectStress(`
  var r=Promise.withResolvers();

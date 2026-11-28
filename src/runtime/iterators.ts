@@ -9,8 +9,8 @@ import {
 import { FunctionKind } from "./functions.js";
 import { emitNativeFunction } from "./function-builtin.js";
 import { stringLiteral } from "./value.js";
-import { TypedArrayKind, TypedArrayLayout } from "./typed-array.js";
-import { ArrayBufferLayout } from "./array-buffer.js";
+import { TypedArrayKind } from "./typed-array.js";
+import { emitViewCheck } from "./view-bounds.js";
 
 export const IteratorKind = 8;
 const Source = O.size,
@@ -386,12 +386,10 @@ export function emitIterators(b: RuntimeBuilder): void {
                 a.load("rax", { base: "r11", disp: O.kind });
                 a.cmp("rax", TypedArrayKind);
                 a.jcc("ne", notTyped);
-                a.load("r11", { base: "r11", disp: TypedArrayLayout.buffer });
-                a.load("rax", {
-                    base: "r11",
-                    disp: ArrayBufferLayout.detached,
-                });
-                a.test("rax", "rax");
+                // Out of bounds of a resizable buffer throws as well (ES2024 23.1.5.1).
+                a.mov("rax", "r11");
+                emitViewCheck(a, "rax");
+                a.test("r11", "r11");
                 failIf(a, "ne", "rt.throwTypeError");
                 a.label(notTyped);
             }
@@ -538,12 +536,10 @@ export function emitIterators(b: RuntimeBuilder): void {
                 a.load("rax", { base: "r11", disp: O.kind });
                 a.cmp("rax", TypedArrayKind);
                 a.jcc("ne", notTyped);
-                a.load("r11", { base: "r11", disp: TypedArrayLayout.buffer });
-                a.load("rax", {
-                    base: "r11",
-                    disp: ArrayBufferLayout.detached,
-                });
-                a.test("rax", "rax");
+                // Out of bounds of a resizable buffer throws as well (ES2024 23.1.5.1).
+                a.mov("rax", "r11");
+                emitViewCheck(a, "rax");
+                a.test("r11", "r11");
                 failIf(a, "ne", "rt.throwTypeError");
                 a.label(notTyped);
             }
@@ -665,6 +661,10 @@ export function emitIterators(b: RuntimeBuilder): void {
             a.store(slot(40), "rcx");
             a.store(slot(48), "rdx");
             a.store(slot(56), "r8");
+            // getProperty on undefined/null would throw a generic TypeError.
+            a.load("rax", { base: "r8" });
+            a.cmp("rax", 1);
+            failIf(a, "be", "rt.throwNotIterable");
             a.mov("rax", 6);
             a.store(slot(64), "rax");
             a.lea("rax", { rip: "rt.Symbol.iterator.value" });
@@ -675,11 +675,11 @@ export function emitIterators(b: RuntimeBuilder): void {
             a.call("rt.getProperty");
             a.load("rax", slot(80));
             a.cmp("rax", 5);
-            failIf(a, "ne", "rt.throwTypeError");
+            failIf(a, "ne", "rt.throwNotIterable");
             a.load("r10", slot(88));
             a.load("rax", { base: "r10", disp: O.kind });
             a.cmp("rax", FunctionKind);
-            failIf(a, "ne", "rt.throwTypeError");
+            failIf(a, "ne", "rt.throwNotIterable");
             a.load("rax", slot(56));
             a.store(slot(32), "rax");
             a.lea("rcx", slot(96));

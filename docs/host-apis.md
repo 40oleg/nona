@@ -1,5 +1,14 @@
 # Host APIs
 
+Windows x64 programs can import `SettingsWindow` from `nona:win32/settings`
+for a modeless checkbox/seven-choice settings dialog. Windows belong to the
+main JavaScript thread, with native-only synchronous procedures and deferred
+I/O-poller delivery. Save returns draft values; Cancel and close discard them.
+Open windows keep the process alive; explicit close/dispose leaves background
+work running. Other targets, including Windows ARM64, reject the import.
+See the [full event, exception, lifetime and progress contract](win32-settings.md)
+and [GUI sample](../site/samples/settings.win32.mjs).
+
 The process adapter provides native signal delivery and independently registered
 diagnostic reports. Reports contain Nona allocator, OS resource and network
 snapshots; fatal output uses static native storage. See [process](process.md).
@@ -92,8 +101,16 @@ Globals: `setTimeout(callback, delay, ...args)`, `setInterval`, `clearTimeout`,
   timers and no referenced sockets or servers remain.
 - `performance.now()` uses the monotonic clock (`QueryPerformanceCounter`,
   `clock_gettime(CLOCK_MONOTONIC)`) and counts milliseconds from program start.
+  `performance.timeOrigin` is the wall-clock time of program start in
+  milliseconds since the epoch. `performance.mark`/`measure` store
+  `PerformanceMark`/`PerformanceMeasure` entries that `getEntries`,
+  `getEntriesByName`, `getEntriesByType`, `clearMarks` and `clearMeasures`
+  query; a `measure` naming a missing mark throws a `SyntaxError` with code
+  `ERR_INVALID_PERFORMANCE_MARK`.
 - An uncaught exception in a timer callback terminates the process with exit
-  code 1, like an uncaught exception in the top-level program.
+  code 1, like an uncaught exception in the top-level program. The error's
+  `stack` (or `String(value)`) is printed on stderr first, whether or not the
+  program uses `process` (#501).
 - Realms created by the Test262 host do not install their own timers.
 
 ## Long-running programs
@@ -106,9 +123,6 @@ Globals: `setTimeout(callback, delay, ...args)`, `setInterval`, `clearTimeout`,
   promise jobs and garbage in every tick) do not raise peak memory, that
   thousands of abandoned coroutines are released, and that a program waiting
   for a two-second timer uses almost no CPU.
-- Known limits: property, element and Map storage is linear (#36), so programs
-  with hundreds of live timers or large objects slow down; on Linux every heap
-  block is a separate memory mapping (#37).
 
 ## Events
 
@@ -140,6 +154,12 @@ The default export and named `EventEmitter` export are the same constructor.
 `addEventListener` and `removeEventListener`. `addAbortListener` returns a
 subscription disposable under `Symbol.dispose`. The `Symbol.dispose` and
 `Symbol.asyncDispose` globals use the distinct symbol identities from Node.js 26.
+
+`structuredClone(value, { transfer })` is a global linked when a program names it.
+It follows the HTML structured clone algorithm on one thread: cycles and shared
+references are kept, class instances become plain objects, functions, symbols and
+weak collections throw a `DOMException` named `DataCloneError`, and `transfer`
+detaches the listed `ArrayBuffer`s.
 
 Nona supplies `Event`, `CustomEvent`, `EventTarget`, `AbortController`,
 `AbortSignal` and `DOMException` globals. Event targets support listener objects,
@@ -200,6 +220,8 @@ Supported encodings are UTF-8 (`utf8`, `utf-8`), UTF-16 little endian (`utf16le`
 
 The API includes `alloc`, `allocUnsafe`, `allocUnsafeSlow`, `byteLength`, `isBuffer`, `isEncoding`, `compare`, `concat`, `copyBytesFrom`, `poolSize`; instance conversion, JSON, inspection, equality, comparison, overlapping copy, fill, write, shared slices, swap16/32/64, includes/indexOf/lastIndexOf; signed/unsigned integer reads and writes in both byte orders (fixed widths and one through six bytes), float/double access, 64-bit BigInt access, and Uint spelling aliases. Searches accept the Node 26 exclusive `end` bound. Aligned unsafe allocations accept powers of two through 2 ** 30 and align the actual native backing address.
 
+`atob` and `btoa` are also globals (writable, configurable, non-enumerable). Invalid input throws a `DOMException` named `InvalidCharacterError`.
+
 The module also exports `isAscii`, `isUtf8`, `atob`, `btoa`, `transcode` (UTF-8, UTF-16LE, ASCII and Latin-1), `INSPECT_MAX_BYTES`, `kMaxLength`, `kStringMaxLength` and `constants`. `SlowBuffer` is retained as a legacy compatibility export. The default export is the shared module API object.
 
 Global and module `Blob` and `File` constructors provide immutable copied data, `size`, `type`, `slice`, Promise-returning `text`/`arrayBuffer`/`bytes`, and File `name`/`lastModified` metadata. Blob string parts normalize unpaired surrogates; `endings: 'native'` uses CRLF on Windows and LF elsewhere. Returned bytes and ArrayBuffers are independent copies.
@@ -222,12 +244,33 @@ Teeing a cancelled or completed stream preserves its terminal state. A tee branc
 
 See the [Node 26 Buffer reference](https://nodejs.org/docs/latest-v26.x/api/buffer.html) for the shared API contract and [the runnable Buffer sample](../site/samples/buffer.mjs).
 
+## JSON to UTF-8 bytes
+
+`nona:json` exports `stringifyToBuffer(value, replacer, space)`. It serializes `value` straight into a UTF-8 byte buffer and returns a `Buffer` that is byte-for-byte equal to `Buffer.from(JSON.stringify(value, replacer, space))`, without building the UTF-16 string first. It returns `undefined` where `JSON.stringify` returns `undefined` (a function, a symbol or `undefined`), and throws the same errors: a `TypeError` for a BigInt or a cycle (no partial output), and whatever a `toJSON` method or replacer throws. The replacer, `toJSON`, indentation and property order follow `JSON.stringify`; lone surrogates are written as `\uXXXX` escapes. Use it to write JSON to a file or a socket.
+
+```js
+import { stringifyToBuffer } from "nona:json";
+import { writeFileSync } from "nona:fs";
+
+writeFileSync(
+    "out.json",
+    stringifyToBuffer({ ok: true, name: "Nona" }, null, 2),
+);
+```
+
+`JSON.stringify` itself does not change. The `node:http` server uses the same byte serializer for `res.end(JSON.stringify(value))` and `res.write(JSON.stringify(value))` when `JSON.stringify` is the unmodified intrinsic: the compiler passes the value to the response, which writes the bytes to the socket without the intermediate string, a second UTF-8 encoding or a `byteLength` scan. The observable result is the same as for the plain call.
+
 ## Streams
 
 `node:stream`, `stream` and `nona:stream` expose the same original Stream,
 Readable, Writable, Duplex, Transform and PassThrough constructors on every
 native target. They inherit the canonical EventEmitter used by process.
 `node:stream/promises` and `node:stream/consumers` also have bare and nona aliases.
+`node:stream/web` (with `stream/web` and `nona:stream/web`) exports the Web stream
+classes Nona has, identical to the globals: `ReadableStream`,
+`ReadableStreamDefaultReader`, `ReadableStreamBYOBReader`, `WritableStream` and
+`WritableStreamDefaultWriter`. `TransformStream` and the other classes Nona lacks
+are not exported.
 No Node.js source, external interpreter or third-party polyfill is bundled.
 
 Readable queues implement demand, push/unshift/read, object and byte modes,
@@ -361,14 +404,17 @@ startup. Each is available as `node:<name>` and `<name>`.
   detection.
 - `node:util`: `format` and `formatWithOptions` (`%s %d %i %f %j %o %O %c
 %%`), `inspect` (with `inspect.custom`, `depth`, `breakLength`,
-  `maxArrayLength`, `customInspect`), `inherits`, `promisify` (with
+  `compact`, `maxArrayLength`, `maxStringLength`, `getters`, `numericSeparator`, `customInspect`), `inherits`, `promisify` (with
   `promisify.custom`), `callbackify`, `deprecate` (warns once per code),
-  `debuglog` (`NODE_DEBUG`), `isDeepStrictEqual`, `types`, `styleText`,
+  `debuglog` (`NODE_DEBUG`), `isDeepStrictEqual`, `getSystemErrorName`, `types`, `styleText`,
+  `parseArgs` (all options, `tokens` and Node.js's `ERR_PARSE_ARGS_*` errors;
+  `args` defaults to `process.argv.slice(1)`, because Nona's `argv` has no
+  script path),
   `stripVTControlCharacters`, `TextEncoder`/`TextDecoder` and the legacy
   `is*` predicates. `inspect` approximates Node.js's layout: objects, arrays,
   Maps, Sets, typed arrays, functions, classes, errors, dates, boxed values,
   getters and circular references are shown, but colors, `showHidden`,
-  `sorted` and Node.js's grouping of long arrays into columns are not
+  `sorted` are not
   reproduced exactly. `node:util/types` is `util.types`.
 - `node:url`: `URL`, `URLSearchParams`, `fileURLToPath`, `pathToFileURL`
   (Windows drive letters and UNC hosts on Windows), `urlToHttpOptions`,
@@ -378,7 +424,7 @@ startup. Each is available as `node:<name>` and `<name>`.
   `strictEqual`, `notStrictEqual`, `deepEqual`, `deepStrictEqual` and their
   negations, `throws`, `doesNotThrow`, `rejects`, `doesNotReject`, `match`,
   `doesNotMatch`, `ifError`, `fail` and `AssertionError` (`code`
-  `ERR_ASSERTION`). Failure messages are shorter than Node.js's diffs.
+  `ERR_ASSERTION`). `deepEqual` follows Node.js's loose comparison, including Maps, Sets, Dates, RegExps, boxed primitives, typed arrays and Errors. `assert.strict` and `node:assert/strict` are a separate callable whose `equal`, `notEqual`, `deepEqual` and `notDeepEqual` are the strict functions. Failure messages are shorter than Node.js's diffs.
 - `node:crypto`: `randomBytes`, `randomFill`/`randomFillSync`, `randomUUID`
   (version 4), `randomInt`, `getRandomValues` and `webcrypto.getRandomValues`
   read the operating system's random source (`BCryptGenRandom` on Windows,
@@ -394,7 +440,11 @@ startup. Each is available as `node:<name>` and `<name>`.
 - `node:timers`: the global timer functions. `node:timers/promises`:
   `setTimeout`, `setImmediate` (both with an `AbortSignal`), `setInterval` as
   an async iterator, and `scheduler.wait`/`yield`.
-- `node:perf_hooks`: `performance`; `PerformanceObserver` and
+- `node:perf_hooks`: `performance` (`now()`, `timeOrigin`, `mark`, `measure`
+  in the names and options forms, `getEntries`, `getEntriesByName`,
+  `getEntriesByType`, `clearMarks`, `clearMeasures`, `toJSON`);
+  `PerformanceEntry`, `PerformanceMark` and `PerformanceMeasure` (also
+  globals); `PerformanceObserver` and
   `monitorEventLoopDelay` observe nothing.
 - `node:module`: `builtinModules` and `isBuiltin`. `createRequire(filename)`
   returns a `require` that resolves only the modules the program contains when
@@ -402,14 +452,105 @@ startup. Each is available as `node:<name>` and `<name>`.
   [module.createRequire](npm.md#modulecreaterequire)).
 - `node:worker_threads`: `isMainThread` is `true`, `parentPort` and
   `workerData` are `null`; `Worker` throws `ERR_NONA_UNSUPPORTED`.
-- `node:child_process`: every function and `ChildProcess` throw
-  `ERR_NONA_UNSUPPORTED`. The module exists so that packages which only
-  mention it load.
-- `node:tls`, `node:http2` and `node:zlib` exist for the same reason: they
-  have the Node.js constants (`zlib.constants`, `zlib.codes`,
-  `http2.constants`, `tls.DEFAULT_MIN_VERSION`, …), and their functions and
-  classes throw `ERR_NONA_UNSUPPORTED`. `node:https` (Linux and Windows) has
-  `Agent` and `globalAgent`; its requests throw (see
-  [networking](network.md)).
+- `node:child_process` (also `child_process` and `nona:child_process`):
+  `spawn`, `exec`, `execFile`, `spawnSync`, `execSync`, `execFileSync` and
+  `ChildProcess`; `fork` throws `ERR_NONA_UNSUPPORTED`. Details in
+  [Child processes](#child-processes) below.
+- `node:zlib` compresses and decompresses with synchronous, callback and
+  stream APIs (see [zlib](#zlib) for details); Brotli functions throw
+  `ERR_NONA_UNSUPPORTED`.
+- `node:tls` and `node:https` are TLS 1.3 clients on win32-x64 and linux-x64.
+  `node:https` runs the HTTP/1.1 client over TLS sockets; `createServer`
+  throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`. See [networking](network.md)
+  for the TLS client, certificate verification, trust anchors and limitations.
+- `node:http2` is constants-only (`http2.constants`); its functions and classes
+  throw `ERR_NONA_UNSUPPORTED`.
 - `Object.prototype.toString.call(process)` is `[object process]`, as in
   Node.js; libraries use it to detect Node.js.
+
+## Child processes
+
+`node:child_process` (issue [#303](https://github.com/40oleg/nona/issues/303))
+runs other programs on win32-x64, win32-arm64, linux-x64, linux-arm64,
+darwin-x64, darwin-arm64, freebsd-x64 and openbsd-x64. Other targets
+link a stub: every function throws `ERR_NONA_UNSUPPORTED`, so that
+packages which only mention the module still load.
+
+```js
+import { spawn, execFileSync } from "nona:child_process";
+
+const child = spawn("git", ["status", "--short"], { cwd: "." });
+child.stdout.on("data", (chunk) => process.stdout.write(chunk));
+child.on("close", (code, signal) => console.log("exit", code, signal));
+console.log(execFileSync("git", ["--version"], { encoding: "utf8" }));
+```
+
+- **Functions.** `spawn`, `exec`, `execFile` (callback `(error, stdout,
+stderr)`; `util.promisify` resolves to `{stdout, stderr}`),
+  `spawnSync`, `execSync`, `execFileSync`, and the `ChildProcess` class
+  (`pid`, `exitCode`, `signalCode`, `killed`, `spawnfile`, `spawnargs`,
+  `stdin`, `stdout`, `stderr`, `stdio`, `kill(signal)`, `ref`, `unref`).
+- **Options.** `cwd` (a string or `file:` URL), `env` (default
+  `process.env`), `argv0`, `stdio` (`'pipe'`, `'inherit'`, `'ignore'`, or an
+  array of three of them; `process.stdin`/`stdout`/`stderr` and the numbers
+  0, 1, 2 mean `'inherit'`), `shell` (`true` or a path), `detached`,
+  `windowsHide`, `windowsVerbatimArguments`, `timeout`, `killSignal`,
+  `maxBuffer`, `encoding` and, for the synchronous variants, `input`.
+- **Streams.** `child.stdout` and `child.stderr` are `Readable`, `child.stdin`
+  is a `Writable` of the [stream module](#streams). The pipe ends are
+  non-blocking and watched by the event loop next to sockets and timers, so
+  a pending child keeps the program alive and large outputs do not deadlock.
+  Synchronous variants write `input` and drain stdout and stderr together.
+- **Events**, in order: `spawn` (the process started), then, as the child
+  ends, `exit` (`code`, `signal`) and, after its stdio streams ended,
+  `close` (`code`, `signal`). A child that cannot start emits `error`
+  (`ENOENT`, `EACCES`, …; with `code`, `errno`, `syscall: 'spawn <file>'`,
+  `path` and `spawnargs`) and then `close` with the negative errno as the
+  exit code, as in Node.js, but no `spawn` and no `exit`. A failed `kill()`
+  is an `error` event.
+  The synchronous variants return or throw as in Node.js (`error`, `status`,
+  `signal`, `stdout`, `stderr`; `execSync` and `execFileSync` throw on a
+  non-zero status).
+- **Signals.** On Linux `kill(signal)` delivers any signal; `exit` reports
+  `signal` for a child killed by one. Windows has no signals: `SIGINT`,
+  `SIGQUIT`, `SIGKILL` and `SIGTERM` terminate the process (as in libuv),
+  signal 0 only checks that it runs, and a terminated child reports exit code
+  1 and no `signal`.
+
+### Platform mechanisms
+
+- **Windows (win32-x64, win32-arm64).** `CreateProcessW` with anonymous pipes
+  from `CreatePipe`. The command line is quoted as Node.js does
+  (`windowsVerbatimArguments` keeps it as given). `shell: true` runs `%ComSpec%`
+  (`cmd.exe`) as `cmd.exe /d /s /c "command"`. Anonymous pipes cannot be waited
+  for, so the event loop polls them (`PeekNamedPipe`), waiting on the process
+  handles for 1 to 16 ms between polls.
+- **Linux (linux-x64, linux-arm64).** Raw system calls, no libc: the parent
+  resolves the file against `PATH`, builds `argv` and `envp` in anonymous
+  memory, creates `O_CLOEXEC` pipes with `pipe2` and an error pipe, blocks
+  signals and calls `fork`. The child only runs system calls on preallocated
+  buffers (`dup2`, `chdir`, `execve`); on failure it reports the errno through
+  the error pipe, which is how `ENOENT` reaches the parent. Readiness uses
+  `poll(2)` on the pipes and a `pidfd` (`pidfd_open`); kernels without pidfd
+  fall back to polling `wait4` every 10 ms. `shell: true` runs `/bin/sh -c`.
+  Writes to a closed child stdin fail with `EPIPE` instead of raising `SIGPIPE`.
+- **macOS (darwin-x64, darwin-arm64).** `posix_spawn` through `libSystem.B.dylib`,
+  resolving the file against `PATH`. File actions dup the child's pipe ends,
+  open `/dev/null` for `'ignore'`, reset signal dispositions and close unneeded
+  descriptors. Readiness uses `poll(2)` on the pipes and `kqueue` with
+  `EVFILT_PROC/NOTE_EXIT` for process exit; `kqueue` registration failures
+  fall back to polling `waitpid` every 10 ms.
+- **BSD (freebsd-x64, openbsd-x64).** Raw system calls like Linux (fork, execve,
+  pipe2), with platform-specific syscall numbers and signal handling. Readiness
+  uses `poll(2)` on the pipes and `kqueue` with `EVFILT_PROC/NOTE_EXIT` for
+  process exit; `kqueue` registration failures fall back to polling `wait4`
+  every 10 ms.
+
+### Limitations
+
+- `fork()` and the `'ipc'` stdio (and thus `serialization`, `process.send`)
+  throw `ERR_NONA_UNSUPPORTED`; so do `stdio` entries other than `'pipe'`,
+  `'inherit'` and `'ignore'` (streams, file descriptors, extra pipes).
+- `uid`, `gid` and `signal` (`AbortSignal`) are ignored. `detached` starts
+  a new session (Linux and BSD) or a process group without a console (Windows).
+  On macOS, `detached` starts a new session.
