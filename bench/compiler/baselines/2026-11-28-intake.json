@@ -9,8 +9,36 @@
         "releaseRun": "https://github.com/40oleg/nona/actions/runs/45165306295",
         "archive": "nona-0.36.0-linux-x64.tar.gz",
         "publishedArchiveSha256": "f3c69612788e6ac1c7cd577d651aec6569845b1b3e700f0032195ae7c9d8d75d",
-        "downloadVerified": false,
-        "downloadStatus": "Incomplete: direct download timed out after 45 seconds at 1767751/19585315 bytes; resumed request made no further progress and was cancelled. No local archive checksum verification or extraction claimed."
+        "downloadVerified": true,
+        "downloadStatus": "Resumed download completed during review repair. All 19585315 archive bytes match the pinned checksum and the published SHA256SUMS; extracted inside the checkout with LICENSE and THIRD_PARTY_NOTICES.md.",
+        "archiveBytes": 19585315,
+        "downloadedArchiveSha256": "f3c69612788e6ac1c7cd577d651aec6569845b1b3e700f0032195ae7c9d8d75d",
+        "localBinaryPath": "work/compiler-release-tools/verified/nona",
+        "binaryBytes": 90107904,
+        "binarySha256": "7805462e51661d3064a51772b31ea260305936cea45cb6f9c69f71294c23b867",
+        "probeBinaryPlacement": "Pending: the VI Toolkit checkout/revision was not supplied; no proto/.tools/nona placement claimed."
+    },
+    "hostedExecution": {
+        "date": "2026-11-28",
+        "branch": "nona/issue-670",
+        "verifiedRemoteHead": "73134c97e8e067fa63bad62a67dd003f00078e58",
+        "existingBranchRuns": 0,
+        "workflowListed": false,
+        "dispatch": {
+            "method": "POST",
+            "endpoint": "https://api.github.com/repos/40oleg/nona/actions/workflows/compiler-benchmark.yml/dispatches",
+            "body": {
+                "ref": "nona/issue-670",
+                "inputs": { "long": true }
+            },
+            "httpStatus": 404,
+            "response": {
+                "message": "Not Found",
+                "documentation_url": "https://docs.github.com/rest/actions/workflows#create-a-workflow-dispatch-event",
+                "status": "404"
+            }
+        },
+        "blocker": "GitHub does not expose the new workflow for dispatch. This session prohibits pushes and PR creation. No hosted measurements or artifact links were produced. A full-ci pull-request event now selects the same long plan as manual long dispatch."
     },
     "observations": [
         {

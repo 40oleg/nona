@@ -18,6 +18,13 @@ reported graph, native diagnostic bootstrap, hosted measurements, overhead
 quantification and run/artifact links remain pending. No phase or performance
 improvement is established. Existing runtime measurements below are unaffected.
 
+Review repair verified and extracted the complete official Linux x64 archive;
+its executable hash is recorded in the intake receipt. A long hosted dispatch
+was attempted and returned HTTP 404 because GitHub does not expose the new
+workflow. No branch workflow runs exist. The VI Toolkit revision and inputs are
+also still unavailable. A `full-ci` pull-request event now selects the complete
+long measurement plan; the commit-only session cannot create that event.
+
 ## Current release (v0.36.0) against Node.js, Deno and Bun
 
 Measured on 2026-11-23 at [15b7f4b397dc](https://github.com/40oleg/nona/commit/15b7f4b397dc3d20644beb2b0ec8e71e4ffd0e13) in the [hosted benchmark](https://github.com/40oleg/nona/actions/runs/45120442439). The seven suites and both HTTP generators ran on one GitHub-hosted Ubuntu runner with AMD EPYC 9V45 96-Core Processor, 4 vCPUs and 15.6 GiB of RAM (linux 7.0.0-1017-azure x64).

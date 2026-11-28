@@ -103,7 +103,7 @@ jobs:
                   chmod +x work/compiler/diagnostic-native/nona
             - name: Prepare reproducible inputs and explicit measurement plan
               env:
-                  LONG: ${{ github.event_name == 'workflow_dispatch' && inputs.long }}
+                  LONG: ${{ (github.event_name == 'workflow_dispatch' && inputs.long) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
                   DIAGNOSTICS: ${{ (github.event_name == 'workflow_dispatch' && inputs.long) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
               run: |
                   flags=()

@@ -31,7 +31,8 @@
                 "intrinsics",
                 "source-budget",
                 "top-level-await",
-                "bench-report"
+                "bench-report",
+                "compiler-benchmark"
             ]
         },
         "native-packaging": {

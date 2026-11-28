@@ -33,16 +33,24 @@ The exact release source was extracted into a separate local directory and built
 with its own `npm ci` and `npm run build`. A separate instrumented copy compiled
 and ran the four-package fixture on Windows x64, producing `graph 4 41` and a
 balanced trace. These are functional checks, not Linux timing measurements.
-The local archive download timed out after 45 seconds with only 1,767,751 of
-19,585,315 bytes received; a stalled resume was cancelled. The release checksum
-was read from published metadata and `SHA256SUMS`; downloaded archive verification
-and placement in VI Toolkit's `proto/.tools/nona` remain pending.
+The resumed local archive download completed during review repair. All 19,585,315
+bytes match both the pinned checksum and the published `SHA256SUMS`. The extracted
+Linux x64 executable is 90,107,904 bytes with SHA-256
+`7805462e51661d3064a51772b31ea260305936cea45cb6f9c69f71294c23b867`;
+it is retained in `work/compiler-release-tools/verified/nona` alongside the
+distribution's license and third-party notices. Placement in VI Toolkit's
+`proto/.tools/nona` remains pending because that checkout has not been supplied.
 
 The VI Toolkit checkout and its probe sources were not available in the searched
 workspace/project directories. Its revision, lockfile, dependency versions, entry
 paths and full flags remain unverified. No hosted comparison or native diagnostic
-bootstrap has run for this change: the implementation session permits committing,
-but prohibits pushing. There are consequently no new hosted run/artifact links,
+bootstrap has run for this change. The remote branch already contains the tooling,
+but GitHub does not list the new workflow, its run history is empty, and an actual
+long-plan dispatch returned HTTP 404 (`Not Found`), as recorded in the intake
+receipt. This session prohibits pushes and PR creation. A subsequent `full-ci`
+pull-request event selects the complete long plan, including both graph sizes and
+both budgets; it can provide evidence before manual dispatch becomes available.
+There are consequently no new hosted run/artifact links,
 phase attribution or overhead numbers to publish. The existing release benchmark
 is not a substitute for compiler measurements. The issue's reproduction and dated
 performance baseline remain open until that evidence exists.
@@ -83,10 +91,9 @@ or input adaptation separately from the original probe.
 ## Hosted runner and manifests
 
 [compiler-benchmark.yml](../.github/workflows/compiler-benchmark.yml) runs a small
-release comparison on relevant pull requests. A `full-ci` PR label also enables
-the native diagnostic bootstrap and diagnostic smoke comparisons in this workflow.
-Manual dispatch with `long: true`
-adds the larger graph, independent 90- and 300-second budgets, two cold/repeated
+release comparison on relevant pull requests. A `full-ci` PR label or manual
+dispatch with `long: true` enables the larger graph, independent 90- and
+300-second budgets, two cold/repeated
 pairs per compiler/case/budget, and native diagnostic bootstrap. Commands run
 serially on one GitHub-hosted Ubuntu 24.04 x64 machine with Node.js 26.9.0. The
 maximum job duration is six hours; interruption retains partial receipts rather
