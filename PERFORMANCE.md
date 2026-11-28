@@ -1,5 +1,23 @@
 # Performance: Nona vs Node.js, Deno and Bun
 
+## Compiler performance investigation — 2026-11-28 (baseline pending)
+
+The [#670 port report](https://github.com/40oleg/nona/issues/670) says the v0.36.0
+native Linux x64 CLI exceeded a 90-second deadline on `pg`, `submodules` and
+VI Toolkit main, while the Node-hosted CLI completed. These observations have
+unknown cache state, memory and exit status; they are not measured build times
+or attribution. The [raw intake receipt](bench/compiler/baselines/2026-11-28-intake.json)
+pins the release and preserves the missing evidence.
+
+The new [compiler protocol](docs/compiler-performance.md) and
+[hosted workflow](.github/workflows/compiler-benchmark.yml) compare original
+release compilers and separate diagnostic builds. The original redistributable
+CommonJS graph has smoke (8 packages, 29 files, 3,830 bytes) and provisional
+scaling (256 packages, 773 files, 116,700 bytes) sizes. Calibration to the
+reported graph, native diagnostic bootstrap, hosted measurements, overhead
+quantification and run/artifact links remain pending. No phase or performance
+improvement is established. Existing runtime measurements below are unaffected.
+
 ## Current release (v0.36.0) against Node.js, Deno and Bun
 
 Measured on 2026-11-23 at [15b7f4b397dc](https://github.com/40oleg/nona/commit/15b7f4b397dc3d20644beb2b0ec8e71e4ffd0e13) in the [hosted benchmark](https://github.com/40oleg/nona/actions/runs/45120442439). The seven suites and both HTTP generators ran on one GitHub-hosted Ubuntu runner with AMD EPYC 9V45 96-Core Processor, 4 vCPUs and 15.6 GiB of RAM (linux 7.0.0-1017-azure x64).

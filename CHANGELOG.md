@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add an opt-in CommonJS compiler benchmark, deterministic redistributable graph,
+  bounded Linux process-tree supervision, isolated cache comparisons and checked
+  diagnostic-build profiling with nested/incomplete phase receipts. Add a dedicated
+  hosted workflow and document the reported v0.36.0 timeouts and still-pending
+  VI Toolkit reproduction, hosted baseline and attribution.
+  ([#670](https://github.com/40oleg/nona/issues/670))
+
 - Extend the Lean move model with block-local alias validity, multi-definition
   liveness, continuation observations, bounded dead-write elimination and adjacent
   producer/copy coalescing proofs. Add matching production guard regressions and

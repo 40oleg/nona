@@ -1,0 +1,332 @@
+import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { hashTree } from "./fixture.mjs";
+import {
+    compareResults,
+    successful,
+    renderReport,
+    summarizeTrace,
+    overhead,
+    acceptableAttempt,
+} from "./report.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const hashFile = (path) =>
+    createHash("sha256").update(readFileSync(path)).digest("hex");
+const save = (path, value) =>
+    writeFileSync(path, JSON.stringify(value, null, 2) + "\n");
+
+export function controlledEnvironment(cache, home, inherited = process.env) {
+    const env = {
+        PATH: inherited.PATH || "/usr/bin:/bin",
+        HOME: home,
+        TMPDIR: join(home, "tmp"),
+        LANG: "C.UTF-8",
+        LC_ALL: "C.UTF-8",
+        TZ: "UTC",
+        NONA_CACHE_DIR: cache,
+    };
+    // No NODE_OPTIONS, NONA_CACHE, pruning toggles, user cache or profile leakage.
+    return env;
+}
+
+export function planAttempts(compilers, cases, budgets, repetitions) {
+    if (
+        !compilers.length ||
+        !cases.length ||
+        new Set(budgets).size !== budgets.length ||
+        !Number.isInteger(repetitions) ||
+        repetitions < 1 ||
+        repetitions > 10 ||
+        !budgets.length ||
+        budgets.some((n) => !Number.isFinite(n) || n <= 0 || n > 900)
+    )
+        throw new Error("Invalid bounded measurement plan");
+    const attempts = [];
+    let serial = 0;
+    for (const timeoutSeconds of budgets)
+        for (const caseName of cases)
+            for (let repetition = 1; repetition <= repetitions; repetition++) {
+                // Alternate compiler order to expose rather than conceal order effects.
+                const ordered =
+                    repetition % 2 ? compilers : [...compilers].reverse();
+                for (const compiler of ordered) {
+                    const cacheKey = String(serial++);
+                    for (const cacheState of ["empty", "retained"])
+                        attempts.push({
+                            compiler,
+                            caseName,
+                            timeoutSeconds,
+                            repetition,
+                            cacheKey,
+                            cacheState,
+                        });
+                }
+            }
+    return attempts;
+}
+
+export async function measureAttempt(config) {
+    if (process.platform !== "linux")
+        throw new Error("Measurements require a Linux hosted runner");
+    const directory = resolve(config.directory);
+    mkdirSync(directory, { recursive: true });
+    if (existsSync(join(directory, "started.json")))
+        throw new Error("Attempt directory already used");
+    save(join(directory, "config.json"), { ...config, directory });
+    const python = spawn(
+        "python3",
+        [join(here, "measure.py"), join(directory, "config.json")],
+        { stdio: ["ignore", "inherit", "inherit"] },
+    );
+    const forward = () => python.kill("SIGTERM");
+    process.on("SIGTERM", forward);
+    process.on("SIGINT", forward);
+    try {
+        await new Promise((done, reject) => {
+            python.on("error", reject);
+            python.on("exit", (code, signal) =>
+                code === 0
+                    ? done()
+                    : reject(
+                          new Error(
+                              `Measurement supervisor failed: ${code ?? signal}; see ${directory}`,
+                          ),
+                      ),
+            );
+        });
+    } finally {
+        process.off("SIGTERM", forward);
+        process.off("SIGINT", forward);
+    }
+    const stdout = readFileSync(join(directory, "stdout.txt"));
+    const stderr = readFileSync(join(directory, "stderr.txt"));
+    const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+    return {
+        ...JSON.parse(readFileSync(join(directory, "result.json"), "utf8")),
+        stdout: stdout.toString("utf8"),
+        stderr: stderr.toString("utf8"),
+        stdoutBytes: stdout.length,
+        stderrBytes: stderr.length,
+        stdoutSha256: sha(stdout),
+        stderrSha256: sha(stderr),
+    };
+}
+
+export async function runSuite(config, outputDirectory) {
+    if (process.platform !== "linux" || process.arch !== "x64")
+        throw new Error("Reference measurements require Linux x64");
+    const out = resolve(outputDirectory);
+    if (existsSync(out))
+        throw new Error(
+            "Use a fresh output directory (no stale outputs or cache reuse)",
+        );
+    mkdirSync(out, { recursive: true });
+    save(join(out, "config.json"), config);
+    const compilers = new Map(config.compilers.map((c) => [c.name, c]));
+    const cases = new Map(config.cases.map((c) => [c.name, c]));
+    if (
+        compilers.size !== config.compilers.length ||
+        cases.size !== config.cases.length
+    )
+        throw new Error("Duplicate compiler or case name");
+    const plan = planAttempts(
+        [...compilers.keys()],
+        [...cases.keys()],
+        config.budgets ?? [90],
+        config.repetitions ?? 2,
+    );
+    const compilerHashes = {},
+        inputHashes = {};
+    for (const [name, compiler] of compilers) {
+        if (!compiler.command.every((s) => typeof s === "string"))
+            throw new Error("Compiler command must be an argv array");
+        compilerHashes[name] = {
+            revision: compiler.revision,
+            kind: compiler.kind,
+            patch: compiler.patch,
+            commandFiles: compiler.command
+                .filter(existsSync)
+                .map((path) => ({ path, sha256: hashFile(path) })),
+            tree: hashTree(compiler.hashRoot),
+        };
+    }
+    for (const [name, input] of cases) inputHashes[name] = hashTree(input.root);
+    save(join(out, "identities.json"), {
+        compilerHashes,
+        inputHashes,
+        filesystemCache:
+            "uncontrolled; no drop_caches; later processes usually benefit from filesystem caching",
+    });
+    const home = join(out, "home");
+    mkdirSync(join(home, "tmp"), { recursive: true });
+    const oracle = {},
+        attempts = [];
+    for (const [name, input] of cases) {
+        oracle[name] = await measureAttempt({
+            directory: join(out, "oracle", name),
+            command: input.oracle,
+            cwd: input.cwd,
+            env: controlledEnvironment(join(out, "oracle-cache"), home),
+            timeoutSeconds: input.executionTimeout ?? 10,
+        });
+        if (!successful(oracle[name]))
+            throw new Error("Node oracle failed: " + name);
+        if (
+            input.expectedStdout !== undefined &&
+            oracle[name].stdout !== input.expectedStdout
+        )
+            throw new Error(
+                "Fixture oracle disagrees with known result: " + name,
+            );
+    }
+    save(join(out, "oracles.json"), oracle);
+    for (let i = 0; i < plan.length; i++) {
+        const attempt = plan[i],
+            compiler = compilers.get(attempt.compiler),
+            input = cases.get(attempt.caseName);
+        const directory = join(out, "attempts", String(i).padStart(4, "0"));
+        const cache = join(out, "caches", attempt.cacheKey);
+        const cacheBefore = existsSync(cache) ? hashTree(cache) : { files: [] };
+        if (attempt.cacheState === "empty" && cacheBefore.files.length)
+            throw new Error("Cold cache was populated");
+        // A distinct fresh directory for every attempt means that a failed build
+        // cannot execute a prior compiler's output, even following interruption.
+        mkdirSync(directory, { recursive: true });
+        const output = join(directory, "program");
+        const env = controlledEnvironment(cache, home);
+        const trace = join(directory, "profile.jsonl");
+        if (compiler.profile) env.NONA_PROFILE = trace;
+        const command = [
+            ...compiler.command,
+            "build",
+            input.entry,
+            "-o",
+            output,
+            ...(input.flags ?? ["--target", "linux-x64"]),
+        ];
+        console.error(
+            `${i + 1}/${plan.length} ${attempt.compiler} ${attempt.caseName} ${attempt.cacheState} ${attempt.timeoutSeconds}s`,
+        );
+        const build = await measureAttempt({
+            directory,
+            command,
+            cwd: input.cwd,
+            env,
+            timeoutSeconds: attempt.timeoutSeconds,
+        });
+        const record = {
+            ...attempt,
+            ...build,
+            inputSha256: inputHashes[attempt.caseName].sha256,
+            compilerSha256: compilerHashes[attempt.compiler].tree.sha256,
+            cacheBefore,
+            cachePopulatedBefore: cacheBefore.files.length > 0,
+            cacheAfter: existsSync(cache) ? hashTree(cache) : { files: [] },
+            outputExists: existsSync(output),
+            validated: false,
+        };
+        if (existsSync(output)) record.outputSha256 = hashFile(output);
+        if (successful(build) && record.outputExists) {
+            record.execution = await measureAttempt({
+                directory: join(directory, "execution"),
+                command: [output, ...(input.executionArgs ?? [])],
+                cwd: input.cwd,
+                env: controlledEnvironment(join(out, "execution-cache"), home),
+                timeoutSeconds: input.executionTimeout ?? 10,
+            });
+            record.validated = compareResults(
+                record.execution,
+                oracle[attempt.caseName],
+            );
+        }
+        if (existsSync(trace))
+            record.profile = summarizeTrace(readFileSync(trace, "utf8"));
+        save(join(directory, "attempt.json"), record);
+        attempts.push(record);
+        // Incremental report and receipts survive a later timeout/job cancellation.
+        save(join(out, "attempts.json"), attempts);
+        writeFileSync(join(out, "report.md"), renderReport(attempts));
+        if (shouldStop(record)) break;
+    }
+    const overheads = [];
+    for (const diagnostic of attempts) {
+        const baselineName = compilers.get(diagnostic.compiler).baseline;
+        if (!baselineName) continue;
+        const baseline = attempts.find(
+            (a) =>
+                a.compiler === baselineName &&
+                a.caseName === diagnostic.caseName &&
+                a.cacheState === diagnostic.cacheState &&
+                a.repetition === diagnostic.repetition &&
+                a.timeoutSeconds === diagnostic.timeoutSeconds,
+        );
+        overheads.push({
+            compiler: diagnostic.compiler,
+            baseline: baselineName,
+            caseName: diagnostic.caseName,
+            cacheState: diagnostic.cacheState,
+            repetition: diagnostic.repetition,
+            timeoutSeconds: diagnostic.timeoutSeconds,
+            ratio:
+                baseline?.validated && diagnostic.validated
+                    ? overhead(
+                          baseline.elapsedSeconds,
+                          diagnostic.elapsedSeconds,
+                      )
+                    : null,
+        });
+    }
+    save(join(out, "overheads.json"), overheads);
+    const finalInputs = Object.fromEntries(
+        [...cases].map(([name, input]) => [name, hashTree(input.root).sha256]),
+    );
+    if (
+        Object.entries(finalInputs).some(
+            ([name, hash]) => hash !== inputHashes[name].sha256,
+        )
+    )
+        throw new Error("Inputs changed during measurements");
+    const complete = attempts.length === plan.length;
+    const ok = complete && attempts.every(acceptableAttempt);
+    save(join(out, "completion.json"), {
+        complete,
+        ok,
+        planned: plan.length,
+        recorded: attempts.length,
+        unsuccessful: attempts.filter((a) => !a.validated).length,
+    });
+    return {
+        attempts,
+        overheads,
+        md: renderReport(attempts),
+        ratios: [],
+        complete,
+        ok,
+    };
+}
+
+function shouldStop(record) {
+    return Boolean(
+        record.interrupted?.length ||
+        record.execution?.interrupted?.length ||
+        record.cleanupComplete === false ||
+        record.execution?.cleanupComplete === false,
+    );
+}
+
+if (
+    process.argv[1] &&
+    import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
+    const [configPath, out] = process.argv.slice(2);
+    const result = await runSuite(
+        JSON.parse(readFileSync(configPath, "utf8")),
+        out,
+    );
+    console.log(result.md);
+    if (!result.ok) process.exitCode = 1;
+}

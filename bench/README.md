@@ -4,6 +4,17 @@ Micro-benchmarks (`05_*` ... `18_*`), the real-world corpus (`real/`), the Are-W
 
 [`cpp/`](cpp/README.md) holds the separate comparison of Nona with optimized C++ (#401): matched arithmetic, call and UTF-16 string kernels, its own build, assembly check and runner. The current results are in [docs/perf-cpp.md](../docs/perf-cpp.md) (2026-10-20).
 
+[`compiler/`](compiler/) holds the opt-in CommonJS compiler comparison (#670).
+It measures untouched native and Node-hosted release CLIs, isolated cold/repeated
+compiler caches, bounded attempts and separately labelled diagnostic builds.
+See [compiler performance](../docs/compiler-performance.md) for guarantees,
+historical input provenance, hosted execution, raw artifacts and evidence gaps.
+The original synthetic graph has an eight-package smoke size (29 files, 3,830
+bytes) and a provisional 256-package scaling size (773 files, 116,700 bytes).
+It exercises package exports/self-reference, shared JSON, subpath imports,
+optional resolution misses and a CommonJS cycle; it has no third-party dependency.
+The larger size is not yet calibrated against VI Toolkit's unavailable graph.
+
 ## The report (`report.mjs`)
 
 ```
@@ -22,6 +33,7 @@ node bench/report.mjs [--suite startup,corpus,micro,real,awfy,game,profile] [--r
 - `awfy`: the 14 Are-We-Fast-Yet benchmarks through `awfy/awfy.js`, `--iterations` (default 10) timed iterations per process with the suite's standard inner-iteration counts; first iteration and steady state (median of iterations 4–n) are reported, with the per-iteration warm-up curve.
 - `game`: the nine programs of `game/` with their sizes in `report.mjs`, whole-process time and md5 of stdout compared between runtimes; `fasta` output (N = 250 000) is generated once into `build/`.
 - `profile`: instruction counts and routine profiles of selected cases, Nona under QEMU (`scripts/profile-runtime.mjs`) and Node.js under callgrind (Linux x64; needs `qemu-x86_64`, `objdump` and `valgrind`).
+- `compiler` (opt-in): `node bench/report.mjs --suite compiler --compiler-config work/compiler/config.json --out work/compiler/report`. Prepare matching compilers and inputs with [the dedicated hosted workflow](../.github/workflows/compiler-benchmark.yml); the runner rejects reused result directories. This suite reports every build attempt and execution check separately, contributes no runtime ratios, and is excluded from the seven default suites.
 
 Every program prints or produces something that is compared between runtimes (the `check` value of the scripts' JSON line, the verified result of the Are-We-Fast-Yet harness, the md5 of stdout for whole programs); a mismatch or a program Nona cannot build is listed under the table, never dropped.
 

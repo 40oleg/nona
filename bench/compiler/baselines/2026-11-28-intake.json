@@ -1,0 +1,121 @@
+{
+    "date": "2026-11-28",
+    "status": "measurement-pending",
+    "issue": "https://github.com/40oleg/nona/issues/670",
+    "release": {
+        "tag": "v0.36.0",
+        "commit": "1eaeb279fdd7305f6dff21299be4e395a6a970ac",
+        "tagObject": "0e4327b5f06ba5a59a9e46a70d014f7b202323a9",
+        "releaseRun": "https://github.com/40oleg/nona/actions/runs/45165306295",
+        "archive": "nona-0.36.0-linux-x64.tar.gz",
+        "publishedArchiveSha256": "f3c69612788e6ac1c7cd577d651aec6569845b1b3e700f0032195ae7c9d8d75d",
+        "downloadVerified": false,
+        "downloadStatus": "Incomplete: direct download timed out after 45 seconds at 1767751/19585315 bytes; resumed request made no further progress and was cancelled. No local archive checksum verification or extraction claimed."
+    },
+    "observations": [
+        {
+            "entry": "pg",
+            "origin": "port report, not independently reproduced",
+            "native": {
+                "budgetSeconds": 90,
+                "outcome": "reported-timeout",
+                "elapsedSeconds": null,
+                "peakRssKiB": null,
+                "exitStatus": null,
+                "signal": null
+            },
+            "source": {
+                "outcome": "reported-completed",
+                "elapsedSeconds": null,
+                "peakRssKiB": null,
+                "exitStatus": null
+            }
+        },
+        {
+            "entry": "submodules",
+            "origin": "port report, not independently reproduced",
+            "native": {
+                "budgetSeconds": 90,
+                "outcome": "reported-timeout",
+                "elapsedSeconds": null,
+                "peakRssKiB": null,
+                "exitStatus": null,
+                "signal": null
+            },
+            "source": {
+                "outcome": "reported-completed",
+                "elapsedSeconds": null,
+                "peakRssKiB": null,
+                "exitStatus": null
+            }
+        },
+        {
+            "entry": "main",
+            "origin": "port report, not independently reproduced",
+            "native": {
+                "budgetSeconds": 90,
+                "outcome": "reported-timeout",
+                "elapsedSeconds": null,
+                "peakRssKiB": null,
+                "exitStatus": null,
+                "signal": null
+            },
+            "source": {
+                "outcome": "reported-completed",
+                "elapsedSeconds": null,
+                "peakRssKiB": null,
+                "exitStatus": null
+            }
+        }
+    ],
+    "missing": [
+        "VI Toolkit checkout/revision, build-proto/probe.py, lockfile, dependency versions, entry files, flags, reporter machine details",
+        "Hosted comparison, native diagnostic bootstrap, overhead quantification, timing attribution and run/artifact links"
+    ],
+    "localVerification": {
+        "scope": "functional checks only, not a Linux performance baseline",
+        "sourceSnapshot": "git archive of exact release commit, npm ci and npm run build",
+        "node": "v26.9.0",
+        "sourceDistSha256": "4b5ad85a2d7f6c43e98042ee61b30bd6a90f2da1d9fabe36e49bbf6c067e1aa0",
+        "host": {
+            "platform": "win32",
+            "arch": "x64",
+            "osRelease": "10.0.26300",
+            "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+            "logicalCpus": 32,
+            "memoryBytes": 33406349312
+        },
+        "diagnosticSmoke": {
+            "sourceRevision": "1eaeb279fdd7305f6dff21299be4e395a6a970ac",
+            "target": "win32-x64",
+            "packages": 4,
+            "stdout": "graph 4 41\n",
+            "openTracePhases": 0,
+            "attribution": "No timing conclusions from this functional smoke"
+        },
+        "sourceLockfileSha256": "9b1b67de753693bd4986cf21ea253399eb413563a9239000621f73956e2e0598",
+        "dependencies": {
+            "node_modules/@types/node": "26.6.2",
+            "node_modules/prettier": "3.9.10",
+            "node_modules/typescript": "7.0.2",
+            "node_modules/undici-types": "8.9.0"
+        },
+        "npm": "11.19.1"
+    },
+    "fixtures": [
+        {
+            "size": 8,
+            "sha256": "7ef33a171576559734b31caf9818688b3169074b3c66e4be6b8de15fece3cf00",
+            "files": 29,
+            "sourceBytes": 3830,
+            "expectedStdout": "graph 8 95\n"
+        },
+        {
+            "size": 256,
+            "sha256": "00037d7de5e7ddea8aa2740c9fac5eddadc381dae1e59e6cff3e6f16409fbc78",
+            "files": 773,
+            "sourceBytes": 116700,
+            "expectedStdout": "graph 256 34691\n"
+        }
+    ]
+}

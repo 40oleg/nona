@@ -1,0 +1,139 @@
+name: compiler-benchmark
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review, labeled]
+        paths:
+            - "bench/compiler/**"
+            - "bench/report.mjs"
+            - "tests/compiler-benchmark.test.ts"
+            - ".github/workflows/compiler-benchmark.yml"
+    workflow_dispatch:
+        inputs:
+            long:
+                description: "Run bounded 90s/300s comparisons, diagnostic bootstrap and overhead measurements"
+                type: boolean
+                default: false
+permissions:
+    contents: read
+concurrency:
+    group: compiler-benchmark-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: false
+env:
+    NODE_VERSION: "26.9.0"
+    RELEASE_SHA: "1eaeb279fdd7305f6dff21299be4e395a6a970ac"
+jobs:
+    compiler:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 360
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - name: Record protocol, machine and tool identity
+              run: |
+                  mkdir -p work/compiler/evidence
+                  git rev-parse HEAD > work/compiler/evidence/tooling-sha.txt
+                  git show -s --format=fuller HEAD > work/compiler/evidence/tooling-source.txt
+                  git status --porcelain=v1 > work/compiler/evidence/tooling-status.txt
+                  cp bench/README.md docs/compiler-performance.md work/compiler/evidence/
+                  find bench/compiler -type f -print0 | sort -z | xargs -0 sha256sum > work/compiler/evidence/tooling-sha256.txt
+                  sha256sum bench/report.mjs package-lock.json >> work/compiler/evidence/tooling-sha256.txt
+                  {
+                    date --utc --iso-8601=seconds
+                    uname -a
+                    cat /etc/os-release
+                    lscpu
+                    free -h
+                    taskset -pc $$
+                    node --version
+                    npm --version
+                    python3 --version
+                    for governor in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+                      if [ -r "$governor" ]; then printf '%s: %s\n' "$governor" "$(cat "$governor")"; fi
+                    done
+                    printf '%s\n' 'GitHub-hosted shared infrastructure; contention unknown. Sequential commands, one process tree at a time. Filesystem caches are not flushed.'
+                  } > work/compiler/evidence/machine.txt
+            - run: npm ci
+            - run: npm run build
+            - name: Focused serial tests (including Linux descendant cleanup)
+              run: node --test --test-concurrency=1 dist/tests/compiler-benchmark.test.js
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.RELEASE_SHA }}
+                  path: work/compiler/release-source
+                  fetch-depth: 1
+            - name: Verify tag and fetch official release archive
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  test "$(git -C work/compiler/release-source rev-parse HEAD)" = "$RELEASE_SHA"
+                  git ls-remote https://github.com/40oleg/nona.git 'refs/tags/v0.36.0*' > work/compiler/evidence/release-tag.txt
+                  test "$(awk '$2 == "refs/tags/v0.36.0^{}" {print $1}' work/compiler/evidence/release-tag.txt)" = "$RELEASE_SHA"
+                  gh release view v0.36.0 --repo 40oleg/nona --json tagName,isDraft,publishedAt,assets,url > work/compiler/evidence/release.json
+                  mkdir -p work/compiler/assets work/compiler/release-tools
+                  gh release download v0.36.0 --repo 40oleg/nona --pattern nona-0.36.0-linux-x64.tar.gz --pattern SHA256SUMS --dir work/compiler/assets
+                  (cd work/compiler/assets && grep '  nona-0.36.0-linux-x64.tar.gz$' SHA256SUMS | sha256sum -c -)
+                  printf '%s  %s\n' f3c69612788e6ac1c7cd577d651aec6569845b1b3e700f0032195ae7c9d8d75d work/compiler/assets/nona-0.36.0-linux-x64.tar.gz | sha256sum -c -
+                  tar -tzf work/compiler/assets/nona-0.36.0-linux-x64.tar.gz > work/compiler/evidence/archive-files.txt
+                  tar -xzf work/compiler/assets/nona-0.36.0-linux-x64.tar.gz --strip-components=1 -C work/compiler/release-tools
+                  sha256sum work/compiler/release-tools/nona > work/compiler/evidence/release-binary-sha256.txt
+            - name: Build untouched Node-hosted compiler at the exact release revision
+              working-directory: work/compiler/release-source
+              run: |
+                  npm ci
+                  npm run build
+                  git diff --exit-code
+                  sha256sum package-lock.json > ../evidence/release-lock-sha256.txt
+                  npm ls --all --json > ../evidence/release-dependencies.json
+            - name: Prepare and bootstrap separate diagnostic compilers
+              if: ${{ (github.event_name == 'workflow_dispatch' && inputs.long) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+              run: |
+                  cp -R work/compiler/release-source work/compiler/diagnostic-source
+                  node bench/compiler/instrument.mjs work/compiler/diagnostic-source
+                  cp work/compiler/diagnostic-source/diagnostic-patch.json work/compiler/evidence/
+                  mkdir -p work/compiler/diagnostic-native
+                  (cd work/compiler/diagnostic-source && node scripts/bootstrap-selfhost.mjs linux-x64 ../diagnostic-native/nona --cli) > work/compiler/evidence/bootstrap.stdout.txt 2> work/compiler/evidence/bootstrap.stderr.txt
+                  chmod +x work/compiler/diagnostic-native/nona
+            - name: Prepare reproducible inputs and explicit measurement plan
+              env:
+                  LONG: ${{ github.event_name == 'workflow_dispatch' && inputs.long }}
+                  DIAGNOSTICS: ${{ (github.event_name == 'workflow_dispatch' && inputs.long) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+              run: |
+                  flags=()
+                  if [ "$LONG" = true ]; then flags+=(--long); fi
+                  if [ "$DIAGNOSTICS" = true ]; then flags+=(--diagnostics); fi
+                  node bench/compiler/prepare.mjs work/compiler "${flags[@]}"
+                  cp work/compiler/config.json work/compiler/evidence/measurement-plan.json
+            - name: Measure original CLIs and separately labelled diagnostics
+              run: node bench/report.mjs --suite compiler --compiler-config work/compiler/config.json --out work/compiler/report > work/compiler/evidence/report.stdout.md 2> work/compiler/evidence/report.stderr.txt
+            - name: Verify attempt completeness and observable outputs
+              run: |
+                  node --input-type=module <<'JS'
+                  import {readFileSync} from 'node:fs';
+                  const root='work/compiler/report/compiler-raw/';
+                  const receipt=JSON.parse(readFileSync(root+'completion.json','utf8'));
+                  const attempts=JSON.parse(readFileSync(root+'attempts.json','utf8'));
+                  if(!receipt.complete || !receipt.ok) throw new Error('Incomplete or invalid measurement plan; inspect cleanup and interruption receipts');
+                  if(attempts.some(a=>!a.timedOut&&!a.validated)) throw new Error('Build failure or observable mismatch; see raw evidence');
+                  if(attempts.some(a=>a.peakRssKiB<=0)) throw new Error('Missing RSS evidence');
+                  JS
+            - name: Retain partial evidence even after failure or cancellation
+              if: always()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: compiler-benchmark-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+                  retention-days: 90
+                  if-no-files-found: error
+                  path: |
+                      work/compiler/evidence
+                      work/compiler/assets
+                      work/compiler/config.json
+                      work/compiler/inputs
+                      work/compiler/report
