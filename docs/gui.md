@@ -250,6 +250,8 @@ and borrows all GDK objects only for the synchronous call.
 Scene words 10/11 are record count and exact packet byte length (max 8 MiB).
 At byte 640 are up to 16384 128-byte records: u32 opcode at 0, primary string
 offset at 4, fourteen f64 slots at 8..119, family/font offsets at 120/124.
+Integers and floats are little-endian, matching the supported x64 backend;
+the JS encoder bulk-copies numeric arguments into the aligned record area.
 UTF-8 NUL-terminated strings follow all records; zero offset means empty.
 Opcodes are save, restore, rounded clip, rounded fill, rounded stroke, text,
 PNG, line, circle (1..9), button, entry, checkbox (10..12). Control scalar slots
@@ -418,6 +420,21 @@ also starts its lifecycle watchdog after synchronous initialization. GTK 4.14
 checkboxes are activated through native pointer input because they do not expose
 an indexed AT-SPI action; their role and resulting checked state remain required.
 
+The polling drivers disable AT-SPI caching and tolerate an individually defunct
+child while enumerating siblings. Accessibility receipts include parentage and
+window-relative allocated bounds; the entry and Run service button must match
+the independent layout fixture. [GTK 4.14's AT-SPI implementation](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicomponent.c)
+returns zero for screen-origin conversion, so X11 pointer input uses window-relative logical bounds and the
+scale measured from X11 geometry versus GTK's frame allocation. It records both
+the logical rectangle and device-pixel target. Using the zero screen origin
+would click a different control. Wayland continues to use compositor-seat input.
+
+The example opens its retained scene before spawning the child and starting its
+background/lifecycle clocks. Immutable defaults, one candidate-tree validation,
+bulk title copying and bulk numeric packet writes reduce synchronous work under
+collect-before-every-operation GC stress. The native CPU setup regression bounds
+that work in both modes; it does not establish hosted desktop startup time.
+
 The same workflow runs formatting, document-link checks, all sample builds and
 `npm run compare -- --linux`. [gui-baseline.sh](../scripts/gui-baseline.sh) builds
 one committed console source with the merge-base and candidate compilers on the
@@ -460,7 +477,7 @@ and managed tests supplement, and do not substitute for, native display receipts
 ```sh
 npm run build
 node --test --test-concurrency=1 dist/tests/gui-desktop.test.js dist/tests/gui-bridge.test.js dist/tests/gui-elements.test.js dist/tests/gui-controls.test.js
-python3 tests/fixtures/gui/test_desktop_receipts.py
+python3 -m unittest discover -s tests/fixtures/gui -p 'test_desktop*.py'
 ```
 
 For local native testing on Ubuntu, install the test packages listed in the
@@ -469,17 +486,20 @@ workflow, compile its Weston module, run `build-desktop.mjs`, then invoke
 commands. Real bridge tests additionally use `NONA_GTK_GUI_TESTS=1` and
 `NONA_GTK_INPUT_TESTS=1` inside an isolated X11/D-Bus session.
 
-**Native acceptance remains blocked.** On 2026-11-28, the Windows x64 review
-worker attempted `workflow_dispatch` for both `gui-desktop.yml` and
-`gui-bridge.yml` at the published branch `nona/issue-664`
-(`5df7c0de9f7a7ef1b6ea55b58aad410f3f04184b`). Both GitHub API requests returned
-HTTP 404. Neither workflow was registered in the repository workflow list, and
-the branch had no PR or workflow runs. The review task prohibits pushing or
-opening a PR, so it cannot trigger the configured PR workflows or validate these
-local fixes on hosted Ubuntu. The harness must publish the fixes and create the
-PR with `full-ci` and `gc-stress`, then run and resolve the desktop and bridge
-checks. Record successful workflow URLs, tested commit IDs and artifact hashes
-here before treating this branch as resolving #664. No actual X11/Wayland desktop,
+**Native acceptance remains blocked.** Hosted runs now exist for PR #671 at
+`ecc6295485e66736df4b2f035f21e0abbeb6acce`. The
+[desktop run](https://github.com/40oleg/nona/actions/runs/46148864828) X11 scale-1
+artifact `15274190098` (GC off) renders the expected scene and records background
+progress, but its accessible tree ends at the entry and lookup of Run service
+times out. Artifact `15274651562` (GC on) has no events before the ready deadline.
+The [bridge job](https://github.com/40oleg/nona/actions/runs/46148864851/job/140990786936)
+records the Japanese edit successfully, then times out awaiting `checked true`;
+its requested Enabled click instead delivers `pointer entry 1`. Its GC-on case
+reports ready but times out locating the entry. These failed receipts are not
+acceptance evidence. The local repair must still pass the unchanged hosted
+backend/scale/GC matrix; this Windows checkout has no GTK/X11 or WSL.
+Record successful workflow URLs, tested commit IDs and artifact hashes
+here before treating this branch as resolving #664. No successful X11/Wayland desktop,
 live-scale, dependency-comparison or Ubuntu 20.04 receipt is claimed here;
 configured jobs, compilation and stubbed executable probes do not establish them.
 

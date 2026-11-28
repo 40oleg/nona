@@ -10,8 +10,12 @@ import signal
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pyatspi
+from desktop_accessibility import desktop, walk, find as find_accessible, describe, x11_point
+
+desktop_root = desktop(pyatspi)
 
 binary, destination = sys.argv[1:]
 destination = Path(destination)
@@ -22,7 +26,7 @@ environment = dict(os.environ, NONA_GUI_FOLDER=str(destination.resolve()), GTK_A
 input_receipt = {"requested_backend": environment.get("GDK_BACKEND"), "requested_scale": environment.get("GDK_SCALE"), "ime_module": environment["GTK_IM_MODULE"], "steps": []}
 
 
-def wait(check, seconds=8):
+def wait(check, seconds=8, description="input observation"):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         value = check()
@@ -31,26 +35,11 @@ def wait(check, seconds=8):
         if app.poll() is not None:
             raise AssertionError("application exited: " + log_path.read_text())
         time.sleep(0.05)
-    raise AssertionError("input probe timed out: " + log_path.read_text())
-
-
-def walk(node, depth=0):
-    if depth > 20:
-        return
-    yield node
-    for child in node:
-        if child is not None:
-            yield from walk(child, depth + 1)
+    raise AssertionError("input probe timed out awaiting " + description + ": " + log_path.read_text())
 
 
 def find(name, role=None):
-    try:
-        for node in walk(pyatspi.Registry.getDesktop(0)):
-            if node.name == name and (role is None or node.getRoleName() == role):
-                return node
-    except (RuntimeError, LookupError):
-        return None
-    return None
+    return find_accessible(desktop_root, name, role)
 
 
 def action(name):
@@ -62,9 +51,14 @@ def click(name, role):
     node = wait(lambda: find(name, role))
     wid = subprocess.check_output(["xdotool", "search", "--name", "^Nona controls probe$"], timeout=3).decode().splitlines()[-1]
     subprocess.run(["xdotool", "windowfocus", "--sync", wid], check=True, timeout=3)
-    bounds = node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
-    subprocess.run(["xdotool", "mousemove", "--sync", str(bounds.x + bounds.width // 2), str(bounds.y + bounds.height // 2), "click", "1"], check=True, timeout=3)
-    input_receipt["steps"].append({"pointer": name, "button": 1})
+    bounds = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+    frame = wait(lambda: find("Nona controls probe", "frame")).queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+    geometry = dict(line.split("=", 1) for line in subprocess.check_output(
+        ["xdotool", "getwindowgeometry", "--shell", wid], timeout=3).decode().splitlines())
+    point = x11_point(bounds, frame, SimpleNamespace(width=int(geometry["WIDTH"]), height=int(geometry["HEIGHT"])))
+    subprocess.run(["xdotool", "mousemove", "--sync", "--window", wid, *map(str, point), "click", "1"], check=True, timeout=3)
+    input_receipt["steps"].append({"pointer": name, "button": 1, "window_device_point": point,
+                                   "window_bounds": [bounds.x, bounds.y, bounds.width, bounds.height], "x11_geometry": geometry})
 
 
 def logged(text):
@@ -102,14 +96,14 @@ with log_path.open("w") as output, (destination / "controls.stderr.txt").open("w
         for name, role in [("Run service", "push button"), ("Enabled", "check box"), ("Choose folder", "push button")]:
             wait(lambda: find(name, role))
         window = wait(lambda: find("Nona controls probe", "frame"))
-        snapshot = [{"name": node.name, "role": node.getRoleName()} for node in walk(window)]
+        snapshot = [describe(node, pyatspi.WINDOW_COORDS) for node in walk(window)]
         tree_path.write_text(json.dumps({"backend": environment.get("GDK_BACKEND"), "scale": environment.get("GDK_SCALE"), "tree": snapshot}, ensure_ascii=False, indent=2))
         assert entry.queryEditableText().setTextContents("日本語 e\u0301 🐈")
         wait(lambda: logged("input 日本語 e\u0301 🐈"))
         # GTK 4.14's GtkCheckButton has no indexed AT-SPI action. Exercise its
         # native pointer activation, then verify the accessible checked state.
         click("Enabled", "check box")
-        wait(lambda: logged("checked true"))
+        wait(lambda: logged("checked true"), description="checked true after the Enabled pointer click")
         wait(lambda: find("Enabled").getState().contains(pyatspi.STATE_CHECKED))
         if environment.get("GDK_BACKEND") == "x11":
             wid = subprocess.check_output(["xdotool", "search", "--sync", "--name", "^Nona controls probe$"], timeout=3).decode().splitlines()[-1]

@@ -37,6 +37,7 @@ jobs:
                   sudo apt-get install -y libgtk-4-1 libpangoft2-1.0-0 xvfb xauth dbus-x11 python3-pyatspi at-spi2-core xdotool
             - run: npm ci
             - run: npm run build
+            - run: python3 -m unittest discover -s tests/fixtures/gui -p 'test_desktop*.py'
             - name: Record environment
               run: |
                   mkdir -p work/gui-evidence

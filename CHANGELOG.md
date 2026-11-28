@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Repair hosted GUI drivers to use measured X11 window coordinates, refresh
+  accessibility traversal and retain native control allocations. Reduce forced-GC
+  scene setup/packing work and start the example's background work after window
+  initialization ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Keep continuous child stdout from starving GUI input and timers. Bound GUI
   fixture startup separately from interaction, use native checkbox input on GTK
   4.14, and retain Xvfb window captures when compositor presentation feedback is

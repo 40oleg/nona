@@ -292,6 +292,10 @@ function finishDemo() {
     }, 400);
 }
 guard(finish, "activate", finishDemo);
+// Finish synchronous GUI setup before adding child streams to the live GC
+// graph and before starting progress/lifecycle clocks. Native events are queued
+// until module initialization returns to the JavaScript event loop.
+window.setRoot(root).open();
 // A real child owns its stdout pipe; there are no simulated I/O callbacks.
 // Python is a demo dependency only, not part of the GUI runtime.
 const child = spawn("/usr/bin/python3", [
@@ -327,6 +331,7 @@ const observations = setInterval(() => {
             ...window.inspectSurface(),
             bounds: {
                 input: input.bounds,
+                run: run.bounds,
                 drawing: art.bounds,
                 log: log.bounds,
             },
@@ -337,5 +342,4 @@ const deadline = setTimeout(() => {
     process.exitCode = 91;
     finishDemo();
 }, 80000);
-window.setRoot(root).open();
 trace("ready", { child: child.pid });

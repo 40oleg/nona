@@ -70,6 +70,56 @@ function managed() {
 }
 const json = (value: unknown) => JSON.parse(JSON.stringify(value));
 
+test("GUI element defaults remain immutable own properties and updates are isolated", () => {
+    const m = managed(),
+        a = new m.Element("button"),
+        b = new m.Element("entry");
+    assert.equal(Object.hasOwn(a.properties, "padding"), true);
+    assert.equal(Object.hasOwn(a.properties, "text"), true);
+    assert.equal(a.properties.role, "button");
+    assert.equal(b.properties.role, "textbox");
+    assert.ok(Object.isFrozen(a.properties.padding));
+    assert.ok(Object.isFrozen(a.properties.commands));
+    a.update({ text: "Run", padding: 8 });
+    assert.equal(b.properties.text, "");
+    assert.deepEqual(json(b.properties.padding), [0, 0, 0, 0]);
+});
+
+test("GUI scene packet preserves signed and fractional drawing scalars in little endian", () => {
+    const m = managed();
+    const root = new m.Element("drawing", {
+        width: 80,
+        height: 40,
+        commands: [
+            {
+                op: "line",
+                x1: -1.25,
+                y1: 2.5,
+                x2: 30.125,
+                y2: -4.5,
+                lineWidth: 0.5,
+                color: "#ff000080",
+            },
+        ],
+    });
+    const w = new m.Window().setRoot(root).open();
+    const packet = m.current!,
+        view = new DataView(packet.buffer);
+    const record = Array.from(
+        { length: packet[10]! },
+        (_, i) => 640 + i * 128,
+    ).find((start) => view.getUint32(start, true) === 8)!;
+    assert.ok(record);
+    assert.deepEqual(
+        Array.from({ length: 9 }, (_, i) =>
+            view.getFloat64(record + 8 + i * 8, true),
+        ),
+        [-1.25, 2.5, 30.125, -4.5, 0.5, 1, 0, 0, 128 / 255],
+    );
+    assert.equal(view.getUint32(record + 120, true), 0);
+    w.dispose();
+});
+
 test("GUI typed properties and drawing snapshots reject malformed updates before native work", () => {
     const m = managed(),
         E = m.Element;

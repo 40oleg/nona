@@ -267,8 +267,8 @@ export class Window {
         command(1);
         scratch[3] = this._width;
         scratch[4] = this._height;
-        for (let i = 0; i < 512; i++)
-            titleBytes[i] = i < this._title.length ? this._title[i] : 0;
+        titleBytes.fill(0);
+        titleBytes.set(this._title);
         call();
         session.slot = scratch[1];
         session.generation = scratch[2];

@@ -15,7 +15,9 @@ import subprocess
 import struct
 import time
 import traceback
+from types import SimpleNamespace
 from desktop_receipts import observed_surface, validate
+from desktop_accessibility import desktop, walk, find as find_accessible, describe, x11_point
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -161,6 +163,7 @@ def launch(args):
 
 def drive(args):
     import pyatspi
+    desktop_root = desktop(pyatspi)
     destination = Path(args.output).resolve()
     trace_path = destination / "events.jsonl"
     inputs = []
@@ -175,17 +178,8 @@ def drive(args):
     def seen(kind, **values):
         return any(e["type"] == kind and all(e.get(k) == v for k, v in values.items()) for e in events())
     def observe(check): return wait(check, process=app)
-    def walk(node, depth=0):
-        if depth > 24: return
-        yield node
-        for child in node:
-            if child is not None: yield from walk(child, depth + 1)
     def find(name, role=None):
-        try:
-            for node in walk(pyatspi.Registry.getDesktop(0)):
-                if node.name == name and (role is None or node.getRoleName() == role): return node
-        except (RuntimeError, LookupError): pass
-        return None
+        return find_accessible(desktop_root, name, role)
     def accessible(name): return observe(lambda: find(name))
     keycodes = {"Tab": 15, "Return": 28, "space": 57, "Escape": 1, "ctrl": 29, "shift": 42,
                 "s": 31, "l": 38, "r": 19, "u": 22, "x": 45, "1": 2, "f": 33, "4": 5, "0": 11, "8": 9}
@@ -206,9 +200,13 @@ def drive(args):
         else:
             wid = run(["xdotool", "search", "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()[-1]
             run(["xdotool", "windowfocus", "--sync", wid])
-            bounds = node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
-            run(["xdotool", "mousemove", "--sync", str(bounds.x + bounds.width // 2),
-                 str(bounds.y + bounds.height // 2), "click", "1"])
+            bounds = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+            frame = accessible("Nona desktop acceptance").queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+            geometry = dict(line.split("=", 1) for line in run(
+                ["xdotool", "getwindowgeometry", "--shell", wid], capture_output=True, text=True).stdout.splitlines())
+            point = x11_point(bounds, frame, SimpleNamespace(width=int(geometry["WIDTH"]), height=int(geometry["HEIGHT"])))
+            run(["xdotool", "mousemove", "--sync", "--window", wid, *map(str, point), "click", "1"])
+            inputs.append({"window_device_point": point, "x11_geometry": geometry})
         inputs.append({"pointer": name, "transport": "weston-seat" if args.backend == "wayland" else "XTest",
                        "bounds": [bounds.x, bounds.y, bounds.width, bounds.height]})
     def action(name):
@@ -260,9 +258,15 @@ def drive(args):
                 (destination / "layout.json").write_text(json.dumps({"observed": first, "device": converted}, indent=2))
                 frame = accessible("Nona desktop acceptance")
                 (destination / "accessibility.json").write_text(json.dumps([
-                    {"name": n.name, "role": n.getRoleName()} for n in walk(frame)], ensure_ascii=False, indent=2))
-                for name, role in [("Service name", "text"), ("Run service", "push button")]:
-                    assert accessible(name).getRoleName() == role
+                    describe(n, pyatspi.WINDOW_COORDS) for n in walk(frame)], ensure_ascii=False, indent=2))
+                allocations = {}
+                for name, role, logical in [("Service name", "text", "input"), ("Run service", "push button", "run")]:
+                    control = observe(lambda: find(name, role))
+                    assert control.getRoleName() == role
+                    bounds = control.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+                    allocations[name] = [bounds.x, bounds.y, bounds.width, bounds.height]
+                    assert allocations[name] == fixture["logical"][logical], (name, allocations[name])
+                (destination / "control-allocations.json").write_text(json.dumps(allocations, indent=2))
                 click("Run service")
                 observe(lambda: seen("pointerdown", name="Run service") and seen("state", actions=1))
                 click("Service name")

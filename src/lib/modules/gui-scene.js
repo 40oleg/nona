@@ -38,7 +38,14 @@ export function scenePacket(result, session) {
     packet[10] = result.commands.length;
     packet[11] = packet.byteLength;
     const view = new DataView(packet.buffer),
-        raw = new Uint8Array(packet.buffer);
+        raw = new Uint8Array(packet.buffer),
+        // The private backend is little-endian x64. Bulk native copying avoids
+        // a JS loop/forced collection for every scalar in every redraw.
+        scalars = new Float64Array(
+            packet.buffer,
+            640,
+            result.commands.length * 16,
+        );
     for (let i = 0; i < result.commands.length; i++) {
         const c = result.commands[i],
             start = 640 + i * 128;
@@ -46,8 +53,7 @@ export function scenePacket(result, session) {
         view.setUint32(start + 4, c.offsets[0], true);
         view.setUint32(start + 120, c.offsets[1], true);
         view.setUint32(start + 124, c.offsets[2], true);
-        for (let j = 0; j < c.args.length; j++)
-            view.setFloat64(start + 8 + j * 8, c.args[j], true);
+        scalars.set(c.args, i * 16 + 1);
     }
     for (const s of strings) raw.set(s.encoded, s.offset);
     return packet;

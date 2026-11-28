@@ -151,6 +151,16 @@ function managed() {
     };
 }
 
+test("GUI opening a shorter Unicode title clears the previous native title bytes", () => {
+    const m = managed();
+    new m.Window({ title: "é".repeat(255) + "x" }).open().dispose();
+    new m.Window({ title: "猫" }).open().dispose();
+    const opens = m.calls.filter((packet: number[]) => packet[0] === 1);
+    const title = new Uint8Array(new Uint32Array(opens[1]!).buffer, 64, 512);
+    assert.deepEqual(Array.from(title.slice(0, 3)), [0xe7, 0x8c, 0xab]);
+    assert.ok(title.subarray(3).every((value) => value === 0));
+});
+
 test("GUI validates options before creating native resources and retries failed creation", () => {
     const m = managed();
     for (const options of [

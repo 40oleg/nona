@@ -42,6 +42,39 @@ const numeric = [
     "scrollY",
 ];
 const strings = ["text", "fontFamily", "font", "src"];
+// Copy validated immutable defaults in native object-spread code rather than
+// rebuilding this many-field literal at every element's forced-GC safepoints.
+const defaultProperties = Object.freeze({
+    x: 0,
+    y: 0,
+    minWidth: 0,
+    minHeight: 0,
+    maxWidth: 1048576,
+    maxHeight: 1048576,
+    gap: 0,
+    padding: Object.freeze([0, 0, 0, 0]),
+    align: "start",
+    justify: "start",
+    clip: false,
+    scroll: false,
+    scrollX: 0,
+    scrollY: 0,
+    color: "#000000",
+    background: "#00000000",
+    borderColor: "#000000",
+    borderWidth: 0,
+    radius: 0,
+    text: "",
+    fontFamily: "sans",
+    fontSize: 16,
+    fontWeight: 400,
+    lineHeight: 19.2,
+    imageFit: "contain",
+    commands: Object.freeze([]),
+    checked: false,
+    enabled: true,
+    accessibleName: "",
+});
 function finite(value, min = 0, max = 1048576) {
     if (
         typeof value !== "number" ||
@@ -128,38 +161,7 @@ function properties(kind, input, previous) {
         throw new TypeError("Expected GUI properties");
     const out = previous
         ? { ...previous }
-        : {
-              x: 0,
-              y: 0,
-              minWidth: 0,
-              minHeight: 0,
-              maxWidth: 1048576,
-              maxHeight: 1048576,
-              gap: 0,
-              padding: Object.freeze([0, 0, 0, 0]),
-              align: "start",
-              justify: "start",
-              clip: false,
-              scroll: false,
-              scrollX: 0,
-              scrollY: 0,
-              color: "#000000",
-              background: "#00000000",
-              borderColor: "#000000",
-              borderWidth: 0,
-              radius: 0,
-              text: "",
-              fontFamily: "sans",
-              fontSize: 16,
-              fontWeight: 400,
-              lineHeight: 19.2,
-              imageFit: "contain",
-              commands: Object.freeze([]),
-              checked: false,
-              enabled: true,
-              accessibleName: "",
-              role: controlRoles[kind] || "",
-          };
+        : { ...defaultProperties, role: controlRoles[kind] || "" };
     for (const key of Object.keys(input)) {
         const value = input[key];
         if (numeric.includes(key)) {
@@ -356,7 +358,10 @@ export class Element {
             epoch: 0,
             revision: 1,
         });
-        this.setChildren(children);
+        // The fresh empty tree is already valid. Avoid a redundant tree walk
+        // for every leaf, while still rejecting malformed children arguments.
+        if (!Array.isArray(children) || children.length)
+            this.setChildren(children);
     }
     get id() {
         const s = elementState.get(this);
@@ -427,18 +432,16 @@ export class Element {
             throw new TypeError("Expected GUI children array");
         if (!["row", "column", "stack"].includes(s.kind) && children.length)
             throw new TypeError("GUI leaf cannot have children");
-        const seen = new Set([this]);
         for (const child of children) {
             const c = state(child);
             if ((c.parent && c.parent !== this) || c.root)
                 throw new Error("GUI child is already attached");
-            inspect(child, s.owner, seen, 1);
         }
         const old = s.children;
         s.children = children.slice();
         try {
-            // Also validate ancestors: a locally shallow insertion can exceed
-            // the whole tree's depth/capacity limits.
+            // Validate the candidate once, including ancestors: this catches
+            // duplicate/cyclic children, ownership, whole-tree depth/capacity.
             let top = this;
             while (state(top).parent) top = state(top).parent;
             inspect(top, s.owner, new Set(), 0);

@@ -4,7 +4,13 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { compile } from "../src/compiler.js";
 import { runInNewContext } from "node:vm";
-import { guiManagedSource } from "./helpers/gui-native.js";
+import {
+    guiManagedSource,
+    guiWrapper,
+    canRunGuiProbe,
+    runGuiProbe,
+} from "./helpers/gui-native.js";
+import { guiControlProbe } from "./helpers/gui-controls-native.js";
 
 test("GUI window fixture starts its lifecycle deadline after synchronous initialization", () => {
     const source = readFileSync("tests/fixtures/gui-window.mjs", "utf8")
@@ -129,7 +135,7 @@ test("GUI acceptance layout matches independent logical and device fixtures", ()
         guiManagedSource +
             "\n" +
             sample +
-            "\nglobalThis.observed = {input:input.bounds,log:log.bounds,drawing:art.bounds};",
+            "\nglobalThis.observed = {input:input.bounds,run:run.bounds,log:log.bounds,drawing:art.bounds};",
         context,
     );
     const fixture = JSON.parse(
@@ -148,7 +154,78 @@ test("GUI acceptance layout matches independent logical and device fixtures", ()
     }
 });
 
+test("GUI acceptance startup failure leaves no background child or timers", () => {
+    const sample = readFileSync("site/samples/gui.linux.mjs", "utf8").replace(
+        /^import .*;\r?\n/gm,
+        "",
+    );
+    let children = 0,
+        timers = 0;
+    const context = {
+        TextEncoder,
+        TextDecoder,
+        performance: { now: () => 0 },
+        process: { env: {}, execPath: "/app/desktop" },
+        console: { log() {} },
+        __nonaIoLoop() {},
+        __nonaGui: () => -1,
+        spawn() {
+            children++;
+            return { stdout: { on() {} }, on() {} };
+        },
+        setTimeout() {
+            timers++;
+        },
+        setInterval() {
+            timers++;
+        },
+    };
+    assert.throws(
+        () => runInNewContext(guiManagedSource + "\n" + sample, context),
+        /GTK initialization failed/,
+    );
+    assert.equal(
+        children,
+        0,
+        "GUI setup must finish before starting the stdout child",
+    );
+    assert.equal(
+        timers,
+        0,
+        "startup time must not consume background/lifecycle deadlines",
+    );
+});
+
 for (const gcStress of [false, true]) {
+    test(
+        `GUI desktop synchronous setup has bounded forced-GC work (GC ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        (t) => {
+            // Execute the real application's tree, listeners, layout and packet.
+            // Only GTK and the later external child lifecycle are outside this CPU probe.
+            const setup = readFileSync("site/samples/gui.linux.mjs", "utf8")
+                .replace(/^import .*;\r?\n/gm, "")
+                .split("// A real child")[0];
+            const source = `import {spawn} from 'node:child_process';
+${guiWrapper}
+globalThis.__nonaIoLoop=()=>{};
+const before=globalThis.guiControlStat(96);
+${setup}
+console.log('setup',globalThis.guiControlStat(96)-before,input.bounds.x,input.bounds.y,run.bounds.x,run.bounds.y);
+window.dispose();`;
+            const result = runGuiProbe(guiControlProbe(source, gcStress));
+            assert.equal(result.error, undefined, result.stdout);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            const match = result.stdout
+                .trim()
+                .match(/^setup (\d+) 16 186 284 186$/);
+            assert.ok(match, result.stdout);
+            t.diagnostic(result.stdout.trim());
+            // Collect-before-every-IR-operation makes this a deterministic work
+            // budget, independent of machine speed. The old setup used >214k.
+            assert.ok(Number(match[1]) < 200000, result.stdout);
+        },
+    );
     test(`GUI acceptance application and headless probe compile (GC ${gcStress})`, () => {
         for (const file of [
             "site/samples/gui.linux.mjs",

@@ -442,9 +442,19 @@ export function guiControlProbe(
     b.fn("gui.controlStat.code", 8, (a) => {
         a.movsd("xmm0", { base: "r8", disp: 8 });
         a.cvttsd2si("rax", "xmm0");
+        // Reserve offset 96 for deterministic GC-work budgets in setup probes.
+        // This is test-only; no runtime or public GUI API is exposed.
+        const counter = a.unique("counter"),
+            ready = a.unique("ready");
+        a.cmp("rax", 96);
+        a.jcc("ne", counter);
+        a.load("rax", { rip: "rt.gcEpoch" });
+        a.jmp(ready);
+        a.label(counter);
         a.lea("r10", m(0));
         a.add("r10", "rax");
         a.load("rax", { base: "r10" });
+        a.label(ready);
         a.cvtsi2sd("xmm0", "rax");
         a.mov("rax", 3);
         a.store({ base: "rcx" }, "rax");
