@@ -2,6 +2,19 @@
 import { Window, Element } from "nona:gui";
 import { spawn } from "node:child_process";
 
+const started = performance.now();
+function stage(name, detail = null) {
+    log(
+        "stage",
+        JSON.stringify({
+            name,
+            unix_ms: Date.now(),
+            elapsed_ms: performance.now() - started,
+            detail,
+        }),
+    );
+}
+stage("construct-start");
 let ticks = 0,
     jobs = 0,
     lines = 0,
@@ -23,7 +36,13 @@ const window = new Window({
     title: "Nona controls probe",
     width: 400,
     height: 340,
+    onEvent(event) {
+        stage("native-" + event.type);
+        if (event.type === "resize" || event.type === "scale")
+            stage("surface", window.inspectSurface());
+    },
 });
+stage("open-start");
 window
     .setRoot(
         new Element("column", { padding: 12, gap: 8 }, [
@@ -36,6 +55,7 @@ window
         ]),
     )
     .open();
+stage("open-end");
 function log(...args) {
     console.log(...args);
 }
@@ -91,9 +111,10 @@ function background() {
         if (ticks % 5 === 0) log("background", ticks, jobs, lines);
     });
     if (!finished && !parentDisposed) {
-        log("redraw-start", ticks);
+        log("redraw-start", ticks, Date.now());
+        const before = performance.now();
         label.update({ text: "Background " + ticks });
-        log("redraw-end", ticks);
+        log("redraw-end", ticks, Date.now(), performance.now() - before);
     }
     if (!finished) timer = setTimeout(background, 50);
 }

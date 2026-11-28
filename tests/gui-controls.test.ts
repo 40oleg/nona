@@ -31,6 +31,8 @@ function managed() {
         value?: number;
         request?: number;
         revision?: number;
+        width?: number;
+        height?: number;
     }[] = [];
     const calls: Uint32Array[] = [];
     const context: any = {
@@ -52,6 +54,8 @@ function managed() {
             p[1] = 0;
             p[2] = generation;
             p[6] = e.code;
+            p[7] = e.width || 0;
+            p[8] = e.height || 0;
             p[10] = e.id || 0;
             p[11] = e.epoch || 1;
             p[12] = e.value || 0;
@@ -79,6 +83,39 @@ function managed() {
         },
     };
 }
+
+test("GUI initial allocation with unchanged dimensions delivers resize without rebuilding the scene", () => {
+    const m = managed(),
+        sizes: number[][] = [],
+        w = new m.Window({
+            width: 400,
+            height: 340,
+            onEvent: (e: any) => sizes.push([e.width, e.height]),
+        })
+            .setRoot(new m.Element("entry", { text: "initial" }))
+            .open();
+    const scenes = () => m.calls.filter((p: Uint32Array) => p[0] === 6).length;
+    const initial = scenes();
+    m.events.push({ code: 2, width: 400, height: 340 });
+    m.drain();
+    assert.equal(
+        scenes(),
+        initial,
+        "first mapping must leave time for GTK registration instead of rebuilding the identical scene",
+    );
+    m.events.push({ code: 2, width: 420, height: 360 });
+    m.drain();
+    assert.equal(
+        scenes(),
+        initial + 1,
+        "a changed allocation still rebuilds layout and controls",
+    );
+    assert.deepEqual(sizes, [
+        [400, 340],
+        [420, 360],
+    ]);
+    w.dispose();
+});
 
 test("GUI controls redraw leaves an I/O opportunity after a slow synchronous update", () => {
     const source = readFileSync(
@@ -113,6 +150,7 @@ test("GUI controls redraw leaves an I/O opportunity after a slow synchronous upd
         Window,
         spawn: () => ({ stdout: { on() {} }, on() {} }),
         process: { env: {} },
+        performance: { now: () => now },
         console: { log() {} },
         setInterval: (callback: () => void, delay: number) =>
             schedule(callback, delay, delay),
@@ -615,6 +653,38 @@ w.dispose();`;
             assert.equal(run.error, undefined);
             assert.equal(run.status, 0, run.stderr);
             assert.equal(run.stdout, "rollback true true true\n");
+        },
+    );
+    test(
+        `GUI initial allocation avoids repeated scene GC work (GC stress ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        (t) => {
+            const source = `${guiWrapper}
+let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
+const stat=globalThis.guiControlStat,label=new Element('text',{text:'Background',height:24});
+const entry=new Element('entry',{text:'initial'});
+const w=new Window({width:640,height:480}).setRoot(new Element('column',{},[entry,label])).open();
+let before=stat(96);const start=performance.now();
+if(loop.poll(0))loop.run();
+console.log('allocation',stat(96)-before,performance.now()-start);
+before=stat(96);const redraw=performance.now();label.update({text:'Background 1'});
+console.log('redraw',stat(96)-before,performance.now()-redraw,entry.properties.text==='initial');
+w.dispose();`;
+            const result = runGuiProbe(guiControlProbe(source, gcStress));
+            assert.equal(result.error, undefined, result.stdout);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            const match = result.stdout.match(
+                /^allocation (\d+) [\d.]+\nredraw (\d+) [\d.]+ true\n$/,
+            );
+            assert.ok(match, result.stdout);
+            t.diagnostic(result.stdout.trim());
+            // First mapping should only dispatch the native allocation, even if
+            // collecting at every IR operation. An unnecessary scene took >5900
+            // collections on this tiny tree; a real redraw must still do its work.
+            if (gcStress) {
+                assert.ok(Number(match[1]) < 1000, result.stdout);
+                assert.ok(Number(match[2]) > 1000, result.stdout);
+            }
         },
     );
     test(`GUI input/chooser fixture cross-compiles (GC stress ${gcStress})`, () => {

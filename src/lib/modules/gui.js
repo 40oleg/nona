@@ -219,9 +219,16 @@ const poller = {
                   ? { type: "resize", width: event.width, height: event.height }
                   : { type: "scale", scaleFactor: event.scaleFactor };
         if (event.code === 2) {
+            const changed =
+                window._width !== event.width ||
+                window._height !== event.height;
             window._width = event.width;
             window._height = event.height;
-            window._render();
+            // GTK reports its first allocation after open() already committed
+            // the requested-size scene. Leave that identical scene intact so
+            // mapping/AT-SPI initialization need not wait for another layout
+            // and packet build (especially under collect-before-every-op GC).
+            if (changed) window._render();
         }
         // runReady owns exception handling and the microtask checkpoint.
         window._onEvent(detail);

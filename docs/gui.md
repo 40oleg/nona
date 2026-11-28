@@ -435,6 +435,52 @@ bulk title copying and bulk numeric packet writes reduce synchronous work under
 collect-before-every-operation GC stress. The native CPU setup regression bounds
 that work in both modes; it does not establish hosted desktop startup time.
 
+The wrapper commits the requested-size scene during `open()`. GTK's first
+allocation still delivers the resize notification, but the wrapper rebuilds the
+scene only if the observed dimensions differ. Repeating layout/packet work for
+identical dimensions delays native initialization under forced collection. The
+small executable allocation/redraw regression in
+[gui-controls.test.ts](../tests/gui-controls.test.ts) bounds collections for that
+first notification while requiring a subsequent real retained update. It uses
+external GTK doubles and does not establish AT-SPI registration under load.
+
+Both desktop drivers read committed entry text independently through AT-SPI
+`Text.CharacterCount` followed by `GetText(0, characterCount)`, retaining the
+actual text, count, range and expected value before asserting. Offsets are
+Unicode characters: `🐈x` has two, and a combining mark consumes its own offset.
+The native entry is a `GtkEntry`; GTK hides its internal `GtkText` from the
+accessibility tree and exposes text on the wrapper. In GTK 4.14.5 the wrapper
+uses the [editable text vtable](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspitext.c),
+whose negative end clamps to zero. The separate `GtkAccessibleText` path handles
+that sentinel differently. Nonempty reads before/during/after composition guard
+against treating an empty or fabricated reading as evidence; application input
+logs and preedit/no-leak checks remain independently required.
+
+Discovery traces (`controls.discovery.jsonl` or `discovery.jsonl`) are flushed
+on each stage/tree transition, including before any successful lookup. They
+record wall/monotonic timestamps, the owned PID, observed application PIDs,
+owned child counts, names/roles, and separate missing PID, empty tree, role
+filter and query-error outcomes. On failure, before killing the owned app, a
+three-second diagnostic-only `gdbus` probe asks the accessibility bus daemon for
+connection PIDs, then introspects only the owned service's root/cache objects.
+It records errors and incomplete enumeration explicitly. This does not extend
+an acceptance deadline or retry a failed input operation. Controls stdout adds
+timestamped construction/open/native-event/surface stages and completed redraw
+durations to correlate registration with synchronous work.
+
+At `339f0c27`, hosted GC-off application logs reached `input 🐈x`; the failing
+negative-end read did not retain its actual value. GC-on reached `ready`, one
+completed redraw and a second redraw start, with a missing-cache warning and no
+caught accessibility errors. That evidence does **not** distinguish an absent
+owned bus connection, unfinished root/cache registration, failed tree traversal
+or synchronous render delay. GTK schedules
+[root registration asynchronously](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspiroot.c)
+on its main context. The next hosted observation must correlate the new stages,
+mapping and redraw durations with owned PID/tree/root/cache responses. The
+registration cause and normal native field delivery under stress remain an
+explicit evidence gap until that run succeeds; the allocation correction alone
+is not proof of a registration repair.
+
 The same workflow runs formatting, document-link checks, all sample builds and
 `npm run compare -- --linux`. [gui-baseline.sh](../scripts/gui-baseline.sh) builds
 one committed console source with the merge-base and candidate compilers on the

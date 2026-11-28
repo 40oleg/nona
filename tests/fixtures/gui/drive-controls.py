@@ -12,7 +12,7 @@ import sys
 from types import SimpleNamespace
 
 import pyatspi
-from desktop_accessibility import desktop, walk, find as find_accessible, focused, describe, x11_point, wait as observe
+from desktop_accessibility import desktop, walk, find as find_accessible, focused, describe, x11_point, wait as observe, assert_text, Trace, bus_diagnostics
 
 desktop_root = desktop(pyatspi)
 
@@ -22,31 +22,46 @@ destination.mkdir(parents=True, exist_ok=True)
 log_path = destination / "controls.stdout.txt"
 tree_path = destination / "controls.accessibility.json"
 environment = dict(os.environ, NONA_GUI_FOLDER=str(destination.resolve()), GTK_A11Y="atspi", GTK_IM_MODULE="gtk-im-context-simple")
-input_receipt = {"requested_backend": environment.get("GDK_BACKEND"), "requested_scale": environment.get("GDK_SCALE"), "ime_module": environment["GTK_IM_MODULE"], "steps": []}
+input_receipt = {"requested_backend": environment.get("GDK_BACKEND"), "requested_scale": environment.get("GDK_SCALE"), "ime_module": environment["GTK_IM_MODULE"], "steps": [], "text_observations": []}
 accessibility_errors = []
+trace_path = destination / "controls.discovery.jsonl"
+trace_path.write_text("")
+trace = Trace(trace_path)
 
 
 def wait(check, description, seconds=8):
     input_receipt["waiting"] = description
+    trace.emit("awaiting", description=description, owned_pid=app.pid, process_status=app.poll())
     try:
         value = observe(check, description=description, seconds=seconds, process=app, errors=accessibility_errors)
         input_receipt["last_observed"] = description
         input_receipt["waiting"] = None
+        trace.emit("observed", description=description, owned_pid=app.pid)
         return value
     except Exception as error:
+        trace.emit("failed", description=description, owned_pid=app.pid, process_status=app.poll(), error=str(error),
+                   accessibility_errors=accessibility_errors)
         raise AssertionError(str(error) + "; application stdout: " + log_path.read_text()) from error
 
 
 def find(name, role=None):
-    return find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors)
+    return find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors, trace=trace)
 
 
 def accessible(name, role=None):
     return wait(lambda: find(name, role), "accessible " + repr(name) + " role=" + str(role) + " in pid=" + str(app.pid))
 
 
+def text(expected, stage):
+    try:
+        assert_text(accessible("Service name", "text"), expected, input_receipt["text_observations"], stage)
+    finally:
+        if input_receipt["text_observations"]:
+            trace.emit("text", observation=input_receipt["text_observations"][-1])
+
+
 def focus(name, role, kind):
-    wait(lambda: focused(desktop_root, name, role, pyatspi.STATE_FOCUSED, pid=app.pid, errors=accessibility_errors)
+    wait(lambda: focused(desktop_root, name, role, pyatspi.STATE_FOCUSED, pid=app.pid, errors=accessibility_errors, trace=trace)
          and logged("focus " + kind), "observed input focus on " + name)
     input_receipt["steps"].append({"focus": name, "role": role, "atspi_focused": True, "application_focus": kind})
 
@@ -97,11 +112,14 @@ signal.signal(signal.SIGTERM, terminate)
 
 with log_path.open("w") as output, (destination / "controls.stderr.txt").open("w") as errors:
     app = subprocess.Popen([binary], stdout=output, stderr=errors, env=environment, start_new_session=True)
+    input_receipt["owned_pid"] = app.pid
+    trace.emit("launched", owned_pid=app.pid, binary=binary)
     try:
         # Startup under forced GC includes module and retained-scene allocation;
         # it is separate from each observation's bounded progress deadline.
         wait(lambda: logged("ready"), "application ready", seconds=60)
         accessible("Service name", "text")
+        text("initial", "initial native entry")
         for name, role in [("Run service", "push button"), ("Enabled", "check box"), ("Choose folder", "push button")]:
             accessible(name, role)
         window = accessible("Nona controls probe", "frame")
@@ -109,6 +127,7 @@ with log_path.open("w") as output, (destination / "controls.stderr.txt").open("w
         tree_path.write_text(json.dumps({"backend": environment.get("GDK_BACKEND"), "scale": environment.get("GDK_SCALE"), "tree": snapshot}, ensure_ascii=False, indent=2))
         assert accessible("Service name", "text").queryEditableText().setTextContents("日本語 e\u0301 🐈")
         wait(lambda: logged("input 日本語 e\u0301 🐈"), "committed AT-SPI Japanese/combining/emoji edit")
+        text("日本語 e\u0301 🐈", "AT-SPI Unicode edit")
         # GTK 4.14's GtkCheckButton has no indexed AT-SPI action. Exercise its
         # native pointer activation, then verify the accessible checked state.
         click("Enabled", "check box")
@@ -149,10 +168,11 @@ with log_path.open("w") as output, (destination / "controls.stderr.txt").open("w
                 key(digit)
             redraw = redraws()
             wait(lambda: redraws() > redraw, "completed background redraw during U+1F408 preedit")
-            assert accessible("Service name", "text").queryText().getText(0, -1) == ""
+            text("", "U+1F408 preedit has no committed text")
             assert len(input_lines()) == before, "preedit leaked into committed input"
             key("Return")
             wait(lambda: input_lines()[-1:] == ["input 🐈"], "U+1F408 composition commit")
+            text("🐈", "U+1F408 committed text")
             input_receipt["steps"].append({"composition": "U+1F408", "committed": "🐈", "redraw_during_preedit": True})
             before = len(input_lines())
             key("ctrl+shift+u")
@@ -160,12 +180,14 @@ with log_path.open("w") as output, (destination / "controls.stderr.txt").open("w
             key("5")
             redraw = redraws()
             wait(lambda: redraws() > redraw, "completed background redraw during cancelled U+0065 preedit")
+            text("🐈", "U+0065 preedit preserves committed text")
+            assert len(input_lines()) == before, "cancelled preedit leaked before Escape"
             key("Escape")
             # If Escape were ignored, 'x' would encounter the still-active hex
             # preedit instead of performing this ordinary committed insertion.
             key("x")
             wait(lambda: input_lines()[-1:] == ["input 🐈x"], "ordinary insertion after composition cancellation")
-            assert accessible("Service name", "text").queryText().getText(0, -1) == "🐈x"
+            text("🐈x", "ordinary insertion after Escape")
             assert len(input_lines()) == before + 1, "cancelled preedit affected later editing"
             input_receipt["steps"].append({"composition": "U+0065", "cancelled": True, "followup_text": "🐈x"})
         for index in [1, 2, 3, 4]:
@@ -180,7 +202,12 @@ with log_path.open("w") as output, (destination / "controls.stderr.txt").open("w
         assert app.wait(timeout=4) == 0
         assert logged("progress true true true") and logged("normal exit")
         assert logged("parent-disposed") and logged("disposed-events 0")
+    except BaseException as error:
+        trace.emit("driver-failed", owned_pid=app.pid, process_status=app.poll(), error=repr(error))
+        if app.poll() is None: bus_diagnostics(trace, app.pid)
+        raise
     finally:
+        trace.emit("cleanup", owned_pid=app.pid, process_status=app.poll())
         # Include the fixture's shell/stdout child in cleanup on driver failure.
         try:
             os.killpg(app.pid, signal.SIGTERM)

@@ -25,6 +25,15 @@ backend/scale/GC mode under
 `work/gui-evidence/controls-*`. These are configured tests, not a claim that
 this Windows checkout has run a Linux desktop or a real IME session.
 
+Both drivers use explicit AT-SPI character counts/ranges and retain independent
+nonempty text observations, including actual values on mismatches. Discovery
+JSONL traces survive first-lookup timeouts and distinguish PID, tree and role
+filter failures. A bounded failure-only bus probe runs before owned-process
+cleanup to separate an absent connection from unserved root/cache objects.
+Controls stdout timestamps initialization, native events/mapping and real redraw
+duration. These diagnostics supplement the unchanged input/chooser/disposal
+acceptance; the GC-on registration cause remains pending hosted evidence.
+
 - `layout.json`: independently specified logical bounds at 200×120 and 240×160.
 - `pixels.json`: analytically specified interior ARGB pixels for clipping,
   drawing and the image, replayed by real Cairo at device scales 1 and 2.

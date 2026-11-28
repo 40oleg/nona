@@ -17,7 +17,7 @@ import time
 import traceback
 from types import SimpleNamespace
 from desktop_receipts import observed_surface, validate
-from desktop_accessibility import desktop, walk, find as find_accessible, focused, describe, x11_point, wait
+from desktop_accessibility import desktop, walk, find as find_accessible, focused, describe, x11_point, wait, assert_text, Trace, bus_diagnostics
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -27,10 +27,13 @@ def run(args, **kwargs):
 
 
 @contextlib.contextmanager
-def owned(args, **kwargs):
+def owned(args, on_failure=None, **kwargs):
     process = subprocess.Popen([str(a) for a in args], start_new_session=True, **kwargs)
     try:
         yield process
+    except BaseException as error:
+        if on_failure is not None: on_failure(process, error)
+        raise
     finally:
         stop_group(process.pid, process)
         process.wait(timeout=2)
@@ -157,7 +160,10 @@ def drive(args):
     inputs = []
     captures = []
     accessibility_errors = []
-    observation = {}
+    observation = {"text_observations": []}
+    discovery_path = destination / "discovery.jsonl"
+    discovery_path.write_text("")
+    trace = Trace(discovery_path)
     app = None
     def events():
         result = []
@@ -169,16 +175,29 @@ def drive(args):
         return any(e["type"] == kind and all(e.get(k) == v for k, v in values.items()) for e in events())
     def observe(check, description, seconds=8):
         observation["waiting"] = description
-        value = wait(check, description=description, seconds=seconds, process=app, errors=accessibility_errors)
+        trace.emit("awaiting", description=description, owned_pid=app.pid, process_status=app.poll())
+        try:
+            value = wait(check, description=description, seconds=seconds, process=app, errors=accessibility_errors)
+        except Exception as error:
+            trace.emit("failed", description=description, owned_pid=app.pid, process_status=app.poll(), error=str(error),
+                       accessibility_errors=accessibility_errors)
+            raise
         observation["last_observed"] = description
         observation["waiting"] = None
+        trace.emit("observed", description=description, owned_pid=app.pid)
         return value
     def find(name, role=None):
-        return find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors)
+        return find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors, trace=trace)
     def accessible(name, role=None):
         return observe(lambda: find(name, role), "accessible " + repr(name) + " role=" + str(role) + " in pid=" + str(app.pid))
+    def text(expected, stage):
+        try:
+            assert_text(accessible("Service name", "text"), expected, observation["text_observations"], stage)
+        finally:
+            if observation["text_observations"]:
+                trace.emit("text", observation=observation["text_observations"][-1])
     def focus(name, role):
-        observe(lambda: focused(desktop_root, name, role, pyatspi.STATE_FOCUSED, pid=app.pid, errors=accessibility_errors)
+        observe(lambda: focused(desktop_root, name, role, pyatspi.STATE_FOCUSED, pid=app.pid, errors=accessibility_errors, trace=trace)
                 and seen("focus", name=name), "observed input focus on " + name)
         inputs.append({"focus": name, "role": role, "atspi_focused": True, "application_focus": True})
     keycodes = {"Tab": 15, "Return": 28, "space": 57, "Escape": 1, "ctrl": 29, "shift": 42,
@@ -237,10 +256,15 @@ def drive(args):
         captures.append(dict(name=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest(), colors=colors,
                              width=width, height=height,
                              **{k: surface[k] for k in ["surface", "slot", "session", "scaleFactor"]}))
+    def failure(process, error):
+        trace.emit("driver-failed", owned_pid=process.pid, process_status=process.poll(), error=repr(error))
+        if process.poll() is None: bus_diagnostics(trace, process.pid)
     try:
         with trace_path.open("w") as output, (destination / "application.stderr.txt").open("w") as errors:
-            with owned([Path(args.binary).resolve()], stdout=output, stderr=errors) as process:
+            with owned([Path(args.binary).resolve()], stdout=output, stderr=errors, on_failure=failure) as process:
                 app = process
+                observation["owned_pid"] = app.pid
+                trace.emit("launched", owned_pid=app.pid, binary=args.binary)
                 (destination / "application.pid").write_text(str(app.pid))
                 # Forced collections during synchronous module/scene setup can
                 # take tens of seconds before the first ready trace exists.
@@ -281,14 +305,27 @@ def drive(args):
                 key("shift", "Tab")
                 focus("Service name", "text")
                 # Native IM composition commit, with real redraws during preedit.
+                text("gateway", "initial native entry before composition")
+                committed = sum(e["type"] == "input" for e in events())
                 key("ctrl", "shift", "u")
                 for name in ["1", "f", "4", "0", "8"]: key(name)
                 before = sum(e["type"] == "stdout" for e in events())
                 observe(lambda: sum(e["type"] == "stdout" for e in events()) > before, "stdout redraw during U+1F408 preedit")
+                text("gateway", "U+1F408 preedit preserves committed text")
+                assert sum(e["type"] == "input" for e in events()) == committed, "preedit leaked into committed input"
                 assert not seen("input", text="gateway🐈")
                 key("Return"); observe(lambda: seen("input", text="gateway🐈"), "U+1F408 composition commit")
-                key("ctrl", "shift", "u"); key("1"); key("Escape"); key("x")
+                text("gateway🐈", "U+1F408 committed text")
+                committed = sum(e["type"] == "input" for e in events())
+                key("ctrl", "shift", "u"); key("1")
+                before = sum(e["type"] == "stdout" for e in events())
+                observe(lambda: sum(e["type"] == "stdout" for e in events()) > before, "stdout redraw during cancelled preedit")
+                text("gateway🐈", "cancelled preedit preserves committed text")
+                assert sum(e["type"] == "input" for e in events()) == committed, "preedit leaked before Escape"
+                key("Escape"); key("x")
                 observe(lambda: seen("input", text="gateway🐈x"), "ordinary insertion after composition cancellation")
+                text("gateway🐈x", "ordinary insertion after Escape")
+                assert sum(e["type"] == "input" for e in events()) == committed + 1, "cancelled preedit affected later editing"
                 click("Scroll log"); observe(lambda: seen("scroll", offset=104), "scroll offset 104")
                 key("ctrl", "r"); observe(lambda: seen("resize", width=820, height=700), "resize to 820x700")
                 screenshot("services")

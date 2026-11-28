@@ -1,6 +1,9 @@
 """Driver regressions run without GTK or a display."""
 from types import SimpleNamespace
 import unittest
+import tempfile
+import json
+from pathlib import Path
 from unittest.mock import patch
 import desktop_accessibility as access
 from desktop_accessibility import desktop, find, walk, x11_point
@@ -31,6 +34,110 @@ class Accessible:
 
 
 class Driver(unittest.TestCase):
+    def test_discovery_diagnostics_distinguish_missing_pid_empty_tree_and_role_filter(self):
+        app = Accessible(role="application")
+        app.setCacheMask = lambda mask: None
+        app.get_process_id = lambda: 41
+        snapshots = []
+        trace = SimpleNamespace(tree=snapshots.append)
+        root = Accessible(app)
+        self.assertIsNone(find(root, "Service name", "text", pid=42, trace=trace))
+        self.assertEqual(snapshots[-1]["status"], "owned-pid-missing")
+        self.assertEqual(snapshots[-1]["applications"], [{"pid": 41}])
+        app.get_process_id = lambda: 42
+        self.assertIsNone(find(root, "Service name", "text", pid=42, trace=trace))
+        self.assertEqual(snapshots[-1]["status"], "owned-tree-empty")
+        app.children = (Accessible(name="Service name", role="label"),)
+        app.childCount = 1
+        self.assertIsNone(find(root, "Service name", "text", pid=42, trace=trace))
+        self.assertEqual(snapshots[-1]["status"], "name-found-role-filtered")
+        app.children[0].role = "text"
+        self.assertIs(find(root, "Service name", "text", pid=42, trace=trace), app.children[0])
+        self.assertEqual(snapshots[-1]["status"], "found")
+        app.children = (LookupError("child disappeared"),)
+        self.assertIsNone(find(root, "Service name", "text", pid=42, trace=trace))
+        self.assertEqual(snapshots[-1]["status"], "accessibility-query-error")
+        self.assertIn("child disappeared", str(snapshots[-1]["errors"]))
+
+    def test_first_discovery_timeout_keeps_timestamped_tree_on_disk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "discovery.jsonl"
+            trace = access.Trace(path)
+            # Drive the actual wait/traversal with a controlled clock. Failure
+            # precedes any successful application/control snapshot or receipt.
+            now = 0
+            def sleep(seconds):
+                nonlocal now
+                now += seconds
+            with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+                 patch.object(access.time, "sleep", side_effect=sleep), self.assertRaises(TimeoutError):
+                trace.emit("launched", owned_pid=42)
+                access.wait(lambda: find(Accessible(), "Service name", "text", pid=42, trace=trace),
+                            description="first entry", seconds=0.1)
+            records = [json.loads(line) for line in path.read_text().splitlines()]
+            self.assertEqual(records[-1]["status"], "owned-pid-missing")
+            self.assertEqual(records[-1]["nodes"], [])
+            self.assertGreaterEqual(records[-1]["monotonic_ms"], records[0]["monotonic_ms"])
+            self.assertGreater(records[-1]["unix_ms"], 0)
+
+    def test_bus_probe_uses_daemon_pid_before_querying_only_owned_root_and_cache(self):
+        records = []
+        trace = SimpleNamespace(emit=lambda stage, **values: records.append({"stage": stage, **values}))
+        replies = iter(["('unix:path=/test',)", "([':1.1', ':1.2'],)", "(uint32 41,)", "(uint32 42,)",
+                        '<node><interface name="org.a11y.atspi.Accessible"/></node>', ""])
+        commands = []
+        def run(args, **kwargs):
+            commands.append(args)
+            return SimpleNamespace(returncode=0, stdout=next(replies), stderr="")
+        with patch.object(access.subprocess, "run", side_effect=run):
+            access.bus_diagnostics(trace, 42)
+        self.assertEqual(records[-3]["services"], [":1.2"])
+        for args in commands[-2:]:
+            self.assertEqual(args[args.index("--dest") + 1], ":1.2")
+        self.assertIn("/org/a11y/atspi/accessible/root", commands[-2])
+        self.assertIn("/org/a11y/atspi/cache", commands[-1])
+
+    def test_text_reads_use_observed_unicode_character_offsets_and_retain_actual_values(self):
+        # GtkEntry's editable GetText clamps a negative end to zero in GTK 4.14.
+        # Python len counts characters: these literals need neither UTF-8 byte
+        # lengths nor UTF-16 code units (the combining mark is its own offset).
+        for text, count in [("", 0), ("🐈x", 2), ("日本語 e\u0301 🐈", 8)]:
+            node = Accessible(name="Service name", role="text")
+            def get_text(start, end):
+                self.assertEqual((start, end), (0, count))
+                return text[:max(0, end)]
+            node.queryText = lambda: SimpleNamespace(characterCount=count, getText=get_text)
+            observations = []
+            access.assert_text(node, text, observations, "committed edit")
+            self.assertEqual(observations[-1]["actual"], text)
+            self.assertEqual(observations[-1]["character_count"], count)
+        node.queryText = lambda: SimpleNamespace(characterCount=2, getText=lambda *args: "")
+        with self.assertRaisesRegex(AssertionError, "committed edit.*character_count.*actual"):
+            access.assert_text(node, "🐈x", observations, "committed edit")
+        self.assertEqual(observations[-1]["actual"], "")
+        self.assertEqual(observations[-1]["expected"], "🐈x")
+
+    def test_bus_probe_deadline_marks_incomplete_pid_enumeration(self):
+        now = 0
+        records = []
+        trace = SimpleNamespace(emit=lambda stage, **values: records.append({"stage": stage, **values}))
+        replies = iter(["('unix:path=/test',)", "([':1.1', ':1.2'],)"])
+        def run(args, **kwargs):
+            nonlocal now
+            self.assertLessEqual(kwargs["timeout"], 0.8)
+            now += 1
+            if now == 3:
+                raise access.subprocess.TimeoutExpired(args, kwargs["timeout"], output=b"partial reply", stderr=b"still waiting")
+            return SimpleNamespace(returncode=0, stdout=next(replies), stderr="")
+        with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+             patch.object(access.subprocess, "run", side_effect=run):
+            access.bus_diagnostics(trace, 42)
+        self.assertEqual(records[-1]["stage"], "owned-a11y-services")
+        self.assertFalse(records[-1]["complete"], "an incomplete probe cannot establish absence of an owned bus connection")
+        self.assertEqual(records[-1]["checked"], 0)
+        self.assertEqual(records[-2]["stdout"], "partial reply")
+        self.assertEqual(records[-2]["stderr"], "still waiting")
+
     def test_application_cache_is_disabled_before_traversing_the_owned_process(self):
         old = Accessible(Accessible(name="Service name", role="text"), role="application")
         entry = Accessible(name="Service name", role="text")

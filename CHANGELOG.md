@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Read native GUI accessibility text with explicit Unicode character ranges and
+  retain actual/count mismatches and timestamped discovery diagnostics. Avoid
+  rebuilding an identical retained scene on GTK's first size allocation;
+  forced-GC registration and full desktop acceptance still require hosted
+  evidence ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Repair hosted GUI drivers to use measured X11 window coordinates, refresh
   accessibility traversal and retain native control allocations. Reduce forced-GC
   scene setup/packing work and start the example's background work after window

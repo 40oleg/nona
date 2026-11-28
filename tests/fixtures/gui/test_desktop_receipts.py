@@ -73,6 +73,20 @@ class Receipts(unittest.TestCase):
         self.assertNotIn(9, signals)
         self.assertGreaterEqual(signals.count(0), 2)
 
+    def test_failure_observes_the_live_owned_process_before_group_cleanup(self):
+        process = Mock(pid=42)
+        order = []
+        def diagnose(owned_process, error):
+            self.assertIs(owned_process, process)
+            self.assertIsInstance(error, TimeoutError)
+            order.append("diagnostics")
+        with patch("desktop.subprocess.Popen", return_value=process), \
+             patch("desktop.stop_group", side_effect=lambda *args: order.append("cleanup")):
+            with self.assertRaisesRegex(TimeoutError, "entry deadline"):
+                with owned(["fake"], on_failure=diagnose):
+                    raise TimeoutError("entry deadline")
+        self.assertEqual(order, ["diagnostics", "cleanup"])
+
     def check(self, events):
         return validate(events, "wayland", 1, True)
 
