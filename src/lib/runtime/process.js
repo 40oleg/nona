@@ -87,9 +87,14 @@ ${processReportNetworkIntrinsicsSource}
       return out
     }
     function splitNul(bytes){
-      var list=[],start=0;
-      for(var i=0;i<bytes.length;i++)if(bytes[i]===0){list[list.length]=decoder.decode(bytes.subarray(start,i));start=i+1}
-      if(start<bytes.length)list[list.length]=decoder.decode(bytes.subarray(start));
+      // Scan in the native decoder/string splitter, not once per environment
+      // byte in JS (each loop operation is a forced-GC safepoint).
+      if(bytes.length===0)return [];
+      var list=decoder.decode(bytes).split('\0');
+      if(bytes[bytes.length-1]===0)list.length--;
+      // decode() previously stripped one BOM from each separately decoded
+      // entry. The whole-vector decode already handled the first entry.
+      for(var i=1;i<list.length;i++)if(list[i].charCodeAt(0)===0xfeff)list[i]=list[i].slice(1);
       return list
     }
     function nativeString(pointer){var bytes=new Uint8Array(host.length(pointer));host.copy(bytes,pointer,bytes.length);return decoder.decode(bytes)}

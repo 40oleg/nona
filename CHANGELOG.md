@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Reduce forced-GC startup work in POSIX process-vector decoding and Linux
+  child argument encoding. Retain bounded post-open setup and child lifecycle
+  timestamps, raw stdout/stderr and executable evidence for both GUI GC modes.
+  The stressed GTK startup and bridge watchdog failures still need hosted
+  confirmation ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Read native GUI accessibility text with explicit Unicode character ranges and
   retain actual/count mismatches and timestamped discovery diagnostics. Avoid
   rebuilding an identical retained scene on GTK's first size allocation;

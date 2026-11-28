@@ -532,18 +532,43 @@ workflow, compile its Weston module, run `build-desktop.mjs`, then invoke
 commands. Real bridge tests additionally use `NONA_GTK_GUI_TESTS=1` and
 `NONA_GTK_INPUT_TESTS=1` inside an isolated X11/D-Bus session.
 
-**Native acceptance remains blocked.** Hosted runs now exist for PR #671 at
-`ecc6295485e66736df4b2f035f21e0abbeb6acce`. The
-[desktop run](https://github.com/40oleg/nona/actions/runs/46148864828) X11 scale-1
-artifact `15274190098` (GC off) renders the expected scene and records background
-progress, but its accessible tree ends at the entry and lookup of Run service
-times out. Artifact `15274651562` (GC on) has no events before the ready deadline.
-The [bridge job](https://github.com/40oleg/nona/actions/runs/46148864851/job/140990786936)
-records the Japanese edit successfully, then times out awaiting `checked true`;
-its requested Enabled click instead delivers `pointer entry 1`. Its GC-on case
-reports ready but times out locating the entry. These failed receipts are not
-acceptance evidence. The local repair must still pass the unchanged hosted
-backend/scale/GC matrix; this Windows checkout has no GTK/X11 or WSL.
+**Native acceptance remains blocked.** The owner verified the raw archive from
+PR #671 head `a530a6fb7fd875d90a9946c8f6e0a46cf1ee6393`, Ubuntu 24.04.5 x64,
+GTK 4.14.5 [bridge job](https://github.com/40oleg/nona/actions/runs/46190772131/job/141120806205):
+artifact `15282569422`, SHA-256
+`677acd64ca04907d50cf5f03b4ab3b4702c768561e7c21df2632c11761f4e502`.
+Ordinary-GC real X11 bridge and controls both pass, including actual accessible
+`🐈x` with count two after Escape, Unicode, all four chooser phases and cleanup.
+The stressed controls process reaches `open-end` at +14.96 s but never logs ready
+in the remaining 45.04 s of the external 60 s startup limit. This precedes the
+driver's first Service name lookup. The stressed bridge exits 91 at its 4 s
+asynchronous watchdog after `disposed`, without `stdout ended` or `progress`.
+These are owner-supplied receipts; local Windows checks do not reproduce GTK.
+
+The local startup corrections remove a per-byte JavaScript scan when lazily
+decoding POSIX process vectors and an extra buffer allocation/public copy for
+each Linux child argument/environment string. A tiny synthetic native probe
+records forced-collection counts of 716 → 112 and 252 → 51 respectively, with
+UTF-8, per-entry BOM and NUL behavior preserved. This identifies avoidable work;
+it does not establish that the hosted pre-loop interval is resolved.
+
+The controls fixture timestamps each listener-registration group, shortcut,
+first process access, spawn and timer setup. Its private, opt-in Linux spawn
+receipts distinguish normalization from argument encoding, packet copying,
+fork/exec waiting and stream setup. Receipts contain fixed phase names and
+aggregate counts/sizes, never environment names or values. The bridge writes
+bounded lifecycle timestamps to stderr: timer/initial native events, stdin
+acknowledgement submission/completion, disposal/reopen, post-disposal job/timer,
+stdout delivery/EOF, child exit and close. Its exact stdout, genuine child,
+pipes, handshake, two windows and 4 s watchdog remain. A small ordinary-GC native
+control verifies child stdout/close after the last GUI-like poller becomes
+inactive; stressed GTK scheduling causality remains open. Diagnostics alone
+are not a fix. The controls 80 s deadline and external 60 s ready limit remain.
+
+Both GC cases retain source, executable, raw output and result metadata under
+`work/gui-evidence/window-*-gc-*` and `work/gui-evidence/controls-*-gc-*`, before
+assertions. The workflow uploads these on failure as well as success. The
+unchanged hosted backend/scale/GC acceptance matrix must still pass.
 Record successful workflow URLs, tested commit IDs and artifact hashes
 here before treating this branch as resolving #664. No successful X11/Wayland desktop,
 live-scale, dependency-comparison or Ubuntu 20.04 receipt is claimed here;

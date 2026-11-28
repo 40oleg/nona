@@ -9,6 +9,7 @@
                 "gui-elements",
                 "gui-controls",
                 "gui-desktop",
+                "gui-startup",
                 "runtime-link-numeric",
                 "semantic-replay",
                 "semantic-replay-selector",
@@ -208,7 +209,11 @@
         },
         "child-process": {
             "description": "node:child_process (Linux check job and native loader jobs; skipped on targets without a platform layer).",
-            "files": ["child-process", "child-process-targets"]
+            "files": [
+                "child-process",
+                "child-process-targets",
+                "child-process-fairness"
+            ]
         },
         "selfhost": {
             "description": "Compiler liveness and self-hosting adapters (self-hosting jobs).",

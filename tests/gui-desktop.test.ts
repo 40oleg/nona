@@ -29,6 +29,8 @@ test("GUI window fixture starts its lifecycle deadline after synchronous initial
         define: () => () => 0,
         spawn: () => ({ stdout: { on() {} }, on() {} }),
         process: { on() {} },
+        performance: { now: () => now },
+        console: { error() {}, log() {} },
         setTimeout(_callback: unknown, delay: number) {
             deadlines.push(now + delay);
         },

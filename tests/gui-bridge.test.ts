@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { compile, compileModuleToIR } from "../src/compiler.js";
@@ -22,6 +22,7 @@ import {
 } from "./helpers/gui-native.js";
 import type { Reg, Xmm } from "../src/backend/machine/context.js";
 import { runNative } from "./helpers/native.js";
+import { executionFailure } from "./helpers/execution.js";
 
 const wrapper = guiManagedSource;
 const source = `import {Window} from 'nona:gui';
@@ -983,9 +984,42 @@ for (const gcStress of [false, true]) {
                 gcStress,
             });
             assert.ok(result.ok, JSON.stringify(result));
+            const evidence = resolve(
+                "work/gui-evidence",
+                "window-" +
+                    (process.env.GDK_BACKEND || "default") +
+                    "-" +
+                    (process.env.GDK_SCALE || "1") +
+                    "-gc-" +
+                    gcStress,
+            );
+            mkdirSync(evidence, { recursive: true });
+            writeFileSync(
+                resolve(evidence, "fixture.mjs"),
+                readFileSync(fileName),
+            );
+            writeFileSync(resolve(evidence, "image.bin"), result.image);
             const run = runNative(result.image);
+            // Save both byte streams before any assertion, independently of
+            // the optional generic execution recorder and in both GC modes.
+            writeFileSync(resolve(evidence, "stdout.bin"), run.stdout);
+            writeFileSync(resolve(evidence, "stderr.bin"), run.stderr);
+            writeFileSync(
+                resolve(evidence, "result.json"),
+                executionFailure({
+                    fileName,
+                    gcStress,
+                    status: run.status,
+                    signal: run.signal,
+                    error: run.error,
+                }) + "\n",
+            );
             assert.equal(run.error, undefined);
-            assert.equal(run.status, 0, run.stderr.toString());
+            assert.equal(
+                run.status,
+                0,
+                run.stderr.toString() + run.stdout.toString(),
+            );
             assert.equal(
                 run.stdout.toString(),
                 "initial job\nnative close\ncaught listener\nclose job\ndisposed\nstdout ended\nprogress true true true true true true true\nnormal exit\n",

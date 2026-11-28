@@ -3,6 +3,23 @@ import { Window } from "nona:gui";
 import { define } from "nona:ffi";
 import { spawn } from "node:child_process";
 
+const fixtureStarted = performance.now();
+let lifecycleStarted = null,
+    receipts = 0;
+// Fixed names and numeric counters only; stderr preserves the exact stdout
+// contract. Bound receipt volume even if a platform repeats native events.
+function trace(name, count = 0) {
+    if (++receipts > 48) return;
+    console.error(
+        "lifecycle",
+        name,
+        Date.now(),
+        performance.now() - fixtureStarted,
+        lifecycleStarted === null ? -1 : performance.now() - lifecycleStarted,
+        count,
+    );
+}
+trace("initialization-start");
 const toplevels = define("libgtk-4.so.1", "gtk_window_get_toplevels", "ptr()");
 const item = define("libgio-2.0.so.0", "g_list_model_get_item", "ptr(ptr,u32)");
 const length = define(
@@ -19,19 +36,33 @@ let ticks = 0,
     output = "",
     disposed = false;
 let ioEnded = false,
-    started = false;
+    started = false,
+    disposalTick = false,
+    dataEvents = 0,
+    nativeEvents = 0;
 const timer = setInterval(() => {
     ticks++;
+    if (ticks === 1) trace("timer-first");
+    if (disposed && !disposalTick) {
+        disposalTick = true;
+        trace("timer-after-disposal", ticks);
+    }
     startChild();
 }, 5);
 function startChild() {
     if (!started && ticks > 0 && observations === 3) {
         started = true;
-        child.stdin.write("start\n");
+        trace("start-ack-begin");
+        child.stdin.write("start\n", (error) => {
+            if (error) throw error;
+            trace("start-ack-written");
+        });
+        trace("start-ack-return");
     }
 }
 function finish() {
     if (!disposed || !ioEnded) return;
+    trace("finished", output.length);
     clearTimeout(deadline);
     clearInterval(timer);
     console.log(
@@ -57,6 +88,7 @@ const window = new Window({
     width: 320,
     height: 240,
     onEvent(event) {
+        if (++nativeEvents <= 6) trace("native-" + event.type);
         if (disposed) throw new Error("callback after disposal");
         if (event.type !== "close") {
             if (
@@ -73,22 +105,38 @@ const window = new Window({
         if (window.isOpen || closes++)
             throw new Error("invalid close ownership");
         console.log("native close");
+        trace("close-reopen-begin");
         window.open().resize(360, 260).show();
+        trace("close-reopen-end");
         Promise.resolve().then(() => {
             jobs++;
+            trace("close-job");
             console.log("close job");
         });
         // The child's remaining stdout is pending when both windows go away.
         setTimeout(() => {
+            trace("dispose-begin");
             window.close();
+            trace("dispose-closed");
             window.open();
+            trace("dispose-reopened");
             window.dispose();
             window.dispose();
             disposed = true;
+            trace("dispose-end");
             console.log("disposed");
             // Release the remaining writes only after disposal. Scheduling
             // delays cannot let the child exit before this ownership boundary.
-            child.stdin.end("disposed\n");
+            trace("dispose-ack-begin");
+            child.stdin.end("disposed\n", (error) => {
+                if (error) {
+                    trace("dispose-ack-error");
+                    throw error;
+                }
+                trace("dispose-ack-finished");
+            });
+            trace("dispose-ack-return");
+            Promise.resolve().then(() => trace("disposal-job"));
             finish();
         }, 5);
         throw new Error("GUI fixture handled listener");
@@ -96,17 +144,21 @@ const window = new Window({
 });
 window.open();
 peer.open();
+trace("windows-opened");
 Promise.resolve().then(() => {
     jobs++;
+    trace("initial-job");
     console.log("initial job");
 });
 const child = spawn("/bin/sh", [
     "-c",
     "IFS= read -r start || exit 81; printf 'first\\n'; IFS= read -r disposed || exit 82; printf 'second\\n'; sleep 0.1; printf 'third\\n'",
 ]);
+trace("child-spawned");
 let closing = false;
 child.stdout.on("data", (chunk) => {
     output += chunk.toString();
+    if (++dataEvents <= 4) trace("stdout-data", output.length);
     if (!closing) {
         closing = true;
         peer.dispose();
@@ -117,21 +169,41 @@ child.stdout.on("data", (chunk) => {
         unref(nativeWindow);
     }
 });
+child.stdout.on("end", () => trace("stdout-eof"));
+child.stdout.on("close", () => trace("stdout-pipe-close"));
 child.on("error", (error) => {
     throw error;
 });
 child.on("close", (code) => {
+    trace("child-close", code === null ? -1 : code);
     if (code !== 0) throw new Error("fixture child failed");
     ioEnded = true;
     console.log("stdout ended");
     finish();
 });
+child.on("exit", (code) => trace("child-exit", code === null ? -1 : code));
 // GC stress makes synchronous module/window initialization slow. The native
 // runner bounds startup; this deadline bounds the asynchronous lifecycle.
 const deadline = setTimeout(() => {
+    trace("deadline", output.length);
+    console.error(
+        "GUI fixture state",
+        ticks,
+        jobs,
+        closes,
+        observations,
+        started,
+        disposed,
+        dataEvents,
+        child.exitCode,
+        child.stdin.writableLength,
+        child.stdin.writableFinished,
+    );
     window.dispose();
     peer.dispose();
     child.kill();
     console.error("GUI fixture deadline");
     process.exit(91);
 }, 4000);
+lifecycleStarted = performance.now();
+trace("async-start");

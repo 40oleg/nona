@@ -59,6 +59,8 @@ stage("open-end");
 function log(...args) {
     console.log(...args);
 }
+stage("listeners-start");
+let registrations = 1;
 entry.on("input", (e) => log("input", e.text));
 for (const control of [entry, run, toggle, choose, finish]) {
     for (const type of [
@@ -78,10 +80,25 @@ for (const control of [entry, run, toggle, choose, finish]) {
     control.on("focus", () => log("focus", control.kind));
     control.on("keydown", (e) => log("keydown", e.keyval, e.modifiers));
     control.on("pointerdown", (e) => log("pointer", control.kind, e.button));
+    registrations += 12;
+    stage("listeners-control-end", registrations);
 }
 run.on("activate", () => log("activated"));
 toggle.on("change", () => log("checked", toggle.properties.checked));
+stage("listeners-end", registrations + 2);
+stage("shortcut-start");
 window.addShortcut(115, 4, () => log("shortcut")); // Control+s, consumed at capture
+stage("shortcut-end");
+// This is the first lazy process access on the post-open path. Measure it
+// separately from env-pair normalization, POSIX encoding and stream creation.
+stage("process-start");
+const inheritedEnvironment = process.env;
+stage("process-end", Object.keys(inheritedEnvironment).length);
+let spawnReceipts = 0;
+globalThis.__nonaSpawnTrace = (phase, count) => {
+    if (++spawnReceipts <= 12) stage("spawn-" + phase, count);
+};
+stage("spawn-start");
 const child = spawn(
     "/bin/sh",
     [
@@ -93,8 +110,11 @@ const child = spawn(
     ],
     { stdio: ["ignore", "pipe", "pipe"] },
 );
+delete globalThis.__nonaSpawnTrace;
+stage("spawn-end");
 child.stdout.on("data", () => {
     lines++;
+    if (lines === 1) stage("child-first-data");
 });
 child.on("error", (e) => {
     console.error(e.message);
@@ -103,7 +123,9 @@ child.on("error", (e) => {
 // Schedule from completion: forced GC can make one redraw exceed 50 ms.
 // An always-overdue interval otherwise leaves no idle dispatch window for
 // GTK's accessibility bus. Keep real redraws during IM preedit in both modes.
+stage("background-timer-start");
 let timer = setTimeout(background, 50);
+stage("background-timer-end");
 function background() {
     ticks++;
     Promise.resolve().then(() => {
@@ -118,6 +140,7 @@ function background() {
     }
     if (!finished) timer = setTimeout(background, 50);
 }
+stage("lifecycle-listeners-start");
 choose.on("activate", () => {
     const index = ++selections,
         before = lines,
@@ -187,6 +210,7 @@ finish.on("activate", () => {
     log("progress", ticks > 0, jobs > 0, lines > 0);
     stop(0);
 });
+stage("lifecycle-listeners-end", registrations + 4);
 function stop(status) {
     if (finished) return;
     finished = true;
@@ -197,10 +221,12 @@ function stop(status) {
     if (status) process.exit(status);
     Promise.resolve().then(() => log("normal exit"));
 }
+stage("deadline-timer-start");
 const deadline = setTimeout(() => {
     console.error("controls deadline");
     stop(91);
 }, 80000);
+stage("deadline-timer-end");
 log(
     "ready",
     process.env.GDK_BACKEND || "default",

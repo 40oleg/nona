@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { resolve, join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { executionFailure } from "./helpers/execution.js";
 
 function managed() {
     let poller: any,
@@ -733,6 +734,12 @@ w.dispose();`;
             try {
                 writeFileSync(binary, result.image);
                 chmodSync(binary, 0o755);
+                mkdirSync(evidence, { recursive: true });
+                writeFileSync(
+                    join(evidence, "fixture.mjs"),
+                    readFileSync("tests/fixtures/gui/controls.mjs"),
+                );
+                writeFileSync(join(evidence, "image.bin"), result.image);
                 const run = spawnSync(
                     "python3",
                     [
@@ -741,6 +748,23 @@ w.dispose();`;
                         evidence,
                     ],
                     { encoding: "utf8", timeout: 180000 },
+                );
+                writeFileSync(
+                    join(evidence, "driver.stdout.txt"),
+                    run.stdout || "",
+                );
+                writeFileSync(
+                    join(evidence, "driver.stderr.txt"),
+                    run.stderr || "",
+                );
+                writeFileSync(
+                    join(evidence, "result.json"),
+                    executionFailure({
+                        gcStress,
+                        status: run.status,
+                        signal: run.signal,
+                        error: run.error,
+                    }) + "\n",
                 );
                 assert.equal(run.error, undefined);
                 assert.equal(run.status, 0, run.stderr + run.stdout);

@@ -46,11 +46,16 @@ const pipeFds = new Int32Array(2),
     zeroTime = new Uint32Array(4);
 let pollBuffer = new Int32Array(2 * 16);
 
+// Private, opt-in fixture receipts. Never pass argv, environment names/values
+// or request objects: these fixed phases carry only aggregate numeric counts.
+function spawnTrace(phase, count = 0) {
+    const observer = globalThis.__nonaSpawnTrace;
+    if (typeof observer === "function") observer(phase, count);
+}
 function cString(text) {
-    const bytes = textEncoder.encode(text),
-        out = new Uint8Array(bytes.length + 1);
-    out.set(bytes);
-    return out;
+    // Encode the terminator with the string. Avoid another allocation and the
+    // public TypedArray.set validation for every inherited environment entry.
+    return textEncoder.encode(text + "\0");
 }
 function setPointer(view, offset, pointer) {
     const high = Math.floor(pointer / 4294967296);
@@ -104,11 +109,13 @@ function copyInto(address, bytes) {
 }
 /** Maps {argv, envp, strings} and returns {address, size, pointers}, pointers in the order of strings. */
 function argumentMemory(argv, envp, strings) {
+    spawnTrace("encode-start", envp.length);
     const encoded = strings.map(cString),
         lists = [argv, envp].map((list) => list.map(cString));
     let size = 8 * (argv.length + envp.length + 2);
     for (const list of [encoded, lists[0], lists[1]])
         for (const bytes of list) size += bytes.length;
+    spawnTrace("encode-end", size);
     size = Math.ceil(size / 4096) * 4096;
     const address = sysMmap(0, size, 3, 0x22, -1, 0);
     if (address < 0) return address;
@@ -126,7 +133,9 @@ function argumentMemory(argv, envp, strings) {
         setPointer(view, 8 * slot++, 0);
     }
     const pointers = encoded.map(place);
+    spawnTrace("pack-end", offset);
     const result = copyInto(address, bytes.subarray(0, offset));
+    spawnTrace("copy-end", offset);
     if (result < 0) {
         sysMunmap(address, size);
         return result;
@@ -247,6 +256,7 @@ const sys = {
         return -errno;
     },
     spawn(request) {
+        spawnTrace("prepare-start", request.envPairs.length);
         const pairs = request.envPairs,
             paths = candidates(request.file, pairs),
             open = [],
@@ -299,6 +309,7 @@ const sys = {
         for (let k = 0; k < paths.length; k++)
             plan[PLAN_PATHS + k] = memory.pointers[k];
         // Signals stay blocked until the child has reset their handlers.
+        spawnTrace("fork-start");
         sysSigprocmask(2, allSignals, savedMask, 8);
         const pid = sysFork();
         if (pid === 0) runChild(plan);
@@ -310,8 +321,10 @@ const sys = {
         closeAll(open);
         open.length = 0;
         let n;
+        spawnTrace("exec-wait");
         do n = sysRead(errorRead, errorWord, 4);
         while (n === INTERRUPTED);
+        spawnTrace("exec-end", n);
         sysClose(errorRead);
         sysMunmap(memory.address, memory.size);
         const child = { pid, pidfd: -1, status: null };

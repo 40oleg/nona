@@ -87,6 +87,32 @@ function json(context: Context, expression: string) {
     return JSON.parse(evaluate(context, `JSON.stringify(${expression})`));
 }
 
+test("POSIX process vector decoding preserves per-entry UTF-8, BOM and NUL boundaries", () => {
+    const splitNul = fragment(
+        source,
+        "    function splitNul(",
+        "    function nativeString(",
+    );
+    const context = createContext({ TextDecoder });
+    evaluate(context, "var decoder=new TextDecoder();" + splitNul);
+    const encoder = new TextEncoder();
+    for (const [input, expected] of [
+        [new Uint8Array(), []],
+        [encoder.encode("\0\0"), ["", ""]],
+        [encoder.encode("ONE=ü\0TWO=🐈\0"), ["ONE=ü", "TWO=🐈"]],
+        [encoder.encode("ONE=1\0TWO=2"), ["ONE=1", "TWO=2"]],
+        [
+            encoder.encode("\ufeff\ufeffONE=1\0\ufeffTWO=2\0"),
+            ["\ufeffONE=1", "TWO=2"],
+        ],
+        [encoder.encode("\ufeff\0\ufeff"), ["", ""]],
+        [new Uint8Array([0xe2, 0, 0x82, 0xac, 0]), ["�", "��"]],
+    ] as const) {
+        context.input = input;
+        assert.deepEqual(json(context, "splitNul(input)"), expected);
+    }
+});
+
 test("actual process bootstrap builds the Windows environment only on first process access", () => {
     const memory = new Map<number, string>([[1, "fixture.exe"]]);
     let pointer = 100,
