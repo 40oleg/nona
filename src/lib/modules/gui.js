@@ -61,7 +61,7 @@ const poller = {
     },
     service() {
         if (count === 0 && choosers.size === 0) return;
-        // Unlike poll(), this never takes a native event or replaces `ready`.
+        // Unlike poll(), this never takes a native event or replaces the ready list.
         // GTK queues input/close/chooser events for the normal dispatch phase.
         command(12);
         scratch[5] = 0;
