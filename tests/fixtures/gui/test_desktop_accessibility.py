@@ -3,6 +3,8 @@ from types import SimpleNamespace
 import unittest
 import tempfile
 import json
+import threading
+import time
 from pathlib import Path
 from unittest.mock import patch
 import desktop_accessibility as access
@@ -46,6 +48,344 @@ class Driver(unittest.TestCase):
         self.api_patch = patch.object(access, "_atspi", api)
         self.api_patch.start()
         self.addCleanup(self.api_patch.stop)
+        for number, role in enumerate(["application", "panel", "frame", "dialog", "push button", "text", "label", "table row", "tree table"]):
+            setattr(api, "ROLE_" + role.upper().replace(" ", "_"), number + 100)
+
+    def bulk_tree(self):
+        """A real reference/index graph, independent of the snapshot contents."""
+        app = Accessible(role="application")
+        app.path = "/application"
+        app.app = SimpleNamespace(bus_name=":1.42")
+        app.get_process_id = lambda: 42
+        app.setCacheMask = lambda mask: None
+        nodes = [app]
+        def add(parent, name="", role="panel"):
+            node = Accessible(name=name, role=role)
+            node.path = "/object_" + str(len(nodes))
+            node.app = app.app
+            node.get_process_id = app.get_process_id
+            parent.children += (node,)
+            parent.childCount += 1
+            nodes.append(node)
+            return node
+        def items():
+            parents = {id(c): (p, i) for p in nodes for i, c in enumerate(p.children)}
+            return [(access.reference(n), access.reference(app),
+                     access.reference(parents[id(n)][0]) if n is not app else ("", "/null"),
+                     parents[id(n)][1] if n is not app else -1,
+                     n.childCount if n is not app else 0, [], n.name, access.role_number(n.role), "", [0, 0]) for n in nodes]
+        return app, add, items
+
+    def test_bulk_snapshot_bypasses_large_tree_but_activates_the_native_candidate(self):
+        app, add, items = self.bulk_tree()
+        listing = add(app)
+        for i in range(300): add(listing, "file " + str(i), "table row")
+        button = add(app, "Select", "push button")
+        activated = []
+        button.queryAction = lambda: SimpleNamespace(doAction=lambda i: activated.append(button) or True)
+        listing.getChildAtIndex = lambda i: self.fail("lookup entered the filesystem")
+        receipt = []
+        with patch.object(access, "cache_items", return_value=items()):
+            node = find(Accessible(app), "Select", "push button", pid=42,
+                        trace=SimpleNamespace(tree=receipt.append))
+        self.assertIs(node, button)
+        self.assertTrue(node.queryAction().doAction(0))
+        self.assertEqual(activated, [button])
+        self.assertEqual(receipt[-1]["bulk"][0]["resolved_edges"], 1)
+
+    def test_partial_bulk_snapshot_uses_live_children_instead_of_cached_zero(self):
+        app, add, items = self.bulk_tree()
+        entry = add(add(app), "Service name", "text")
+        partial = items()[:1]  # GTK's root row always reports zero children.
+        calls = []
+        def live(node):
+            calls.append(node)
+            return [access.reference(c) for c in node.children]
+        with patch.object(access, "cache_items", return_value=partial), \
+             patch.object(access, "child_references", side_effect=live):
+            self.assertIs(find(Accessible(app), "Service name", "text", pid=42), entry)
+        self.assertIn(app, calls)
+
+    def test_partial_snapshot_wide_tree_validates_first_child_before_fetching_siblings(self):
+        for scope in ["application", "dialog", "deferred"]:
+            for supported in [True, False]:
+                with self.subTest(scope=scope, get_children=supported):
+                    app, add, items = self.bulk_tree()
+                    tree = app if scope == "application" else add(app, "Owned chooser", "dialog")
+                    parent = add(tree, role="list") if scope == "deferred" else tree
+                    button = add(parent, "Select", "push button")
+                    for i in range(300): add(parent, "file " + str(i), "table row")
+                    partial = items()[:1]  # No target or sibling hints, root count zero.
+                    access._atspi.STATE_MODAL = 99
+                    tree.getState = lambda: SimpleNamespace(contains=lambda state: state == 99)
+                    within = None if tree is app else (tree, "Owned chooser", "dialog")
+                    now, indexed, snapshots = 0, [], []
+                    def rpc():
+                        nonlocal now
+                        now += min(0.05, max(0, access.remaining_ms()) / 1000)
+                    def child_refs(node):
+                        rpc()
+                        if not supported: raise RuntimeError("UnknownMethod")
+                        return [access.reference(c) for c in node.children]
+                    for node in list(walk(app)):
+                        def child(index, node=node):
+                            rpc()
+                            indexed.append((node, index))
+                            return node.children[index]
+                        node.getChildAtIndex = child
+                    with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+                         patch.object(access, "cache_items", return_value=partial), \
+                         patch.object(access, "child_references", side_effect=child_refs), access.budget(0.6):
+                        found = find(Accessible(app), "Select", "push button", pid=42, within=within,
+                                     trace=SimpleNamespace(tree=snapshots.append))
+                    self.assertIs(found, button)
+                    self.assertEqual([i for node, i in indexed if node is parent], [0])
+                    self.assertLess(now, 0.6)
+                    self.assertEqual(snapshots[-1]["status"], "found")
+
+    def test_bulk_lookup_spends_gc_service_turns_on_the_target_path_only(self):
+        app, add, items = self.bulk_tree()
+        parent = app
+        for _ in range(7): parent = add(parent)
+        entry = add(parent, "Service name", "text")
+        snapshot = items()
+        now, turns = 0, []
+        def rpc(operation, result):
+            nonlocal now
+            turns.append(operation)
+            now += 0.4  # JS/redraw/GC between main-thread D-Bus dispatches
+            return result
+        for node in list(walk(app)):
+            children = node.children
+            node.getChildAtIndex = lambda i, children=children: rpc("child", children[i])
+            if node is not entry:
+                node.getRoleName = lambda: self.fail("read unrelated live metadata")
+        entry.getRoleName = lambda: rpc("role", "text")
+        entry.getState = lambda: rpc("state", SimpleNamespace(contains=lambda state: False))
+        with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+             patch.object(access, "cache_items", side_effect=lambda app: rpc("GetItems", snapshot)):
+            self.assertIs(find(Accessible(app), "Service name", "text", pid=42), entry)
+        self.assertLess(now, 8)
+        self.assertEqual(turns.count("GetItems"), 1)
+        self.assertEqual(turns.count("child"), 8)
+
+    def test_unsupported_bulk_format_keeps_a_concise_live_fallback_receipt(self):
+        app, add, items = self.bulk_tree()
+        entry = add(app, "Service name", "text")
+        snapshots = []
+        with patch.object(access, "cache_items", return_value=[("old wire format",)]), \
+             patch.object(access, "child_references", side_effect=RuntimeError("UnknownMethod")):
+            self.assertIs(find(Accessible(app), "Service name", "text", pid=42,
+                               trace=SimpleNamespace(tree=snapshots.append)), entry)
+        receipt = snapshots[-1]["bulk"][0]
+        self.assertEqual(receipt["status"], "live-fallback")
+        self.assertIn("row format", receipt["error"])
+        self.assertIn("UnknownMethod", receipt["children_error"])
+
+    def test_owned_modal_scope_ignores_main_window_and_large_deep_listing(self):
+        app, add, items = self.bulk_tree()
+        add(add(app, "Main", "frame"), "Select", "push button")
+        dialog = add(app, "Nona folder selection", "dialog")
+        listing = add(dialog, role="tree table")
+        for i in range(300): add(add(listing), "file " + str(i), "table row")
+        button = add(add(dialog), "Select", "push button")
+        dialog.getState = lambda: SimpleNamespace(contains=lambda state: state == 99)
+        access._atspi.STATE_MODAL = 99
+        # Even with unavailable Cache, breadth first lookup must reach the real
+        # action bar before descending into a large file list.
+        listing.children[0].getChildAtIndex = lambda i: self.fail("walked file rows before action bar")
+        with patch.object(access, "cache_items", side_effect=RuntimeError("UnknownMethod")), \
+             patch.object(access, "child_references", side_effect=RuntimeError("UnknownMethod")):
+            self.assertIs(find(Accessible(app), "Select", "push button", pid=42,
+                               within=(dialog, "Nona folder selection", "dialog")), button)
+        with patch.object(access, "cache_items", return_value=items()):
+            self.assertIs(find(Accessible(app), "Select", "push button", pid=42,
+                               within=(dialog, "Nona folder selection", "dialog")), button)
+        dialog.getState = lambda: SimpleNamespace(contains=lambda state: False)
+        self.assertIsNone(find(Accessible(app), "Select", "push button", pid=42,
+                               within=(dialog, "Nona folder selection", "dialog")))
+
+    def test_reused_modal_scope_must_still_be_owned_live_and_match_its_name_and_role(self):
+        app, add, items = self.bulk_tree()
+        dialog = add(app, "Nona folder selection", "dialog")
+        add(dialog, "Select", "push button")
+        access._atspi.STATE_MODAL = 99
+        scope = (dialog, "Nona folder selection", "dialog")
+        for name, role, pid, service, states in [
+            ("Old dialog", "dialog", 42, ":1.42", [99]),
+            ("Nona folder selection", "frame", 42, ":1.42", [99]),
+            ("Nona folder selection", "dialog", 41, ":1.42", [99]),
+            ("Nona folder selection", "dialog", 42, ":1.41", [99]),
+            ("Nona folder selection", "dialog", 42, ":1.42", [6, 99]),
+        ]:
+            dialog.name, dialog.role = name, role
+            dialog.app = SimpleNamespace(bus_name=service)
+            dialog.get_process_id = lambda: pid
+            dialog.getState = lambda: SimpleNamespace(contains=lambda state: state in states)
+            self.assertIsNone(find(Accessible(app), "Select", "push button", pid=42, within=scope))
+        dialog.name, dialog.role = "Nona folder selection", "dialog"
+        dialog.app = app.app
+        dialog.get_process_id = lambda: 42
+        dialog.getState = lambda: SimpleNamespace(contains=lambda state: state == 99)
+        app.children, app.childCount = (), 0
+        with patch.object(access, "child_references", return_value=[]):
+            self.assertIsNone(find(Accessible(app), "Select", "push button", pid=42, within=scope))
+
+    def test_gio_bulk_calls_use_flattened_signature_and_remaining_deadline(self):
+        calls = []
+        connection = SimpleNamespace(is_closed=lambda: False,
+                                     call_sync=lambda *args: calls.append(args) or SimpleNamespace(unpack=lambda: ([],)))
+        gio = SimpleNamespace(DBusCallFlags=SimpleNamespace(NONE=0))
+        glib = SimpleNamespace(VariantType=SimpleNamespace(new=lambda signature: signature))
+        app, add, items = self.bulk_tree()
+        with patch.object(access, "_connection", connection), patch.object(access, "Gio", gio), \
+             patch.object(access, "GLib", glib), access.budget(0.3):
+            access.cache_items(app)
+            access.child_references(app)
+        self.assertEqual(calls[0][5], "(a((so)(so)(so)iiassusau))")
+        self.assertEqual(calls[1][5], "(a(so))")
+        for call in calls:
+            self.assertGreater(call[7], 0)
+            self.assertLessEqual(call[7], 300)
+
+    def gio_setup(self, connection):
+        cancelled = threading.Event()
+        cancellable = SimpleNamespace(cancel=cancelled.set)
+        calls = []
+        def address(*args):
+            calls.append(("GetAddress", args))
+            return SimpleNamespace(unpack=lambda: ("unix:path=/test",))
+        session = SimpleNamespace(call_sync=address)
+        def session_bus(*args):
+            calls.append(("session", args))
+            return session
+        def accessibility_bus(*args):
+            calls.append(("connect", args))
+            return connection
+        gio = SimpleNamespace(bus_get_sync=session_bus, BusType=SimpleNamespace(SESSION=1),
+                              Cancellable=SimpleNamespace(new=lambda: cancellable),
+                              DBusCallFlags=SimpleNamespace(NONE=0),
+                              DBusConnectionFlags=SimpleNamespace(AUTHENTICATION_CLIENT=1, MESSAGE_BUS_CONNECTION=2),
+                              DBusConnection=SimpleNamespace(new_for_address_sync=accessibility_bus))
+        glib = SimpleNamespace(VariantType=SimpleNamespace(new=lambda signature: signature))
+        return gio, glib, session, calls, cancelled
+
+    def test_first_gio_connection_and_reconnection_bound_uncancellable_setup(self):
+        app, add, items = self.bulk_tree()
+        for reconnect in [False, True]:
+            for stage in ["session", "address", "connect"]:
+                with self.subTest(reconnect=reconnect, stage=stage):
+                    closed, entered, release = [], threading.Event(), threading.Event()
+                    connection = SimpleNamespace(close=lambda *args: closed.append(connection))
+                    gio, glib, session, calls, cancelled = self.gio_setup(connection)
+                    owner, method = {"session": (gio, "bus_get_sync"), "address": (session, "call_sync"),
+                                     "connect": (gio.DBusConnection, "new_for_address_sync")}[stage]
+                    original = getattr(owner, method)
+                    def stalled(*args):
+                        entered.set()
+                        release.wait(1)  # Hello can ignore cancellation; bound test cleanup too.
+                        return original(*args)
+                    previous = SimpleNamespace(is_closed=lambda: True) if reconnect else None
+                    with patch.object(access, "Gio", gio), patch.object(access, "GLib", glib), \
+                         patch.object(access, "_connection", previous), patch.object(access, "_connection_setup", None):
+                        with patch.object(owner, method, side_effect=stalled):
+                            try:
+                                started = time.monotonic()
+                                with access.budget(0.05), self.assertRaises((RuntimeError, access._Deadline)) as failure:
+                                    access.cache_items(app)
+                                self.assertLess(time.monotonic() - started, 0.5)
+                                self.assertIn("GIO connection setup", str(failure.exception))
+                                self.assertTrue(entered.is_set())
+                                self.assertTrue(cancelled.is_set())
+                                self.assertIsNone(access._connection)
+                                worker = access._connection_setup
+                                with access.budget(0.05), self.assertRaisesRegex(RuntimeError, "still pending"):
+                                    access.cache_items(app)
+                                self.assertIs(access._connection_setup, worker, "retries must not multiply stuck constructors")
+                            finally:
+                                release.set()
+                                if access._connection_setup is not None:
+                                    access._connection_setup.join(0.5)
+                        self.assertFalse(access._connection_setup.is_alive())
+                        self.assertEqual(closed, [connection] if stage == "connect" else [])
+                        self.assertIsNone(access._connection, "a late constructor must never publish its result")
+                        # After the old constructor finishes, a fresh setup can recover.
+                        fresh = SimpleNamespace(is_closed=lambda: False,
+                                                call_sync=lambda *args: SimpleNamespace(unpack=lambda: ([],)))
+                        gio.DBusConnection.new_for_address_sync = lambda *args: fresh
+                        with access.budget(0.2):
+                            self.assertEqual(access.cache_items(app), [])
+                        self.assertIs(access._connection, fresh)
+
+    def test_successful_first_gio_connection_and_reconnection_reuse_bounded_calls(self):
+        app, add, items = self.bulk_tree()
+        for reconnect in [False, True]:
+            with self.subTest(reconnect=reconnect):
+                remote = []
+                connection = SimpleNamespace(is_closed=lambda: False,
+                                             call_sync=lambda *args: remote.append(args) or SimpleNamespace(unpack=lambda: ([],)))
+                gio, glib, session, calls, cancelled = self.gio_setup(connection)
+                previous = SimpleNamespace(is_closed=lambda: True) if reconnect else None
+                with patch.object(access, "Gio", gio), patch.object(access, "GLib", glib), \
+                     patch.object(access, "_connection", previous), patch.object(access, "_connection_setup", None):
+                    try:
+                        with access.budget(0.2):
+                            self.assertEqual(access.cache_items(app), [])
+                            self.assertEqual(access.child_references(app), [])
+                        self.assertIs(access._connection, connection)
+                    finally:
+                        if access._connection_setup is not None: access._connection_setup.join(0.5)
+                self.assertEqual([operation for operation, args in calls], ["session", "GetAddress", "connect"])
+                self.assertIs(calls[0][1][-1], calls[2][1][-1])
+                self.assertIsNotNone(calls[0][1][-1], "constructors must receive a cancellable")
+                self.assertFalse(cancelled.is_set())
+                for args in [calls[1][1], *remote]:
+                    self.assertGreater(args[-2], 0)
+                    self.assertLessEqual(args[-2], 200)
+
+    def test_connection_setup_error_keeps_the_live_fallback_receipt(self):
+        app, add, items = self.bulk_tree()
+        entry = add(app, "Service name", "text")
+        gio, glib, session, calls, cancelled = self.gio_setup(None)
+        snapshots = []
+        with patch.object(access, "Gio", gio), patch.object(access, "GLib", glib), \
+             patch.object(access, "_connection", None), patch.object(access, "_connection_setup", None), \
+             patch.object(gio, "bus_get_sync", side_effect=RuntimeError("session bus unavailable")), \
+             patch.object(access, "child_references", side_effect=RuntimeError("UnknownMethod")):
+            try:
+                with access.budget(0.2):
+                    self.assertIs(find(Accessible(app), "Service name", "text", pid=42,
+                                       trace=SimpleNamespace(tree=snapshots.append)), entry)
+            finally:
+                if access._connection_setup is not None: access._connection_setup.join(0.5)
+        receipt = snapshots[-1]["bulk"][0]
+        self.assertEqual(receipt["status"], "live-fallback")
+        self.assertIn("session bus unavailable", receipt["error"])
+        self.assertEqual(receipt["fallback"], "live-tree")
+        self.assertIn("UnknownMethod", receipt["children_error"])
+
+    def test_bulk_indexes_and_metadata_cannot_redirect_to_stale_or_foreign_objects(self):
+        app, add, items = self.bulk_tree()
+        button = add(app, "Select", "push button")
+        snapshot = items()
+        # A same-name replacement at the recorded index is not the snapshot's
+        # object. Reacquisition must compare the unique bus name AND path.
+        foreign = Accessible(name="Select", role="push button")
+        foreign.path, foreign.app = button.path, SimpleNamespace(bus_name=":1.41")
+        app.children = (foreign,)
+        errors = []
+        with patch.object(access, "cache_items", return_value=snapshot), \
+             patch.object(access, "child_references", return_value=[access.reference(button)]):
+            self.assertIsNone(find(Accessible(app), "Select", "push button", pid=42, errors=errors))
+        self.assertIn("reference mismatch", str(errors))
+        app.children = (button,)
+        for mutation in [lambda: setattr(button, "name", "Old caption"),
+                         lambda: setattr(button, "role", "label"),
+                         lambda: setattr(button, "getState", lambda: SimpleNamespace(contains=lambda s: s == 6))]:
+            button.name, button.role = "Select", "push button"
+            mutation()
+            with patch.object(access, "cache_items", return_value=snapshot):
+                self.assertIsNone(find(Accessible(app), "Select", "push button", pid=42))
 
     def test_cached_metadata_keeps_live_children_and_returns_the_exact_native_control(self):
         # GTK's GetItems can know names/roles but report no root children.

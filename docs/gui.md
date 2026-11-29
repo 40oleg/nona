@@ -420,23 +420,58 @@ also starts its lifecycle watchdog after synchronous initialization. GTK 4.14
 checkboxes are activated through native pointer input because they do not expose
 an indexed AT-SPI action; their role and resulting checked state remain required.
 
-The polling drivers cache only AT-SPI names and numeric roles, leaving children,
-state and native interface access live. GTK 4.14.5 can cache zero application-root
-children even after a frame exists, so root and descendant child enumeration must
-stay live. A partial startup tree, a negative child count or a disappearing child
-does not prevent later retries or enumeration of remaining siblings. A failed
-lookup invalidates metadata on each visited interface for the next attempt;
-clearing only the root's cached subtree would miss live-only descendants.
-A matching candidate has its
-local cache cleared and its name, role and state read again on the same interface;
-stale metadata and defunct/unavailable interfaces cannot satisfy discovery.
+The polling drivers keep libatspi's names/roles cache, but explicitly request a
+fresh application-owned
+[Cache.GetItems snapshot](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Cache.html)
+on each owned lookup. Enabling a cache mask does not reload a failed initial snapshot;
+[libatspi's GetItems error handler](https://github.com/GNOME/at-spi2-core/blob/AT_SPI2_CORE_2_52_0/atspi/atspi-misc.c)
+returns without populating it or scheduling another request.
+GTK 4.14.5 registers the cache only after the asynchronous registry Embed reply;
+its flattened rows contain object/application/parent references, index, child
+count, interfaces, name, numeric role, description and states. The
+[GTK cache implementation](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicache.c)
+snapshots already registered contexts and always reports zero root children.
+Neither that count nor a missing item establishes absence. Snapshot hints and
+candidate-resolution state are discarded after each lookup.
+
+Metadata selects candidates only. The driver follows the candidate's observed
+parent/index chain from the owned root or modal dialog, using live native
+GetChildAtIndex calls with child caching disabled. Every edge must match the
+snapshot's unique bus name and object path. It then clears the candidate's cache
+and reads its actual name, required role and live state before returning that
+same native interface for text, bounds or AT-SPI activation. A stale index,
+foreign application, changed name/role or defunct interface cannot satisfy it.
+Chooser actions additionally require the named dialog's live modal state, PID
+and membership in the application's current top levels. A retained dialog proxy
+is revalidated on each scoped attempt. Actions search within that dialog, so an
+equally named main-window control cannot satisfy the action.
+
+Missing, partial, unsupported or failed snapshots fall back to a live tree.
+GTK 4.14.5 implements
+[Accessible.GetChildren](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicontext.c)
+and realizes its immediate children in that call; it does not export Collection.
+The fallback requests those references, reacquires native children and checks
+reference membership. A GetChildren error falls back to live ChildCount and
+GetChildAtIndex; a negative count or disappearing child is retained as an error
+and does not prevent retries or remaining siblings. Child iterators are consumed
+lazily: each child is examined before requesting the next sibling, including in
+deferred branches. A partial snapshot with hundreds of siblings therefore cannot
+delay validation of an already reached target until every sibling is fetched.
+Modal action lookup visits
+siblings before descendants and defers filesystem containers until the rest of
+the dialog, including its action bar, has been searched. Deferred branches remain
+available if necessary. A failed lookup invalidates each visited native interface
+for the next attempt, including descendants absent from cached child arrays.
 [libatspi 2.52](https://github.com/GNOME/at-spi2-core/blob/AT_SPI2_CORE_2_52_0/atspi/atspi-accessible.c)
-provides these selective cache masks and derives standard role names from the
-numeric role. This avoids repeated native metadata round trips without replacing
-the owned accessible used for real actions. The display-free
+provides selective cache masks and derives standard role names from the numeric
+role. Bulk metadata removes unrelated name/role requests and indexed walks;
+native reacquisition still costs one request per observed ancestor edge. The display-free
 [driver regressions](../tests/fixtures/gui/test_desktop_accessibility.py) cover
-partial cached/native trees, exact control identity, stale/disposed candidates
-and a stalled traversal. Accessibility receipts include parentage and
+partial cached/native trees, timed wide partial snapshots, large file lists,
+owned modal scope, bulk interface errors, exact control identity,
+stale/disposed/mismatched candidates, stalled first connections/reconnections
+and a stalled traversal. These helpers serve both X11 and Wayland drivers; neither input
+transport changes. Accessibility receipts include parentage and
 window-relative allocated bounds; the entry and Run service button must match
 the independent layout fixture. [GTK 4.14's AT-SPI implementation](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicomponent.c)
 returns zero for screen-origin conversion, so X11 pointer input uses window-relative logical bounds and the
@@ -474,12 +509,25 @@ logs and preedit/no-leak checks remain independently required.
 Discovery traces (`controls.discovery.jsonl` or `discovery.jsonl`) are flushed
 on each stage/discovery attempt, including before any successful lookup. They
 record wall/monotonic timestamps, the owned PID, observed application PIDs,
-owned child counts, names/roles, and separate missing PID, empty tree, role
+available owned child counts, names/roles, and separate missing PID, empty tree, role
 filter, stale/defunct candidate and query-error outcomes. Each traversal records
 its start, elapsed time and inherited monotonic deadline, retaining partial nodes
-and errors on budget exhaustion. The eight-second lookup deadline is checked
+and errors on budget exhaustion. The concise `bulk` receipt records snapshot
+availability/item count, last lookup phase, resolved ancestor edges, live
+GetChildren/indexed-child/metadata work and capability/candidate errors. Snapshot
+availability is the result of an actual typed GetItems call, not introspection
+alone; live fallback is explicit. The eight-second lookup deadline is checked
 within enumeration and between reads; native tree/name/role/state timeouts are
-limited to the smaller of 800 ms and the remaining budget. The inherited
+limited to the smaller of 800 ms and the remaining budget.
+GIO connection setup uses one daemon worker with its caller wait also bounded
+by the smaller of 800 ms and the remaining budget. This covers first session
+connection, address lookup and accessibility-bus reconnection:
+[GLib 2.80's internal Hello](https://github.com/GNOME/glib/blob/2.80.0/gio/gdbusconnection.c#L2442-L2452)
+uses the default timeout without a cancellable, so cancellation alone cannot
+bound the caller. Timed-out setup is cancelled, late private connections are
+closed asynchronously and never installed, and retries fall back to live
+libatspi while that one constructor remains pending. Errors identify the setup
+stage; the worker may outlive the caller during an uncancellable Hello. The inherited
 libatspi PID query to the bus daemon uses its own timeout; the driver checks the
 deadline before/after it but cannot preempt that call. A late result cannot
 satisfy a wait. The 60-second ready and 80-second controls lifecycle limits are
@@ -520,6 +568,35 @@ These observations remain historical evidence; the selective-cache/deadline
 repair still requires genuine timed hosted native discovery and complete input
 acceptance in all eight desktop configurations. Driver doubles establish neither
 native timing nor desktop success.
+
+The subsequent verified run
+[46208520770, job 141176670316](https://github.com/40oleg/nona/actions/runs/46208520770/job/141176670316)
+on Ubuntu 24.04.5 / GTK 4.14.5 passed 117/119 with zero skips. Both standalone
+child/window cases passed. GC-off retained real Unicode editing, physical input,
+IME commit/cancellation and modal progress, but Select lookup restarted at the
+application root and spent 8001 ms visiting 133 nodes, reaching the GTK file list
+without query errors. The owned dialog had already been found. The earlier
+successful trace reached the real Select and Cancel actions at nodes 233 and 231;
+these are evidence of traversal cost, never lookup indexes.
+
+GC-on reached ready after synchronous setup, then reported root child counts -1
+and 1. A 4951 ms attempt visited only three nodes with remote metadata/child
+timeouts; the last attempt exhausted its remaining 301 ms without a node.
+Stdout retained nine completed redraws (roughly 177–187 ms each). The failure-only
+bus probe confirmed PID 4465's unique connection and root/cache interfaces.
+Both modes logged an initial missing-cache error. GTK D-Bus vtables run on the
+[registering thread's main context](https://docs.gtk.org/gio/method.DBusConnection.register_object.html):
+Nona services them in its bounded GUI poll, between JS/GC work, rather than during
+that work. The failed initial snapshot plus serialized uncached reads explains
+why metadata-only masks and strict deadlines did not remove the bottleneck.
+The driver now reduces that work; there is no isolated evidence justifying a
+production dispatch or GC change. The raw trace/stdout pairs in
+`work/hosted-gui/controls-x11-1-gc-{false,true}/` remain unchanged. This run is
+failure evidence, not validation of the bulk/scoped correction. Actual bulk
+completeness, lazy-child fallback, native timing and all ordinary/stressed inputs
+still require hosted validation on both display backends. No native or full
+suite was run locally for this correction; the coordinator runs the small Python
+driver regressions.
 
 The same workflow runs formatting, document-link checks, all sample builds and
 `npm run compare -- --linux`. [gui-baseline.sh](../scripts/gui-baseline.sh) builds

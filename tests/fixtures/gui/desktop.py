@@ -186,10 +186,10 @@ def drive(args):
         observation["waiting"] = None
         trace.emit("observed", description=description, owned_pid=app.pid)
         return value
-    def find(name, role=None):
-        return find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors, trace=trace)
-    def accessible(name, role=None):
-        return observe(lambda: find(name, role), "accessible " + repr(name) + " role=" + str(role) + " in pid=" + str(app.pid))
+    def find(name, role=None, within=None):
+        return find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors, trace=trace, within=within)
+    def accessible(name, role=None, within=None):
+        return observe(lambda: find(name, role, within), "accessible " + repr(name) + " role=" + str(role) + " in pid=" + str(app.pid))
     def text(expected, stage):
         try:
             assert_text(accessible("Service name", "text"), expected, observation["text_observations"], stage)
@@ -229,7 +229,8 @@ def drive(args):
         inputs.append({"pointer": name, "transport": "weston-seat" if args.backend == "wayland" else "XTest",
                        "bounds": [bounds.x, bounds.y, bounds.width, bounds.height]})
     def action(name):
-        assert accessible(name).queryAction().doAction(0), name
+        dialog = accessible("Nona workspace", "dialog")
+        assert accessible(name, "push button", within=(dialog, "Nona workspace", "dialog")).queryAction().doAction(0), name
         inputs.append({"accessibility_action": name})
     def screenshot(name):
         surface = next(e for e in reversed(events()) if observed_surface(e, args.backend))
@@ -338,7 +339,6 @@ def drive(args):
                     observe(lambda: seen("chooser-open", request=request), "chooser request " + str(request))
                     observe(lambda: seen("chooser-progress", request=request, progress=True), "modal timer/Promise/stdout progress " + str(request))
                     if request < 3:
-                        accessible("Nona workspace")
                         action("Select" if request == 1 else "Cancel")
                     elif request == 3:
                         if args.backend == "wayland": weston("close")

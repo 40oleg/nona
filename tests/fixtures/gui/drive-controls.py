@@ -44,12 +44,12 @@ def wait(check, description, seconds=8):
         raise AssertionError(str(error) + "; application stdout: " + log_path.read_text()) from error
 
 
-def find(name, role=None):
-    return find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors, trace=trace)
+def find(name, role=None, within=None):
+    return find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors, trace=trace, within=within)
 
 
-def accessible(name, role=None):
-    return wait(lambda: find(name, role), "accessible " + repr(name) + " role=" + str(role) + " in pid=" + str(app.pid))
+def accessible(name, role=None, within=None):
+    return wait(lambda: find(name, role, within), "accessible " + repr(name) + " role=" + str(role) + " in pid=" + str(app.pid))
 
 
 def text(expected, stage):
@@ -66,8 +66,8 @@ def focus(name, role, kind):
     input_receipt["steps"].append({"focus": name, "role": role, "atspi_focused": True, "application_focus": kind})
 
 
-def action(name):
-    node = accessible(name)
+def action(name, within=None):
+    node = accessible(name, "push button", within)
     assert node.queryAction().doAction(0), name
 
 
@@ -194,9 +194,9 @@ with log_path.open("w") as output, (destination / "controls.stderr.txt").open("w
             action("Choose folder")
             wait(lambda: logged("choosing " + str(index)), "chooser request " + str(index))
             if index < 3:
-                accessible("Nona folder selection")
+                dialog = accessible("Nona folder selection", "dialog")
                 wait(lambda: logged("modal-progress " + str(index) + " true true true"), "modal timer/Promise/stdout progress " + str(index))
-                action("Select" if index == 1 else "Cancel")
+                action("Select" if index == 1 else "Cancel", within=(dialog, "Nona folder selection", "dialog"))
             wait(lambda: logged("folder " + str(index) + " " + (str(destination.resolve()) if index == 1 else "null")), "chooser result " + str(index))
             wait(lambda: logged("after-folder " + str(index) + " true true true"), "progress after chooser " + str(index))
         assert app.wait(timeout=4) == 0
