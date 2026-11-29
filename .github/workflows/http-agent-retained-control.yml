@@ -12,6 +12,7 @@ on:
             - "package*.json"
             - "tsconfig.json"
             - ".github/workflows/http-agent-retained-control.yml"
+            - "!**/*.md"
 permissions:
     contents: read
 jobs:
