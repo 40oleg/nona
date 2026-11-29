@@ -1,0 +1,54 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { StackMapTable } from "../src/runtime/stack-maps.js";
+import {
+    guiServiceProbe,
+    serviceTraceBytes,
+} from "./helpers/gui-service-trace.js";
+
+for (const stress of [false, true]) {
+    test(`GUI service diagnostic cross-links real fixture (GC stress ${stress})`, () => {
+        const result = guiServiceProbe(stress, "/tmp/controls.service.bin");
+        assert.equal(result.bytes, serviceTraceBytes);
+        assert.equal(result.image[0], 0x7f);
+        const fragments = result.program.fragments;
+        const maps = fragments.filter((f) => f.name.endsWith(".maps"));
+        assert.ok(maps.length > 0);
+        for (const map of maps) {
+            const base = map.fixups.find(
+                (x) => x.offset === StackMapTable.code,
+            );
+            assert.equal(base?.kind, "va64", map.name);
+            assert.equal(base?.target, map.name.slice(0, -5), map.name);
+            assert.equal(base?.addend, 0, map.name);
+        }
+        const wrappers = fragments.filter((f) =>
+            f.name.startsWith("service.wrap."),
+        );
+        const wrappedNames = new Set(wrappers.map((f) => f.name));
+        const redirected = fragments.filter(
+            (f) =>
+                !wrappedNames.has(f.name) &&
+                f.fixups.some((x) => wrappedNames.has(x.target)),
+        );
+        // Calls/direct entries and stored callable identities still use wrappers.
+        assert.ok(redirected.some((f) => f.section === ".text"));
+        assert.ok(redirected.some((f) => f.section === ".rdata"));
+        assert.ok(wrappers.some((f) => f.name.endsWith(".direct")));
+        for (const phase of [
+            "nona:gui.poll",
+            "node:child_process.poll",
+            "node:child_process.run",
+            "timers.pollNetwork",
+            "timers.callback",
+            "fixture.background",
+            "native.gui",
+            "native.iteration",
+            "native.sleep",
+        ])
+            assert.ok(
+                Object.values(result.phases).includes(phase + ".enter"),
+                phase,
+            );
+    });
+}

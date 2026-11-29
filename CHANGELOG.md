@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add fixture-only native GUI service-gap diagnostics, decoded by the existing
+  controls driver after success or killed-app failure. Correlate GLib dispatch,
+  requested budgets, sleeping and managed phases with wire request deadlines;
+  production scheduling and forced-GC acceptance remain unchanged
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Traverse GTK's returned owned accessibility references directly when its cache
   is lazy, avoiding duplicate indexed reacquisition and implicit libatspi
   metadata requests. Revalidate live identity, ancestry and current window

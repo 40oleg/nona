@@ -20,6 +20,7 @@ import {
 import { resolve, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { executionFailure } from "./helpers/execution.js";
+import { guiServiceProbe } from "./helpers/gui-service-trace.js";
 
 function managed() {
     let poller: any,
@@ -974,15 +975,6 @@ w.dispose();`;
                 process.env.NONA_GTK_INPUT_TESTS !== "1",
         },
         () => {
-            const result = compile(
-                readFileSync("tests/fixtures/gui/controls.mjs", "utf8"),
-                {
-                    fileName: resolve("tests/fixtures/gui/controls.mjs"),
-                    target: "linux-x64",
-                    gcStress,
-                },
-            );
-            assert.ok(result.ok, JSON.stringify(result));
             mkdirSync("work", { recursive: true });
             const directory = mkdtempSync(resolve("work/gui-controls-")),
                 binary = join(directory, "probe");
@@ -998,9 +990,21 @@ w.dispose();`;
                     gcStress,
             );
             try {
+                const result = guiServiceProbe(
+                    gcStress,
+                    join(evidence, "controls.service.bin"),
+                );
                 writeFileSync(binary, result.image);
                 chmodSync(binary, 0o755);
                 mkdirSync(evidence, { recursive: true });
+                writeFileSync(
+                    join(evidence, "controls.service-schema.json"),
+                    JSON.stringify({
+                        phases: result.phases,
+                        bytes: result.bytes,
+                        capacity: result.capacity,
+                    }),
+                );
                 writeFileSync(
                     join(evidence, "fixture.mjs"),
                     readFileSync("tests/fixtures/gui/controls.mjs"),

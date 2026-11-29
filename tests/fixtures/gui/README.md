@@ -34,6 +34,47 @@ Controls stdout timestamps initialization, native events/mapping and real redraw
 duration. These diagnostics supplement the unchanged input/chooser/disposal
 acceptance; the GC-on registration cause remains pending hosted evidence.
 
+The controls test now links a **diagnostic-only** native recorder through
+`tests/helpers/gui-service-trace.ts`; normal compiler/CLI builds do not contain
+it. The existing driver preallocates `controls.service.bin` (8 MiB plus a 64-byte
+header), and decodes it to `controls.service.json` after its normal process-group
+cleanup, on success and failure. `controls.service-schema.json` maps numeric
+phase IDs. MAP_SHARED stores survive killing the app; no application exit hook
+or managed flush is required. The first 262,144 complete records are retained;
+`dropped` counts overflow, and unmatched entries remain visibly incomplete.
+The display-free `test_desktop_service_trace.py` executes the actual driver's success
+and timeout/forced-kill teardown with substituted processes, and checks the
+decoded interrupted poll. Native recorder execution still needs hosted Linux.
+The cross-link regression checks every stack-map table's original code-base
+relocation in both GC modes while calls, direct entries and stored callable
+identities use recorder wrappers. Safepoint offsets still belong to the original
+function bodies.
+
+Records contain CLOCK_MONOTONIC nanoseconds, phase ID and two numeric scalars:
+native GUI operation/requested idle milliseconds, GLib iteration result or
+requested sleep microseconds. Managed GUI poll/run, child poll/run, timer
+poll/dispatch and fixture background entry/exit delimit the allocation/callback
+work between native polls. There is no observer callback, per-event managed
+allocation/formatting, input/environment capture, extra thread or GTK thread
+transfer. Each record costs a clock syscall and bounded native stores. The
+sleep wrapper additionally checks default-context readiness immediately before
+sleep, on the owning thread, without dispatching it. `sleeps.pending_before`
+detects sleeping over already-ready GLib work; false does not exclude work
+arriving during the sleep. Instrumentation overhead has not been measured.
+
+The decoded `queries` correlate every existing driver request interval with
+outside-poll gaps, native iteration time/dispatched count, sleep time, poll
+count and zero-budget poll count. Raw phase events allow attributing gaps to
+managed child/timer/background work. A long unfinished iteration differs from
+an idle pump (completed iterations returning false). Timely nonempty dispatch
+during a timeout narrows the investigation to GTK/GDBus handling; it does not
+identify an individual GLib source or prove that a reply was sent. This is
+diagnosis, with no scheduler/timeout changes or acceptance claim.
+`unfinished_iteration_ms`/`unfinished_sleep_ms` are censored observation
+intervals through the driver's last live cleanup observation, not completed
+service durations. Overflow limits all correlation to the last retained event;
+`capture_status: empty` means no native service evidence was captured.
+
 - `layout.json`: independently specified logical bounds at 200×120 and 240×160.
 - `pixels.json`: analytically specified interior ARGB pixels for clipping,
   drawing and the image, replayed by real Cairo at device scales 1 and 2.

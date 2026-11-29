@@ -1,0 +1,278 @@
+// Fixture-only instrumentation. Ordinary compile()/CLI images never include it.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { compileModuleToIR } from "../../src/compiler.js";
+import { collectSourceUsage } from "../../src/frontend/lexer.js";
+import { generate } from "../../src/backend/x64/codegen.js";
+import {
+    linkedPreludes,
+    lowerRuntimePrelude,
+} from "../../src/backend/x64/preludes.js";
+import { runtimeRegExpLink, withSyntaxParts } from "../../src/link.js";
+import { withNativeTarget } from "../../src/backend/machine/context.js";
+import { RuntimeBuilder, slot } from "../../src/runtime/abi.js";
+import { linkLinux } from "../../src/backend/linux/index.js";
+import { guiModuleSource } from "../../src/frontend/gui-module.js";
+import { childProcessModuleSource } from "../../src/frontend/child-process-module.js";
+import { TypedArrayLayout as T } from "../../src/runtime/typed-array.js";
+import { ArrayBufferLayout as AB } from "../../src/runtime/array-buffer.js";
+import { guiSystemCall } from "../../src/runtime/gui-abi.js";
+
+export const serviceTraceCapacity = 262144;
+export const serviceTraceBytes = 64 + serviceTraceCapacity * 32;
+
+export function guiServiceProbe(gcStress: boolean, traceFile: string) {
+    return withNativeTarget("linux-x64", () => {
+        const file = resolve("tests/fixtures/gui/controls.mjs");
+        const { result: ir, usage } = collectSourceUsage(() =>
+            compileModuleToIR(
+                readFileSync(file, "utf8"),
+                file,
+                undefined,
+                "",
+                "linux-x64",
+            ),
+        );
+        const link = withSyntaxParts(usage, ir),
+            linked = linkedPreludes(link);
+        const prelude = lowerRuntimePrelude(
+            "throw",
+            runtimeRegExpLink(link, linked),
+            linked,
+        );
+        const program = generate(ir, { gcStress, link: usage });
+        const targets: { target: string; name: string; kind?: string }[] = [];
+        function select(target: string, name: string, kind?: string) {
+            targets.push({ target, name, kind });
+        }
+        for (const [script, source, names] of [
+            ["nona:gui", guiModuleSource("linux-x64"), ["poll", "run"]],
+            [
+                "node:child_process",
+                childProcessModuleSource("linux-x64"),
+                ["poll", "run"],
+            ],
+        ] as const) {
+            for (const name of names) {
+                const matches = ir.functions.filter(
+                    (f) =>
+                        f.origin?.script === script &&
+                        source
+                            .slice(f.origin.start)
+                            .startsWith(
+                                name + (name === "poll" ? "(timeout" : "("),
+                            ),
+                );
+                if (matches.length !== 1)
+                    throw new Error(
+                        "Ambiguous service phase " + script + "." + name,
+                    );
+                select(matches[0]!.id, script + "." + name);
+            }
+        }
+        for (const name of ["pollNetwork", "runReady", "immediatePhase"]) {
+            const matches = prelude.functions.filter((f) => f.name === name);
+            if (matches.length !== 1)
+                throw new Error("Ambiguous timer phase " + name);
+            select(
+                matches[0]!.id.replace(/^js\./, "js.regexpVm."),
+                "timers." + name,
+            );
+        }
+        // run(timer) is the declaration immediately preceding immediatePhase.
+        const timerRun =
+            prelude.functions[
+                prelude.functions.findIndex(
+                    (f) => f.name === "immediatePhase",
+                ) - 1
+            ]!;
+        if (timerRun.name !== "run")
+            throw new Error("Timer phase layout changed");
+        select(timerRun.id.replace(/^js\./, "js.regexpVm."), "timers.callback");
+        const background = ir.functions.filter((f) => f.name === "background");
+        if (background.length !== 1)
+            throw new Error("Missing fixture background phase");
+        select(background[0]!.id, "fixture.background");
+        select("gui.code", "native.gui", "gui");
+        select(
+            "gui.abi.g_main_context_iteration",
+            "native.iteration",
+            "iteration",
+        );
+        select("gui.abi.g_usleep", "native.sleep", "sleep");
+
+        const b = new RuntimeBuilder();
+        b.bundle = program;
+        guiSystemCall(b, "libglib-2.0.so.0", "g_main_context_pending");
+        const mem = (offset: number) => ({
+            rip: "service.state",
+            addend: offset,
+        });
+        b.data("service.state", new Uint8Array(16), ".data"); // mapping, init attempted
+        b.data("service.path", new TextEncoder().encode(traceFile + "\0"));
+        // No managed allocation, JS entry, helper thread, GTK call or formatting.
+        // Only scalar event IDs/operation codes/budgets/results are recorded.
+        b.fn("service.record", 88, (a) => {
+            a.store(slot(32), "rcx");
+            a.store(slot(40), "rdx");
+            a.store(slot(48), "r8");
+            const initialized = a.unique("initialized"),
+                done = a.unique("done"),
+                full = a.unique("full");
+            a.load("rax", mem(8));
+            a.test("rax", "rax");
+            a.jcc("ne", initialized);
+            a.mov("rax", 1);
+            a.store(mem(8), "rax");
+            a.store(slot(56), "rdi");
+            a.store(slot(64), "rsi");
+            a.lea("rdi", { rip: "service.path" });
+            a.mov("rsi", 2); // driver precreates/preallocates the private file
+            a.mov("rdx", 0);
+            a.syscall(2); // open
+            a.cmp("rax", 0);
+            const opened = a.unique("opened"),
+                restored = a.unique("restored");
+            a.jcc("ge", opened);
+            a.jmp(restored);
+            a.label(opened);
+            a.store(slot(72), "rax");
+            a.mov("r8", "rax");
+            a.mov("rdi", 0);
+            a.mov("rsi", serviceTraceBytes);
+            a.mov("rdx", 3); // PROT_READ | PROT_WRITE
+            a.mov("r10", 1); // MAP_SHARED: survives SIGKILL; no exit flush
+            a.mov("r9", 0);
+            a.syscall(9);
+            a.cmp("rax", 0);
+            const close = a.unique("close");
+            a.jcc("le", close);
+            a.store(mem(0), "rax");
+            a.label(close);
+            a.load("rdi", slot(72));
+            a.syscall(3);
+            a.label(restored);
+            a.load("rdi", slot(56));
+            a.load("rsi", slot(64));
+            a.label(initialized);
+            a.load("r10", mem(0));
+            a.test("r10", "r10");
+            a.jcc("e", done);
+            a.load("rax", { base: "r10" });
+            a.cmp("rax", serviceTraceCapacity);
+            a.jcc("ae", full);
+            a.shl("rax", 5);
+            a.add("rax", 64);
+            a.add("rax", "r10");
+            a.store(slot(56), "rax");
+            a.store(slot(64), "rdi");
+            a.store(slot(72), "rsi");
+            a.mov("rdi", 1); // CLOCK_MONOTONIC, same origin as GLib/Python
+            a.lea("rsi", slot(0));
+            a.syscall(228);
+            a.load("rdi", slot(64));
+            a.load("rsi", slot(72));
+            a.load("rax", slot(0));
+            a.mov("r11", 1000000000);
+            a.imul("rax", "r11");
+            a.load("r11", slot(8));
+            a.add("rax", "r11");
+            a.load("r10", slot(56));
+            a.store({ base: "r10" }, "rax");
+            for (const [offset, saved] of [
+                [8, 32],
+                [16, 40],
+                [24, 48],
+            ]) {
+                a.load("rax", slot(saved!));
+                a.store({ base: "r10", disp: offset }, "rax");
+            }
+            // Publish only complete records (single owning thread, x64 stores).
+            a.load("r10", mem(0));
+            a.load("rax", { base: "r10" });
+            a.add("rax", 1);
+            a.store({ base: "r10" }, "rax");
+            a.jmp(done);
+            a.label(full);
+            a.load("rax", { base: "r10", disp: 8 });
+            a.add("rax", 1);
+            a.store({ base: "r10", disp: 8 }, "rax");
+            a.label(done);
+        });
+        const phases: Record<number, string> = {};
+        // Retarget preexisting call sites and function pointers, including direct
+        // entries. The wrappers preserve the original ABI and code identity guards.
+        // Stack-map offsets describe return addresses in the original body, so
+        // their code-base relocations must never point at a wrapper.
+        const original = program.fragments.filter(
+            (f) => !f.name.endsWith(".maps"),
+        );
+        targets.forEach(({ target, name, kind }, index) => {
+            for (const suffix of ["", ".direct"]) {
+                const symbol = target + suffix;
+                const fixups = original.flatMap((f) =>
+                    f.fixups.filter((x) => x.target === symbol),
+                );
+                if (fixups.length === 0) continue;
+                const wrapper = "service.wrap." + index + suffix;
+                for (const fixup of fixups) fixup.target = wrapper;
+                phases[index * 2] = name + ".enter";
+                phases[index * 2 + 1] = name + ".exit";
+                b.fn(wrapper, 136, (a) => {
+                    for (const [i, reg] of ["rcx", "rdx", "r8", "r9"].entries())
+                        a.store(slot(48 + i * 8), reg as "rcx");
+                    // Forward the two stack arguments (this/new.target for JS,
+                    // fifth/sixth scalar for private native thunks).
+                    for (const offset of [32, 40]) {
+                        a.load("rax", slot(136 + 8 + offset));
+                        a.store(slot(offset), "rax");
+                    }
+                    a.mov("rdx", 0);
+                    a.mov("r8", 0);
+                    if (kind === "gui") {
+                        a.load("r10", slot(64)); // argv[0] typed array Value
+                        a.load("r10", { base: "r10", disp: 8 });
+                        a.load("rax", { base: "r10", disp: T.byteOffset });
+                        a.load("r10", { base: "r10", disp: T.buffer });
+                        a.load("r10", { base: "r10", disp: AB.bytes });
+                        a.add("r10", "rax");
+                        a.load("rdx", { base: "r10" }, 32); // operation
+                        a.load("r8", { base: "r10", disp: 20 }, 32); // requested ms
+                    } else if (kind === "sleep") {
+                        a.mov("rcx", 0);
+                        a.call("gui.abi.g_main_context_pending");
+                        a.mov("r8", "rax");
+                        a.shl("r8", 32);
+                        a.shr("r8", 32);
+                        a.load("rdx", slot(48));
+                    }
+                    a.mov("rcx", index * 2);
+                    a.call("service.record");
+                    for (const [i, reg] of ["rcx", "rdx", "r8", "r9"].entries())
+                        a.load(reg as "rcx", slot(48 + i * 8));
+                    a.call(symbol);
+                    a.store(slot(80), "rax");
+                    a.storesd(slot(88), "xmm0");
+                    a.mov("r8", 0);
+                    a.mov("rcx", index * 2 + 1);
+                    a.mov("rdx", 0);
+                    if (kind === "iteration") {
+                        a.mov("rdx", "rax");
+                        a.shl("rdx", 32);
+                        a.shr("rdx", 32);
+                    }
+                    a.call("service.record");
+                    a.load("rax", slot(80));
+                    a.movsd("xmm0", slot(88));
+                });
+            }
+        });
+        return {
+            image: linkLinux(program),
+            program, // Retain relocations for display-free stack-map checks.
+            phases,
+            bytes: serviceTraceBytes,
+            capacity: serviceTraceCapacity,
+        };
+    });
+}

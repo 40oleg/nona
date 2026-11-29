@@ -793,6 +793,35 @@ quantify poll entry/exit timestamps, iteration counts and gaps in native fixture
 diagnostics before changing scheduling; no application callbacks or readiness
 movement may be used to obtain those measurements.
 
+The next controls run uses the fixture-only native service recorder described
+in the [fixture guide](../tests/fixtures/gui/README.md). It retains a decoded
+monotonic trace after the existing driver's cleanup, including an app killed
+during an unfinished poll. It measures requested budgets, each GLib iteration,
+sleep intervals/readiness and managed GUI/child/timer/background phases; it
+does not alter production scheduling. Local checks cross-link both GC modes
+and exercise synthetic decoding and the actual driver's teardown with replaced
+processes. The recorder has not executed against native GTK here.
+
+Both raw modes from owner-provided run `46245642158`, job `141292048314`, at
+`5a904232` were correlated. Ordinary entry discovery took 367 ms and 21 nodes;
+spawn took approximately 4 ms. In stress, spawn ended at Unix milliseconds
+1795944291680, before ready was observed at 1795944291991. The first timed-out
+GetChildren occupied monotonic 302312–303113 ms. The second real redraw occupied
+approximately 302974–303158 ms. GetAll then timed out over 303292–304093 ms,
+overlapping the third redraw at approximately 303975–304159 ms. The conversion
+uses the driver's paired wall/monotonic timestamps. Redraws overlap portions of
+timeouts, but the old receipts cannot measure native service in the remaining
+intervals. These data do not establish the cause of the timeouts.
+
+A single display-free mixed turn through the current timer/child poll bodies
+used three watched child targets, one ready child callback and one GUI poll.
+It counted one live-poller list with two appends and one mapped child readiness
+snapshot. This controlled bookkeeping observation establishes work to inspect;
+it measures neither forced-GC latency nor a before/after product improvement.
+Timer callbacks, absolute deadlines, nonblocking zero budgets and native thread
+ownership remain unchanged. The next hosted trace must decide whether the
+timeouts coincide with managed service gaps, an idle pump or native dispatch.
+
 Both GC cases retain source, executable, raw output and result metadata under
 `work/gui-evidence/window-*-gc-*` and `work/gui-evidence/controls-*-gc-*`, before
 assertions. The workflow uploads these on failure as well as success. The

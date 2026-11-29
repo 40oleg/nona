@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 from types import SimpleNamespace
+from service_trace import capture
 
 import pyatspi
 from desktop_accessibility import desktop, walk, find as find_accessible, focused, describe, x11_point, wait as observe, assert_text, Trace, bus_diagnostics
@@ -110,7 +111,7 @@ def terminate(signum, frame):
 signal.signal(signal.SIGTERM, terminate)
 
 
-with log_path.open("w") as output, (destination / "controls.stderr.txt").open("w") as errors:
+with capture(destination), log_path.open("w") as output, (destination / "controls.stderr.txt").open("w") as errors:
     app = subprocess.Popen([binary], stdout=output, stderr=errors, env=environment, start_new_session=True)
     input_receipt["owned_pid"] = app.pid
     trace.emit("launched", owned_pid=app.pid, binary=binary)
