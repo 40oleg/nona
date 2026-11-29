@@ -6,6 +6,8 @@ Nona programs run without Node.js. The host APIs below are part of the compiler:
 
 Global `fetch` is available without networking imports on Windows x64 and Linux x64 in scripts, CommonJS and ES modules. It supports JSON/binary uploads, redirects, cancellation and incremental response streams with 16 KiB byte queues. Consume or cancel every response body, including 401 responses; the application controls reauthentication. See the [Fetch subset and ownership guarantees](/reference/network#global-fetch).
 
+`dns` and `node:dns` expose callback `lookup` on Linux/Windows x64. See [DNS limits and PostgreSQL integration evidence](/reference/network#node-dns).
+
 ## Overview
 
 | API                                                                                                                                                                                                                                                                             | Kind                | Targets                                                                      | Reference                                                                                                          |

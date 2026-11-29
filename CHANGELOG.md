@@ -12,6 +12,15 @@
   Keep the lazy provider private to global discovery and record it in the
   completeness inventory without exposing a public builtin lookup alias.
   ([#666](https://github.com/40oleg/nona/issues/666))
+- Expose callback `dns.lookup` through the existing TCP resolver. Add isolated,
+  pinned real `pg` and `pg-copy-streams` fixtures for hostname/IP connections,
+  Cyrillic parameters, rollback and byte-exact streaming COPY, with required
+  hosted Linux PostgreSQL validation and retained evidence. Reject reserved
+  `.invalid` names locally for deterministic DNS/socket errors; exercise a
+  platform-resolved hostname in integration checks. Document resolver timeout
+  limits and outstanding Linux verification.
+  ([#665](https://github.com/40oleg/nona/issues/665))
+
 - Extend the Lean move model with block-local alias validity, multi-definition
   liveness, continuation observations, bounded dead-write elimination and adjacent
   producer/copy coalescing proofs. Add matching production guard regressions and
