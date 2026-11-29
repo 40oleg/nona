@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Bound native GUI discovery traversal by the existing monotonic observation
+  deadline. Cache only accessible name/numeric role, keep child enumeration live,
+  and revalidate the exact owned interface before native access. Retain partial
+  timed discovery and stale/defunct diagnostics; forced-GC Ubuntu acceptance of
+  this driver repair still requires hosted execution
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Expose callback `dns.lookup` through the existing TCP resolver. Add isolated,
   pinned real `pg` and `pg-copy-streams` fixtures for hostname/IP connections,
   Cyrillic parameters, rollback and byte-exact streaming COPY, with required

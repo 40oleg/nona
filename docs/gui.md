@@ -420,8 +420,23 @@ also starts its lifecycle watchdog after synchronous initialization. GTK 4.14
 checkboxes are activated through native pointer input because they do not expose
 an indexed AT-SPI action; their role and resulting checked state remain required.
 
-The polling drivers disable AT-SPI caching and tolerate an individually defunct
-child while enumerating siblings. Accessibility receipts include parentage and
+The polling drivers cache only AT-SPI names and numeric roles, leaving children,
+state and native interface access live. GTK 4.14.5 can cache zero application-root
+children even after a frame exists, so root and descendant child enumeration must
+stay live. A partial startup tree, a negative child count or a disappearing child
+does not prevent later retries or enumeration of remaining siblings. A failed
+lookup invalidates metadata on each visited interface for the next attempt;
+clearing only the root's cached subtree would miss live-only descendants.
+A matching candidate has its
+local cache cleared and its name, role and state read again on the same interface;
+stale metadata and defunct/unavailable interfaces cannot satisfy discovery.
+[libatspi 2.52](https://github.com/GNOME/at-spi2-core/blob/AT_SPI2_CORE_2_52_0/atspi/atspi-accessible.c)
+provides these selective cache masks and derives standard role names from the
+numeric role. This avoids repeated native metadata round trips without replacing
+the owned accessible used for real actions. The display-free
+[driver regressions](../tests/fixtures/gui/test_desktop_accessibility.py) cover
+partial cached/native trees, exact control identity, stale/disposed candidates
+and a stalled traversal. Accessibility receipts include parentage and
 window-relative allocated bounds; the entry and Run service button must match
 the independent layout fixture. [GTK 4.14's AT-SPI implementation](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicomponent.c)
 returns zero for screen-origin conversion, so X11 pointer input uses window-relative logical bounds and the
@@ -457,10 +472,18 @@ against treating an empty or fabricated reading as evidence; application input
 logs and preedit/no-leak checks remain independently required.
 
 Discovery traces (`controls.discovery.jsonl` or `discovery.jsonl`) are flushed
-on each stage/tree transition, including before any successful lookup. They
+on each stage/discovery attempt, including before any successful lookup. They
 record wall/monotonic timestamps, the owned PID, observed application PIDs,
 owned child counts, names/roles, and separate missing PID, empty tree, role
-filter and query-error outcomes. On failure, before killing the owned app, a
+filter, stale/defunct candidate and query-error outcomes. Each traversal records
+its start, elapsed time and inherited monotonic deadline, retaining partial nodes
+and errors on budget exhaustion. The eight-second lookup deadline is checked
+within enumeration and between reads; native tree/name/role/state timeouts are
+limited to the smaller of 800 ms and the remaining budget. The inherited
+libatspi PID query to the bus daemon uses its own timeout; the driver checks the
+deadline before/after it but cannot preempt that call. A late result cannot
+satisfy a wait. The 60-second ready and 80-second controls lifecycle limits are
+unchanged. On failure, before killing the owned app, a
 three-second diagnostic-only `gdbus` probe asks the accessibility bus daemon for
 connection PIDs, then introspects only the owned service's root/cache objects.
 It records errors and incomplete enumeration explicitly. This does not extend
@@ -480,6 +503,23 @@ mapping and redraw durations with owned PID/tree/root/cache responses. The
 registration cause and normal native field delivery under stress remain an
 explicit evidence gap until that run succeeds; the allocation correction alone
 is not proof of a registration repair.
+
+The owner-provided receipt for hosted run
+[46203367939, job 141160377930](https://github.com/40oleg/nona/actions/runs/46203367939/job/141160377930)
+reports 118/119 passing with zero skips: ordinary-GC bridge/controls and the
+stressed bridge including child/EOF passed. The stressed controls app reached
+ready and completed 23 redraws taking 173–181 ms. Discovery progressed from no
+owned PID, through a transient root child count of -1, to an owned root with a
+child. Its traversal from Unix ms 1795911776163 to 1795911791719 took 15,556 ms,
+observed two panels and repeatedly timed out reading names/roles at 800 ms per
+query; ordinary GC found the entry by node nine. This localizes the remaining
+failure to discovery work/budgeting, rather than establishing another redraw
+or child-progress failure. Raw receipt SHA-256:
+`0eed1b3652ea1e5fa8d0c74b72312c1227d246ee2e9fa3c11a12dd88f784bf47`.
+These observations remain historical evidence; the selective-cache/deadline
+repair still requires genuine timed hosted native discovery and complete input
+acceptance in all eight desktop configurations. Driver doubles establish neither
+native timing nor desktop success.
 
 The same workflow runs formatting, document-link checks, all sample builds and
 `npm run compare -- --linux`. [gui-baseline.sh](../scripts/gui-baseline.sh) builds

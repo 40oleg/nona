@@ -32,8 +32,186 @@ class Accessible:
 
     getChildAtIndex = __getitem__
 
+    def clear_cache_single(self):
+        pass
+
+    def getState(self):
+        return SimpleNamespace(contains=lambda state: False)
+
 
 class Driver(unittest.TestCase):
+    def setUp(self):
+        api = SimpleNamespace(cache=SimpleNamespace(NONE=0, NAME=8, ROLE=16),
+                              STATE_DEFUNCT=6, setTimeout=lambda *args: None)
+        self.api_patch = patch.object(access, "_atspi", api)
+        self.api_patch.start()
+        self.addCleanup(self.api_patch.stop)
+
+    def test_cached_metadata_keeps_live_children_and_returns_the_exact_native_control(self):
+        # GTK's GetItems can know names/roles but report no root children.
+        # With all caching disabled each metadata read instead waits for GTK.
+        now = 0
+        mask = 0
+        timeout = 800
+        calls = []
+        def rpc(operation):
+            nonlocal now
+            calls.append(operation)
+            now += min(0.8, timeout / 1000)
+        class Native(Accessible):
+            def __init__(self, *children, **kwargs):
+                super().__init__(*children, **kwargs)
+                self.cached = True
+            @property
+            def name(self):
+                if not (mask & 8 and self.cached): rpc("name")
+                return self._name
+            @name.setter
+            def name(self, value): self._name = value
+            @property
+            def childCount(self):
+                # CHILDREN is deliberately excluded, at every depth.
+                return 0 if mask & 2 else len(self.children)
+            @childCount.setter
+            def childCount(self, value): pass
+            def getRoleName(self):
+                if not (mask & 16 and self.cached): rpc("numeric role")
+                return self.role
+            def clear_cache_single(self): self.cached = False
+            def getState(self):
+                rpc("live state")
+                return super().getState()
+            def setCacheMask(self, value):
+                nonlocal mask
+                mask = value
+        entry = Native(name="Service name", role="text")
+        entry.queryAction = lambda: SimpleNamespace(doAction=lambda index: calls.append((entry, index)) or True)
+        app = Native(Native(*(Native(name="panel " + str(i)) for i in range(6)), entry), role="application")
+        app.get_process_id = lambda: 42
+        root = Native(app)
+        def set_timeout(value, startup):
+            nonlocal timeout
+            self.assertEqual(value, startup)
+            timeout = value
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+        api = SimpleNamespace(Registry=SimpleNamespace(getDesktop=lambda index: root),
+                              cache=SimpleNamespace(NONE=0, NAME=8, ROLE=16), STATE_DEFUNCT=6,
+                              setTimeout=set_timeout)
+        with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+             patch.object(access.time, "sleep", side_effect=sleep):
+            node = access.wait(lambda: find(desktop(api), "Service name", "text", pid=42),
+                               description="entry under forced GC")
+        self.assertIs(node, entry)
+        self.assertLess(now, 8)
+        self.assertEqual(calls, ["name", "numeric role", "live state"])
+        self.assertTrue(node.queryAction().doAction(0))
+        self.assertEqual(calls[-1], (entry, 0))
+
+    def test_discovery_retries_negative_and_partial_native_trees(self):
+        entry = Accessible(name="Service name", role="text")
+        counts = iter([-1, 1, 2])
+        pids = iter([41, 42, 42, 42])
+        class Starting(Accessible):
+            @property
+            def childCount(self): return next(counts)
+            @childCount.setter
+            def childCount(self, value): pass
+        app = Starting(LookupError("child not exported yet"), entry, role="application")
+        app.setCacheMask = lambda mask: None
+        app.get_process_id = lambda: next(pids)
+        snapshots, errors = [], []
+        with patch.object(access.time, "sleep"):
+            node = access.wait(lambda: find(Accessible(app), "Service name", "text", pid=42,
+                                           errors=errors, trace=SimpleNamespace(tree=snapshots.append)),
+                               description="entry after root startup", errors=errors)
+        self.assertIs(node, entry)
+        self.assertEqual([s["applications"][0].get("child_count") for s in snapshots], [None, -1, 1, 2])
+        self.assertIn("child not exported yet", str(errors))
+
+    def test_one_stalled_traversal_uses_the_remaining_observation_budget(self):
+        now, timeout = 0, 800
+        starts, snapshots, errors = [], [], []
+        class Stalled(Accessible):
+            @property
+            def name(self):
+                nonlocal now
+                starts.append((now, timeout))
+                now += timeout / 1000
+                raise RuntimeError("native Name timed out")
+            @name.setter
+            def name(self, value): pass
+        def set_timeout(value, startup):
+            nonlocal timeout
+            self.assertEqual(value, startup)
+            timeout = value
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+        root = Accessible(Accessible(name="first panel"), *(Stalled() for _ in range(20)))
+        with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+             patch.object(access.time, "sleep", side_effect=sleep), \
+             patch.object(access._atspi, "setTimeout", side_effect=set_timeout), \
+             self.assertRaisesRegex(TimeoutError, "entry under stalled GTK"):
+            access.wait(lambda: find(root, "Service name", "text", errors=errors,
+                                     trace=SimpleNamespace(tree=snapshots.append)),
+                        description="entry under stalled GTK", seconds=1.1, errors=errors)
+        self.assertLessEqual(now, 1.1)
+        self.assertEqual(len(starts), 2)
+        self.assertLessEqual(starts[-1][1], 300)
+        self.assertEqual(snapshots[-1]["status"], "deadline-exhausted")
+        self.assertEqual(snapshots[-1]["nodes"][2]["error"], "native Name timed out")
+        self.assertLessEqual(snapshots[-1]["elapsed_ms"], 1100)
+        self.assertIn("native Name timed out", str(errors))
+
+    def test_stale_or_disposed_matching_interfaces_cannot_satisfy_discovery(self):
+        class Renamed(Accessible):
+            def clear_cache_single(self): self.name = "old caption"
+        stale = Renamed(name="Service name", role="text")
+        disposed = Accessible(name="Service name", role="text")
+        disposed.getState = lambda: SimpleNamespace(contains=lambda state: state == 6)
+        entry = Accessible(name="Service name", role="text")
+        app = Accessible(stale, disposed, entry, role="application")
+        app.setCacheMask = lambda mask: None
+        app.get_process_id = lambda: 42
+        snapshots = []
+        self.assertIs(find(Accessible(app), "Service name", "text", pid=42,
+                           trace=SimpleNamespace(tree=snapshots.append)), entry)
+        self.assertEqual(snapshots[-1]["nodes"][1]["validation"], "stale")
+        self.assertEqual(snapshots[-1]["nodes"][2]["validation"], "defunct-or-unavailable")
+        replacement = Accessible(name="Service name", role="text")
+        app.children = (replacement,)
+        app.childCount = 1
+        self.assertIs(find(Accessible(app), "Service name", "text", pid=42), replacement)
+
+    def test_late_native_reply_cannot_satisfy_an_observation(self):
+        now = 0
+        def check():
+            nonlocal now
+            now = 0.2
+            return True
+        with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+             self.assertRaisesRegex(TimeoutError, "late native reply"):
+            access.wait(check, description="late native reply", seconds=0.1)
+
+    def test_missed_name_change_refreshes_metadata_on_the_next_attempt(self):
+        entry = Accessible(name="Previous page", role="text")
+        app = Accessible(entry, role="application")
+        app.setCacheMask = lambda mask: None
+        app.get_process_id = lambda: 42
+        # The live child is absent from the root's cached child array: clearing
+        # the cached subtree would never reach its stale NAME property.
+        entry.clear_cache_single = lambda: setattr(entry, "name", "Service name")
+        now = 0
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+        with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+             patch.object(access.time, "sleep", side_effect=sleep):
+            self.assertIs(access.wait(lambda: find(Accessible(app), "Service name", "text", pid=42),
+                                      description="entry after page change", seconds=0.2), entry)
+
     def test_discovery_diagnostics_distinguish_missing_pid_empty_tree_and_role_filter(self):
         app = Accessible(role="application")
         app.setCacheMask = lambda mask: None
@@ -138,12 +316,12 @@ class Driver(unittest.TestCase):
         self.assertEqual(records[-2]["stdout"], "partial reply")
         self.assertEqual(records[-2]["stderr"], "still waiting")
 
-    def test_application_cache_is_disabled_before_traversing_the_owned_process(self):
+    def test_application_child_cache_is_disabled_before_traversing_the_owned_process(self):
         old = Accessible(Accessible(name="Service name", role="text"), role="application")
         entry = Accessible(name="Service name", role="text")
         current = Accessible(entry, role="application")
         current.childCount = 0  # incomplete GetItems cache before Parent is known
-        current.setCacheMask = lambda mask: setattr(current, "childCount", 1)
+        current.setCacheMask = lambda mask: setattr(current, "childCount", 0 if mask & 2 else 1)
         old.setCacheMask = lambda mask: None
         old.get_process_id = lambda: 41
         current.get_process_id = lambda: 42
@@ -161,7 +339,7 @@ class Driver(unittest.TestCase):
     def test_focus_is_observed_on_a_fresh_accessible_before_keyboard_input(self):
         entry = Accessible(name="Service name", role="text")
         focused = False
-        entry.getState = lambda: SimpleNamespace(contains=lambda state: focused)
+        entry.getState = lambda: SimpleNamespace(contains=lambda state: focused and state == 12)
         root = Accessible(entry)
         self.assertIsNone(access.focused(root, "Service name", "text", 12))
         focused = True
@@ -211,11 +389,12 @@ class Driver(unittest.TestCase):
         root = Accessible(entry, button)
         root.childCount = 1
         def set_cache_mask(mask):
-            if mask == 0:
+            if not mask & 2:
                 root.childCount = 2
         root.setCacheMask = set_cache_mask
         api = SimpleNamespace(Registry=SimpleNamespace(getDesktop=lambda index: root),
-                              cache=SimpleNamespace(NONE=0), setTimeout=lambda *args: None)
+                              cache=SimpleNamespace(NONE=0, NAME=8, ROLE=16), STATE_DEFUNCT=6,
+                              setTimeout=lambda *args: None)
         self.assertIs(find(desktop(api), "Run service", "push button"), button)
 
     def test_named_label_cannot_satisfy_a_required_button_role(self):

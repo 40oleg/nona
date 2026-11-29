@@ -5,6 +5,8 @@ import json
 import ast
 import re
 import subprocess
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 try:
     from gi.repository import GLib
@@ -12,6 +14,48 @@ except ImportError:  # display-free driver regressions also run on Windows
     GLib = None
 
 ACCESS_ERRORS = (RuntimeError, LookupError) + ((GLib.Error,) if GLib else ())
+_atspi = None
+_deadline = ContextVar("desktop_observation_deadline", default=None)
+
+
+class _Deadline(Exception):
+    pass
+
+
+def remaining_ms():
+    until = _deadline.get()
+    return 800 if until is None else min(800, int((until - time.monotonic()) * 1000))
+
+
+def check_deadline():
+    if remaining_ms() <= 0:
+        raise _Deadline()
+
+
+def native_timeout():
+    if _atspi is not None:
+        milliseconds = max(1, remaining_ms())
+        _atspi.setTimeout(milliseconds, milliseconds)
+
+
+@contextmanager
+def budget(seconds):
+    until = time.monotonic() + seconds
+    outer = _deadline.get()
+    token = _deadline.set(min(until, outer) if outer is not None else until)
+    try:
+        yield _deadline.get()
+    finally:
+        _deadline.reset(token)
+        native_timeout()  # restore the enclosing wait, or the normal RPC limit
+
+
+def query(call, *args):
+    check_deadline()
+    native_timeout()
+    value = call(*args)
+    check_deadline()  # a late reply cannot satisfy an acceptance observation
+    return value
 
 
 def remember(errors, operation, error):
@@ -49,7 +93,7 @@ class Trace:
             output.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     def tree(self, observation):
-        # Write transitions, not 20 identical full snapshots per second.
+        # Discovery includes per-attempt timings, even for an unchanged tree.
         if observation != self.last_tree:
             self.last_tree = observation
             self.emit("accessibility-tree", **observation)
@@ -120,37 +164,46 @@ def pump():
     if GLib is not None:
         context = GLib.MainContext.default()
         for _ in range(32):
+            check_deadline()
             if not context.pending(): break
             context.iteration(False)
 
 
 def wait(check, *, description, seconds=8, process=None, errors=None):
     print("awaiting " + description, file=sys.stderr, flush=True)
-    until = time.monotonic() + seconds
-    while time.monotonic() < until:
-        pump()
+    with budget(seconds) as until:
         try:
-            value = check()
-            if value: return value
-        except ACCESS_ERRORS as error:
-            remember(errors, description, error)
-        if process is not None and process.poll() is not None:
-            raise AssertionError("owned process exited while awaiting " + description + ": " + str(process.returncode))
-        time.sleep(0.05)
+            while time.monotonic() < until:
+                pump()
+                try:
+                    value = check()
+                    check_deadline()
+                    if value: return value
+                except ACCESS_ERRORS as error:
+                    remember(errors, description, error)
+                if process is not None and process.poll() is not None:
+                    raise AssertionError("owned process exited while awaiting " + description + ": " + str(process.returncode))
+                time.sleep(min(0.05, max(0, until - time.monotonic())))
+        except _Deadline:
+            pass
     raise TimeoutError("observation deadline awaiting " + description + "; recent accessibility errors: " + str(errors or []))
 
 
-def children(node, errors=None):
+def children(node, errors=None, count=None):
     # A disappearing child must not abort traversal of the remaining siblings.
     # pyatspi's sequence iterator stops at the first invalid child index.
     try:
-        count = node.childCount
+        if count is None:
+            count = query(lambda: node.childCount)
     except ACCESS_ERRORS as error:
         remember(errors, "ChildCount", error)
         return
+    if count < 0:
+        remember(errors, "ChildCount", RuntimeError("transient negative child count: " + str(count)))
+        return
     for index in range(count):
         try:
-            child = node.getChildAtIndex(index)
+            child = query(node.getChildAtIndex, index)
         except ACCESS_ERRORS as error:
             remember(errors, "GetChildAtIndex " + str(index), error)
             continue
@@ -158,64 +211,106 @@ def children(node, errors=None):
             yield child
 
 
-def walk(node, depth=0, errors=None):
+def walk(node, depth=0, errors=None, child_count=None):
     if depth > 24:
         return
+    check_deadline()
     yield node
-    for child in children(node, errors):
+    for child in children(node, errors, child_count):
         yield from walk(child, depth + 1, errors)
 
 
 def desktop(pyatspi):
     # libatspi normally grants new applications a 15 s synchronous RPC grace
     # period. Keep individual queries inside the driver's observation deadline.
-    pyatspi.setTimeout(800, 800)
+    global _atspi
+    _atspi = pyatspi
+    native_timeout()
     root = pyatspi.Registry.getDesktop(0)
     # Also set each application's mask in find(): inheritance from the desktop
     # requires a known accessible Parent, absent from a failed GetItems cache.
-    root.setCacheMask(pyatspi.cache.NONE)
+    root.setCacheMask(pyatspi.cache.NAME | pyatspi.cache.ROLE)
     return root
 
 
 def find(root, name, role=None, *, pid=None, errors=None, trace=None):
-    roots = [root]
+    started = time.monotonic()
+    roots = [(root, None)]
     query_errors = []
     observation = {"owned_pid": pid, "target": name, "required_role": role, "applications": [], "nodes": []}
-    if pid is not None:
-        roots = []
-        for application in children(root, query_errors):
-            identity = {}
-            observation["applications"].append(identity)
-            try:
-                application.setCacheMask(0)  # ATSPI_CACHE_NONE, before reading children
-                identity["pid"] = application.get_process_id()
-                if identity["pid"] == pid:
-                    roots.append(application)
-                    identity["child_count"] = application.childCount
-            except ACCESS_ERRORS as error:
-                identity["error"] = str(error)
-                remember(query_errors, "application process identity/tree", error)
     found = None
-    for tree in roots:
-        for node in walk(tree, errors=query_errors):
-            try:
-                actual_name, actual_role = node.name, node.getRoleName()
-                observation["nodes"].append({"name": actual_name, "role": actual_role})
-                if actual_name == name and (role is None or actual_role == role):
-                    found = node
-                    break
-            except ACCESS_ERRORS as error:
-                remember(query_errors, "accessible name/role", error)
-        if found is not None: break
+    visited = []
+    exhausted = False
+    with budget(8) as until:
+        observation.update(started_unix_ms=round(time.time() * 1000), started_monotonic_ms=round(started * 1000),
+                           deadline_monotonic_ms=round(until * 1000))
+        try:
+            if pid is not None:
+                roots = []
+                for application in children(root, query_errors):
+                    identity = {}
+                    observation["applications"].append(identity)
+                    try:
+                        # Cache metadata only. GTK 4.14.5's root cache can say
+                        # zero children while its live tree already has a frame.
+                        application.setCacheMask(_atspi.cache.NAME | _atspi.cache.ROLE if _atspi else 0)
+                        identity["pid"] = query(application.get_process_id)
+                        if identity["pid"] == pid:
+                            identity["child_count"] = query(lambda: application.childCount)
+                            roots.append((application, identity["child_count"]))
+                    except ACCESS_ERRORS as error:
+                        identity["error"] = str(error)
+                        remember(query_errors, "application process identity/tree", error)
+            for tree, count in roots:
+                for node in walk(tree, errors=query_errors, child_count=count):
+                    visited.append(node)
+                    record = {}
+                    observation["nodes"].append(record)
+                    try:
+                        record["name"] = query(lambda: node.name)
+                        # libatspi derives standard role names from its numeric
+                        # ROLE cache; this avoids another live read per node.
+                        record["role"] = query(node.getRoleName)
+                        if record["name"] == name and (role is None or record["role"] == role):
+                            # Metadata selects a candidate, never an action proxy.
+                            # Re-read on this exact interface before returning it.
+                            node.clear_cache_single()
+                            record["live_name"] = query(lambda: node.name)
+                            record["live_role"] = query(node.getRoleName)
+                            if record["live_name"] != name or (role is not None and record["live_role"] != role):
+                                record["validation"] = "stale"
+                                continue
+                            state = query(node.getState)  # STATES is not cached
+                            if _atspi is not None and state.contains(_atspi.STATE_DEFUNCT):
+                                record["validation"] = "defunct-or-unavailable"
+                                continue
+                            record["validation"] = "live"
+                            found = node
+                            break
+                    except ACCESS_ERRORS as error:
+                        record["error"] = str(error)
+                        remember(query_errors, "accessible metadata/validation", error)
+                if found is not None: break
+        except _Deadline:
+            exhausted = True
+        if found is None:
+            # Live children need not exist in libatspi's cached child arrays.
+            # Invalidate the interfaces actually visited, not a cached subtree.
+            # These are local operations, including after budget exhaustion.
+            for node in visited:
+                node.clear_cache_single()
+        observation["elapsed_ms"] = round((time.monotonic() - started) * 1000)
     observation["errors"] = query_errors
     if errors is not None:
         errors.extend(query_errors)
         del errors[:-16]
-    observation["status"] = ("found" if found is not None else
+    observation["status"] = ("deadline-exhausted" if exhausted else
+                             "found" if found is not None else
                              "accessibility-query-error" if query_errors else
                              "owned-pid-missing" if not roots else
                              "owned-tree-empty" if pid is not None and len(observation["nodes"]) <= len(roots) else
-                             "name-found-role-filtered" if any(n["name"] == name for n in observation["nodes"]) else
+                             "candidate-unavailable" if any(n.get("validation") in ["stale", "defunct-or-unavailable"] for n in observation["nodes"]) else
+                             "name-found-role-filtered" if any(n.get("name") == name for n in observation["nodes"]) else
                              "target-absent")
     if trace is not None:
         trace.tree(observation)
@@ -224,7 +319,7 @@ def find(root, name, role=None, *, pid=None, errors=None, trace=None):
 
 def focused(root, name, role, state, **kwargs):
     node = find(root, name, role, **kwargs)
-    return node if node is not None and node.getState().contains(state) else None
+    return node if node is not None and query(node.getState).contains(state) else None
 
 
 def describe(node, coordinates):
