@@ -347,6 +347,15 @@
             "note": "Alias availability is target-dependent; read capability rows. Importable stubs do not establish working services."
         },
         {
+            "id": "module.constants",
+            "specifier": "node:constants",
+            "aliases": ["constants"],
+            "visibility": "public",
+            "capabilities": ["api.fs.read-write"],
+            "evidence": ["src/frontend/builtin-modules.ts"],
+            "note": "Added after the audit baseline in #669: both aliases share one filesystem-subset instance with default/named exports for all eight targets; values and property presence follow the target OS/architecture. Signal, errno, crypto and other legacy constants are not provided. The evidence reference pins the baseline registry file, not this addition; current providers are src/frontend/constants-module.ts and src/frontend/fs-constants.ts. Current tests/npm.test.ts covers alias identity, values/presence, all-target provider generation and pinned graceful-fs 4.2.11 callback reads. Its opt-in hosted linux-x64 electron-updater 6.6.2 comparison (tests/fixtures/updater-load, graceful-fs 4.2.11) against v0.36.0 is load-only, not updater operation or original VI Toolkit verification. Provider checks do not execute foreign targets. The capability row retains the historical audit results."
+        },
+        {
             "id": "module.fs.promises",
             "specifier": "node:fs/promises",
             "aliases": ["fs/promises", "nona:fs/promises"],
