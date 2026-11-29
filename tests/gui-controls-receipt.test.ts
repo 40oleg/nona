@@ -161,11 +161,127 @@ test("GUI PR filters end with the Markdown exclusion and retain regression and m
             "tests/gui-poll-bookkeeping.test.ts",
             "tests/gui-controls-receipt.test.ts",
             "tests/gui-service-trace.test.ts",
+            "tests/gui-input-trace.test.ts",
             "tests/helpers/gui-service-trace.ts",
+            "tests/helpers/gui-input-trace.ts",
             "tests/child-process-fairness.test.ts",
             ".github/workflows/" + file,
         ])
             assert.equal(triggers(path), true, file + ": " + path);
         assert.match(source, /^    workflow_dispatch:/m);
     }
+});
+
+test("owned controls PR synchronization selects the focused independent replay within the workflow budget", () => {
+    const workflow = readFileSync(".github/workflows/gui-bridge.yml", "utf8");
+    const flag = (name: string, github: any, inputs = {}) => {
+        const expression = workflow.match(
+            new RegExp(name + ": \\$\\{\\{ (.*?) \\}\\}"),
+        )?.[1];
+        assert.ok(expression, name);
+        return runInNewContext(expression, { github, inputs });
+    };
+    for (const action of ["opened", "synchronize", "reopened"])
+        for (const [number, branch, owner, expected] of [
+            [671, "nona/issue-664", "40oleg/nona", "1"],
+            [672, "nona/issue-664", "40oleg/nona", "0"],
+            [671, "other", "40oleg/nona", "0"],
+            [671, "nona/issue-664", "fork/nona", "0"],
+        ]) {
+            const github = {
+                event_name: "pull_request",
+                repository: "40oleg/nona",
+                head_ref: branch,
+                event: {
+                    action,
+                    pull_request: {
+                        number,
+                        head: { repo: { full_name: owner } },
+                    },
+                },
+            };
+            for (const name of [
+                "NONA_GUI_CONTROLS_WITNESS",
+                "NONA_GUI_SERVICE_DIAGNOSTIC",
+            ])
+                assert.equal(
+                    flag(name, github),
+                    expected,
+                    `${action}/${number}/${branch}/${owner}/${name}`,
+                );
+        }
+    for (const [inputs, witness, diagnostic] of [
+        [{}, "0", "0"],
+        [{ controls_witness: true }, "1", "1"],
+        [{ service_diagnostic: true }, "0", "1"],
+    ] as const) {
+        const github = { event_name: "workflow_dispatch" };
+        assert.equal(
+            flag("NONA_GUI_CONTROLS_WITNESS", github, inputs),
+            witness,
+        );
+        assert.equal(
+            flag("NONA_GUI_SERVICE_DIAGNOSTIC", github, inputs),
+            diagnostic,
+        );
+    }
+    const selected = workflow.match(
+        /tests=\(--test-name-pattern='([^']+)' ([^)]+)\)/,
+    );
+    assert.ok(selected);
+    const names = new RegExp(selected[1]!);
+    for (const stress of [false, true]) {
+        assert.ok(
+            names.test(
+                `GUI real GTK accessibility, Unicode, input and chooser (GC stress ${stress})`,
+            ),
+        );
+        assert.ok(
+            names.test(
+                `GUI service diagnostic cross-links real fixture (GC stress ${stress})`,
+            ),
+        );
+    }
+    assert.ok(names.test("input diagnostic retains queued identity"));
+    assert.ok(names.test("input setter diagnostic reads only the first byte"));
+    assert.equal(names.test("GUI executable controls, copied text"), false);
+    assert.deepEqual(selected[2]!.split(" "), [
+        "dist/tests/gui-controls.test.js",
+        "dist/tests/gui-service-trace.test.js",
+        "dist/tests/gui-input-trace.test.js",
+    ]);
+    // Derive the scenario budget from the actual driver slots and workflow.
+    const controls = readFileSync("tests/gui-controls.test.ts", "utf8");
+    const watchdogs = [
+        ...controls
+            .slice(controls.indexOf("`GUI real GTK accessibility,"))
+            .matchAll(/encoding: "utf8", timeout: (\d+)/g),
+    ].map((m) => Number(m[1]));
+    assert.deepEqual(watchdogs, [180000, 180000]);
+    const focusedMs =
+        Number(
+            workflow.match(
+                /if test "\$NONA_GUI_SERVICE_DIAGNOSTIC" = 1; then\s+bridge_timeout=(\d+)m/,
+            )?.[1],
+        ) * 60000;
+    const jobMs = Number(workflow.match(/timeout-minutes: (\d+)/)?.[1]) * 60000;
+    assert.ok(
+        focusedMs - 2 * watchdogs.reduce((a, b) => a + b, 0) >= 180000,
+        "both GC modes leave three minutes for compile/link checks",
+    );
+    assert.ok(
+        jobMs - focusedMs >= 600000,
+        "ten minutes remain for setup and upload",
+    );
+    assert.match(workflow, /bridge_timeout=10m/);
+    assert.match(workflow, /set -o pipefail/);
+    assert.match(
+        workflow,
+        /timeout "\$bridge_timeout" xvfb-run -a dbus-run-session -- node --test --test-concurrency=1/,
+    );
+    assert.doesNotMatch(workflow, /continue-on-error|--test-bail/);
+    assert.match(
+        workflow,
+        /uses: actions\/upload-artifact@v4\s+if: always\(\)\s+with:\s+name: gui-window-bridge\s+path: work\/gui-evidence/,
+    );
 });

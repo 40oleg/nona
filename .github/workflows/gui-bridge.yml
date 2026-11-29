@@ -10,11 +10,13 @@ on:
             - "tests/child-process-fairness.test.ts"
             - "tests/gui-poll-bookkeeping.test.ts"
             - "tests/gui-service-trace.test.ts"
+            - "tests/gui-input-trace.test.ts"
             - "tests/gui-startup.test.ts"
             - "tests/helpers/gui-native.ts"
             - "tests/helpers/gui-render-native.ts"
             - "tests/helpers/gui-controls-native.ts"
             - "tests/helpers/gui-service-trace.ts"
+            - "tests/helpers/gui-input-trace.ts"
             - "tests/fixtures/gui-window.mjs"
             - "tests/fixtures/gui/**"
             - "package*.json"
@@ -26,6 +28,10 @@ on:
                 description: "Add a separate bounded instrumented controls replay"
                 type: boolean
                 default: false
+            controls_witness:
+                description: "Focus on the complete production controls driver plus a separate input/service trace (both GC modes)"
+                type: boolean
+                default: false
 permissions:
     contents: read
 concurrency:
@@ -34,7 +40,9 @@ concurrency:
 jobs:
     window-bridge:
         runs-on: ubuntu-24.04
-        timeout-minutes: 15
+        # Focused replay: 4 x 180 s drivers + compile/link within 15 min,
+        # with 10 min left for hosted setup and always-uploaded evidence.
+        timeout-minutes: 25
         steps:
             - uses: actions/checkout@v4
             - uses: actions/setup-node@v4
@@ -57,7 +65,10 @@ jobs:
               env:
                   NONA_GTK_GUI_TESTS: "1"
                   NONA_GTK_INPUT_TESTS: "1"
-                  NONA_GUI_SERVICE_DIAGNOSTIC: ${{ github.event_name == 'workflow_dispatch' && inputs.service_diagnostic && '1' || '0' }}
+                  # This new workflow is absent from default main: PR events
+                  # execute the PR merge tree; manual dispatch cannot bootstrap it.
+                  NONA_GUI_SERVICE_DIAGNOSTIC: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 671 && github.head_ref == 'nona/issue-664' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && (inputs.service_diagnostic || inputs.controls_witness)) && '1' || '0' }}
+                  NONA_GUI_CONTROLS_WITNESS: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 671 && github.head_ref == 'nona/issue-664' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && inputs.controls_witness) && '1' || '0' }}
                   GTK_A11Y: atspi
                   LC_ALL: C.UTF-8
                   NONA_GC_STRESS: "on"
@@ -68,7 +79,15 @@ jobs:
                   GSK_RENDERER: cairo
               run: |
                   set -o pipefail
-                  timeout 10m xvfb-run -a dbus-run-session -- node --test --test-concurrency=1 dist/tests/gui-control-geometry.test.js dist/tests/gui-controls-receipt.test.js dist/tests/gui-poll-bookkeeping.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-startup.test.js dist/tests/child-process-fairness.test.js dist/tests/gui-bridge.test.js dist/tests/gui-elements.test.js dist/tests/gui-controls.test.js 2>&1 | tee work/gui-evidence/tests.txt
+                  bridge_timeout=10m
+                  if test "$NONA_GUI_SERVICE_DIAGNOSTIC" = 1; then
+                    bridge_timeout=15m
+                  fi
+                  tests=(dist/tests/gui-control-geometry.test.js dist/tests/gui-controls-receipt.test.js dist/tests/gui-poll-bookkeeping.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js dist/tests/gui-startup.test.js dist/tests/child-process-fairness.test.js dist/tests/gui-bridge.test.js dist/tests/gui-elements.test.js dist/tests/gui-controls.test.js)
+                  if test "$NONA_GUI_CONTROLS_WITNESS" = 1; then
+                    tests=(--test-name-pattern='^(GUI real GTK accessibility,|GUI service diagnostic cross-links real fixture|input diagnostic|input setter diagnostic)' dist/tests/gui-controls.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js)
+                  fi
+                  timeout "$bridge_timeout" xvfb-run -a dbus-run-session -- node --test --test-concurrency=1 "${tests[@]}" 2>&1 | tee work/gui-evidence/tests.txt
             - name: Retain console ELF direct dependencies and headless output
               run: |
                   printf "console.log('headless console');\n" > work/gui-evidence/console.js

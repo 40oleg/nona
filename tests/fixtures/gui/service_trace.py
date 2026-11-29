@@ -8,7 +8,7 @@ SIZE = 64 + CAPACITY * 32
 
 
 def decode(destination):
-    manifest = json.loads((destination / "controls.service-schema.json").read_text())
+    manifest = json.loads((destination / "controls.service-schema.json").read_text(encoding="utf-8"))
     raw = (destination / "controls.service.bin").read_bytes()
     count, dropped = struct.unpack_from("<QQ", raw)
     if len(raw) != SIZE or count > CAPACITY:
@@ -57,7 +57,7 @@ def decode(destination):
         gaps.insert(0, dict(start_ms=start, end_ms=end, elapsed_ms=end-start, initial=True))
     queries, receipts = [], []
     discovery = destination / "controls.discovery.jsonl"
-    for line in discovery.read_text().splitlines() if discovery.exists() else []:
+    for line in discovery.read_text(encoding="utf-8").splitlines() if discovery.exists() else []:
         receipt = json.loads(line)
         receipts.append(receipt)
     # Include the final unserviced interval before driver cleanup, even if there
@@ -78,25 +78,38 @@ def decode(destination):
         end = gui_polls[-1]["end_ms"]
         if observed_end > end:
             gaps.append(dict(start_ms=end, end_ms=observed_end, elapsed_ms=observed_end-end, final=True))
+    def correlate(start, end):
+        # Capture overflow censors all later time; it is not evidence of an
+        # idle/stalled application after the final retained native record.
+        end = min(end, observed_end)
+        overlap = lambda a, b: max(0, min(end, b) - max(start, a))
+        relevant = [p for p in gui_polls if overlap(p["start_ms"], p.get("end_ms", observed_end))]
+        return dict(outside_poll_ms=sum(overlap(g["start_ms"], g["end_ms"]) for g in gaps),
+                    iteration_ms=sum(overlap(i["start_ms"], i["end_ms"]) for i in iterations),
+                    unfinished_iteration_ms=overlap(iteration, observed_end) if iteration is not None else 0,
+                    dispatched=sum(i["dispatched"] for i in iterations if start <= i["end_ms"] <= end),
+                    sleep_ms=sum(overlap(s["start_ms"], s["end_ms"]) for s in sleeps),
+                    unfinished_sleep_ms=overlap(sleep[0], observed_end) if sleep is not None else 0,
+                    polls=len(relevant), zero_budget_polls=sum(p["budget_ms"] == 0 for p in relevant))
+    observations, awaiting = [], {}
     for receipt in receipts:
         for query in receipt.get("queries", []):
             start = query["started_monotonic_ms"]
             end = start + query.get("elapsed_ms", 0)
-            overlap = lambda a, b: max(0, min(end, b) - max(start, a))
-            relevant = [p for p in gui_polls if overlap(p["start_ms"], p.get("end_ms", observed_end))]
             queries.append(dict(operation=query["operation"], start_ms=start, end_ms=end,
-                                status=query["status"],
-                                outside_poll_ms=sum(overlap(g["start_ms"], g["end_ms"]) for g in gaps),
-                                iteration_ms=sum(overlap(i["start_ms"], i["end_ms"]) for i in iterations),
-                                unfinished_iteration_ms=overlap(iteration, observed_end) if iteration is not None else 0,
-                                dispatched=sum(i["dispatched"] for i in iterations if start <= i["end_ms"] <= end),
-                                sleep_ms=sum(overlap(s["start_ms"], s["end_ms"]) for s in sleeps),
-                                unfinished_sleep_ms=overlap(sleep[0], observed_end) if sleep is not None else 0,
-                                polls=len(relevant), zero_budget_polls=sum(p["budget_ms"] == 0 for p in relevant)))
+                                status=query["status"], **correlate(start, end)))
+        key = (receipt.get("owned_pid"), receipt.get("description"))
+        if receipt.get("stage") == "awaiting":
+            awaiting[key] = receipt["monotonic_ms"]
+        elif receipt.get("stage") in ["observed", "failed"] and key in awaiting:
+            start, end = awaiting.pop(key), receipt["monotonic_ms"]
+            observations.append(dict(description=key[1], start_ms=start, end_ms=end,
+                                     status=receipt["stage"], capture_end_ms=min(end, observed_end),
+                                     **correlate(start, end)))
     return dict(version=1, clock="CLOCK_MONOTONIC", count=count, dropped=dropped,
                 capture_status="truncated" if dropped else "captured" if count else "empty",
                 observed_end_ms=observed_end,
-                events=events, polls=polls, gaps=gaps, sleeps=sleeps, queries=queries,
+                events=events, polls=polls, gaps=gaps, sleeps=sleeps, queries=queries, observations=observations,
                 # An entry without an exit is retained; SIGKILL/throw is not completion.
                 incomplete_native=current, incomplete_iteration_ms=iteration,
                 incomplete_sleep=sleep)
@@ -114,4 +127,4 @@ def capture(destination):
             result = decode(destination)
         except Exception as error:
             result = dict(version=1, decode_error=str(error))
-        (destination / "controls.service.json").write_text(json.dumps(result, separators=(",", ":")))
+        (destination / "controls.service.json").write_text(json.dumps(result, separators=(",", ":")), encoding="utf-8")

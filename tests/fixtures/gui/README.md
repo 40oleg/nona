@@ -75,13 +75,15 @@ filter failures. A bounded failure-only bus probe runs before owned-process
 cleanup to separate an absent connection from unserved root/cache objects.
 Controls stdout timestamps initialization, native events/mapping and real redraw
 duration. These diagnostics supplement the unchanged input/chooser/disposal
-acceptance; the GC-on registration cause remains pending hosted evidence.
+acceptance; the remaining GC-on delivery failure requires hosted evidence.
 
 The controls acceptance test compiles the real production fixture in both GC
 modes. Only explicit `NONA_GUI_SERVICE_DIAGNOSTIC=1` requests an additional
 **diagnostic-only** native recorder through `tests/helpers/gui-service-trace.ts`.
-The bridge workflow exposes this as the manual `service_diagnostic` input;
-ordinary PR runs always use production acceptance without the replay.
+The bridge workflow exposes this as the manual `service_diagnostic` input.
+PR #671 on the owned `40oleg/nona:nona/issue-664` branch automatically enables
+the focused witness and separate replay on opening, synchronization and reopening;
+other PRs keep the ordinary bridge route without the replay.
 The replay writes a separate `controls-*-service-diagnostic` evidence directory,
 uses the driver flag `--service-diagnostic`, and retains its own source, image,
 output and result identity. It has the same 180-second driver watchdog and
@@ -100,6 +102,117 @@ The cross-link regression checks every stack-map table's original code-base
 relocation in both GC modes while calls, direct entries and stored callable
 identities use recorder wrappers. Safepoint offsets still belong to the original
 function bodies.
+
+The next production run, [46293745475, job 141442934915](https://github.com/40oleg/nona/actions/runs/46293745475/job/141442934915),
+at `235c57ec` passed the entire ordinary driver. Both modes made complete
+29-node/157-query snapshots. Forced GC passed the Unicode edit, toggle, physical
+pointer delivery, Tab/Shift+Tab focus, Return/Space activation and consumed
+Control+s. Its first failed observation was the **empty committed input** after
+a successful real `SetTextContents("")`, before any IM composition. Raw receipts
+remain unchanged under `work/bridge-235c`.
+
+Times below are milliseconds since the stressed application's launch at Unix
+`1795976106145`; the JSONL uses the same monotonic clock as the native recorder.
+
+| Boundary                                            |     Since launch (ms) |
+| --------------------------------------------------- | --------------------: |
+| Fixture construct-start                             |                  2695 |
+| Deadline timer registration start/end               |           23574–23623 |
+| Driver observed ready                               |                 23689 |
+| Complete snapshot start/end                         |           34956–37678 |
+| Unicode input observed / live text observed         |         43091 / 44605 |
+| Checked true / Return / Space observed              | 54963 / 82394 / 85730 |
+| Shift+Tab focus / consumed shortcut observed        |         86830 / 86862 |
+| Fresh live entry lookup returned before clear       |                 87946 |
+| Post-clear empty-input observation started          |                 89058 |
+| Exact eight-second observation failed, process live |                 97058 |
+| Cleanup began, process live                         |                 97086 |
+| Initial application deadline, approximately         |         103574–103623 |
+
+The 80-second timer starts after initialization. Cleanup
+preceded that deadline by about 6.5 seconds; the 180-second driver watchdog did
+not fire. Existing receipts end before the driver's SIGTERM/reap; they do not
+prove the final application/child status. Stderr contains neither `controls
+deadline` nor a crash. `redraw-end 66,67` follow `shortcut`, but lack absolute
+timestamps. Individual redraw bodies cost about 181–188 ms; that is not the
+duration of a whole timer/child/GUI turn. Startup includes about 3.34 seconds in
+lazy environment access and 13.36 seconds in spawn. The shell child's loop has
+no separate deadline and belongs to application/process-group cleanup.
+
+These receipts do **not** establish a native bug. The live text was last read
+after the Unicode edit, before intervening native keyboard/pointer work. There
+is no before/after-clear text, callback, FIFO or managed rejection evidence.
+Clearing an already-empty entry may be a successful no-op. A changed entry with
+an absent callback, muted/full reservation, queued backlog, generation/revision
+rejection or long GTK/managed work would require different repairs. Production
+`changedCallback` reserves a native FIFO record before duplicating committed
+text; `take` copies/releases it; managed `poll/run` checks session, attachment,
+epoch and revision before `acceptControlState`/`deliverElementEvent`. Background
+label-only paints do not set entry text, and accepting input does not increment
+its application revision. No implementation mismatch has been demonstrated.
+
+The **diagnostic-only** replay now retains live committed CharacterCount/GetText
+and the exact owned object reference before/after both edits, plus one bounded
+failure observation, call/return markers, stdout progress tails and signal/reap
+timing. Each additional text observation has one 800 ms budget, no retries and
+no acceptance authority. Its RPCs can perturb scheduling and consume application
+lifetime; canonical runs issue none of these additional text queries.
+`gui-input-trace.ts` adds native scalar snapshots to the existing private recorder:
+control widget/owner/id/epoch/generation/revision/muted state, owner generation/
+closing state, reserve result/count, FIFO head identity/code/revision/text pointer,
+and successful taken packet identity/code/revision/UTF-8 byte count. Empty takes
+never report stale packets. Managed accept/deliver entry/exit phases identify
+progress beyond the actual rejection guards; existing GUI/GLib/timer/child/
+background phases delimit intervening work, including forced-GC cost. No managed
+observer runs inside a native callback. Pointer values are diagnostic identities,
+not authority to act on a control. Every named pair stores its first value in
+`arg` and second in `detail`. Raw records/schema and decoded events remain in
+the uploaded artifact. Decoded `observations` correlate the original wait
+intervals separately from extra failure probes and cleanup; overflow censors
+correlation at the final retained record.
+The setter phase covers Nona's GTK thunk; AT-SPI's internal setter is observed
+through the driver's call receipts and the production changed callback.
+
+The smallest hosted follow-up is the next PR #671 synchronization. The bridge
+workflow is absent from default `main` at `7cd3f00`, so a manual dispatch cannot
+bootstrap this evidence; the PR event uses its merge tree. Once available on
+default main, manual **GUI window bridge** with `controls_witness: true` also
+selects the same route. It runs the complete, uninstrumented production
+controls driver in both GC modes and one separately identified trace replay per
+mode. It selects the real controls test and recorder checks, without rerunning unrelated native
+suites; other PRs keep full bridge coverage and the eight-row desktop matrix remains
+unchanged. Both runs retain source/image/result/stdout/stderr, input/complete-tree
+receipts, and the trace directory on failure as well as success. A trace pass
+cannot repair a canonical failure. The helper saves the canonical result and runs
+the independent replay before asserting the canonical status. Node's serial test
+runner continues to the other GC mode after a failed test; `pipefail` keeps the
+step red and `always()` uploads the entire evidence root. There is no bail,
+continue-on-error, retry or native assertion change. Four unchanged 180-second
+driver watchdogs total 12 minutes; the focused shell allows 15 minutes including
+compile/link checks, and the 25-minute job leaves 10 minutes for hosted setup and
+artifact upload. Runs without diagnostic replay keep the 10-minute shell limit;
+manual `service_diagnostic` also gets the replay budget. A shell/job
+timeout still fails visibly and retains available receipts; it establishes no
+native pass. This route has been prepared, not dispatched.
+
+Canonical native stdout/stderr files, all controls receipt text IO and service
+trace schema/discovery decoding explicitly use UTF-8, including display-free
+fixtures. Windows Python 3.12.15 with UTF-8 mode off and default cp1252 must retain
+the genuine Japanese, combining text and emoji; no global encoding override is
+required. The regression executes both canonical and diagnostic failure paths.
+After diagnosing the first failure, later IM commit/cancel/redraw, ordinary
+insertion, all four chooser outcomes, modal progress, close/reopen, disposal,
+late-event rejection, child/timer/Promise progress and normal exit still must
+pass inside the original application/driver bounds. Desktop acceptance shares
+the same input FIFO and managed delivery path and also exercises preedit across
+child-stdout redraws; its distinct failures must not be treated as already fixed.
+
+Provenance SHA256 (discovery JSONL, then application stdout):
+
+- GC off: `2383a789010c652d3d30b49f0743c0834e2982ab847506558771fa2884ce583d`,
+  `5fcddfbd04461080db63065d0000b8ff74152cb31b649ca176b5c433f4b939c4`.
+- GC on: `4f89d306f947388d9a11486be11c0bb0714f3166d5391fe8a65195044de3b12f`,
+  `8077644f44dc4cbaa1b1cb07cfb7ff50cdffb78e115ca8d8a9b7686dab72860f`.
 
 Both desktop drivers share `desktop_accessibility.write_snapshot` for complete
 passive evidence. It pipelines at most 32 real GIO requests on the existing

@@ -17,6 +17,7 @@ import { childProcessModuleSource } from "../../src/frontend/child-process-modul
 import { TypedArrayLayout as T } from "../../src/runtime/typed-array.js";
 import { ArrayBufferLayout as AB } from "../../src/runtime/array-buffer.js";
 import { guiSystemCall } from "../../src/runtime/gui-abi.js";
+import { traceInput } from "./gui-input-trace.js";
 
 export const serviceTraceCapacity = 262144;
 export const serviceTraceBytes = 64 + serviceTraceCapacity * 32;
@@ -83,6 +84,16 @@ export function guiServiceProbe(gcStress: boolean, traceFile: string) {
                 "timers." + name,
             );
         }
+        for (const name of ["acceptControlState", "deliverElementEvent"]) {
+            const matches = ir.functions.filter(
+                (f) =>
+                    f.origin?.script === "nona:internal/gui-elements" &&
+                    f.name === name,
+            );
+            if (matches.length !== 1)
+                throw new Error("Ambiguous input phase " + name);
+            select(matches[0]!.id, "managed." + name);
+        }
         // run(timer) is the declaration immediately preceding immediatePhase.
         const timerRun =
             prelude.functions[
@@ -104,6 +115,9 @@ export function guiServiceProbe(gcStress: boolean, traceFile: string) {
             "iteration",
         );
         select("gui.abi.g_usleep", "native.sleep", "sleep");
+        select("gui.input.reserve", "native.reserve", "reserve");
+        select("gui.input.take", "native.take", "take");
+        select("gui.abi.gtk_editable_set_text", "native.set-text", "set-text");
 
         const b = new RuntimeBuilder();
         b.bundle = program;
@@ -204,6 +218,7 @@ export function guiServiceProbe(gcStress: boolean, traceFile: string) {
             a.label(done);
         });
         const phases: Record<number, string> = {};
+        const inputPhases = new Map<string, number>();
         // Retarget preexisting call sites and function pointers, including direct
         // entries. The wrappers preserve the original ABI and code identity guards.
         // Stack-map offsets describe return addresses in the original body, so
@@ -231,6 +246,17 @@ export function guiServiceProbe(gcStress: boolean, traceFile: string) {
                         a.load("rax", slot(136 + 8 + offset));
                         a.store(slot(offset), "rax");
                     }
+                    const inputRecord = (name: string) => {
+                        let phase = inputPhases.get(name);
+                        if (phase === undefined) {
+                            phase = 1000 + inputPhases.size;
+                            inputPhases.set(name, phase);
+                            phases[phase] = name;
+                        }
+                        a.mov("rcx", phase);
+                        a.call("service.record");
+                    };
+                    traceInput(a, kind, "enter", inputRecord);
                     a.mov("rdx", 0);
                     a.mov("r8", 0);
                     if (kind === "gui") {
@@ -257,6 +283,7 @@ export function guiServiceProbe(gcStress: boolean, traceFile: string) {
                     a.call(symbol);
                     a.store(slot(80), "rax");
                     a.storesd(slot(88), "xmm0");
+                    traceInput(a, kind, "exit", inputRecord);
                     a.mov("r8", 0);
                     a.mov("rcx", index * 2 + 1);
                     a.mov("rdx", 0);

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add diagnostic-only committed-text, input ownership/FIFO and managed-delivery
+  tracing for the remaining forced-GC GTK controls failure, with a focused hosted
+  production witness route on PR synchronization and explicit UTF-8 receipts.
+  Preserve canonical deadlines, assertions and desktop
+  coverage; no production fix or new native acceptance result is claimed
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Compare actual GTK control borders and clipping viewports with the independent
   desktop fixture using `Window.inspectControl`. Preserve raw AT-SPI content
   origins for input instead of treating them as border origins; retain exact

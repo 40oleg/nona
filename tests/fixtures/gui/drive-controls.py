@@ -9,12 +9,14 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import time
 from contextlib import nullcontext
 from types import SimpleNamespace
 from service_trace import capture
 
 import pyatspi
 from desktop_accessibility import desktop, write_snapshot, validate_input, find as find_accessible, focused, x11_point, wait as observe, assert_text, Trace, bus_diagnostics
+from desktop_accessibility import budget, query, recording_queries, reference
 
 desktop_root = desktop(pyatspi)
 
@@ -29,8 +31,41 @@ environment = dict(os.environ, NONA_GUI_FOLDER=str(destination.resolve()), GTK_A
 input_receipt = {"requested_backend": environment.get("GDK_BACKEND"), "requested_scale": environment.get("GDK_SCALE"), "ime_module": environment["GTK_IM_MODULE"], "steps": [], "text_observations": []}
 accessibility_errors = []
 trace_path = destination / "controls.discovery.jsonl"
-trace_path.write_text("")
+trace_path.write_text("", encoding="utf-8")
 trace = Trace(trace_path)
+last_edit = None
+
+
+def edit_text_observation(node, edit, edge):
+    # Separate replay only: extra RPCs perturb scheduling. These best-effort
+    # receipts neither satisfy nor retry any acceptance observation.
+    started = time.monotonic()
+    receipt = dict(edit=edit, edge=edge, reference=reference(node), owned_pid=app.pid,
+                   started_monotonic_ms=round(started * 1000), stdout_tail=log_path.read_text(encoding="utf-8")[-4096:])
+    try:
+        with budget(0.8), recording_queries(receipt):
+            native_text = node.queryText()
+            count = query(lambda: native_text.characterCount, operation="Text.CharacterCount")
+            receipt["character_count"] = count
+            receipt["actual"] = query(native_text.getText, 0, count, operation="Text.GetText")
+    except Exception as error:
+        receipt["error"] = str(error)
+    receipt["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+    trace.emit("edit-text", **receipt)
+
+
+def edit_text(value, description):
+    global last_edit
+    node = accessible("Service name", "text")
+    last_edit = (node, description)
+    if diagnostic:
+        edit_text_observation(node, description, "before")
+        trace.emit("edit-call", edit=description, requested=value, reference=reference(node))
+    accepted = node.queryEditableText().setTextContents(value)
+    if diagnostic:
+        trace.emit("edit-text", edit=description, edge="returned", accepted=bool(accepted), reference=reference(node))
+        edit_text_observation(node, description, "after")
+    assert accepted
 
 
 def wait(check, description, seconds=8):
@@ -45,7 +80,7 @@ def wait(check, description, seconds=8):
     except Exception as error:
         trace.emit("failed", description=description, owned_pid=app.pid, process_status=app.poll(), error=str(error),
                    accessibility_errors=accessibility_errors)
-        raise AssertionError(str(error) + "; application stdout: " + log_path.read_text()) from error
+        raise AssertionError(str(error) + "; application stdout: " + log_path.read_text(encoding="utf-8")) from error
 
 
 def find(name, role=None, within=None):
@@ -92,15 +127,15 @@ def click(name, role):
 
 
 def logged(text):
-    return text in log_path.read_text()
+    return text in log_path.read_text(encoding="utf-8")
 
 
 def input_lines():
-    return [line for line in log_path.read_text().splitlines() if line.startswith("input ")]
+    return [line for line in log_path.read_text(encoding="utf-8").splitlines() if line.startswith("input ")]
 
 
 def redraws():
-    return log_path.read_text().count("redraw-end ")
+    return log_path.read_text(encoding="utf-8").count("redraw-end ")
 
 
 def key(value):
@@ -110,13 +145,14 @@ def key(value):
 
 def terminate(signum, frame):
     # The Node runner's timeout must unwind the owned process-group cleanup.
+    trace.emit("driver-signal", signal=signum, waiting=input_receipt.get("waiting"))
     raise TimeoutError("input driver terminated while awaiting " + str(input_receipt.get("waiting")))
 
 
 signal.signal(signal.SIGTERM, terminate)
 
 
-with (capture(destination) if diagnostic else nullcontext()), log_path.open("w") as output, (destination / "controls.stderr.txt").open("w") as errors:
+with (capture(destination) if diagnostic else nullcontext()), log_path.open("w", encoding="utf-8") as output, (destination / "controls.stderr.txt").open("w", encoding="utf-8") as errors:
     app = subprocess.Popen([binary], stdout=output, stderr=errors, env=environment, start_new_session=True)
     input_receipt["owned_pid"] = app.pid
     trace.emit("launched", owned_pid=app.pid, binary=binary)
@@ -131,7 +167,7 @@ with (capture(destination) if diagnostic else nullcontext()), log_path.open("w")
         window = accessible("Nona controls probe", "frame")
         write_snapshot(tree_path, window, pyatspi.WINDOW_COORDS, pid=app.pid, errors=accessibility_errors, trace=trace,
                        metadata={"backend": environment.get("GDK_BACKEND"), "scale": environment.get("GDK_SCALE")})
-        assert accessible("Service name", "text").queryEditableText().setTextContents("日本語 e\u0301 🐈")
+        edit_text("日本語 e\u0301 🐈", "Unicode edit")
         wait(lambda: logged("input 日本語 e\u0301 🐈"), "committed AT-SPI Japanese/combining/emoji edit")
         text("日本語 e\u0301 🐈", "AT-SPI Unicode edit")
         # GTK 4.14's GtkCheckButton has no indexed AT-SPI action. Exercise its
@@ -152,13 +188,13 @@ with (capture(destination) if diagnostic else nullcontext()), log_path.open("w")
             click("Service name", "text")
             wait(lambda: logged("pointer entry 1"), "Service name physical pointer delivery")
             focus("Service name", "text", "entry")
-            activations = log_path.read_text().count("activated\n")
+            activations = log_path.read_text(encoding="utf-8").count("activated\n")
             key("Tab")
             focus("Run service", "push button", "button")
             key("Return")
-            wait(lambda: log_path.read_text().count("activated\n") == activations + 1, "Return activation")
+            wait(lambda: log_path.read_text(encoding="utf-8").count("activated\n") == activations + 1, "Return activation")
             key("space")
-            wait(lambda: log_path.read_text().count("activated\n") == activations + 2, "Space activation")
+            wait(lambda: log_path.read_text(encoding="utf-8").count("activated\n") == activations + 2, "Space activation")
             key("shift+Tab")
             focus("Service name", "text", "entry")
             key("ctrl+s")
@@ -166,7 +202,7 @@ with (capture(destination) if diagnostic else nullcontext()), log_path.open("w")
             wait(lambda: logged("shortcut"), "consumed Control+s application shortcut")
             # A real GtkIMContextSimple composition, distinct from the AT-SPI
             # Unicode edit above. Retained scene updates must preserve preedit.
-            assert accessible("Service name", "text").queryEditableText().setTextContents("")
+            edit_text("", "before IM composition")
             wait(lambda: input_lines()[-1:] == ["input "], "empty committed entry before IM composition")
             before = len(input_lines())
             key("ctrl+shift+u")
@@ -209,21 +245,28 @@ with (capture(destination) if diagnostic else nullcontext()), log_path.open("w")
         assert logged("progress true true true") and logged("normal exit")
         assert logged("parent-disposed") and logged("disposed-events 0")
     except BaseException as error:
-        trace.emit("driver-failed", owned_pid=app.pid, process_status=app.poll(), error=repr(error))
+        trace.emit("driver-failed", owned_pid=app.pid, process_status=app.poll(), error=repr(error),
+                   stdout_tail=log_path.read_text(encoding="utf-8")[-4096:])
+        if diagnostic and last_edit is not None and app.poll() is None:
+            edit_text_observation(*last_edit, "failure")
         if app.poll() is None: bus_diagnostics(trace, app.pid)
         raise
     finally:
         trace.emit("cleanup", owned_pid=app.pid, process_status=app.poll())
         # Include the fixture's shell/stdout child in cleanup on driver failure.
+        trace.emit("terminating", owned_pid=app.pid, signal=int(signal.SIGTERM))
         try:
             os.killpg(app.pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
-        if app.poll() is None:
+        status = app.poll()
+        if status is None:
             try:
-                app.wait(timeout=2)
+                status = app.wait(timeout=2)
             except subprocess.TimeoutExpired:
+                trace.emit("killing", owned_pid=app.pid)
                 app.kill()
-                app.wait(timeout=2)
+                status = app.wait(timeout=2)
+        trace.emit("reaped", owned_pid=app.pid, process_status=status)
         input_receipt["accessibility_errors"] = accessibility_errors
-        (destination / "controls.input.json").write_text(json.dumps(input_receipt, ensure_ascii=False, indent=2))
+        (destination / "controls.input.json").write_text(json.dumps(input_receipt, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -702,6 +702,26 @@ service/log/settings/folder use case, not an automatic port of the seven-page ap
 
 ### Focused checks and current receipt status
 
+Production bridge [run 46293745475, job 141442934915](https://github.com/40oleg/nona/actions/runs/46293745475/job/141442934915)
+at `235c57ec` passed the ordinary controls driver and complete 29-node/157-query
+snapshots in both GC modes. Forced GC first failed its exact eight-second
+empty-committed-input observation after a successful AT-SPI clear. The process
+was live; cleanup preceded the initial 80-second application deadline by about
+6.5 seconds. The missing event alone does not establish a production bug.
+The [fixture investigation](../tests/fixtures/gui/README.md) records the complete
+timing, missing evidence, production callback/FIFO/revision path and diagnostic
+interpretation. The separate replay now captures committed text around edits,
+native ownership/queue snapshots and managed acceptance/delivery phases.
+PR #671 synchronization on its owned `nona/issue-664` branch focuses the bridge
+workflow on the complete production controls test and separate trace in both GC
+modes, even after canonical native failure. The new workflow is absent from
+default main at `7cd3f00`; manual `controls_witness: true` is only an additional
+route once dispatch is available. Raw receipts upload on failure, and controls
+text IO explicitly uses UTF-8 on Windows and Linux. Canonical
+assertions, workloads, deadlines and the full desktop matrix remain intact.
+This is diagnostic preparation, not a production fix or hosted success; IME,
+chooser, progress and lifecycle proof remains required after the first failure.
+
 [gui-bridge.test.ts](../tests/gui-bridge.test.ts) checks validation, independent
 session ownership, deferred callbacks, invalidation, GC roots, Win64/SysV ABI,
 timeout budgets, fairness and close/reopen. The new inspection probes check copied
