@@ -434,13 +434,15 @@ snapshots already registered contexts and always reports zero root children.
 Neither that count nor a missing item establishes absence. Snapshot hints and
 candidate-resolution state are discarded after each lookup.
 
-Metadata selects candidates only. The driver follows the candidate's observed
-parent/index chain from the owned root or modal dialog, using live native
-GetChildAtIndex calls with child caching disabled. Every edge must match the
-snapshot's unique bus name and object path. It then clears the candidate's cache
-and reads its actual name, required role and live state before returning that
-same native interface for text, bounds or AT-SPI activation. A stale index,
-foreign application, changed name/role or defunct interface cannot satisfy it.
+Metadata selects candidates only. With GIO available, the driver addresses the
+returned unique bus name and object path directly. It reads the candidate's
+actual name, role and state, follows live Parent links through the exact lookup
+scope to the owned application, and checks current visible top-level membership.
+Validation needs no ancestor name/role reads or indexed reacquisition. A foreign
+application, changed name/role, detached window, cycle or defunct endpoint cannot
+satisfy it. Mutating actions and bounds reads repeat this validation inside an
+eight-second absolute budget. The adapter implements only the fixture's existing
+text, state, bounds and action operations; each uses the real GTK wire endpoint.
 Chooser actions additionally require the named dialog's live modal state, PID
 and membership in the application's current top levels. A retained dialog proxy
 is revalidated on each scoped attempt. Actions search within that dialog, so an
@@ -450,13 +452,18 @@ Missing, partial, unsupported or failed snapshots fall back to a live tree.
 GTK 4.14.5 implements
 [Accessible.GetChildren](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicontext.c)
 and realizes its immediate children in that call; it does not export Collection.
-The fallback requests those references, reacquires native children and checks
-reference membership. A GetChildren error falls back to live ChildCount and
-GetChildAtIndex; a negative count or disappearing child is retained as an error
+The fallback consumes those returned references directly, including children
+absent from the cache. Traversal itself requests GetChildren to realize lazy
+contexts. A GetChildren error falls back to live ChildCount and GetChildAtIndex;
+a negative count or disappearing child is retained as an error
 and does not prevent retries or remaining siblings. Child iterators are consumed
 lazily: each child is examined before requesting the next sibling, including in
 deferred branches. A partial snapshot with hundreds of siblings therefore cannot
 delay validation of an already reached target until every sibling is fetched.
+Fallback reads one Accessible Properties.GetAll per node and requests its role
+only for candidate validation or modal filesystem deferral. It cannot use stale
+snapshot metadata to hide a renamed live control. Clients without GIO keep the
+previous libatspi traversal and native interface validation.
 Modal action lookup visits
 siblings before descendants and defers filesystem containers until the rest of
 the dialog, including its action bar, has been searched. Deferred branches remain
@@ -475,8 +482,16 @@ observation starts with a fresh cache request and retains no snapshot data.
 
 [libatspi 2.52](https://github.com/GNOME/at-spi2-core/blob/AT_SPI2_CORE_2_52_0/atspi/atspi-accessible.c)
 provides selective cache masks and derives standard role names from the numeric
-role. Bulk metadata removes unrelated name/role requests and indexed walks;
-native reacquisition still costs one request per observed ancestor edge. The display-free
+role. It has no supported public constructor taking a remote bus name/object
+path; `_atspi_accessible_new` and `_atspi_ref_accessible` are private. The driver
+does not call them or manufacture libatspi objects. This API review used the
+exact upstream [GTK 4.14.5 source archive](https://download.gnome.org/sources/gtk/4.14/gtk-4.14.5.tar.xz)
+(`gtk/a11y/gtkatspicontext.c`, `gtkatspiroot.c` and the AT-SPI XML files) and
+[libatspi 2.52.0 source archive](https://download.gnome.org/sources/at-spi2-core/2.52/at-spi2-core-2.52.0.tar.xz)
+(`atspi-accessible.h`, `atspi-accessible.c` and `atspi-misc-private.h`). The GTK
+registration code exports Accessible and supported widget interfaces, without
+Collection, despite including Collection.xml among its protocol definitions.
+The display-free
 [driver regressions](../tests/fixtures/gui/test_desktop_accessibility.py) cover
 partial cached/native trees, timed wide partial snapshots, large file lists,
 owned modal scope, bulk interface errors, exact control identity,
@@ -484,6 +499,11 @@ stale/disposed/mismatched candidates, stalled first connections/reconnections
 and a stalled traversal. They also cover unavailable-then-exported caches during
 slow fallback, permanent cache errors, partial/stale snapshots, cooldowns,
 bounded application/modal ownership queries and nested native request budgets.
+The wire cases additionally model an initially three-row lazy cache, successful
+GetChildren with a slow/null indexed accessor, bounded requests, protocol
+arguments/results, stale hints, foreign refs, destroyed/replaced objects,
+detached windows and retained modal scopes. These edited tests have not been run
+by the local worker; the coordinator must execute them with concurrency one.
 These helpers serve both X11 and Wayland drivers; neither input
 transport changes. Accessibility receipts include parentage and
 window-relative allocated bounds; the entry and Run service button must match
@@ -731,6 +751,47 @@ The tiny CPU probe counts 14,189 forced collections for a full update versus
 793 for a text repaint, and zero GTK control setters for that repaint; these are
 local CPU-probe counts, not hosted timing. Native Ubuntu confirmation remains
 required; no discovery/input/chooser timeout was widened.
+
+The retained `c8707726` report, job `141272612310`, remains a failed stressed
+controls receipt. Local records are in `work/hosted-gui-c8707726`, with separate
+`gc-false` and `gc-true` directories. Ordinary GC reached 21 nodes in 1481 ms,
+grew its cache through 3/5/13 rows, and completed 26 input steps and six text
+observations, including all chooser outcomes. Stressed GC reached ready at
+30441 ms, delivered shell-child data and native resize/scale events, and
+completed redraws in 255–260 ms. Its three substantive walks spent 3609, 2161
+and 1168 ms and visited only the application. The previous repair DID re-fetch
+GetItems: after two unexported errors, repeated actual snapshots contained three
+rows. Live GetChildren succeeded, but the following indexed accessor returned
+no child after 801/609 ms. Other libatspi accessors consumed 339–1390 ms and
+frequently timed out. The stressed input receipt contains zero steps and zero
+text observations; none is counted as acceptance. The child/window cases passed
+in both modes according to the owner-provided report.
+
+The application-side source trace is `pollNetwork`/`runReady` in
+`src/lib/runtime/timers.js`, the child poller in
+`src/lib/modules/child-process-common.js`, the GUI poller in
+`src/lib/modules/gui.js` and the native poll command in
+`src/runtime/gui-bridge.ts`. Pollers dispatch their ready callbacks and drain
+jobs in sequence. Due timer batches and immediate work also run between polls;
+a ready child pipe dispatches one chunk per turn. The native GUI command performs
+at most eight nonblocking default-context iterations, samples windows and returns
+one native event, or sleeps within the remaining absolute timer budget. A
+subsequent synchronous request/reply round can therefore await another managed
+turn that includes allocation, child handlers and the measured redraw. These
+records do not measure the actual gaps between native service calls, identify a
+specific unfair scheduler branch or justify changing its dispatch policy.
+This repair changes the driver, leaving thread ownership, poll counts, sleeps,
+timer/child/native event fairness and production scheduling intact.
+
+Hosted proof still requires the exact candidate commit's native entry discovery
+and complete action/outcome receipts in all eight display/scale/GC configurations,
+plus the existing child/window lifecycle checks. Keep GC stress, real redraws,
+input, chooser operations, cleanup and the 8/60/80-second deadlines. The wire
+regression's controlled service turns are a request-work bound, not a measured
+GTK service gap or a native latency result. If wire replies still time out,
+quantify poll entry/exit timestamps, iteration counts and gaps in native fixture
+diagnostics before changing scheduling; no application callbacks or readiness
+movement may be used to obtain those measurements.
 
 Both GC cases retain source, executable, raw output and result metadata under
 `work/gui-evidence/window-*-gc-*` and `work/gui-evidence/controls-*-gc-*`, before

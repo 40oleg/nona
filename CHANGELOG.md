@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Traverse GTK's returned owned accessibility references directly when its cache
+  is lazy, avoiding duplicate indexed reacquisition and implicit libatspi
+  metadata requests. Revalidate live identity, ancestry and current window
+  membership before native use; preserve input/text/action outcomes and all
+  existing deadlines. Forced-GC Ubuntu acceptance remains pending hosted proof
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Defer freezing private GUI constructor properties until their first public
   snapshot. Preserve validation, copied padding/drawing data and transactional
   updates while reducing forced-GC construction work; the real desktop setup's

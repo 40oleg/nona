@@ -48,6 +48,11 @@ class Driver(unittest.TestCase):
         self.api_patch = patch.object(access, "_atspi", api)
         self.api_patch.start()
         self.addCleanup(self.api_patch.stop)
+        # These cases exercise the libatspi compatibility path. WireDriver
+        # below exercises the real reference adapter against a bounded bus.
+        wire_patch = patch.object(access, "wire_node", return_value=None, create=True)
+        wire_patch.start()
+        self.addCleanup(wire_patch.stop)
         # Existing display-free trees supply local process identities. Wire
         # deadline tests below restore the real helper and fake only GIO.
         # Allow these regressions to run on the old driver too: they must fail
@@ -1214,6 +1219,266 @@ class Driver(unittest.TestCase):
         ]:
             with self.subTest(bounds=bounds), self.assertRaises(AssertionError):
                 x11_point(bounds, frame, geometry)
+
+
+class WireDriver(unittest.TestCase):
+    """GTK-shaped lazy exports; libatspi never resolves an owned child."""
+    def setUp(self):
+        self.now, self.delay, self.calls, self.actions = 0, 0.3, [], []
+        self.service = ":1.42"
+        self.app = Accessible(role="application")
+        self.app.path, self.app.app = "/root", SimpleNamespace(bus_name=self.service)
+        self.app.setCacheMask = lambda mask: None
+        self.app.getChildAtIndex = self.null_index
+        self.nodes = {
+            "/root": ["", 100, None, ["/frame"]],
+            "/frame": ["Owned frame", 102, "/root", ["/box"]],
+            "/box": ["", 101, "/frame", ["/entry", "/button"]],
+            "/entry": ["Service name", 105, "/box", []],
+            "/button": ["Select", 104, "/box", []],
+        }
+        self.exported = {"/root", "/frame", "/box"}
+        self.states, self.text = {}, "initial"
+        api = SimpleNamespace(cache=SimpleNamespace(NAME=8, ROLE=16), STATE_DEFUNCT=6,
+                              STATE_FOCUSED=12, STATE_MODAL=16, setTimeout=lambda *args: None)
+        for number, role in enumerate(["application", "panel", "frame", "dialog", "push button", "text", "label"]):
+            setattr(api, "ROLE_" + role.upper().replace(" ", "_"), number + 100)
+        glib = SimpleNamespace(Variant=lambda signature, value: SimpleNamespace(value=value, signature=signature),
+                               VariantType=SimpleNamespace(new=lambda signature: signature))
+        gio = SimpleNamespace(DBusCallFlags=SimpleNamespace(NONE=0))
+        connection = SimpleNamespace(is_closed=lambda: False, call_sync=self.reply)
+        for name, value in [("_atspi", api), ("GLib", glib), ("Gio", gio), ("_connection", connection)]:
+            change = patch.object(access, name, value)
+            change.start()
+            self.addCleanup(change.stop)
+        change = patch.object(access.time, "monotonic", side_effect=lambda: self.now)
+        change.start()
+        self.addCleanup(change.stop)
+
+    def null_index(self, index):
+        self.now += 0.8  # the retained run spent 801/609 ms here, then got null
+        return None
+
+    def ref(self, path):
+        return (self.service, path) if path else ("", "/org/a11y/atspi/null")
+
+    def rows(self):
+        return [(self.ref(path), self.ref("/root"), self.ref(parent),
+                 self.nodes[parent][3].index(path) if parent and path in self.nodes[parent][3] else -1,
+                 len(children) if parent else 0, ["org.a11y.atspi.Accessible"], name, role, "", [0, 0])
+                for path, (name, role, parent, children) in self.nodes.items() if path in self.exported]
+
+    def reply(self, service, path, interface, method, parameters, signature, flags, timeout, cancel):
+        self.assertGreater(timeout, 0)
+        self.assertLessEqual(timeout, 800)
+        replies = {"GetConnectionUnixProcessID": "(u)", "GetItems": "(a((so)(so)(so)iiassusau))",
+                   "GetChildren": "(a(so))", "GetAll": "(a{sv})", "Get": "(v)",
+                   "GetChildAtIndex": "((so))", "GetRole": "(u)", "GetState": "(au)",
+                   "GetExtents": "((iiii))", "SetTextContents": "(b)", "GetText": "(s)", "DoAction": "(b)"}
+        arguments = {"GetConnectionUnixProcessID": "(s)", "GetAll": "(s)", "Get": "(ss)",
+                     "GetChildAtIndex": "(i)", "GetExtents": "(u)", "SetTextContents": "(s)",
+                     "GetText": "(ii)", "DoAction": "(i)"}
+        self.assertEqual(signature, replies[method])
+        self.assertEqual(parameters.signature if parameters else None, arguments.get(method))
+        self.calls.append((path, interface, method, timeout))
+        self.now += min(self.delay, timeout / 1000)
+        if self.delay > timeout / 1000: raise RuntimeError("wire timeout")
+        args = parameters.value if parameters is not None else ()
+        if method == "GetConnectionUnixProcessID": value = 42
+        elif method == "GetItems": value = self.rows()
+        else:
+            self.assertEqual(service, self.service)
+            if path not in self.nodes: raise LookupError("UnknownObject")
+            name, role, parent, children = self.nodes[path]
+            if method == "GetChildren":
+                self.exported.update(children)  # the request realizes immediate children
+                value = [self.ref(child) for child in children]
+            elif method == "GetAll":
+                self.assertEqual(args, ("org.a11y.atspi.Accessible",))
+                value = {"Name": name, "Parent": self.ref(parent), "ChildCount": len(children),
+                         "Description": "", "Locale": "C", "AccessibleId": ""}
+            elif method == "Get":
+                value = {"Parent": self.ref(parent), "CharacterCount": len(self.text), "ChildCount": len(children)}[args[1]]
+            elif method == "GetChildAtIndex":
+                value = self.ref(children[args[0]])
+            elif method == "GetRole": value = role
+            elif method == "GetState":
+                bits = self.states.get(path, 0)
+                value = [bits & 0xffffffff, bits >> 32]
+            elif method == "GetExtents":
+                self.assertEqual(args, (1,))
+                value = (12, 13, 300, 36)
+            elif method == "SetTextContents":
+                self.text, value = args[0], True
+            elif method == "GetText": value = self.text[args[0]:args[1]]
+            elif method == "DoAction":
+                self.actions.append((path, args))
+                value = True
+            else: self.fail("unexpected wire method " + method)
+        return SimpleNamespace(unpack=lambda: (value,))
+
+    def lookup(self, name="Service name", role="text", **kwargs):
+        return find(Accessible(self.app), name, role, pid=42, **kwargs)
+
+    def test_three_row_lazy_cache_uses_returned_refs_when_indexed_children_are_null(self):
+        observations = []
+        found = self.lookup(trace=SimpleNamespace(tree=observations.append))
+        self.assertIsNotNone(found)
+        self.assertEqual(access.reference(found), (":1.42", "/entry"))
+        self.assertLess(self.now, 8)
+        self.assertEqual(observations[-1]["status"], "found")
+        self.assertEqual(observations[-1]["nodes"][-1]["validation"], "live")
+        self.assertTrue(any(p == "/box" and m == "GetChildren" for p, _, m, _ in self.calls))
+        self.assertFalse(any(m == "GetChildAtIndex" for _, _, m, _ in self.calls))
+        self.assertEqual(observations[-1]["bulk"][0]["indexed_children"], 0)
+        self.assertEqual(observations[-1]["bulk"][0]["resolution"], "owned-wire-references")
+        self.assertEqual(observations[-1]["nodes"][-1]["live_ancestry"], [
+            {"child": (":1.42", "/entry"), "parent": (":1.42", "/box")},
+            {"child": (":1.42", "/box"), "parent": (":1.42", "/frame")},
+            {"child": (":1.42", "/frame"), "parent": (":1.42", "/root")},
+        ])
+        self.assertLessEqual(len(self.calls), 22)
+        self.assertFalse(any(p in ["/root", "/frame", "/box"] and m == "GetRole" for p, _, m, _ in self.calls))
+
+    def test_wire_controls_keep_actual_text_state_bounds_and_action_outcomes(self):
+        for latency in [0, 0.3]:
+            with self.subTest(latency=latency):
+                self.delay = latency
+                node = self.lookup()
+                self.assertIsNotNone(node)
+                self.assertTrue(node.queryEditableText().setTextContents("日本語 e\u0301 🐈"))
+                observations = []
+                access.assert_text(node, "日本語 e\u0301 🐈", observations, "wire text")
+                self.assertEqual(observations[-1]["actual"], "日本語 e\u0301 🐈")
+                bounds = node.queryComponent().getExtents(1)
+                self.assertEqual((bounds.x, bounds.y, bounds.width, bounds.height), (12, 13, 300, 36))
+                self.states["/entry"] = (1 << 12) | (1 << 40)
+                self.assertTrue(node.getState().contains(12))
+                self.assertTrue(node.getState().contains(40))
+                button = self.lookup("Select", "push button")
+                self.assertTrue(button.queryAction().doAction(0))
+                self.assertEqual(self.actions[-1], ("/button", (0,)))
+
+    def test_stale_foreign_detached_and_defunct_wire_candidates_cannot_be_used(self):
+        for fault in ["renamed", "role", "defunct", "foreign", "cycle", "detached", "replacement"]:
+            with self.subTest(fault=fault):
+                original = {p: [n, r, parent, list(children)] for p, (n, r, parent, children) in self.nodes.items()}
+                node = self.lookup("Select", "push button")
+                self.assertIsNotNone(node)
+                if fault == "renamed": self.nodes["/button"][0] = "Old caption"
+                if fault == "role": self.nodes["/button"][1] = 106
+                if fault == "defunct": self.states["/button"] = 1 << 6
+                if fault == "foreign": self.nodes["/button"][2] = "/foreign"
+                if fault == "cycle": self.nodes["/box"][2] = "/button"
+                if fault == "detached": self.nodes["/root"][3] = []
+                if fault == "replacement":
+                    self.nodes["/replacement"] = self.nodes.pop("/button")
+                    self.nodes["/box"][3] = ["/entry", "/replacement"]
+                before = len(self.actions)
+                with self.assertRaises((RuntimeError, LookupError)):
+                    node.queryAction().doAction(0)
+                self.assertEqual(len(self.actions), before)
+                self.nodes, self.states = original, {}
+
+    def test_wire_timeout_and_absent_target_keep_the_absolute_observation_deadline(self):
+        for delay, name, role in [(1.4, "Service name", "text"), (0.03, "Missing", "text"),
+                                  (0, "Service name", "push button")]:
+            with self.subTest(delay=delay, name=name, role=role):
+                self.now, self.delay = 0, delay
+                observations = []
+                with access.budget(1.2):
+                    self.assertIsNone(self.lookup(name, role, trace=SimpleNamespace(tree=observations.append)))
+                self.assertLessEqual(self.now, 1.2)
+                self.assertNotEqual(observations[-1]["status"], "found")
+                self.assertEqual(self.actions, [])
+
+    def test_stale_cache_cannot_hide_a_renamed_live_wire_control(self):
+        self.exported.update(self.nodes)
+        self.nodes["/entry"][0] = "Old caption"
+        snapshot = self.rows()
+        self.nodes["/entry"][0] = "Service name"
+        with patch.object(access, "cache_items", return_value=snapshot):
+            found = self.lookup()
+        self.assertIsNotNone(found)
+        self.assertEqual(access.reference(found), (":1.42", "/entry"))
+
+    def test_foreign_child_reference_is_rejected_without_sending_it_a_request(self):
+        original = self.reply
+        def foreign(service, path, interface, method, *args):
+            result = original(service, path, interface, method, *args)
+            if path == "/box" and method == "GetChildren":
+                return SimpleNamespace(unpack=lambda: ([(":1.99", "/foreign"), None,
+                                                        ("", "/org/a11y/atspi/null"), self.ref("/entry")],))
+            return result
+        errors = []
+        with patch.object(access._connection, "call_sync", side_effect=foreign):
+            found = self.lookup(errors=errors)
+        self.assertIsNotNone(found)
+        self.assertIn("reference mismatch", str(errors))
+        self.assertFalse(any(path == "/foreign" for path, _, _, _ in self.calls))
+
+    def test_unsupported_wire_get_children_uses_one_bounded_indexed_fallback(self):
+        original = self.reply
+        def unsupported(service, path, interface, method, *args):
+            if path == "/box" and method == "GetChildren": raise RuntimeError("UnknownMethod")
+            return original(service, path, interface, method, *args)
+        with patch.object(access._connection, "call_sync", side_effect=unsupported):
+            found = self.lookup()
+        self.assertIsNotNone(found)
+        self.assertEqual(access.reference(found), (":1.42", "/entry"))
+        self.assertTrue(any(path == "/box" and method == "GetChildAtIndex" for path, _, method, _ in self.calls))
+
+    def test_wire_modal_scope_uses_the_current_owned_dialog_and_rejects_its_replacement(self):
+        self.nodes["/root"][3].append("/dialog")
+        self.nodes["/dialog"] = ["Owned chooser", 103, "/root", ["/select"]]
+        self.nodes["/select"] = ["Select", 104, "/dialog", []]
+        self.exported.update(self.nodes)
+        self.states["/dialog"] = 1 << 16
+        dialog = self.lookup("Owned chooser", "dialog")
+        self.assertIsNotNone(dialog)
+        scope = (dialog, "Owned chooser", "dialog")
+        button = self.lookup("Select", "push button", within=scope)
+        self.assertIsNotNone(button)
+        self.assertEqual(access.reference(button), (":1.42", "/select"))
+        self.assertTrue(button.queryAction().doAction(0))
+        self.assertEqual(self.actions, [("/select", (0,))])
+        self.nodes["/root"][3] = ["/frame"]
+        self.assertIsNone(self.lookup("Select", "push button", within=scope))
+        with self.assertRaises(RuntimeError): button.queryAction().doAction(0)
+        self.assertEqual(self.actions, [("/select", (0,))])
+
+    def test_false_action_results_and_incorrect_text_are_preserved(self):
+        original = self.reply
+        def negative(service, path, interface, method, *args):
+            text, actions = self.text, list(self.actions)
+            result = original(service, path, interface, method, *args)
+            if method in ["DoAction", "SetTextContents"]:
+                self.text, self.actions = text, actions
+                return SimpleNamespace(unpack=lambda: (False,))
+            if method == "GetText": return SimpleNamespace(unpack=lambda: ("",))
+            return result
+        with patch.object(access._connection, "call_sync", side_effect=negative):
+            button = self.lookup("Select", "push button")
+            self.assertIsNotNone(button)
+            self.assertFalse(button.queryAction().doAction(0))
+            self.assertEqual(self.actions, [])
+            entry = self.lookup()
+            self.assertFalse(entry.queryEditableText().setTextContents("日本語"))
+            observations = []
+            with self.assertRaises(AssertionError):
+                access.assert_text(entry, "日本語", observations, "bad native text")
+            self.assertEqual(observations[-1]["actual"], "")
+
+    def test_connection_failure_after_ownership_keeps_the_native_fallback(self):
+        entry = Accessible(name="Service name", role="text")
+        entry.path, entry.app = "/entry", self.app.app
+        self.app.children, self.app.childCount = (entry,), 1
+        self.app.getChildAtIndex = lambda index: entry
+        with patch.object(access, "process_id", return_value=42), \
+             patch.object(access, "_connection", None), \
+             patch.object(access, "connect_bus", side_effect=RuntimeError("connection unavailable")):
+            found = self.lookup()
+        self.assertIs(found, entry)
 
 
 if __name__ == "__main__":

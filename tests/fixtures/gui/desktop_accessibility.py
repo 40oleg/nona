@@ -9,6 +9,7 @@ import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from collections import deque
+from types import SimpleNamespace
 
 try:
     from gi.repository import GLib, Gio
@@ -71,7 +72,7 @@ def recording_queries(observation):
         _query_trace.reset(token)
 
 
-def query(call, *args, operation=None, requests=1):
+def query(call, *args, operation=None, requests=1, endpoint=None):
     check_deadline()
     observation = _query_trace.get()
     started = time.monotonic()
@@ -84,6 +85,7 @@ def query(call, *args, operation=None, requests=1):
     record = {"operation": operation or getattr(call, "__name__", type(call).__name__),
               "started_monotonic_ms": round(started * 1000), "timeout_ms": milliseconds,
               "request_limit": requests, "status": "ok"}
+    if endpoint is not None: record["endpoint"] = endpoint
     try:
         if milliseconds <= 0:
             raise _Deadline("insufficient budget for native request sequence")
@@ -239,13 +241,26 @@ def wait(check, *, description, seconds=8, process=None, errors=None):
     raise TimeoutError("observation deadline awaiting " + description + "; recent accessibility errors: " + str(errors or []))
 
 
-def children(node, errors=None, count=None, *, checkpoints=False):
+def children(node, errors=None, count=None, *, checkpoints=False, references=True):
+    if references and isinstance(node, WireNode):
+        if checkpoints: yield _CHECKPOINT
+        try:
+            refs = query(child_references, node, operation="GetChildren")
+            for ref in refs:
+                if checkpoints: yield _CHECKPOINT
+                try:
+                    yield wire_node(ref, node.application, node.scope)
+                except ACCESS_ERRORS as error:
+                    remember(errors, "GetChildren child reference", error)
+        except ACCESS_ERRORS as error:
+            remember(errors, "GetChildren", error)
+        return
     # A disappearing child must not abort traversal of the remaining siblings.
     # pyatspi's sequence iterator stops at the first invalid child index.
     try:
         if count is None:
             if checkpoints: yield _CHECKPOINT
-            count = query(lambda: node.childCount, operation="ChildCount", requests=2)
+            count = query(lambda: node.childCount, operation="ChildCount", requests=1 if isinstance(node, WireNode) else 2)
     except ACCESS_ERRORS as error:
         remember(errors, "ChildCount", error)
         return
@@ -255,7 +270,7 @@ def children(node, errors=None, count=None, *, checkpoints=False):
     for index in range(count):
         if checkpoints: yield _CHECKPOINT
         try:
-            child = query(node.getChildAtIndex, index, operation="GetChildAtIndex " + str(index), requests=3)
+            child = query(node.getChildAtIndex, index, operation="GetChildAtIndex " + str(index), requests=1 if isinstance(node, WireNode) else 3)
         except ACCESS_ERRORS as error:
             remember(errors, "GetChildAtIndex " + str(index), error)
             continue
@@ -377,7 +392,7 @@ def bus_call(service, path, interface, method, parameters, signature):
         _connection = connect_bus()
     return query(_connection.call_sync, service, path, interface, method, parameters,
                  GLib.VariantType.new(signature), Gio.DBusCallFlags.NONE, max(1, remaining_ms()), None,
-                 operation=interface + "." + method).unpack()[0]
+                 operation=interface + "." + method, endpoint={"service": service, "path": path}).unpack()[0]
 
 
 def cache_items(application):
@@ -405,6 +420,145 @@ def process_id(node):
                     "GetConnectionUnixProcessID", GLib.Variant("(s)", (service,)), "(u)")
 
 
+def wire_node(ref, application, scope):
+    # No private libatspi constructors or fabricated GTK paths. Older clients
+    # without GIO retain indexed traversal, including its error diagnostics.
+    if GLib is None: return None
+    owner = reference(application)
+    if (not isinstance(ref, (tuple, list)) or len(ref) != 2 or owner is None or
+            not isinstance(ref[0], str) or
+            ref[0] != owner[0] or not ref[0].startswith(":") or
+            not isinstance(ref[1], str) or not ref[1].startswith("/") or
+            ref[1] in ["/null", "/org/a11y/atspi/null"]):
+        raise RuntimeError("foreign or invalid application reference mismatch")
+    return WireNode(tuple(ref), application, scope)
+
+
+class WireState:
+    def __init__(self, words):
+        if len(words) != 2 or any(not isinstance(w, int) or not 0 <= w <= 0xffffffff for w in words):
+            raise RuntimeError("invalid GetState reply")
+        self.bits = words[0] | (words[1] << 32)
+
+    def contains(self, state):
+        return bool(self.bits & (1 << int(state)))
+
+
+class WireNode:
+    """Only the public AT-SPI operations used by these acceptance fixtures.
+
+    Every call is one bounded wire request. No object cache, event emulation,
+    private libatspi ABI or application callback is involved.
+    """
+    def __init__(self, ref, application, scope):
+        self.app, self.path = application.app, ref[1]
+        self.application, self.scope = application, scope
+        self.identity = None
+
+    def rpc(self, interface, method, signature, parameters=None):
+        return bus_call(reference(self)[0], self.path, interface, method, parameters, signature)
+
+    def properties(self):
+        return self.rpc("org.freedesktop.DBus.Properties", "GetAll", "(a{sv})",
+                        GLib.Variant("(s)", ("org.a11y.atspi.Accessible",)))
+
+    def get_property(self, interface, name):
+        return self.rpc("org.freedesktop.DBus.Properties", "Get", "(v)",
+                        GLib.Variant("(ss)", ("org.a11y.atspi." + interface, name)))
+
+    @property
+    def name(self): return self.properties()["Name"]
+
+    @property
+    def parent(self):
+        ref = self.get_property("Accessible", "Parent")
+        if tuple(ref) == ("", "/org/a11y/atspi/null"): return None
+        return wire_node(ref, self.application, self.scope)
+
+    @property
+    def childCount(self): return self.get_property("Accessible", "ChildCount")
+
+    def getChildAtIndex(self, index):
+        ref = self.rpc("org.a11y.atspi.Accessible", "GetChildAtIndex", "((so))", GLib.Variant("(i)", (index,)))
+        return wire_node(ref, self.application, self.scope)
+
+    def getRoleName(self):
+        number = self.rpc("org.a11y.atspi.Accessible", "GetRole", "(u)")
+        for name, value in vars(_atspi).items():
+            if name.startswith("ROLE_") and value == number:
+                return name[5:].lower().replace("_", " ")
+        return self.rpc("org.a11y.atspi.Accessible", "GetRoleName", "(s)")
+
+    def getState(self):
+        return WireState(self.rpc("org.a11y.atspi.Accessible", "GetState", "(au)"))
+
+    def clear_cache_single(self): pass  # this adapter never retains remote data
+
+    def validate(self, name, role, record):
+        props = self.properties()
+        record.update(live_name=props["Name"], live_role=self.getRoleName())
+        if (name is not None and record["live_name"] != name) or (role is not None and record["live_role"] != role):
+            record["validation"] = "stale"
+            return False
+        state = self.getState()
+        if state.contains(_atspi.STATE_DEFUNCT):
+            record["validation"] = "defunct-or-unavailable"
+            return False
+        # Validate only Parent links, never names/roles or indexed children of
+        # unrelated ancestors. All links must reach this lookup's owned root
+        # through its exact window scope; then confirm current top-level visibility.
+        owner, scope = reference(self.application), reference(self.scope)
+        current, seen, scoped, top = reference(self), set(), False, None
+        record["live_ancestry"] = []
+        for _ in range(25):
+            scoped = scoped or current == scope
+            if current == owner: break
+            if current in seen: raise RuntimeError("cyclic accessible ancestry")
+            seen.add(current)
+            ancestor = wire_node(current, self.application, self.scope)
+            parent = tuple(props["Parent"]) if current == reference(self) else tuple(ancestor.get_property("Accessible", "Parent"))
+            wire_node(parent, self.application, self.scope)  # reject null/foreign links
+            record["live_ancestry"].append({"child": current, "parent": parent})
+            top, current = current, parent
+        if current != owner or not scoped:
+            raise RuntimeError("detached or foreign accessible scope")
+        if top is not None and top not in [tuple(r) for r in child_references(self.application)]:
+            raise RuntimeError("detached accessible window")
+        self.identity = (record["live_name"], record["live_role"])
+        record["validation"] = "live"
+        return state
+
+    def checked_call(self, interface, method, signature, parameters):
+        with budget(8):
+            name, role = self.identity or (None, None)
+            if not self.validate(name, role, {}): raise RuntimeError("stale or defunct native control")
+            return self.rpc(interface, method, signature, parameters)
+
+    # Keep the existing driver actions and outcome assertions on the real GTK
+    # endpoint. Unsupported operations fail at the wire; nothing is simulated.
+    def queryAction(self): return self
+    def queryComponent(self): return self
+    def queryText(self): return self
+    def queryEditableText(self): return self
+
+    def doAction(self, index):
+        return self.checked_call("org.a11y.atspi.Action", "DoAction", "(b)", GLib.Variant("(i)", (index,)))
+
+    def getExtents(self, coordinates):
+        x, y, width, height = self.checked_call("org.a11y.atspi.Component", "GetExtents", "((iiii))",
+                                               GLib.Variant("(u)", (int(coordinates),)))
+        return SimpleNamespace(x=x, y=y, width=width, height=height)
+
+    @property
+    def characterCount(self): return self.get_property("Text", "CharacterCount")
+
+    def getText(self, start, end):
+        return self.rpc("org.a11y.atspi.Text", "GetText", "(s)", GLib.Variant("(ii)", (start, end)))
+
+    def setTextContents(self, text):
+        return self.checked_call("org.a11y.atspi.EditableText", "SetTextContents", "(b)", GLib.Variant("(s)", (text,)))
+
+
 class BulkLookup:
     """One attempt's metadata hints; never an authority for absence or actions."""
     def __init__(self, application, tree, errors, receipt):
@@ -423,6 +577,11 @@ class BulkLookup:
         self.enabled = self.application is not None
         self.get_children = self.enabled
         self.refresh()
+        # An unexported cache still leaves a usable GIO connection. A failed
+        # connection setup must retain the original libatspi compatibility path.
+        if self.enabled and _connection is not None and not _connection.is_closed():
+            self.tree = wire_node(reference(tree), application, tree) or tree
+        receipt["resolution"] = "owned-wire-references" if isinstance(self.tree, WireNode) else "indexed-interfaces"
 
     def refresh(self):
         # GTK can export/populate its cache while the live walk is in progress.
@@ -498,6 +657,9 @@ class BulkLookup:
             node = self.tree
             try:
                 self.receipt["phase"] = "resolve-candidate"
+                if isinstance(self.tree, WireNode):
+                    yield wire_node(ref, self.source, self.tree.scope)
+                    continue
                 for expected, index in reversed(chain):
                     if index < 0: raise RuntimeError("transient cached index")
                     node = query(node.getChildAtIndex, index, operation="candidate GetChildAtIndex " + str(index), requests=3)
@@ -516,15 +678,26 @@ class BulkLookup:
             try:
                 self.receipt["phase"] = "GetChildren"
                 self.receipt["get_children"] += 1
-                refs = [tuple(ref) for ref in query(child_references, node, operation="GetChildren")]
+                refs = query(child_references, node, operation="GetChildren")
+                if not isinstance(self.tree, WireNode): refs = [tuple(ref) for ref in refs]
                 count = len(refs)
             except ACCESS_ERRORS as error:
                 # UnknownMethod/UnknownObject and timeouts are observable and
-                # fall back to libatspi's live ChildCount/GetChildAtIndex path.
+                # fall back to bounded live ChildCount/GetChildAtIndex calls.
                 self.get_children = False
                 self.receipt["children_error"] = str(error)[:400]
                 remember(self.errors, "GetChildren; using indexed live tree", error)
-        for child in children(node, self.errors, count, checkpoints=True):
+        if refs is not None and isinstance(self.tree, WireNode):
+            for ref in refs:
+                yield _CHECKPOINT
+                try:
+                    child = wire_node(ref, self.source, self.tree.scope)
+                    self.receipt["resolved_edges"] += 1
+                    yield child
+                except ACCESS_ERRORS as error:
+                    remember(self.errors, "GetChildren child reference", error)
+            return
+        for child in children(node, self.errors, count, checkpoints=True, references=False):
             if child is _CHECKPOINT:
                 yield child
                 continue
@@ -544,6 +717,7 @@ def role_number(role):
 
 
 def live(node, name, role, record):
+    if isinstance(node, WireNode): return node.validate(name, role, record)
     node.clear_cache_single()
     record["live_name"] = query(lambda: node.name, operation="live Name", requests=2)
     record["live_role"] = query(node.getRoleName, requests=3)
@@ -575,6 +749,9 @@ def modal_scope(application, within, pid, errors, record):
         if not query(state.contains, _atspi.STATE_MODAL, operation="State.contains MODAL"):
             record["validation"] = "not-modal"
             return False
+        if isinstance(tree, WireNode):
+            record["parent_query"] = "validated wire ancestry"
+            return True  # validate() already checked current top-level membership
         # A retained proxy may still answer while its window is being removed.
         # Require membership in the application's CURRENT visible top levels.
         try:
@@ -595,7 +772,7 @@ def modal_scope(application, within, pid, errors, record):
         return False
 
 
-def search(tree, bulk, count, modal_action):
+def search(tree, bulk, count, modal_action, name=None, role=None):
     # Visit siblings before descendants. Defer filesystem containers until the
     # rest of a modal dialog (including its action bar) has been examined.
     # Queue child iterators, not materialized siblings: validate child zero
@@ -624,6 +801,27 @@ def search(tree, bulk, count, modal_action):
         seen.add(key)
         record = {}
         try:
+            if isinstance(node, WireNode):
+                # Candidates use snapshot hints above. Fallback must also find
+                # renamed controls hidden by stale hints: one GetAll, without
+                # libatspi's implicit state refresh or unrelated role reads.
+                if reference(node) == bulk.application and role not in [None, "application"]:
+                    record = {"role": role_number("application"), "source": "owned application"}
+                else:
+                    yield _CHECKPOINT, None
+                    bulk.receipt["metadata_reads"] += 1
+                    record = {"name": node.properties()["Name"], "source": "wire GetAll"}
+                if "role" not in record and modal_action:
+                    yield _CHECKPOINT, None
+                    bulk.receipt["metadata_reads"] += 1
+                    record["role"] = node.getRoleName()
+                yield node, record
+                if depth < 24:
+                    if modal_action and record.get("role") in file_roles:
+                        deferred.append((node, depth))
+                    else:
+                        queue.append((bulk.children(node), depth + 1))
+                continue
             # Snapshot absence/old metadata cannot hide a live control. Legacy
             # clients without references retain their libatspi metadata cache.
             if bulk.enabled: node.clear_cache_single()
@@ -692,17 +890,19 @@ def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=Non
                     for node in bulk.candidates(name, role):
                         yield node, bulk.metadata(node)
                     receipt["fallback"] = "live-tree"  # snapshots never prove absence
-                    for node, record in search(tree, bulk, count, within is not None and role == "push button"):
+                    for node, record in search(bulk.tree, bulk, count, within is not None and role == "push button", name, role):
                         if bulk.refresh():
                             for candidate in bulk.candidates(name, role):
                                 yield candidate, bulk.metadata(candidate)
                         if node is not _CHECKPOINT: yield node, record
                 for node, record in nodes():
                     visited.append(node)
+                    if isinstance(node, WireNode): record["reference"] = reference(node)
                     observation["nodes"].append(record)
                     try:
                         expected_role = role_number(role)
-                        if record.get("name") == name and (role is None or record.get("role") in [role, expected_role]):
+                        if record.get("name") == name and (role is None or record.get("role") in [role, expected_role] or
+                                                            (isinstance(node, WireNode) and "role" not in record)):
                             # Metadata selects a candidate, never an action proxy.
                             # Re-read on this exact interface before returning it.
                             receipt["phase"] = "live-validation"
