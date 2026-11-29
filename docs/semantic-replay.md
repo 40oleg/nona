@@ -138,10 +138,20 @@ The original Windows cleanup failure remains evidence for commit
 [failed job](https://github.com/40oleg/nona/actions/runs/46228256647/job/141238065542)
 and [original raw archive](https://api.github.com/repos/40oleg/nona/actions/artifacts/15301096084/zip)
 retain the `parameter-module-proxy-6` full-mode `EBUSY` after expected stdout,
-empty stderr and exit zero. [Repair #678](https://github.com/40oleg/nona/issues/678)
-still requires the normal hosted bounded Windows replay on the repair commit:
-all 163 fixtures must complete without failures, with its run URL and artifacts
-retained. Unit checks or older runs cannot satisfy that requirement.
+empty stderr and exit zero.
+
+For [repair #678](https://github.com/40oleg/nona/issues/678), the normal
+`semantic-replay.yml` workflow was dispatched with `lane: pr` on repair commit
+`91cbdfeb53f657bfe7f22612075f1240d6ae1fc6`:
+[hosted run](https://github.com/40oleg/nona/actions/runs/46240250395) and
+[bounded Windows job](https://github.com/40oleg/nona/actions/runs/46240250395/job/141275204281).
+At the 2026-11-29 08:07 UTC check, GitHub reported the Windows job as queued
+with no assigned runner and zero uploaded artifacts. Acceptance remains blocked
+until its retained report proves all 163 fixtures and 376 native executions
+completed without failures. Local Windows checks passed all 43 replay tests,
+including the filesystem-backed receipt tests, replay type checking, formatting,
+inventory validation and documentation links. These checks and older runs cannot
+satisfy the hosted acceptance requirement.
 
 ## Genuine omission control
 
