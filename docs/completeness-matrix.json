@@ -852,6 +852,24 @@
             "note": "Implementation bridge excluded from public builtin inventory; not a supported application API."
         },
         {
+            "id": "module.internal.der",
+            "specifier": "nona:internal/der",
+            "aliases": [],
+            "visibility": "internal",
+            "capabilities": ["api.internal-modules"],
+            "evidence": ["src/frontend/builtin-modules.ts"],
+            "note": "Added after the audit baseline in #668: private DER reader shared by certificate inspection and TLS, excluded from public builtin inventory. The evidence reference pins the baseline registration file, not this addition; historical capability results are retained."
+        },
+        {
+            "id": "module.internal.x509-core",
+            "specifier": "nona:internal/x509-core",
+            "aliases": [],
+            "visibility": "internal",
+            "capabilities": ["api.internal-modules"],
+            "evidence": ["src/frontend/builtin-modules.ts"],
+            "note": "Added after the audit baseline in #668: private certificate decoding/display shared by crypto and TLS, excluded from public builtin inventory; trust verification remains in the existing TLS providers. The evidence reference pins the baseline registration file, not this addition; historical capability results are retained."
+        },
+        {
             "id": "module.internal.x509",
             "specifier": "nona:internal/x509",
             "aliases": [],
