@@ -21,6 +21,7 @@ on:
             - tests/fixtures/abort-timeout/**
             - src/**
             - tests/events.test.ts
+            - "!**/*.md"
 permissions:
     contents: read
 concurrency:

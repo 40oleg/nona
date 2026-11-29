@@ -2,6 +2,7 @@ name: public compile semantic replay
 
 on:
     pull_request:
+        paths-ignore: ["**/*.md"]
     workflow_dispatch:
         inputs:
             lane:
