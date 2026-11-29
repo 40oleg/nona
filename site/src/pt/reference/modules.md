@@ -6,6 +6,8 @@ Os programas Nona rodam sem Node.js. As APIs do host abaixo fazem parte do compi
 
 `constants` e `node:constants` compartilham uma instância e fornecem o subconjunto de constantes do sistema de arquivos da plataforma de destino, com exportações padrão e nomeadas nos oito destinos. Não incluem constantes de sinais, errno ou criptografia; consulte a [referência em inglês](/reference/fs#filesystem-constants).
 
+`dns` e `node:dns` oferecem `lookup` com callback em Linux/Windows x64. Consulte os [limites DNS e resultados PostgreSQL](/reference/network#node-dns).
+
 ## Visão geral
 
 | API                                                                                                                                                                                                                                                                                             | Tipo              | Alvos                                         | Referência                                                                                                                                |

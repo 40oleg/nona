@@ -6,6 +6,8 @@
 
 يشترك `constants` و`node:constants` في مثيل واحد ويوفران ثوابت نظام الملفات للمنصة المستهدفة، بتصدير افتراضي وتصديرات مسماة على الأهداف الثمانية. لا تتوفر ثوابت الإشارات أو errno أو التشفير؛ راجع [المرجع الإنجليزي](/reference/fs#filesystem-constants).
 
+توفر `dns` و`node:dns` الدالة `lookup` باستدعاء راجع على Linux/Windows x64. راجع [حدود DNS ونتائج PostgreSQL](/reference/network#node-dns).
+
 ## نظرة عامة
 
 | الواجهة                                                                                                                                                                                                                                                                                   | النوع       | المنصات                                             | المرجع                                                                                                             |

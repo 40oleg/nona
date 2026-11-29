@@ -6,6 +6,8 @@ Nona programs run without Node.js. The host APIs below are part of the compiler:
 
 `constants` and `node:constants` share one instance and provide the target-specific filesystem subset with default and named exports on all eight targets. Signal, errno and crypto constants are absent; see [filesystem constants](/reference/fs#filesystem-constants).
 
+`dns` and `node:dns` expose callback `lookup` on Linux/Windows x64. See [DNS limits and PostgreSQL integration evidence](/reference/network#node-dns).
+
 ## Overview
 
 | API                                                                                                                                                                                                                                                                             | Kind                | Targets                                                                      | Reference                                                                                                          |

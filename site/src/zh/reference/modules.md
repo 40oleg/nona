@@ -6,6 +6,8 @@ Nona 程序在没有 Node.js 的情况下运行。下面的宿主 API 是编译�
 
 `constants` 和 `node:constants` 共享同一实例，在全部八个目标上提供目标平台的文件系统常量，支持默认导出和具名导出。不包含信号、errno 或加密常量；参见[英文参考](/reference/fs#filesystem-constants)。
 
+`dns` 和 `node:dns` 在 Linux/Windows x64 上提供回调式 `lookup`。参见 [DNS 限制与 PostgreSQL 验证结果](/reference/network#node-dns)。
+
 ## 概览
 
 | API                                                                                                                                                                                                                                                                                        | 类型           | 目标平台                             | 参考                                                                       |

@@ -6,6 +6,8 @@ Nona প্রোগ্রাম Node.js ছাড়াই চলে। নি�
 
 `constants` এবং `node:constants` একই ইনস্ট্যান্স ব্যবহার করে এবং আটটি লক্ষ্যেই লক্ষ্য প্ল্যাটফর্মের ফাইল সিস্টেম ধ্রুবক ডিফল্ট ও নামযুক্ত এক্সপোর্ট হিসেবে দেয়। সিগন্যাল, errno ও ক্রিপ্টো ধ্রুবক নেই; [ইংরেজি রেফারেন্স](/reference/fs#filesystem-constants) দেখুন।
 
+`dns` ও `node:dns` Linux/Windows x64-এ callback `lookup` দেয়। [DNS সীমা ও PostgreSQL পরীক্ষার ফলাফল](/reference/network#node-dns) দেখুন।
+
 ## সংক্ষিপ্ত বিবরণ
 
 | API                                                                                                                                                                                                                                                                                                  | ধরন             | টার্গেট                               | রেফারেন্স                                                                                                          |

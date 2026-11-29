@@ -6,6 +6,8 @@ Nona प्रोग्राम Node.js के बिना चलते है
 
 `constants` और `node:constants` एक ही इंस्टेंस साझा करते हैं और सभी आठ लक्ष्यों पर लक्ष्य प्लेटफ़ॉर्म के फ़ाइल सिस्टम स्थिरांक डिफ़ॉल्ट तथा नामित एक्सपोर्ट के रूप में देते हैं। सिग्नल, errno और क्रिप्टो स्थिरांक उपलब्ध नहीं हैं; [अंग्रेज़ी संदर्भ](/reference/fs#filesystem-constants) देखें।
 
+`dns` और `node:dns` Linux/Windows x64 पर callback `lookup` देते हैं। [DNS सीमाएँ और PostgreSQL परीक्षण परिणाम](/reference/network#node-dns) देखें।
+
 ## अवलोकन
 
 | API                                                                                                                                                                                                                                                                                                   | प्रकार            | टार्गेट                            | संदर्भ                                                                                                             |
