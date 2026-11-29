@@ -2,6 +2,7 @@ name: Issue 646 candidate GC and original HTTP witness
 on:
     pull_request:
         types: [opened, synchronize, reopened]
+        paths-ignore: ["**/*.md"]
     workflow_dispatch:
 permissions:
     contents: read

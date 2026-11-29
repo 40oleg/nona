@@ -6,6 +6,70 @@ and the owner's self-hosted runner is idle. The owner's PC is reserved for at
 most three agents running small targeted checks with concurrency 1
 ([#620](https://github.com/40oleg/nona/issues/620)).
 
+## Pull request validation filters
+
+The workflows establish the Markdown-only PR policy from
+[#368](https://github.com/40oleg/nona/issues/368). Contributors and the PR
+coordinator should expect no automatic validation when every changed path ends
+in `.md`, subject to GitHub's path-filter limits below. A non-Markdown change
+keeps the existing workflow-specific selection:
+
+| Workflows                                                                                                                                                                 | PR path selection                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `check`, `program-corpus`, `formal-verification`, `native-platforms`, `semantic-replay`, `http-keepalive`, `release-benchmark`, `issue646-profile`, `issue646-gc-witness` | `paths-ignore: ["**/*.md"]`; any non-Markdown change passes this filter.                                                         |
+| `pages`, `self-hosting`, `abort-timeout-investigation`, `http-agent-retained-control`                                                                                     | Existing domain paths followed by `!**/*.md`; a non-Markdown file must match a positive domain pattern. Keep the exclusion last. |
+| `http-soak-control`, `process-environment-startup`, `native-gc-diagnosis`                                                                                                 | Only non-Markdown domain paths are included.                                                                                     |
+
+For example, `README.md` plus `docs/network.md` starts no validation workflow.
+Adding `src/runtime/gc.ts` passes broad PR filters and the existing `src/**`
+domain filters. Adding only `tests/array-builtins.test.ts` passes broad filters,
+but does not start `pages` or `self-hosting`. Event types, job conditions,
+`full-ci`/`gc-stress` labels, runner selection and investigation admission rules
+still apply; passing a path filter does not authorize every job.
+
+These exclusions apply only to PR validation. Existing `push` triggers and
+their path filters on `main`, manual dispatch, reusable workflow calls and tag
+publication are unchanged. `cancel-closed` remains subscribed to PR closure
+without a path filter so cleanup can cancel obsolete runs, including those
+started before a PR became Markdown-only.
+
+[GitHub's path-filter rules](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpathspaths-ignore)
+use an ordered changed-file comparison with platform limits: large or unavailable
+diffs can run workflows or omit matching paths. These filters are an optimization,
+not a guarantee for oversized diffs. A filtered required check can remain pending;
+the coordinator must inspect the repository's current check requirements before
+treating absent runs as expected. These YAML filters do not change protection
+settings or the existing fail-open Test262 selector.
+
+## Release PR heads and integration
+
+The [release rules](../AGENTS.md#releases) prescribe `[skip ci]` at the end of
+the final metadata/documentation release commit's subject. This is a commit
+convention, not a release-content detector: a release title or version bump alone
+does not skip CI. Functional code, test or workflow changes require their normal
+validation before release preparation.
+
+[GitHub's skip instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs)
+apply to automatic `push` and `pull_request` runs for the relevant commit/head.
+They do not disable manual dispatch or reusable workflows. Obtain required
+release measurements through the existing
+[`release-benchmark` manual dispatch](../.github/workflows/release-benchmark.yml)
+on the intended source revision; retain the measured commit and raw artifacts
+under the [benchmark protocol](../bench/README.md#protocol-for-a-release-update).
+
+Keep all skip directives out of the release PR title and the entire merge commit
+message, including copied head-commit text. Use a merge commit rather than
+squashing or rebasing the skipped head onto `main`. The existing `main` workflows
+then validate the merge commit; tag that exact commit only after required CI
+succeeds. The serial-release gate still requires exact-tag workflow success,
+published non-draft release assets and completed milestone state.
+
+This checkout contains no external release/PR harness implementation. Its
+coordinator must arrange the skipped final head, intentional-absence handling,
+hosted benchmark dispatch and merge-message policy before claiming automated
+release-PR skipping works. A later head without the directive can start CI again;
+manual runs and already-running workflows are not cancelled by adding it.
+
 ## How a Windows job picks its runner
 
 `check.yml` (the `windows` shards and `windows-compare`) and `program-corpus.yml` (the Windows half of

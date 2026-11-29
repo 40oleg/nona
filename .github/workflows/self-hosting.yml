@@ -25,6 +25,7 @@ on:
             - "tests/selfhost-adapters.test.ts"
             - "tests/fixtures/selfhost-regexp-run-ir.json"
             - ".github/workflows/self-hosting.yml"
+            - "!**/*.md"
 permissions:
     contents: read
 concurrency:
