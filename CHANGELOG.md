@@ -7,6 +7,12 @@
   before cleanup. Permanent cleanup errors still fail the worker.
   ([#678](https://github.com/40oleg/nona/issues/678))
 
+- Exclude Markdown-only changes from PR validation workflows while retaining
+  existing domain filters, PR-close cleanup and `main` push triggers. Document
+  the release-head `[skip ci]` convention, required hosted measurements and
+  merge-commit validation, including the external harness coordination needed
+  to apply it. ([#368](https://github.com/40oleg/nona/issues/368))
+
 - Expose callback `dns.lookup` through the existing TCP resolver. Add isolated,
   pinned real `pg` and `pg-copy-streams` fixtures for hostname/IP connections,
   Cyrillic parameters, rollback and byte-exact streaming COPY, with required

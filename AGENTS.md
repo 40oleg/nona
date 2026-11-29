@@ -72,6 +72,10 @@ exactly.
   generated files). CI fails when `npm run format:check` does.
 - `npm run check` (build + full test suite). The CI runs it on Windows with
   Node.js 26; native PE tests only run on Windows, ELF tests on Linux.
+- PR validation workflows exclude Markdown-only changes (`**/*.md`); their
+  `main` push triggers are unchanged. PR-close cleanup remains enabled. Review the
+  text before merging and do not wait for validation runs excluded by these
+  filters. See [CI filtering and its limits](docs/ci-runners.md#pull-request-validation-filters).
 - CI on a pull request runs `check`, `program corpus`, `formal-verification`
   and `pages`. The platform suites (`native-platforms`: arm64, macOS, Linux
   distributions, BSD; `self-hosting`) run on `main` after the merge, on the
@@ -148,6 +152,18 @@ calling conventions, executable formats and release tooling.
   without a new owner instruction. Prioritize the current release's CI repair.
 - A release bumps the version in `package.json`, moves the `## Unreleased`
   entries of `CHANGELOG.md` under the new version and tags `vX.Y.Z`.
+- The final release PR head, containing only release metadata and documentation,
+  ends its commit subject with `[skip ci]` to suppress automatic `push` and
+  `pull_request` validation. Never use this to skip functional changes. Obtain
+  required hosted benchmarks via `release-benchmark` manual dispatch; retain
+  their measured source commit and raw artifacts. This checkout does not contain
+  the external harness that prepares release commits or accepts absent PR checks;
+  its coordinator must verify support for this convention before relying on it.
+- Merge the release with a merge commit whose entire message contains no skip
+  directive, including copied commit text. Keep `[skip ci]` out of the PR title
+  and do not squash or rebase the skipped head onto `main`. Wait for required
+  `main` CI on that exact merge commit before tagging it. Manual/reusable
+  workflows and the release completion gates above remain in force.
 - **Refresh `PERFORMANCE.md` for every release.** Re-run the benchmarks
   (`node bench/report.mjs`, protocol in `bench/README.md`) against the current
   Node.js, Deno and Bun on one machine, add a dated section for the new
