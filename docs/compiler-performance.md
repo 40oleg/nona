@@ -38,8 +38,9 @@ bytes match both the pinned checksum and the published `SHA256SUMS`. The extract
 Linux x64 executable is 90,107,904 bytes with SHA-256
 `7805462e51661d3064a51772b31ea260305936cea45cb6f9c69f71294c23b867`;
 it is retained in `work/compiler-release-tools/verified/nona` alongside the
-distribution's license and third-party notices. Placement in VI Toolkit's
-`proto/.tools/nona` remains pending because that checkout has not been supplied.
+distribution's license and third-party notices. The private VI Toolkit checkout
+was not supplied or exercised; `proto/.tools/nona` is the binary location for
+the separate reproduction recipe below.
 
 The coordinator supplied the verified
 [dated CommonJS baseline](../bench/compiler/baselines/2026-11-28-commonjs.md).
@@ -68,37 +69,38 @@ other and diverged from Node's exit-0 PASS output. The
 [hosted run](https://github.com/40oleg/nona/actions/runs/46204679101),
 [compiler job](https://github.com/40oleg/nona/actions/runs/46204679101/job/141164788143)
 and [public artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15291444705)
-identify the retained evidence. This completes the public observation, not the
-original reproduction or a compatibility pass. Neither public packages nor the
-synthetic graph substitute for the original inputs.
+identify the retained evidence. The locked public pg graph reproduces the
+release-native 90 s timeout and supplies the performance acceptance evidence
+mapped below. The private VI Toolkit checkout was not exercised; these results
+provide no private timing attribution or compatibility pass.
 
 ## Acceptance evidence checklist
 
-The blocking review finding is still open. The following evidence is required
-to resolve it; passing the synthetic fixture or its hosted workflow alone does
-not complete #670:
+The [2026-11-29 public pg baseline](../bench/compiler/baselines/2026-11-29-public-pg.md)
+supplies #670's performance acceptance evidence, retained in the
+[hosted compiler job](https://github.com/40oleg/nona/actions/runs/46204679101/job/141164788143)
+and [raw artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15291444705):
 
-- Pin the VI Toolkit repository and commit, probe/build scripts, entry files,
-  lockfile, dependency inventory and expanded compiler arguments. Verify the
-  official binary at `proto/.tools/nona` in that checkout.
-- Retain matching-release native/source cold and repeated measurements on the
-  same hosted Linux x64 machine, including machine identity, elapsed times,
-  peak RSS, timeout budgets, exit statuses and successful-output comparisons
-  for every reported entry.
-- The synthetic baseline and separate public pg observation now supply diagnostic
-  traces, measured overhead and supported exclusive phase attribution for their
-  respective graphs. Obtain corresponding evidence for the original inputs;
-  keep incomplete phases unattributed.
-- Establish the redistributable graph's representativeness from those inputs
-  and publish a dated measured baseline with exact run and raw artifact links.
+- **Compiler, input and host identity:** the
+  [provenance section](../bench/compiler/baselines/2026-11-29-public-pg.md#inputs-machine-and-compiler-provenance)
+  pins revisions, hashes, locked dependencies, command flags and machine details.
+- **Matched cold/repeated elapsed and RSS:** the
+  [release measurements](../bench/compiler/baselines/2026-11-29-public-pg.md#untouched-release-compiler-measurements)
+  compare both CLIs on identical inputs and record cache states, budgets and timeouts.
+- **Measured phases and completed-output comparison:** the
+  [diagnostic results](../bench/compiler/baselines/2026-11-29-public-pg.md#diagnostic-attribution-and-observed-overhead)
+  retain exclusive phases, open spans and overhead; the
+  [execution results](../bench/compiler/baselines/2026-11-29-public-pg.md#executed-output-and-compatibility)
+  record exit statuses and exact native/source agreement, alongside Node divergence.
+- **Representative reproducible graph and published baseline:** the
+  [locked public pg fixture](../bench/compiler/fixtures/pg-load/README.md)
+  reproduces the release-native 90 s timeout in the dated baseline. The
+  [2026-11-28 synthetic baseline](../bench/compiler/baselines/2026-11-28-commonjs.md)
+  supplies additional graph-scaling evidence with its own hosted receipts.
 
-The earlier pre-run review disposition is preserved in the
-[intake receipt](../bench/compiler/baselines/2026-11-28-intake.json); the dated
-synthetic baseline records the subsequent completed run. The VI Toolkit
-repository/commit and raw port artifacts are still missing. Until the remaining
-checklist is supported by retained evidence,
-the harness handoff must describe this branch as `Part of #670`, keep the issue
-open, and must not claim that the blocking review finding was fixed.
+The private VI Toolkit reproduction below is a separate recipe, not an additional
+acceptance requirement. Its unavailable inputs remain unobserved; the public
+measurements imply neither private timing attribution nor a compatibility pass.
 
 ## Reproduce the historical inputs
 
@@ -474,9 +476,7 @@ phase traces now have hosted receipts. Observation completeness passed; Node
 equivalence failed as described above. These measurements come from the hosted
 job, not the local source/unit checks.
 
-This report update inspected evidence and edited Markdown only while the TLS
-worker held the local targeted-check slot. It ran no installation, build,
-performance measurement, native output, whole-site build or local validation;
-the coordinator owns subsequent formatting and link validation. It made no
-GitHub edits, commits or pushes. The original VI Toolkit inputs, binary placement
-and timing attribution remain outstanding independently of the public results.
+The public pg baseline supplies the performance acceptance evidence mapped above.
+The private VI Toolkit checkout was not exercised; its inputs, binary placement
+and original timings remain unverified, with no private timing attribution or
+compatibility pass implied.

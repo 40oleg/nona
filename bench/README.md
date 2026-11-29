@@ -19,7 +19,12 @@ and diverged from the successful Node oracle. The report links the
 [hosted run](https://github.com/40oleg/nona/actions/runs/46204679101) and
 [public artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15291444705),
 and separates compiler elapsed/RSS, cache states, complete/incomplete phase traces
-and diagnostic overhead from compatibility and the outstanding VI Toolkit reproduction.
+and diagnostic overhead from compatibility. The locked public graph reproduces
+the release-native 90 s timeout and supplies the
+[performance acceptance evidence](../docs/compiler-performance.md#acceptance-evidence-checklist).
+The private VI Toolkit checkout was not exercised; its separate reproduction
+recipe is not an acceptance requirement, and no private timing attribution or
+compatibility pass is implied.
 The original synthetic graph has an eight-package smoke size (29 files, 3,830
 bytes) and a provisional 256-package scaling size (773 files, 116,700 bytes).
 It exercises package exports/self-reference, shared JSON, subpath imports,

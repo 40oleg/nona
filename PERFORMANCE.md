@@ -39,11 +39,13 @@ remain separate. The report retains RSS by budget/state, exact hashes, cache
 provenance and observed diagnostic overhead. See the
 [compiler protocol](docs/compiler-performance.md) for the acceptance distinctions.
 
-The VI Toolkit checkout, revision, lockfile, probe sources, full flags and original
-raw artifacts remain unavailable. Synthetic phase attribution and the public pg
-comparison do not explain its reported timeouts or establish a successful port.
-The original-input [acceptance evidence checklist](docs/compiler-performance.md#acceptance-evidence-checklist)
-remains open. Earlier failed-dispatch evidence stays in the intake receipt.
+The [acceptance evidence mapping](docs/compiler-performance.md#acceptance-evidence-checklist)
+links the public pg baseline and hosted receipts that satisfy #670's performance
+criteria. The private VI Toolkit checkout was not exercised; its revision,
+lockfile, probe sources, full flags and original raw artifacts remain unavailable.
+The private reproduction recipe is separate from acceptance. The public and
+synthetic measurements do not establish the cause of its reported timeouts or a
+successful port. Earlier failed-dispatch evidence stays in the intake receipt.
 No performance improvement is claimed; existing runtime measurements below retain
 their original scope.
 

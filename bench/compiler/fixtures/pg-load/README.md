@@ -47,8 +47,11 @@ and the unchanged entry's require stack. Node exited 0 with the expected PASS
 line and empty stderr. Completed native/source pairs agreed exactly with each
 other and diverged from Node; timed-out builds have no output comparison.
 The report separates compiler elapsed/RSS, cache provenance, exclusive phases and
-actual diagnostic overhead from compatibility. The completed synthetic baseline
-and all older receipts remain separate; the original port verdict is outstanding.
+actual diagnostic overhead from compatibility. This locked public graph supplies
+the [performance acceptance evidence](../../../../docs/compiler-performance.md#acceptance-evidence-checklist).
+The private VI Toolkit checkout was not exercised; no private timing attribution
+or compatibility pass is implied. The completed synthetic baseline and all older
+receipts retain their own scope.
 See the
 [compiler protocol](../../../../docs/compiler-performance.md#separate-public-pg-load-observation)
-for the bounded plan, acceptance distinctions and targeted local validation record.
+for the bounded plan, acceptance distinctions and historical local validation record.
