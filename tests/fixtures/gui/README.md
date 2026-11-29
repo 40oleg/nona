@@ -120,6 +120,48 @@ deterministic Windows/display-free tests;
 its simulated latency results do not establish hosted GTK success. Both GC
 modes and the eight desktop configurations still need real hosted proof.
 
+The production follow-up `46288541525`, job `141426627526`, at `b4bdfc24`
+failed earlier: forced GC exhausted the **first** Service name lookup before
+any complete snapshot or input. `work/bridge-b4bdfc24` retains that failure and
+the completed ordinary controls driver. Readiness preceded the lookup; the
+owned tree appeared 911 ms into its existing eight-second wait. Discovery then
+spent 7089 ms on serial requests, reaching 19 nodes/18 edges with 15 GetChildren
+calls and six cache attempts (missing, then 3/5/10/14/17 rows). Ordinary discovery
+found the entry in 401 ms at 21 nodes/20 edges with two cache attempts. The
+earlier stressed snapshot failure is therefore a different failure point.
+
+General wire discovery now shares the snapshot pipeline's bounded GIO result
+ownership and cancellation lifecycle. It looks ahead at most eight metadata
+jobs and eight parent lists, consumes candidates in deterministic tree order,
+and refreshes partial caches concurrently. Modal filesystem containers stay
+deferred, indexed fallback stays lazy, and the original libatspi path remains.
+Independent current name/numeric role/state/PID validation reads overlap;
+dependent Parent links and final current root attachment remain mandatory.
+Retained modal controls also recheck the exact scope identity and MODAL state
+before input. Discovery reserves capacity for validation so combined outstanding
+requests stay at most 32. Early success cancels speculative work without waiting
+for unrelated replies; cancellation cannot extend the acceptance deadline.
+Shared admission spans observations and connections, including synchronous wire
+calls. Undelivered callbacks retain capacity after bounded teardown until their
+results are consumed by `call_finish()`; exhaustion fails closed. Cancellation
+exceptions still attempt bounded draining and remain failures. Tests assert
+production cleanup before dispatching callbacks themselves, and repeat lookups
+with cancellation callbacks undelivered before checking late capacity recovery.
+
+[`discovery-tree.json`](discovery-tree.json) copies the complete ordinary tree,
+both initial lookup observations and stressed ready/wait timestamps, with SHA256
+provenance for the production JSONL files. The single-threaded clock regression
+uses the observed service intervals and cache sizes, with explicitly simulated
+60 ms service opportunities. Cache rows grow in captured discovery order; the
+first 17 cannot reveal the target. It reaches and freshly validates node 21 in
+6229 ms (7140 ms including registration) and repeats in 6120 ms, peaking at nine
+outstanding requests. Running that same regression against the original helper
+fails on an absent result at the unchanged deadline. These model results do not
+establish hosted GTK success. Additional regressions retain the wide-tree cases
+and cover reordered, stale, foreign, malformed, hung and late replies, failed
+cleanup, cancelled early stops, live focus and modal identity changes. Complete
+snapshots still require every live result and retain their original bounds.
+
 Records contain CLOCK_MONOTONIC nanoseconds, phase ID and two numeric scalars:
 native GUI operation/requested idle milliseconds, GLib iteration result or
 requested sleep microseconds. Managed GUI service/poll/run, child poll/run, timer

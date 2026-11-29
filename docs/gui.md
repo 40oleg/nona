@@ -1022,6 +1022,67 @@ the shared collector, desktop receipt/process cleanup and the controls driver's
 success/failure teardown with substituted processes. No native probe, build,
 installation, full suite or hosted workflow was run for this follow-up.
 
+Production bridge run `46288541525`, job `141426627526`, at `b4bdfc24`
+reported 137 passed, one failed and zero skipped. Its raw production reports
+under `work/bridge-b4bdfc24` show a complete ordinary controls driver, including
+input and a complete snapshot. Forced GC instead failed the first Service name
+lookup, before any snapshot or input. Application readiness was observed at
+monotonic 344235 ms; the owned-PID tree attempt started at 345147 ms and used
+the remaining 7089 ms of the original wait through 352236 ms. PID 3975 remained
+alive. Serial discovery reached 19 nodes/18 edges, made 15 GetChildren calls and
+retried the cache six times: missing, then 3, 5, 10, 14 and 17 rows. Successful
+individual requests in the retained timing tail include 59–505 ms service waits
+(and some shorter reads); cache wrapper times include 513/516 ms. Ordinary
+discovery found the control in 401 ms at 21 nodes/20 edges with two cache reads.
+Readiness did not imply immediate export or cheap discovery. The earlier
+`d396432c` stress run found the initial controls and failed later; neither run
+establishes a fixed failure stage.
+
+Both shared drivers now use incremental bounded GIO requests for general wire
+search, repeated lookup and live validation as well as passive snapshots. The
+search admits up to eight metadata jobs and eight parent lists, preserves
+candidate order independently of reply order, and overlaps partial-cache refresh
+with traversal. It yields the first valid target before waiting for speculative
+siblings, defers modal filesystem containers, and retains lazy indexed and
+libatspi-only fallbacks. Name, numeric role, state and daemon PID are read fresh
+concurrently; every dependent ancestry link and the final current root attachment
+are still checked. Retained modal controls recheck scope name/role/MODAL state
+before input. Discovery reserves four operation slots for current validation;
+combined outstanding requests remain at most 32. Early stops, failures and
+snapshots share frozen evidence, `call_finish()` consumption and the existing
+100 ms/256-iteration cancellation lifecycle. A result cannot survive cleanup
+past its absolute acceptance deadline. No cached identity authorizes input.
+Admission spans observations and connections, including synchronous wire calls.
+Callbacks left outstanding after bounded teardown retain their slots until
+`call_finish()` consumes the result; exhausted capacity fails closed. Cancellation
+exceptions still trigger bounded draining and remain failures. Regressions check
+production cleanup before any test-side dispatch, repeat lookups with cancellation
+callbacks undelivered, and verify that late completion releases shared capacity
+without changing saved evidence.
+
+The deterministic single-threaded regression uses the full captured 29-node tree
+and lookup/ready records in
+[`discovery-tree.json`](../tests/fixtures/gui/discovery-tree.json), including
+production JSONL hashes. It models observed request intervals on simulated
+60 ms service opportunities, preserves 911 ms of initial registration wait,
+and grows the partial cache in discovery order through all six captured sizes.
+The first 17 rows still omit the target. The revised path reaches and freshly
+validates node 21 in 6229 simulated milliseconds (7140 including registration),
+then repeats in 6120 ms, peaking at nine outstanding requests. The same test
+against the original serial helper returns no target at the unchanged deadline.
+These are model results, not measured GTK improvements. Tests also exercise
+large modal directories, first-target stopping, reordered and malformed replies,
+stale/foreign identity, hung/late operations, failed cleanup and scope changes
+before input, while retaining the complete-snapshot and existing wide-tree tests.
+The production fixture, GC stress, real input, observable conditions and all
+native GTK acceptance rows remain unchanged and require hosted validation.
+
+Local follow-up validation used Python 3.12.15 serially: accessibility (82),
+receipt rejection (9), service trace/driver teardown (5) and allocation receipts
+(10), all passing without GTK or a display. Focused Markdown/JSON formatting,
+`git diff --check` and the documentation link checker also passed. No native
+workload, build, installation, GitHub operation, staging or commit was performed.
+
 Controls acceptance again uses the authoritative production compiler in both
 GC modes. `NONA_GUI_SERVICE_DIAGNOSTIC=1` explicitly requests a separate bounded
 instrumented replay; its `*-service-diagnostic` directory and build identity

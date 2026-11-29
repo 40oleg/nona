@@ -1350,8 +1350,11 @@ class WireDriver(unittest.TestCase):
         gio.Cancellable = SimpleNamespace(new=self.bus.cancellable)
         glib.MainContext = SimpleNamespace(default=lambda: self.bus.context)
         glib.timeout_source_new = self.bus.context.timeout
-        for name, value in [("_atspi", api), ("GLib", glib), ("Gio", gio), ("_connection", connection)]:
-            change = patch.object(access, name, value)
+        # Isolate process-wide admission between independent simulated buses,
+        # never between batches or repeated observations on the same bus.
+        for name, value in [("_atspi", api), ("GLib", glib), ("Gio", gio), ("_connection", connection),
+                            ("_gio_outstanding", set())]:
+            change = patch.object(access, name, value, create=True)
             change.start()
             self.addCleanup(change.stop)
         change = patch.object(access.time, "monotonic", side_effect=lambda: self.now)
@@ -1366,7 +1369,7 @@ class WireDriver(unittest.TestCase):
         return (self.service, path) if path else ("", "/org/a11y/atspi/null")
 
     def rows(self):
-        return [(self.ref(path), self.ref("/root"), self.ref(parent),
+        return [(self.ref(path), self.ref(self.app.path), self.ref(parent),
                  self.nodes[parent][3].index(path) if parent and path in self.nodes[parent][3] else -1,
                  len(children) if parent else 0, ["org.a11y.atspi.Accessible"], name, role, "", [0, 0])
                 for path, (name, role, parent, children) in self.nodes.items() if path in self.exported]
@@ -1387,7 +1390,7 @@ class WireDriver(unittest.TestCase):
         self.now += min(self.delay, timeout / 1000)
         if self.delay > timeout / 1000: raise RuntimeError("wire timeout")
         args = parameters.value if parameters is not None else ()
-        if method == "GetConnectionUnixProcessID": value = 42
+        if method == "GetConnectionUnixProcessID": value = getattr(self, "pid", 42)
         elif method == "GetItems": value = self.rows()
         else:
             self.assertEqual(service, self.service)
@@ -1421,7 +1424,7 @@ class WireDriver(unittest.TestCase):
         return SimpleNamespace(unpack=lambda: (value,))
 
     def lookup(self, name="Service name", role="text", **kwargs):
-        return find(Accessible(self.app), name, role, pid=42, **kwargs)
+        return find(Accessible(self.app), name, role, pid=getattr(self, "pid", 42), **kwargs)
 
     def test_three_row_lazy_cache_uses_returned_refs_when_indexed_children_are_null(self):
         observations = []
@@ -1488,6 +1491,7 @@ class WireDriver(unittest.TestCase):
     def captured_tree(self, fixture="snapshot-tree.json"):
         """Full, unpruned production trees and their original WINDOW bounds."""
         tree = json.loads(Path(__file__).with_name(fixture).read_text(encoding="utf-8"))
+        if isinstance(tree, dict): tree = tree["tree"]
         self.service, app_path = tree[0]["parent"]["reference"]
         self.app.path, self.app.app.bus_name = app_path, self.service
         self.nodes = {app_path: [tree[0]["parent"]["name"], 100, None, [tree[0]["reference"][1]]]}
@@ -1504,6 +1508,84 @@ class WireDriver(unittest.TestCase):
         frame = access.wire_node(tree[0]["reference"], self.app, self.app)
         frame.identity = (tree[0]["name"], "frame")
         return tree, frame
+
+    def test_initial_and_repeat_discovery_on_captured_tree_with_partial_cache_service_intervals(self):
+        capture = json.loads(Path(__file__).with_name("discovery-tree.json").read_text(encoding="utf-8"))
+        tree, _ = self.captured_tree("discovery-tree.json")
+        self.assertEqual(len(tree), 29)
+        self.assertEqual(capture["stress_lookup"]["owned_pid"], 3975)
+        self.pid = capture["stress_lookup"]["owned_pid"]
+        self.assertEqual(len(capture["stress_lookup"]["nodes"]), 19)
+        self.assertEqual(capture["ordinary_lookup"]["elapsed_ms"], 401)
+        # Replay the full tree, not just the 19 nodes reached by the failure.
+        # Request service is single-threaded: replies arrive on 60 ms service
+        # opportunities after the observed 59..505 ms intervals. This model
+        # does not claim these opportunities were measured GLib dispatches.
+        intervals = [q["elapsed_ms"] / 1000 for q in capture["stress_lookup"]["queries"]
+                     if q.get("endpoint") and q["status"] == "ok" and q["elapsed_ms"] >= 59]
+        turns = []
+        def latency(path, method):
+            delay = (capture["stress_lookup"]["bulk"][0]["cache_queries"][min(len(cache_counts), 5)]["elapsed_ms"] / 1000
+                     if method == "GetItems" else intervals[len(turns) % len(intervals)])
+            turns.append((path, method))
+            return ((int((self.now + delay) / 0.06) + 1) * 0.06) - self.now
+        self.bus.latency = latency
+        # The synchronous boundary uses the same clock/service intervals. The
+        # original serial implementation must miss the unchanged 8 s budget.
+        original = self.reply
+        cache_counts, replies = [], [None, 3, 5, 10, 14, 17]
+        # Cache exports grow in discovery/realization order, not the saved
+        # snapshot's DFS output order. In the actual failure 17 rows still did
+        # not include Service name; ordinary discovery reached it at node 21.
+        discovery_order = [tuple(n["reference"]) for n in capture["ordinary_lookup"]["nodes"]]
+        all_rows = sorted(self.rows(), key=lambda row: discovery_order.index(row[0]) if row[0] in discovery_order else len(discovery_order))
+        self.assertFalse(any(row[6] == "Service name" for row in all_rows[:17]))
+        def reply(service, path, interface, method, *args):
+            if method == "GetItems":
+                count = replies[min(len(cache_counts), len(replies) - 1)]
+                cache_counts.append(count)
+                if count is None: raise RuntimeError("cache not exported")
+                return SimpleNamespace(unpack=lambda: (all_rows[:count],))
+            return original(service, path, interface, method, *args)
+        def sync(*args):
+            delay = self.delay
+            service_delay = latency(args[1], args[3])
+            self.now += min(service_delay, args[-2] / 1000)
+            self.delay = 0
+            try:
+                if service_delay > args[-2] / 1000: raise RuntimeError("wire timeout")
+                return reply(*args)
+            finally: self.delay = delay
+        # Async completions must not recursively charge synchronous latency.
+        self.bus.connection = SimpleNamespace(call_sync=reply, call_finish=self.bus.call_finish)
+        observations = []
+        with patch.object(access._connection, "call_sync", side_effect=sync), \
+             patch.object(access.time, "time", side_effect=lambda: capture["stress_awaiting"]["unix_ms"] / 1000 + self.now):
+            for attempt in range(2):
+                self.delay = 0
+                before = self.now
+                with access.budget(8):
+                    if attempt == 0:
+                        # Preserve the budget spent waiting for registration
+                        # after ready; the owned-tree attempt began 911 ms later.
+                        self.now += (capture["stress_lookup"]["started_monotonic_ms"] -
+                                     (capture["stress_lookup"]["deadline_monotonic_ms"] - 8000)) / 1000
+                    found = self.lookup(trace=SimpleNamespace(tree=observations.append))
+                self.assertIsNotNone(found)
+                self.assertEqual(found.identity, ("Service name", "text"))
+                self.assertEqual(observations[-1]["owned_pid"], 3975)
+                self.assertEqual(observations[-1]["nodes"][-1]["validation"], "live")
+                self.assertEqual(json.loads(json.dumps(observations[-1]["nodes"][-1]["live_ancestry"])),
+                                 capture["ordinary_lookup"]["nodes"][-1]["live_ancestry"])
+                self.assertLess(self.now - before, 8)
+                self.assertEqual(observations[-1]["status"], "found")
+        self.assertGreater(self.bus.peak, 1)
+        self.assertLessEqual(self.bus.peak, 32)
+        self.assertEqual(cache_counts[:6], replies)
+        self.assertTrue(any(a.get("items", 0) > 0 for r in observations for a in r["bulk"][0]["cache_queries"]))
+        self.assertEqual(self.bus.active, 0)
+        self.assertEqual(self.bus.context.depth, 0)
+        self.assertEqual(self.bus.finished, len(self.bus.started))
 
     def test_complete_33_node_desktop_tree_preserves_original_content_origin_mismatch(self):
         expected, frame = self.captured_tree("allocation-tree.json")
@@ -1652,6 +1734,9 @@ class WireDriver(unittest.TestCase):
         for fault in ["missing", "late", "error", "absolute"]:
             with self.subTest(fault=fault):
                 self.delay = 0
+                self.bus.latency = lambda path, method: 0
+                self.bus.drop = lambda path, method: False
+                self.bus.ignore_limits = False
                 frame = self.lookup("Owned frame", "frame")
                 before = self.now
                 finished = self.bus.finished
@@ -1728,7 +1813,11 @@ class WireDriver(unittest.TestCase):
         for busy in [False, True]:
             with self.subTest(unrelated_ready_source=busy):
                 self.delay = 0
+                self.bus.latency = lambda path, method: 0
+                self.bus.drop = lambda path, method: False
+                self.bus.ignore_limits = False
                 frame = self.lookup("Owned frame", "frame")
+                finished = self.bus.finished
                 self.bus.ignore_limits = True
                 self.bus.drop = lambda path, method: True
                 before = self.now
@@ -1745,7 +1834,7 @@ class WireDriver(unittest.TestCase):
                 self.assertLessEqual(self.now - before, 0.900001)
                 self.assertLessEqual(len(unrelated), 257)  # one collection dispatch plus bounded cleanup
                 for source in unrelated: source.destroy()
-                self.assertEqual(self.bus.finished, 0)
+                self.assertEqual(self.bus.finished, finished)
                 self.assertEqual(self.bus.context.depth, 0)
                 self.assertFalse(any(not source.destroyed for _, _, source, _ in self.bus.context.events))
 
@@ -1945,6 +2034,68 @@ class WireDriver(unittest.TestCase):
         with self.assertRaises(RuntimeError): button.queryAction().doAction(0)
         self.assertEqual(self.actions, [("/select", (0,))])
 
+    def test_wire_modal_large_directory_and_first_target_do_not_wait_for_siblings(self):
+        for deferred in [False, True]:
+            with self.subTest(deferred=deferred):
+                self.delay = 0.01
+                self.bus.latency = lambda path, method: 0.35 if path.startswith("/file") else 0.01
+                self.nodes["/root"][3] = ["/frame", "/dialog"]
+                self.nodes["/dialog"] = ["Owned chooser", 103, "/root", ["/listing", "/bar"] if deferred else ["/select"]]
+                access._atspi.ROLE_LIST = 210
+                self.nodes["/listing"] = ["", 210, "/dialog", ["/file" + str(i) for i in range(300)]]
+                self.nodes["/bar"] = ["", 101, "/dialog", ["/select"]]
+                self.nodes["/select"] = ["Select", 104, "/bar" if deferred else "/dialog", []]
+                for i in range(300):
+                    path = "/file" + str(i)
+                    self.nodes[path] = ["Select", 104, "/listing" if deferred else "/dialog", []]
+                    if not deferred: self.nodes["/dialog"][3].append(path)
+                self.states["/dialog"] = 1 << 16
+                # Keep all target metadata out of the cache.
+                self.exported = {"/root"}
+                with patch.object(access, "cache_items", return_value=self.rows()):
+                    dialog = self.lookup("Owned chooser", "dialog")
+                    self.assertIsNotNone(dialog)
+                    self.bus.drop = lambda path, method: path.startswith("/file")
+                    before = self.now
+                    button = self.lookup("Select", "push button", within=(dialog, "Owned chooser", "dialog"))
+                self.assertIsNotNone(button)
+                self.assertEqual(access.reference(button), self.ref("/select"))
+                self.assertLess(self.now - before, 0.35)
+                requested = [path for _, path, _, _ in self.bus.started if path.startswith("/file")]
+                self.assertLessEqual(len(requested), 14)
+                if deferred: self.assertEqual(requested, [])
+                self.assertLessEqual(self.bus.peak, 32)
+                self.assertEqual(self.bus.active, 0)
+                self.assertEqual(self.bus.context.depth, 0)
+                self.bus.drop = lambda path, method: False
+                self.bus.started.clear()
+
+    def test_retained_modal_controls_revalidate_scope_state_identity_and_pid_before_input(self):
+        self.delay = 0
+        self.nodes["/root"][3].append("/dialog")
+        self.nodes["/dialog"] = ["Owned chooser", 103, "/root", ["/select"]]
+        self.nodes["/select"] = ["Select", 104, "/dialog", []]
+        self.exported.update(self.nodes)
+        self.states["/dialog"] = 1 << 16
+        dialog = self.lookup("Owned chooser", "dialog")
+        button = self.lookup("Select", "push button", within=(dialog, "Owned chooser", "dialog"))
+        self.assertIsNotNone(button)
+        original = self.reply
+        for fault in ["name", "role", "modal", "pid"]:
+            with self.subTest(fault=fault):
+                if fault == "name": self.nodes["/dialog"][0] = "Replacement"
+                if fault == "role": self.nodes["/dialog"][1] = 102
+                if fault == "modal": self.states["/dialog"] = 0
+                def reply(service, path, interface, method, *args):
+                    if fault == "pid" and method == "GetConnectionUnixProcessID":
+                        return SimpleNamespace(unpack=lambda: (99,))
+                    return original(service, path, interface, method, *args)
+                with patch.object(access._connection, "call_sync", side_effect=reply):
+                    with self.assertRaises(RuntimeError): access.validate_input(button)
+                    with self.assertRaises(RuntimeError): button.doAction(0)
+                self.assertEqual(self.actions, [])
+                self.nodes["/dialog"][:2] = ["Owned chooser", 103]
+                self.states["/dialog"] = 1 << 16
     def test_false_action_results_and_incorrect_text_are_preserved(self):
         original = self.reply
         def negative(service, path, interface, method, *args):
@@ -1966,6 +2117,205 @@ class WireDriver(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 access.assert_text(entry, "日本語", observations, "bad native text")
             self.assertEqual(observations[-1]["actual"], "")
+
+    def test_malformed_current_wire_replies_never_certify_a_cached_candidate(self):
+        self.delay = 0
+        self.exported.update(self.nodes)
+        original = self.reply
+        for fault in ["properties", "name", "parent", "role", "state", "root", "foreign-root", "envelope"]:
+            with self.subTest(fault=fault):
+                def reply(service, path, interface, method, *args):
+                    result = original(service, path, interface, method, *args)
+                    if path == "/entry":
+                        if method == "GetAll":
+                            if fault == "properties": return SimpleNamespace(unpack=lambda: (None,))
+                            if fault == "envelope": return SimpleNamespace(unpack=lambda: ())
+                            if fault in ["name", "parent"]:
+                                value = result.unpack()[0]
+                                value["Name" if fault == "name" else "Parent"] = None
+                                return SimpleNamespace(unpack=lambda: (value,))
+                        if fault == "role" and method == "GetRole": return SimpleNamespace(unpack=lambda: ("text",))
+                        if fault == "state" and method == "GetState": return SimpleNamespace(unpack=lambda: (None,))
+                    if path == "/root" and method == "GetChildren" and fault in ["root", "foreign-root"]:
+                        return SimpleNamespace(unpack=lambda: (None if fault == "root" else [(":1.99", "/frame")],))
+                    return result
+                errors, observations = [], []
+                with patch.object(access._connection, "call_sync", side_effect=reply):
+                    found = self.lookup(errors=errors, trace=SimpleNamespace(tree=observations.append))
+                self.assertIsNone(found)
+                self.assertTrue(errors)
+                self.assertNotEqual(observations[-1]["status"], "found")
+                self.assertEqual(self.bus.active, 0)
+                self.assertLessEqual(self.bus.peak, 32)
+                self.assertEqual(self.bus.context.depth, 0)
+
+    def test_hung_and_late_discovery_validation_freezes_evidence_and_rechecks_focus(self):
+        self.delay = 0
+        self.exported.update(self.nodes)
+        for late in [False, True]:
+            with self.subTest(late=late):
+                self.bus.ignore_limits = late
+                self.bus.drop = lambda path, method: not late and path == "/entry" and method == "GetState"
+                self.bus.latency = lambda path, method: 0.95 if late and path == "/entry" and method == "GetState" else 0.01
+                observations = []
+                before = self.now
+                found = self.lookup(trace=SimpleNamespace(tree=observations.append))
+                self.assertIsNone(found)
+                self.assertLess(self.now - before, 3)
+                saved = json.dumps(observations)
+                self.bus.ignore_limits = False
+                self.bus.drop = lambda path, method: False
+                self.bus.latency = lambda path, method: 0.03
+                self.states["/entry"] = 1 << 12
+                node = access.focused(Accessible(self.app), "Service name", "text", 12, pid=42)
+                self.assertIsNotNone(node)
+                self.states["/entry"] = 0
+                self.assertIsNone(access.focused(Accessible(self.app), "Service name", "text", 12, pid=42))
+                self.assertEqual(json.dumps(observations), saved)
+                self.assertEqual(self.bus.active, 0)
+                self.assertEqual(self.bus.finished, len(self.bus.started))
+                self.assertEqual(self.bus.context.depth, 0)
+
+    def test_failed_discovery_cleanup_cannot_return_a_found_target_or_keep_context_pushed(self):
+        self.delay = 0
+        self.bus.latency = lambda path, method: 0.04 if path == "/button" else 0
+        self.bus.cancel_delay = 0.02
+        original = self.bus.cancellable
+        for cancel_first in [True, False]:
+            with self.subTest(cancellation_queued_before_error=cancel_first):
+                self.exported = {"/root"}
+                first = len(self.bus.cancellables) + 1
+                def cancellable():
+                    token = original()
+                    # Let current validation succeed, then fail speculative
+                    # discovery cancellation with a sibling callback outstanding.
+                    if len(self.bus.cancellables) != first: return token
+                    cancel = token.cancel
+                    def fail():
+                        if cancel_first: cancel()
+                        raise RuntimeError("cleanup failed")
+                    token.cancel = fail
+                    return token
+                observations = []
+                before = self.now
+                with patch.object(access.Gio.Cancellable, "new", side_effect=cancellable):
+                    self.assertIsNone(self.lookup(trace=SimpleNamespace(tree=observations.append)))
+                self.assertIn("cleanup failed", str(observations[-1]["errors"]))
+                self.assertNotEqual(observations[-1]["status"], "found")
+                self.assertEqual(self.actions, [])
+                self.assertAlmostEqual(self.now - before, 0.02 if cancel_first else 0.04)
+                # Check production cleanup before dispatching anything in tests.
+                self.assertEqual(self.bus.active, 0)
+                self.assertEqual(self.bus.finished, len(self.bus.started))
+                self.assertEqual(self.bus.context.depth, 0)
+
+    def test_repeated_lookups_share_admission_until_delayed_cancellations_are_finished(self):
+        self.delay = 0
+        self.exported.update(self.nodes)
+        self.bus.drop = lambda path, method: True
+        self.bus.cancel_delay = 100
+        observations = []
+        for _ in range(12):
+            before = self.now
+            self.assertIsNone(self.lookup(trace=SimpleNamespace(tree=observations.append)))
+            self.assertLessEqual(self.now - before, 8.100001)
+            self.assertEqual(self.bus.context.depth, 0)
+            self.assertLessEqual(self.bus.active, 32, "undelivered cancellations still occupy shared capacity")
+            self.assertEqual(self.bus.finished, 0, "production cleanup cannot consume undelivered results")
+        self.assertEqual(self.bus.active, 32)
+        self.assertEqual(len(self.bus.started), 32)
+        self.assertIn("outstanding operation limit", str(observations[-1]["errors"]))
+        issued = len(self.calls)
+        self.assertIsNone(self.lookup())
+        self.assertEqual(len(self.calls), issued, "synchronous wire queries must also respect occupied capacity")
+        frozen = json.dumps(observations)
+        # Only after checking production cleanup, deliver the old cancellations.
+        # They must release capacity through call_finish without changing proof.
+        while any(not source.destroyed for _, _, source, _ in self.bus.context.events):
+            self.bus.context.iteration(True)
+        self.assertEqual(self.bus.active, 0)
+        self.assertEqual(self.bus.finished, 32)
+        self.assertEqual(json.dumps(observations), frozen)
+        self.bus.drop = lambda path, method: False
+        self.bus.latency = lambda path, method: 0.01
+        self.assertIsNotNone(self.lookup())
+        # A full snapshot window must be reusable too, with no leaked admission.
+        entry = access.wire_node(self.ref("/entry"), self.app, self.app)
+        calls = [(index, entry, "org.a11y.atspi.Accessible", "GetRole", None, "(u)") for index in range(40)]
+        self.assertEqual(access.snapshot_calls(calls), dict.fromkeys(range(40), 105))
+        self.assertEqual(self.bus.peak, 32)
+        self.assertEqual(self.bus.active, 0)
+        self.assertEqual(self.bus.finished, len(self.bus.started))
+
+    def test_validation_checks_root_attachment_after_current_ancestry(self):
+        self.delay = 0
+        self.exported.update(self.nodes)
+        original = self.reply
+        def reply(service, path, interface, method, *args):
+            if path == "/box" and method == "Get": self.nodes["/root"][3] = []
+            return original(service, path, interface, method, *args)
+        with patch.object(access._connection, "call_sync", side_effect=reply):
+            self.assertIsNone(self.lookup())
+        self.assertEqual(self.actions, [])
+
+    def test_early_stop_cleanup_cannot_return_a_result_after_the_absolute_deadline(self):
+        self.delay = 0
+        self.exported = {"/root"}
+        self.bus.latency = lambda path, method: 0.2 if path == "/button" else 0
+        self.bus.cancel_delay = 0.1
+        with patch.object(access, "cache_items", return_value=self.rows()), access.budget(0.05):
+            self.assertIsNone(self.lookup())
+        self.assertLessEqual(self.now, 0.15)
+        self.assertEqual(self.bus.active, 0)
+
+    def test_wire_indexed_fallback_is_lazy_and_candidate_order_ignores_reply_order(self):
+        self.delay = 0.01
+        self.exported = {"/root"}
+        self.nodes["/box"][3] = ["/entry"] + ["/sibling" + str(i) for i in range(300)]
+        for path in self.nodes["/box"][3][1:]: self.nodes[path] = ["Service name", 105, "/box", []]
+        original = self.reply
+        def reply(service, path, interface, method, *args):
+            if path == "/box" and method == "GetChildren": raise RuntimeError("UnknownMethod")
+            return original(service, path, interface, method, *args)
+        with patch.object(access, "cache_items", return_value=self.rows()), \
+             patch.object(access._connection, "call_sync", side_effect=reply):
+            found = self.lookup()
+        self.assertEqual(access.reference(found), self.ref("/entry"))
+        self.assertEqual(sum(path == "/box" and method == "GetChildAtIndex" for path, _, method, _ in self.calls), 1)
+        self.assertFalse(any(path.startswith("/sibling") for _, path, _, _ in self.bus.started))
+        # Supported wide tree: later matches finish first, but cannot displace
+        # child zero. A speculative sibling can also fail without hiding it.
+        self.bus.latency = lambda path, method: 0.3 if path == "/entry" else 0.01
+        self.calls.clear()
+        with patch.object(access, "cache_items", return_value=self.rows()[:1]):
+            found = self.lookup()
+        self.assertEqual(access.reference(found), self.ref("/entry"))
+        self.assertLessEqual(self.bus.peak, 32)
+        self.assertEqual(self.bus.active, 0)
+
+    def test_many_malformed_modal_nodes_do_not_accumulate_unconsumed_role_requests(self):
+        self.delay = 0.001
+        self.nodes["/root"][3].append("/dialog")
+        bad = ["/bad" + str(i) for i in range(40)]
+        self.nodes["/dialog"] = ["Owned chooser", 103, "/root", bad + ["/select"]]
+        self.nodes["/select"] = ["Select", 104, "/dialog", []]
+        for path in bad: self.nodes[path] = ["", 101, "/dialog", []]
+        self.states["/dialog"] = 1 << 16
+        self.exported = {"/root"}
+        original = self.reply
+        def reply(service, path, interface, method, *args):
+            if path in bad and method == "GetAll": return SimpleNamespace(unpack=lambda: (None,))
+            return original(service, path, interface, method, *args)
+        self.bus.drop = lambda path, method: path in bad and method == "GetRole"
+        with patch.object(access, "cache_items", return_value=self.rows()), \
+             patch.object(access._connection, "call_sync", side_effect=reply):
+            dialog = self.lookup("Owned chooser", "dialog")
+            button = self.lookup("Select", "push button", within=(dialog, "Owned chooser", "dialog"))
+        self.assertIsNotNone(button)
+        self.assertEqual(access.reference(button), self.ref("/select"))
+        self.assertFalse(any(path in bad and method == "GetRole" for _, path, method, _ in self.bus.started))
+        self.assertLessEqual(self.bus.peak, 32)
+        self.assertEqual(self.bus.active, 0)
 
     def test_connection_failure_after_ownership_keeps_the_native_fallback(self):
         entry = Accessible(name="Service name", role="text")
