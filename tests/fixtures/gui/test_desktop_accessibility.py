@@ -5,6 +5,7 @@ import tempfile
 import json
 import threading
 import time
+import heapq
 from pathlib import Path
 from unittest.mock import patch
 import desktop_accessibility as access
@@ -13,6 +14,103 @@ from desktop_accessibility import desktop, find, walk, x11_point
 
 def rect(x, y, width, height):
     return SimpleNamespace(x=x, y=y, width=width, height=height)
+
+
+class SnapshotContext:
+    """Deterministic GIO callback/timeout scheduling without GI or a display."""
+    def __init__(self, driver):
+        self.driver, self.events, self.sequence, self.depth = driver, [], 0, 0
+
+    def schedule(self, delay, callback):
+        source = SimpleNamespace(destroyed=False)
+        source.destroy = lambda: setattr(source, "destroyed", True)
+        self.sequence += 1
+        heapq.heappush(self.events, (self.driver.now + delay, self.sequence, source, callback))
+        return source
+
+    def timeout(self, milliseconds):
+        source = SimpleNamespace()
+        source.set_callback = lambda callback: setattr(source, "callback", callback)
+        source.attach = lambda context: setattr(source, "event", context.schedule(milliseconds / 1000, source.callback))
+        source.destroy = lambda: source.event.destroy()
+        return source
+
+    def pending(self):
+        return any(not source.destroyed and due <= self.driver.now for due, _, source, _ in self.events)
+
+    def iteration(self, block):
+        while self.events:
+            due, _, source, callback = self.events[0]
+            if source.destroyed:
+                heapq.heappop(self.events)
+                continue
+            if not block and due > self.driver.now: return False
+            heapq.heappop(self.events)
+            self.driver.now = max(self.driver.now, due)
+            callback()
+            return True
+        if block: raise AssertionError("unbounded callback wait without a timeout source")
+        return False
+
+    def push_thread_default(self): self.depth += 1
+    def pop_thread_default(self): self.depth -= 1
+
+
+class SnapshotBus:
+    """Only the GIO boundary is substituted; the collector and wire checks run."""
+    def __init__(self, driver, connection):
+        self.driver, self.connection = driver, connection
+        self.context = SnapshotContext(driver)
+        self.started, self.cancellables = [], []
+        self.active = self.peak = 0
+        self.finished = 0
+        self.cancel_delay = 0
+        self.latency = lambda path, method: driver.delay
+        self.drop = lambda path, method: False
+        self.ignore_limits = False
+
+    def cancellable(self):
+        token = SimpleNamespace(cancelled=False, callbacks=[])
+        def cancel():
+            token.cancelled = True
+            for callback in token.callbacks: callback()
+        token.cancel = cancel
+        self.cancellables.append(token)
+        return token
+
+    def call(self, service, path, interface, method, parameters, signature, flags, timeout, cancel, callback, data=None):
+        self.started.append((service, path, method, timeout))
+        self.active += 1
+        self.peak = max(self.peak, self.active)
+        done = False
+        def finish(cancelled=False):
+            nonlocal done
+            if done: return
+            done = True
+            self.active -= 1
+            before, delay = self.driver.now, self.driver.delay
+            try:
+                self.driver.delay = 0
+                if cancelled: raise RuntimeError("GIO cancelled")
+                if latency > timeout / 1000 and not self.ignore_limits: raise RuntimeError("GIO timeout")
+                result = self.connection.call_sync(service, path, interface, method, parameters, signature, flags, timeout, cancel)
+            except Exception as error:
+                result = error
+            finally:
+                self.driver.now, self.driver.delay = before, delay
+            callback(self.connection, result, data)
+        latency = self.latency(path, method)
+        if not self.drop(path, method):
+            self.context.schedule(latency if self.ignore_limits else min(latency, timeout / 1000), finish)
+        if not self.ignore_limits:
+            def cancelled():
+                if not done: self.context.schedule(self.cancel_delay, lambda: finish(True))
+            cancel.callbacks.append(cancelled)
+
+    def call_finish(self, result):
+        self.finished += 1
+        if isinstance(result, Exception): raise result
+        return result
 
 
 class Accessible:
@@ -1247,6 +1345,11 @@ class WireDriver(unittest.TestCase):
                                VariantType=SimpleNamespace(new=lambda signature: signature))
         gio = SimpleNamespace(DBusCallFlags=SimpleNamespace(NONE=0))
         connection = SimpleNamespace(is_closed=lambda: False, call_sync=self.reply)
+        self.bus = SnapshotBus(self, connection)
+        connection.call, connection.call_finish = self.bus.call, self.bus.call_finish
+        gio.Cancellable = SimpleNamespace(new=self.bus.cancellable)
+        glib.MainContext = SimpleNamespace(default=lambda: self.bus.context)
+        glib.timeout_source_new = self.bus.context.timeout
         for name, value in [("_atspi", api), ("GLib", glib), ("Gio", gio), ("_connection", connection)]:
             change = patch.object(access, name, value)
             change.start()
@@ -1307,7 +1410,7 @@ class WireDriver(unittest.TestCase):
                 value = [bits & 0xffffffff, bits >> 32]
             elif method == "GetExtents":
                 self.assertEqual(args, (1,))
-                value = (12, 13, 300, 36)
+                value = getattr(self, "bounds", {}).get(path, (12, 13, 300, 36))
             elif method == "SetTextContents":
                 self.text, value = args[0], True
             elif method == "GetText": value = self.text[args[0]:args[1]]
@@ -1382,6 +1485,269 @@ class WireDriver(unittest.TestCase):
         self.assertEqual(sum(path == "/box" and method == "GetRole" for path, _, method, _ in self.calls), 1)
         self.assertIsNotNone(frame.identity)
 
+    def captured_tree(self):
+        """The ordinary-GC production receipt's full 29-node tree and bounds."""
+        tree = json.loads(Path(__file__).with_name("snapshot-tree.json").read_text(encoding="utf-8"))
+        self.service, app_path = tree[0]["parent"]["reference"]
+        self.app.path, self.app.app.bus_name = app_path, self.service
+        self.nodes = {app_path: [tree[0]["parent"]["name"], 100, None, [tree[0]["reference"][1]]]}
+        self.bounds = {}
+        for row in tree:
+            role = row["role"]
+            constant = "ROLE_" + role.upper().replace(" ", "_")
+            if not hasattr(access._atspi, constant): setattr(access._atspi, constant, 200 + len(self.nodes))
+            path, parent = row["reference"][1], row["parent"]["reference"][1]
+            self.nodes[path] = [row["name"], getattr(access._atspi, constant), parent, []]
+            if parent != app_path: self.nodes[parent][3].append(path)
+            self.bounds[path] = tuple(row["window_bounds"])
+        self.exported = set(self.nodes)
+        frame = access.wire_node(tree[0]["reference"], self.app, self.app)
+        frame.identity = ("Nona controls probe", "frame")
+        return tree, frame
+
+    def test_snapshot_pipelines_the_full_captured_tree_under_gc_service_latency(self):
+        expected, frame = self.captured_tree()
+        # Shape from the failed receipt: successful requests take 1..358 ms,
+        # including repeated 190/197/357/358 ms service turns. Serial traversal
+        # cannot finish 157 requests within eight seconds.
+        delays = [0.197, 0.190, 0.357, 0.051, 0.062, 0.017, 0.097, 0.197, 0.190, 0.358]
+        self.delay = 0.190
+        self.bus.latency = lambda path, method: delays[len(self.bus.started) % len(delays)]
+        with tempfile.TemporaryDirectory() as directory:
+            result = access.write_snapshot(Path(directory) / "tree.json", frame, 1, pid=42)
+        self.assertTrue(result["complete"])
+        self.assertEqual(json.loads(json.dumps(result["tree"])), expected)
+        self.assertEqual(result["query_count"], 157)
+        self.assertLess(result["elapsed_ms"], 8000)
+        self.assertGreater(self.bus.peak, 1)
+        self.assertLessEqual(self.bus.peak, 32)
+        self.assertEqual(self.bus.active, 0)
+        self.assertEqual(self.bus.context.depth, 0)
+
+    def test_snapshot_order_and_full_proof_survive_reordered_358ms_replies(self):
+        expected, frame = self.captured_tree()
+        self.delay = 0.358
+        self.bus.latency = lambda path, method: 0.190 if method in ["GetChildren", "GetRole"] else 0.358
+        with tempfile.TemporaryDirectory() as directory:
+            result = access.write_snapshot(Path(directory) / "tree.json", frame, 1, pid=42)
+        self.assertEqual(json.loads(json.dumps(result["tree"])), expected)
+        self.assertEqual(result["query_count"], 157)
+        self.assertLess(result["elapsed_ms"], 8000)
+
+    def test_snapshot_bounds_breadth_and_reads_new_data_on_the_next_observation(self):
+        self.delay = 0
+        frame = self.lookup("Owned frame", "frame")
+        self.calls.clear()
+        self.nodes["/box"][3] = ["/leaf" + str(i) for i in range(80)]
+        for path in self.nodes["/box"][3]: self.nodes[path] = [path, 106, "/box", []]
+        self.bus.latency = lambda path, method: 0.01
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tree.json"
+            first = access.write_snapshot(path, frame, 1, pid=42)
+            self.assertEqual([r["name"] for r in first["tree"][2:]], ["/leaf" + str(i) for i in range(80)])
+            self.assertEqual(first["query_count"], 422)
+            self.assertEqual(self.bus.peak, 32)
+            self.nodes["/leaf0"][0], self.nodes["/leaf0"][1] = "Fresh", 104
+            self.nodes["/box"][3] = ["/leaf0"]
+            self.bounds = {"/leaf0": (10, 20, 30, 40)}
+            before = len(self.bus.started)
+            second = access.write_snapshot(path, frame, 1, pid=42)
+        self.assertEqual(len(second["tree"]), 3)
+        self.assertEqual(second["tree"][-1]["name"], "Fresh")
+        self.assertEqual(second["tree"][-1]["role"], "push button")
+        self.assertEqual(second["tree"][-1]["window_bounds"], [10, 20, 30, 40])
+        self.assertEqual(len(self.bus.started) - before, 15)
+        self.assertFalse(any(method == "GetItems" for _, _, method, _ in self.calls))
+
+    def test_snapshot_rechecks_root_identity_and_ownership_after_the_last_node(self):
+        for fault in ["initial-pid", "end-pid", "name", "role", "defunct", "removed"]:
+            with self.subTest(fault=fault):
+                self.delay = 0
+                frame = self.lookup("Owned frame", "frame")
+                original = self.reply
+                ownership = []
+                def reply(service, path, interface, method, *args):
+                    if method == "GetConnectionUnixProcessID":
+                        ownership.append(path)
+                        if fault == "initial-pid" or (fault == "end-pid" and len(ownership) == 2):
+                            return SimpleNamespace(unpack=lambda: (99,))
+                    if path == "/button" and method == "GetChildren":
+                        if fault == "name": self.nodes["/frame"][0] = "Replacement"
+                        if fault == "role": self.nodes["/frame"][1] = 103
+                        if fault == "defunct": self.states["/frame"] = 1 << 6
+                        if fault == "removed": self.nodes["/root"][3] = []
+                    return original(service, path, interface, method, *args)
+                try:
+                    with tempfile.TemporaryDirectory() as directory, patch.object(access._connection, "call_sync", side_effect=reply):
+                        path = Path(directory) / "tree.json"
+                        before = len(self.bus.started)
+                        with self.assertRaisesRegex(RuntimeError, "unowned snapshot|snapshot window changed|detached accessible"):
+                            access.write_snapshot(path, frame, 1, pid=42)
+                        self.assertFalse(json.loads(path.read_text())["complete"])
+                        if fault == "initial-pid": self.assertEqual(len(self.bus.started), before)
+                        if fault == "end-pid": self.assertEqual(len(ownership), 2)
+                finally:
+                    self.nodes["/frame"][0:2], self.nodes["/root"][3], self.states = ["Owned frame", 102], ["/frame"], {}
+
+    def test_snapshot_rejects_cycles_duplicates_depth_and_node_overflow_before_querying_them(self):
+        for fault in ["cycle", "duplicate", "depth", "nodes"]:
+            with self.subTest(fault=fault):
+                self.delay = 0
+                frame = self.lookup("Owned frame", "frame")
+                original_nodes = self.nodes.copy()
+                original_children = self.nodes["/box"][3]
+                if fault == "cycle": self.nodes["/box"][3] = ["/frame"]
+                if fault == "duplicate": self.nodes["/box"][3] = ["/entry", "/entry"]
+                if fault == "nodes": self.nodes["/box"][3] = ["/overflow" + str(i) for i in range(4096)]
+                if fault == "depth":
+                    self.nodes["/box"][3] = ["/deep2"]
+                    for i in range(2, 26):
+                        self.nodes["/deep" + str(i)] = ["", 101, "/box" if i == 2 else "/deep" + str(i - 1),
+                                                        [] if i == 25 else ["/deep" + str(i + 1)]]
+                self.bus.started.clear()
+                try:
+                    with tempfile.TemporaryDirectory() as directory:
+                        path = Path(directory) / "tree.json"
+                        with self.assertRaisesRegex(RuntimeError, "cyclic or over-depth|node limit"):
+                            access.write_snapshot(path, frame, 1, pid=42)
+                        self.assertFalse(json.loads(path.read_text())["complete"])
+                    self.assertFalse(any(path.startswith("/overflow") or path == "/deep25"
+                                         for _, path, _, _ in self.bus.started))
+                    self.assertLessEqual(sum(path == "/frame" for _, path, _, _ in self.bus.started), 5)
+                finally:
+                    self.nodes = original_nodes
+                    self.nodes["/box"][3] = original_children
+
+    def test_snapshot_waits_for_every_reply_and_cancels_without_accepting_late_data(self):
+        for fault in ["missing", "late", "error", "absolute"]:
+            with self.subTest(fault=fault):
+                self.delay = 0
+                frame = self.lookup("Owned frame", "frame")
+                before = self.now
+                finished = self.bus.finished
+                self.bus.started.clear()
+                self.bus.ignore_limits = fault == "late"
+                self.bus.drop = lambda path, method: fault == "missing" and method == "GetExtents"
+                self.bus.latency = lambda path, method: 0.801 if fault == "late" else 0.2
+                original = self.reply
+                def reply(service, path, interface, method, *args):
+                    if fault == "error" and method == "GetRole" and path == "/box":
+                        raise RuntimeError("role reply failed")
+                    return original(service, path, interface, method, *args)
+                errors, receipts = [], []
+                with tempfile.TemporaryDirectory() as directory, patch.object(access._connection, "call_sync", side_effect=reply):
+                    path = Path(directory) / "tree.json"
+                    with access.budget(0.35 if fault == "absolute" else 8):
+                        with self.assertRaises(RuntimeError):
+                            access.write_snapshot(path, frame, 1, pid=42, errors=errors,
+                                                  trace=SimpleNamespace(emit=lambda *a, **v: receipts.append(v)))
+                    saved = path.read_bytes()
+                    self.assertFalse(json.loads(saved)["complete"])
+                    self.assertTrue(errors)
+                    self.assertTrue(any(q["status"] != "ok" for q in receipts[-1]["queries"]))
+                    limit = 0.35 if fault == "absolute" else 0.8
+                    self.assertLessEqual(self.now - before, limit + 0.1)
+                    self.assertTrue(all(q["elapsed_ms"] <= round(limit * 1000) for q in receipts[-1]["queries"]))
+                    self.assertTrue(self.bus.cancellables[-1].cancelled)
+                    self.assertEqual(self.bus.active, 0, "production must dispatch cancellation callbacks")
+                    self.assertEqual(self.bus.finished - finished, len(self.bus.started), "every result needs call_finish")
+                    self.assertEqual(json.loads(json.dumps(receipts[-1])), json.loads(saved))
+                    self.assertEqual(self.bus.context.depth, 0)
+
+    def test_snapshot_retains_an_early_missing_rpc_after_later_requests_finish(self):
+        self.delay = 0
+        frame = self.lookup("Owned frame", "frame")
+        self.nodes["/box"][3] = ["/leaf" + str(i) for i in range(80)]
+        for path in self.nodes["/box"][3]: self.nodes[path] = [path, 106, "/box", []]
+        self.bus.latency = lambda path, method: 0.01
+        self.bus.drop = lambda path, method: path == "/leaf0" and method == "GetExtents"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tree.json"
+            with self.assertRaisesRegex(RuntimeError, "snapshot RPC timed out"):
+                access.write_snapshot(path, frame, 1, pid=42)
+            result = json.loads(path.read_text())
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["query_count"], 417)  # all nodes requested, no final root validation
+        self.assertLessEqual(len(result["queries"]), 32)
+        self.assertTrue(any(q["endpoint"]["path"] == "/leaf0" and
+                            q["operation"] == "org.a11y.atspi.Component.GetExtents" and
+                            q["status"] == "error" and q["elapsed_ms"] >= 800
+                            for q in result["queries"]))
+        self.assertEqual(self.bus.active, 0)
+
+    def test_snapshot_cleanup_waits_for_delayed_cancellation_after_the_acceptance_deadline(self):
+        self.delay = 0
+        frame = self.lookup("Owned frame", "frame")
+        self.bus.cancel_delay = 0.02
+        self.bus.drop = lambda path, method: True
+        before = self.now
+        with tempfile.TemporaryDirectory() as directory, access.budget(0.35):
+            path = Path(directory) / "failed.json"
+            with self.assertRaisesRegex(RuntimeError, "snapshot deadline exhausted"):
+                access.write_snapshot(path, frame, 1, pid=42)
+            result = json.loads(path.read_text())
+        self.assertFalse(result["complete"])
+        self.assertTrue(all(q["elapsed_ms"] <= 350 for q in result["queries"]))
+        self.assertTrue(any(q["status"] == "deadline-exhausted" for q in result["queries"]))
+        self.assertAlmostEqual(self.now - before, 0.37)
+        self.assertEqual(self.bus.active, 0)
+        self.assertEqual(self.bus.finished, len(self.bus.started))
+        self.assertEqual(self.bus.context.depth, 0)
+
+    def test_snapshot_cleanup_is_bounded_even_when_cancellation_does_not_reply(self):
+        for busy in [False, True]:
+            with self.subTest(unrelated_ready_source=busy):
+                self.delay = 0
+                frame = self.lookup("Owned frame", "frame")
+                self.bus.ignore_limits = True
+                self.bus.drop = lambda path, method: True
+                before = self.now
+                unrelated = []
+                def ready():
+                    unrelated.append(self.bus.context.schedule(0, ready))
+                if busy: self.bus.context.schedule(0.8, ready)
+                with tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / "failed.json"
+                    with self.assertRaisesRegex(RuntimeError, "snapshot RPC timed out"):
+                        access.write_snapshot(path, frame, 1, pid=42)
+                    result = json.loads(path.read_text())
+                self.assertFalse(result["complete"])
+                self.assertLessEqual(self.now - before, 0.900001)
+                self.assertLessEqual(len(unrelated), 257)  # one collection dispatch plus bounded cleanup
+                for source in unrelated: source.destroy()
+                self.assertEqual(self.bus.finished, 0)
+                self.assertEqual(self.bus.context.depth, 0)
+                self.assertFalse(any(not source.destroyed for _, _, source, _ in self.bus.context.events))
+
+    def test_late_failed_snapshot_callbacks_cannot_supply_the_next_snapshot(self):
+        self.delay = 0
+        frame = self.lookup("Owned frame", "frame")
+        self.bus.ignore_limits = True
+        self.bus.latency = lambda path, method: 0.95
+        receipts = []
+        with tempfile.TemporaryDirectory() as directory:
+            failed_path = Path(directory) / "failed.json"
+            with self.assertRaisesRegex(RuntimeError, "snapshot RPC timed out"):
+                access.write_snapshot(failed_path, frame, 1, pid=42,
+                                      trace=SimpleNamespace(emit=lambda *a, **v: receipts.append(v)))
+            self.assertLessEqual(self.now, 0.9)
+            self.assertEqual(self.bus.active, 5, "replies beyond bounded teardown remain unaccepted")
+            self.assertEqual(self.bus.context.depth, 0)
+            saved = failed_path.read_bytes()
+            frozen = json.dumps(receipts)
+            self.nodes["/entry"][0] = "New caption"
+            self.bus.ignore_limits = False
+            self.bus.latency = lambda path, method: 0.1
+            current = access.write_snapshot(Path(directory) / "current.json", frame, 1, pid=42)
+            self.assertTrue(current["complete"])
+            self.assertEqual(current["tree"][2]["name"], "New caption")
+            self.assertEqual(current["query_count"], 32)
+            self.assertEqual(failed_path.read_bytes(), saved)
+            self.assertEqual(json.dumps(receipts), frozen)
+            self.assertEqual(self.bus.active, 0)
+            self.assertEqual(self.bus.finished, len(self.bus.started))
+            self.assertEqual(self.bus.context.depth, 0)
+
     def test_unknown_wire_role_fails_instead_of_substituting_a_gtk_role_string(self):
         self.delay = 0
         node = access.wire_node(self.ref("/entry"), self.app, self.app)
@@ -1391,7 +1757,7 @@ class WireDriver(unittest.TestCase):
         self.assertFalse(any(method == "GetRoleName" for _, _, method, _ in self.calls))
 
     def test_snapshot_failures_are_bounded_and_never_publish_a_partial_tree_as_complete(self):
-        for fault in ["timeout", "foreign", "detached", "defunct", "children", "role", "bounds", "removed"]:
+        for fault in ["timeout", "foreign", "detached", "defunct", "children", "role", "bounds", "removed", "count", "unknown-role", "invalid-state"]:
             with self.subTest(fault=fault):
                 self.delay = 0
                 frame = self.lookup("Owned frame", "frame")
@@ -1404,6 +1770,12 @@ class WireDriver(unittest.TestCase):
                             raise RuntimeError("wire timeout retained")
                         if fault == "detached" and method == "GetAll":
                             return SimpleNamespace(unpack=lambda: ({"Name":"Service name", "Parent":self.ref("/frame"), "ChildCount":0},))
+                        if fault == "count" and method == "GetAll":
+                            return SimpleNamespace(unpack=lambda: ({"Name":"Service name", "Parent":self.ref("/box"), "ChildCount":1},))
+                        if fault == "unknown-role" and method == "GetRole":
+                            return SimpleNamespace(unpack=lambda: (0xffff,))
+                        if fault == "invalid-state" and method == "GetState":
+                            return SimpleNamespace(unpack=lambda: ([0],))
                         if fault == "defunct" and method == "GetState":
                             return SimpleNamespace(unpack=lambda: ([1 << 6, 0],))
                         if fault == "children" and method == "GetChildren":

@@ -870,14 +870,68 @@ X11 window discovery also intersects title and owned PID. GTK 4.14's supported
 and [Component.GetExtents](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicomponent.c)
 are used; role evidence maps GetRole's AT-SPI number, not GTK's role-name string.
 
+The subsequent production bridge run `46274822816`, job `141383595441`, at
+`d396432c` reported 133 passed, one failed and zero skipped. Its raw records in
+`work/bridge-d396432c` show all five initial controls discovered with forced GC,
+followed by an eight-second complete-snapshot failure in GetExtents: 66 RPCs and
+11 completed nodes. Ordinary GC collected all 29 nodes with 157 RPCs in 1187 ms
+and proceeded to input. Successful stressed requests often took 190–358 ms;
+the remaining serial collection multiplied those service waits across the tree.
+
+Both `drive-controls.py` and `desktop.py` now use the same bounded pipeline for
+passive snapshots. It admits at most 32 independent asynchronous GIO requests
+on the existing AT-SPI connection, retaining the five real requests per node:
+Accessible properties, numeric role, state, Component extents and every child
+reference. Each child must match its live Parent and owned service; states must
+be non-defunct and child counts exact. Only that snapshot's replies supply
+parent descriptions. Replies may arrive out of order; output remains in the
+original child-order depth-first traversal. Depth remains bounded at 24 and
+the observation rejects more than 4096 nodes. Start/end window identity,
+ancestry, visibility and daemon PID validation remain live and independent.
+
+The 800 ms per-RPC cap and absolute eight-second observation budget remain.
+A GLib timeout source also bounds a missing callback. Failures cancel outstanding
+calls and write incomplete tree/query/error receipts. After collection stops,
+production cleanup dispatches cancellation callbacks on the driver's existing
+default context for at most 100 ms and 256 iterations, consuming each result
+with `call_finish()`. This separate teardown allowance admits no new requests
+or acceptance results and leaves the query evidence frozen at collection end.
+Missing callbacks cannot hang cleanup; exceptionally late callbacks still
+consume their GIO result without changing saved evidence. Cleanup neither
+abandons a private context nor closes the shared connection. No snapshot result
+survives into another observation or authorizes physical input, actions, modal
+ancestry or native IME operations.
+
+The display-free Python regressions replay the full captured ordinary tree in
+`tests/fixtures/gui/snapshot-tree.json`, including exact references, roles,
+parent descriptions, order and bounds. A deterministic GC-shaped latency model
+completes its unchanged 157 requests in 5143 simulated milliseconds; reordered
+190/358 ms replies complete in 7160 simulated milliseconds. These are controlled
+regression results, not measured GTK latency. Tests also cover missing/late
+replies, cancellation and immutable failure receipts, fresh subsequent snapshots,
+the request/depth/node limits and changed root ownership. Cancellation regressions
+assert production draining directly, including delayed callbacks after budget
+exhaustion, missing callbacks and continuously ready unrelated GLib sources;
+tests do not drain callbacks to establish cleanup. Real hosted production
+proof for both GC modes and all eight desktop rows remains pending. The earlier
+failed run remains failed; no platform, workload or validation was removed.
+
+Snapshot follow-up verification on Windows used only serial Python 3.12.15
+tests: `test_desktop_accessibility.py` (69), `test_desktop_receipts.py` (9)
+and `test_desktop_service_trace.py` (5), each through
+`python -B -m unittest discover -s tests/fixtures/gui -p <file>`. These cover
+the shared collector, desktop receipt/process cleanup and the controls driver's
+success/failure teardown with substituted processes. No native probe, build,
+installation, full suite or hosted workflow was run for this follow-up.
+
 Controls acceptance again uses the authoritative production compiler in both
 GC modes. `NONA_GUI_SERVICE_DIAGNOSTIC=1` explicitly requests a separate bounded
 instrumented replay; its `*-service-diagnostic` directory and build identity
 cannot replace the production receipts or repair their exit status. The PR
 stays draft during hosted verification. No new hosted success is claimed.
 
-Local verification for this correction was serial, inheriting two CPUs and
-BelowNormal priority:
+Earlier local verification for the service-checkpoint correction was serial,
+inheriting two CPUs and BelowNormal priority:
 
 - `node --test --test-concurrency=1 tests/gui-poll-bookkeeping.test.ts tests/gui-controls-receipt.test.ts`
   passed seven display-free scheduling, production-result and workflow-filter tests.

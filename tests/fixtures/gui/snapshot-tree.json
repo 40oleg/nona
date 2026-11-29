@@ -1,0 +1,492 @@
+[
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/4ea46b64_92aa_4c9c_8099_6ca23a391fbb"
+        ],
+        "name": "Nona controls probe",
+        "role": "frame",
+        "parent": {
+            "reference": [":1.4", "/org/a11y/atspi/accessible/root"],
+            "name": "Unnamed",
+            "role": "application"
+        },
+        "window_bounds": [0, 0, 400, 340]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/e9b53d66_3c86_4c8c_af17_92fcbe5e2e67"
+        ],
+        "name": "",
+        "role": "panel",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/4ea46b64_92aa_4c9c_8099_6ca23a391fbb"
+            ],
+            "name": "Nona controls probe",
+            "role": "frame"
+        },
+        "window_bounds": [0, 0, 400, 340]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/fe693815_50f2_4881_b72c_81079914d87b"
+        ],
+        "name": "",
+        "role": "panel",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/e9b53d66_3c86_4c8c_af17_92fcbe5e2e67"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [0, 0, 400, 340]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/d11a8abb_b38d_4f6e_8bc9_e7db9b5510c0"
+        ],
+        "name": "",
+        "role": "panel",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/e9b53d66_3c86_4c8c_af17_92fcbe5e2e67"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [0, 0, 400, 340]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/69522e71_30f6_4e9d_a254_a23385556f07"
+        ],
+        "name": "",
+        "role": "scroll pane",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/d11a8abb_b38d_4f6e_8bc9_e7db9b5510c0"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [12, 12, 300, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/72e1d771_48f9_4dae_b6de_59eaa2c7bedf"
+        ],
+        "name": "",
+        "role": "panel",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/69522e71_30f6_4e9d_a254_a23385556f07"
+            ],
+            "name": "",
+            "role": "scroll pane"
+        },
+        "window_bounds": [12, 12, 300, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/3108d1f6_6cb3_4cac_9c25_4f2a868f8a12"
+        ],
+        "name": "",
+        "role": "panel",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/72e1d771_48f9_4dae_b6de_59eaa2c7bedf"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [12, 12, 300, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/1f0f31a7_5c64_4023_9b84_5c3fa2945f08"
+        ],
+        "name": "Service name",
+        "role": "text",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/3108d1f6_6cb3_4cac_9c25_4f2a868f8a12"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [21, 13, 300, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/91e7c7d5_61e9_4a7e_87c3_bb6a09e5216e"
+        ],
+        "name": "",
+        "role": "scroll pane",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/d11a8abb_b38d_4f6e_8bc9_e7db9b5510c0"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [12, 56, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/fb320d86_4960_4045_8b53_701d492592a7"
+        ],
+        "name": "",
+        "role": "panel",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/91e7c7d5_61e9_4a7e_87c3_bb6a09e5216e"
+            ],
+            "name": "",
+            "role": "scroll pane"
+        },
+        "window_bounds": [12, 56, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/2435e701_b8ca_44db_b041_9dfb8ffad6de"
+        ],
+        "name": "",
+        "role": "panel",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/fb320d86_4960_4045_8b53_701d492592a7"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [12, 56, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/652e58a2_6184_47c9_a69c_24b8599263ba"
+        ],
+        "name": "Run service",
+        "role": "push button",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/2435e701_b8ca_44db_b041_9dfb8ffad6de"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [29, 61, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/6e72dfbb_f791_42bf_9266_a5f9390d0c35"
+        ],
+        "name": "Run service",
+        "role": "label",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/652e58a2_6184_47c9_a69c_24b8599263ba"
+            ],
+            "name": "Run service",
+            "role": "push button"
+        },
+        "window_bounds": [29, 61, 146, 26]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/91b3c0dd_42d2_4575_b7b5_dadcbcaefacd"
+        ],
+        "name": "",
+        "role": "scroll pane",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/d11a8abb_b38d_4f6e_8bc9_e7db9b5510c0"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [12, 100, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/bf06dfc6_20c8_4bf2_931f_c10ab272a712"
+        ],
+        "name": "",
+        "role": "panel",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/91b3c0dd_42d2_4575_b7b5_dadcbcaefacd"
+            ],
+            "name": "",
+            "role": "scroll pane"
+        },
+        "window_bounds": [12, 100, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/e22e430d_092c_4b29_b7f3_8dc8c37c517c"
+        ],
+        "name": "",
+        "role": "panel",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/bf06dfc6_20c8_4bf2_931f_c10ab272a712"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [12, 100, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/b3538f47_e8bc_4c9f_9b5a_8ed057d6d26a"
+        ],
+        "name": "Enabled",
+        "role": "check box",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/e22e430d_092c_4b29_b7f3_8dc8c37c517c"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [16, 104, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/22935d0d_fb62_40f8_86a0_63b0b8e217ee"
+        ],
+        "name": "",
+        "role": "panel",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/b3538f47_e8bc_4c9f_9b5a_8ed057d6d26a"
+            ],
+            "name": "Enabled",
+            "role": "check box"
+        },
+        "window_bounds": [17, 111, 16, 16]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/d12f695c_90f5_4773_8524_b8eeb779c105"
+        ],
+        "name": "Enabled",
+        "role": "label",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/b3538f47_e8bc_4c9f_9b5a_8ed057d6d26a"
+            ],
+            "name": "Enabled",
+            "role": "check box"
+        },
+        "window_bounds": [36, 104, 152, 28]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/40989788_9f08_4455_aa74_d209e8b11581"
+        ],
+        "name": "",
+        "role": "scroll pane",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/d11a8abb_b38d_4f6e_8bc9_e7db9b5510c0"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [12, 144, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/c33c710f_3250_4ac1_8345_bb57cd94a218"
+        ],
+        "name": "",
+        "role": "panel",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/40989788_9f08_4455_aa74_d209e8b11581"
+            ],
+            "name": "",
+            "role": "scroll pane"
+        },
+        "window_bounds": [12, 144, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/a40113e4_6660_451e_b59e_a29cd7a3da5d"
+        ],
+        "name": "",
+        "role": "panel",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/c33c710f_3250_4ac1_8345_bb57cd94a218"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [12, 144, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/c12c0f41_ee5c_4376_b684_13923aecc5a2"
+        ],
+        "name": "Choose folder",
+        "role": "push button",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/a40113e4_6660_451e_b59e_a29cd7a3da5d"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [29, 149, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/5dd21ca3_14d5_4bb3_83d5_2c553c67aa60"
+        ],
+        "name": "Choose folder",
+        "role": "label",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/c12c0f41_ee5c_4376_b684_13923aecc5a2"
+            ],
+            "name": "Choose folder",
+            "role": "push button"
+        },
+        "window_bounds": [29, 149, 146, 26]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/cfbda47f_841e_49b2_944b_c115e8605591"
+        ],
+        "name": "",
+        "role": "scroll pane",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/d11a8abb_b38d_4f6e_8bc9_e7db9b5510c0"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [12, 188, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/98dc9aea_efeb_4fad_a75a_e43d94d2a422"
+        ],
+        "name": "",
+        "role": "panel",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/cfbda47f_841e_49b2_944b_c115e8605591"
+            ],
+            "name": "",
+            "role": "scroll pane"
+        },
+        "window_bounds": [12, 188, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/3369593e_866b_4eba_b994_48fb1af1d9e5"
+        ],
+        "name": "",
+        "role": "panel",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/98dc9aea_efeb_4fad_a75a_e43d94d2a422"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [12, 188, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/2d08cea3_40df_40d6_8150_ce6e4a163616"
+        ],
+        "name": "Finish probe",
+        "role": "push button",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/3369593e_866b_4eba_b994_48fb1af1d9e5"
+            ],
+            "name": "",
+            "role": "panel"
+        },
+        "window_bounds": [29, 193, 180, 36]
+    },
+    {
+        "reference": [
+            ":1.4",
+            "/org/gtk/application/unknown/a11y/95e3831e_f720_443e_a468_df37b1be5476"
+        ],
+        "name": "Finish probe",
+        "role": "label",
+        "parent": {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/2d08cea3_40df_40d6_8150_ce6e4a163616"
+            ],
+            "name": "Finish probe",
+            "role": "push button"
+        },
+        "window_bounds": [29, 193, 146, 26]
+    }
+]

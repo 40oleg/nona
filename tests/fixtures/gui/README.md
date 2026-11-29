@@ -58,6 +58,25 @@ relocation in both GC modes while calls, direct entries and stored callable
 identities use recorder wrappers. Safepoint offsets still belong to the original
 function bodies.
 
+Both desktop drivers share `desktop_accessibility.write_snapshot` for complete
+passive evidence. It pipelines at most 32 real GIO requests on the existing
+connection, with five live reads per node and snapshot-local parent metadata.
+Every child edge, Parent, role, state and extent remains required; start/end
+root identity and PID validation remain independent. Output keeps depth-first
+child order regardless of reply order. The eight-second total and 800 ms RPC
+limits remain, with depth 24 and at most 4096 nodes. Missing/late replies or
+stale/foreign/defunct objects fail with incomplete receipts and cancellation.
+Production cleanup consumes outstanding cancellation results on the default
+GLib context within a separate 100 ms / 256-iteration teardown bound, including
+after budget exhaustion. It admits no new requests or acceptance results and
+freezes query evidence before dispatching cleanup. Missing callbacks cannot
+hang teardown; exceptionally late callbacks cannot change saved evidence.
+No passive data authorizes actions or physical input. `snapshot-tree.json`
+preserves the full 29-node ordinary-GC production tree from `d396432c` for
+deterministic Windows/display-free tests;
+its simulated latency results do not establish hosted GTK success. Both GC
+modes and the eight desktop configurations still need real hosted proof.
+
 Records contain CLOCK_MONOTONIC nanoseconds, phase ID and two numeric scalars:
 native GUI operation/requested idle milliseconds, GLib iteration result or
 requested sleep microseconds. Managed GUI service/poll/run, child poll/run, timer

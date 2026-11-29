@@ -485,12 +485,7 @@ class WireNode:
 
     def getRoleName(self):
         number = self.rpc("org.a11y.atspi.Accessible", "GetRole", "(u)")
-        for name, value in vars(_atspi).items():
-            if name.startswith("ROLE_") and value == number:
-                return name[5:].lower().replace("_", " ")
-        # GTK's GetRoleName returns a GTK role string, which need not name the
-        # same AT-SPI role (for example an editable entry). Never mislabel proof.
-        raise RuntimeError("unknown AT-SPI numeric role: " + str(number))
+        return wire_role(number)
 
     def getState(self):
         return WireState(self.rpc("org.a11y.atspi.Accessible", "GetState", "(au)"))
@@ -966,8 +961,141 @@ def describe(node, coordinates):
     return result
 
 
+def wire_role(number):
+    # GTK's GetRoleName can name a different role (notably editable entries).
+    for name, value in vars(_atspi).items():
+        if name.startswith("ROLE_") and value == number:
+            return name[5:].lower().replace("_", " ")
+    raise RuntimeError("unknown AT-SPI numeric role: " + str(number))
+
+
+def snapshot_calls(calls):
+    """Pipeline at most 32 independent GIO requests on the owned connection.
+
+    Only this call owns the replies. Callbacks always consume call_finish(),
+    including after cancellation, but cannot change a finished receipt. Drain
+    cancellation callbacks here: neither driver's failure teardown pumps GLib.
+    Keep the default context for exceptionally late replies; never close the
+    shared connection or leave a private context undriven.
+    """
+    connection = _connection
+    if connection is None or connection.is_closed():
+        raise RuntimeError("snapshot accessibility connection closed")
+    context = GLib.MainContext.default()
+    cancel = Gio.Cancellable.new()
+    pending, replies, failures = {}, {}, []
+    outstanding = set()
+    collecting, exhausted, completed = True, False, False
+    calls = iter(calls)
+    observation = _query_trace.get()
+    queries = observation["queries"] if observation is not None else None
+
+    def retain(record):
+        # Finish order keeps an early stalled request in the bounded receipt
+        # even when hundreds of later requests completed before its timeout.
+        if queries is not None:
+            queries.append(record)
+            del queries[:-32]
+
+    def finished(source, result, key):
+        try:
+            value, error = source.call_finish(result).unpack()[0], None
+        except Exception as failure:
+            value, error = None, failure
+        outstanding.discard(key)
+        if not collecting: return  # no late reply can mutate snapshot evidence
+        started, until, record = pending.pop(key)
+        record["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+        if remaining_ms() <= 0:
+            error = _Deadline("late snapshot reply")
+        elif time.monotonic() >= until:
+            error = RuntimeError("snapshot RPC timed out: " + record["operation"])
+        if error is not None:
+            record.update(status="deadline-exhausted" if isinstance(error, _Deadline) else "error", error=str(error)[:400])
+            failures.append(error)
+        else:
+            record["status"] = "ok"
+            replies[key] = value
+        retain(record)
+
+    context.push_thread_default()
+    try:
+        while True:
+            check_deadline()
+            if failures: raise failures[0]
+            for started, until, record in pending.values():
+                if time.monotonic() >= until:
+                    record.update(status="error", error="snapshot RPC timed out: " + record["operation"])
+                    raise RuntimeError(record["error"])
+            while not exhausted and len(pending) < 32:
+                check_deadline()
+                call = next(calls, None)
+                if call is None:
+                    exhausted = True
+                    break
+                key, node, interface, method, parameters, signature = call
+                service, path = reference(node)
+                started, milliseconds = time.monotonic(), remaining_ms()
+                if milliseconds <= 0: raise _Deadline("snapshot admission deadline exhausted")
+                record = {"operation": interface + "." + method, "endpoint": {"service": service, "path": path},
+                          "started_monotonic_ms": round(started * 1000), "timeout_ms": milliseconds,
+                          "request_limit": 1, "status": "pending"}
+                pending[key] = (started, started + milliseconds / 1000, record)
+                outstanding.add(key)
+                if observation is not None:
+                    observation["query_count"] += 1
+                try:
+                    connection.call(service, path, interface, method, parameters, GLib.VariantType.new(signature),
+                                    Gio.DBusCallFlags.NONE, milliseconds, cancel, finished, key)
+                except Exception as error:
+                    outstanding.discard(key)  # a rejected call has no async result
+                    record.update(status="error", error=str(error)[:400])
+                    raise
+            if not pending:
+                completed = True
+                return replies
+            # A missing callback must not leave iteration(True) waiting forever.
+            milliseconds = max(1, int((min(v[1] for v in pending.values()) - time.monotonic()) * 1000))
+            wake = GLib.timeout_source_new(milliseconds)
+            wake.set_callback(lambda *args: False)
+            wake.attach(context)
+            try:
+                context.iteration(True)
+            finally:
+                wake.destroy()
+    finally:
+        collecting = False
+        for started, _, record in pending.values():
+            if record["status"] == "pending":
+                record["status"] = "deadline-exhausted" if remaining_ms() <= 0 else "cancelled"
+            record["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+            retain(record)
+        # Drop snapshot rows even if GIO delivers a cancellation callback later.
+        pending.clear()
+        if not completed: replies.clear()
+        try:
+            cancel.cancel()
+            if outstanding:
+                # Collection and its evidence are already frozen. This separate
+                # teardown allowance admits no RPCs or acceptance results, even
+                # after the observation deadline. Bound both a missing callback
+                # and unrelated continuously ready sources on the shared context.
+                until = time.monotonic() + 0.1
+                wake = GLib.timeout_source_new(100)
+                wake.set_callback(lambda *args: False)
+                wake.attach(context)
+                try:
+                    for _ in range(256):
+                        if not outstanding or time.monotonic() >= until: break
+                        context.iteration(True)
+                finally:
+                    wake.destroy()
+        finally:
+            context.pop_thread_default()
+
+
 def write_snapshot(path, root, coordinates, *, pid, errors=None, trace=None, metadata=None):
-    """Complete, sequential live evidence in one budget; never an action cache.
+    """Complete live evidence in one budget; never an action cache.
 
     Establish the owned window once, then check each current child/Parent edge,
     state and metadata as we traverse it. Bounds here are passive evidence only:
@@ -977,6 +1105,7 @@ def write_snapshot(path, root, coordinates, *, pid, errors=None, trace=None, met
     observation = {**(metadata or {}), **timestamp(), "owned_pid": pid, "complete": False,
                    "tree": [], "errors": []}
     started = time.monotonic()
+    records = []
     try:
         with budget(8), recording_queries(observation):
             if not isinstance(root, WireNode):
@@ -988,36 +1117,42 @@ def write_snapshot(path, root, coordinates, *, pid, errors=None, trace=None, met
                 raise RuntimeError("stale or defunct snapshot window")
             parent = wire_node(reference(root.application), root.application, root.scope)
             parent_record = {"name": parent.properties()["Name"], "role": parent.getRoleName()}
-            seen = set()
-
-            def visit(node, parent_ref, parent_record, depth):
-                check_deadline()
-                ref = reference(node)
-                if depth > 24 or ref in seen:
-                    raise RuntimeError("cyclic or over-depth snapshot tree")
-                seen.add(ref)
-                props = node.properties()
-                if tuple(props["Parent"]) != parent_ref:
-                    raise RuntimeError("detached snapshot child/Parent edge")
-                state = node.getState()
-                if state.contains(_atspi.STATE_DEFUNCT):
-                    raise RuntimeError("defunct snapshot node")
-                record = {"reference": ref, "name": props["Name"], "role": node.getRoleName(),
-                          "parent": {"reference": parent_ref, **parent_record}}
-                # GTK 4.14 implements Component.GetExtents with ((iiii)); its
-                # numeric GetRole maps to AT-SPI roles, unlike GTK role strings.
-                bounds = node.rpc("org.a11y.atspi.Component", "GetExtents", "((iiii))",
-                                  GLib.Variant("(u)", (int(coordinates),)))
-                record["window_bounds"] = list(bounds)
-                observation["tree"].append(record)
-                refs = child_references(node)
-                if len(refs) != props["ChildCount"]:
-                    raise RuntimeError("snapshot children changed during observation")
-                for child_ref in refs:
-                    child = wire_node(child_ref, root.application, root.scope)
-                    visit(child, ref, {"name": record["name"], "role": record["role"]}, depth + 1)
-
-            visit(root, reference(parent), parent_record, 0)
+            seen = {reference(root)}
+            level = [(root, reference(parent), parent_record, ())]
+            operations = [
+                ("properties", "org.freedesktop.DBus.Properties", "GetAll", GLib.Variant("(s)", ("org.a11y.atspi.Accessible",)), "(a{sv})"),
+                ("state", "org.a11y.atspi.Accessible", "GetState", None, "(au)"),
+                ("role", "org.a11y.atspi.Accessible", "GetRole", None, "(u)"),
+                ("bounds", "org.a11y.atspi.Component", "GetExtents", GLib.Variant("(u)", (int(coordinates),)), "((iiii))"),
+                ("children", "org.a11y.atspi.Accessible", "GetChildren", None, "(a(so))"),
+            ]
+            while level:
+                values = snapshot_calls(((reference(node), field), node, interface, method, parameters, signature)
+                                        for node, _, _, _ in level for field, interface, method, parameters, signature in operations)
+                following = []
+                for node, parent_ref, parent_record, order in level:
+                    check_deadline()
+                    ref = reference(node)
+                    props, state, number, bounds, refs = (values[(ref, field)] for field, *_ in operations)
+                    if tuple(props["Parent"]) != parent_ref:
+                        raise RuntimeError("detached snapshot child/Parent edge")
+                    if WireState(state).contains(_atspi.STATE_DEFUNCT):
+                        raise RuntimeError("defunct snapshot node")
+                    record = {"reference": ref, "name": props["Name"], "role": wire_role(number),
+                              "parent": {"reference": parent_ref, **parent_record}, "window_bounds": list(bounds)}
+                    if len(refs) != props["ChildCount"]:
+                        raise RuntimeError("snapshot children changed during observation")
+                    records.append((order, record))
+                    if len(seen) + len(refs) > 4096:
+                        raise RuntimeError("snapshot node limit exceeded")
+                    for index, child_ref in enumerate(refs):
+                        child = wire_node(child_ref, root.application, root.scope)
+                        child_ref = reference(child)
+                        if len(order) >= 24 or child_ref in seen:
+                            raise RuntimeError("cyclic or over-depth snapshot tree")
+                        seen.add(child_ref)
+                        following.append((child, ref, {"name": record["name"], "role": record["role"]}, (*order, index)))
+                level = following
             # A window removed during the observation cannot certify a full tree.
             if not root.validate(name, role, {}) or process_id(root) != pid:
                 raise RuntimeError("snapshot window changed during observation")
@@ -1029,6 +1164,8 @@ def write_snapshot(path, root, coordinates, *, pid, errors=None, trace=None, met
         remember(errors, "complete accessibility snapshot", message)
         raise RuntimeError(message) from error
     finally:
+        # Reply and breadth-first query order never change the published DFS order.
+        observation["tree"] = [record for _, record in sorted(records, key=lambda item: item[0])]
         observation["elapsed_ms"] = round((time.monotonic() - started) * 1000)
         path.write_text(json.dumps(observation, ensure_ascii=False, indent=2), encoding="utf-8")
         if trace is not None:
