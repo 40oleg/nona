@@ -305,6 +305,10 @@ jobs:
             - run: node scripts/run-suite.mjs path child-process
             - name: Focused HTTP Agent regressions
               run: node --test --test-concurrency=1 dist/tests/http-agent-source.test.js dist/tests/http-agent.test.js
+            - name: Fetch source and native acceptance regressions
+              env:
+                  RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: node --test --test-concurrency=1 dist/tests/fetch-source.test.js dist/tests/fetch.test.js
             - name: Verify native packaging with real archive tools
               env:
                   NONA_NATIVE_ARCHIVE_INTEGRATION: "1"

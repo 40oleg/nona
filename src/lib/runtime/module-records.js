@@ -158,6 +158,7 @@
                 builtinModules[aliases[i]] = index;
                 if (aliases[i] === "node:crypto") installWebCrypto();
             }
+        if (path === "nona:internal/fetch") installFetch(index);
     };
     // The global crypto (Web Crypto) is node:crypto's webcrypto. The compiler
     // links node:crypto when a program names crypto (builtinModuleRequests),
@@ -175,6 +176,30 @@
         );
         accessor.enumerable = true;
         defineProperty(globalThis, "crypto", accessor);
+    }
+    function installFetch(index) {
+        if (hasOwn.call(globalThis, "fetch")) return;
+        var accessor = reflectGetOwn(
+            {
+                get fetch() {
+                    var failure = graphLinkError(index, objectCreate(null));
+                    if (failure !== undefined) throw new SyntaxError(failure);
+                    evaluateModule(index);
+                    return moduleTable[index].namespace.default;
+                },
+                set fetch(value) {
+                    defineProperty(globalThis, "fetch", {
+                        value: value,
+                        writable: true,
+                        enumerable: true,
+                        configurable: true,
+                    });
+                },
+            },
+            "fetch",
+        );
+        accessor.enumerable = true;
+        defineProperty(globalThis, "fetch", accessor);
     }
     var scriptRecord;
     __nonaRegexpVm.registerScript = function (path, specifiers, targets) {
