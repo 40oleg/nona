@@ -18,6 +18,7 @@ export function guiControlProbe(
         poisonScene?: boolean;
         controlStrings?: string[];
         failSecondRecording?: boolean;
+        fixedClock?: boolean;
     } = {},
 ) {
     const program = guiProbe(source, stress, {
@@ -26,6 +27,19 @@ export function guiControlProbe(
     });
     const b = new RuntimeBuilder();
     b.bundle = program;
+    if (options.fixedClock) {
+        // CPU work-count probe only: remove wall-clock service-throttle
+        // variability. Real GTK drivers and their clocks never use this option.
+        const symbol = "rt.hostNow.code";
+        program.fragments = program.fragments.filter((f) => f.name !== symbol);
+        program.functions = program.functions.filter((f) => f.begin !== symbol);
+        b.fn(symbol, 8, (a) => {
+            a.mov("rax", 0);
+            a.store({ base: "rcx", disp: 8 }, "rax");
+            a.mov("rax", 3);
+            a.store({ base: "rcx" }, "rax");
+        });
+    }
     const m = (offset: number) => ({ rip: "gui.test.input", addend: offset });
     b.data("gui.test.input", new Uint8Array(128), ".data");
     b.data("gui.test.objects", new Uint8Array(65536), ".data");

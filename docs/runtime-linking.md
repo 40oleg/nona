@@ -246,6 +246,23 @@ manifest IDs. Existing IR/full-runtime helpers retain their purpose.
 Native parity, historical omission detection and a measured PR budget remain
 pending until complete Windows and Linux hosted reports exist.
 
+## Empty callback checkpoints (#664)
+
+`process.js` may skip an empty tick/Promise drain only when the private
+`hasPendingPromiseJobs()` peek reports no jobs, unhandled rejections or late
+handlers, and `__nonaRegexpVm.hasCheckpointCleanup` is false/absent. It still
+performs the ordinary checkpoint whenever either queue has work.
+
+The linked `weakref.js` wrapper sets `hasCheckpointCleanup` before returning
+its drain; the host-backed `finalization-registry.js` wrapper does likewise.
+`process.js` relies on that marker to retain ClearKeptObjects and finalization
+scans even at empty checkpoints. Future drain wrappers with checkpoint side
+effects must also set it. This is a private prelude contract, not a public API;
+it does not bypass GC safepoints. See the native kept-object regression in
+`tests/weakref.test.ts`, the selective FinalizationRegistry-only regression in
+`tests/finalization-registry.test.ts`, and callback/rejection cases in
+`tests/process-static.test.ts`.
+
 ## Measurements (#438)
 
 Windows x64, `nona build probe.mjs -o probe.exe --target win32-x64

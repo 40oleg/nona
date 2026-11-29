@@ -239,6 +239,10 @@ ${processReportSource}
     get:function(){var result=processBuiltin();install(result);return result},
     set:function(v){install(v)}});
   function flush(){
+    // Empty callback checkpoints are frequent in mixed native I/O turns. The
+    // peek includes rejection reporting, not just runnable Promise reactions.
+    // Linked WeakRef/finalization wrappers must still see empty checkpoints.
+    if(!__nonaRegexpVm.hasCheckpointCleanup&&tickHead===ticks.length&&typeof __nonaRegexpVm.hasPendingPromiseJobs==='function'&&!__nonaRegexpVm.hasPendingPromiseJobs())return;
     do{
       while(tickHead<ticks.length){var job=ticks[tickHead++],context=__nonaRegexpVm.asyncContext,previous=context?context.activeRecord:undefined,captured=job.context||(context?context.defaultRecord:undefined);try{if(context&&captured&&captured!==previous)context.runCaptured(captured,job.callback,undefined,job.args);else apply(job.callback,undefined,job.args)}catch(error){if(typeof __nonaRegexpVm.dispatchUncaught!=='function')throw error;__nonaRegexpVm.dispatchUncaught(error,'uncaughtException')}finally{if(!context){context=__nonaRegexpVm.asyncContext;previous=context?context.defaultRecord:undefined}if(context&&context.activeRecord!==previous)context.restoreRecord(previous)}}
       if(ticks.length!==0){ticks=[];tickHead=0}drain();

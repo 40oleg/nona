@@ -17,6 +17,16 @@ const scratchView = new DataView(scratch.buffer);
 const titleBytes = new Uint8Array(scratch.buffer, 64, 512);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+const inputTypes = [
+    "activate",
+    "input",
+    "change",
+    "focus",
+    "blur",
+    "keydown",
+    "keyup",
+    "pointerdown",
+];
 const choosers = new Map();
 let nextChooser = 1;
 const sessions = [];
@@ -170,24 +180,12 @@ const poller = {
             )
                 return;
             const element = target.element,
-                s = state(element);
-            if (
-                (event.code === 5 || event.code === 6) &&
-                event.revision &&
-                event.revision !== s.revision
-            )
+                s = state(element),
+                stateEvent = event.code === 5 || event.code === 6;
+            if (stateEvent && event.revision && event.revision !== s.revision)
                 return;
-            acceptControlState(element, event);
-            const type = [
-                "activate",
-                "input",
-                "change",
-                "focus",
-                "blur",
-                "keydown",
-                "keyup",
-                "pointerdown",
-            ][event.code - 4];
+            if (stateEvent) acceptControlState(element, event);
+            const type = inputTypes[event.code - 4];
             deliverElementEvent(element, {
                 type,
                 target: element,

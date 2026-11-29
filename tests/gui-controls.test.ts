@@ -581,30 +581,74 @@ test("GUI control viewport follows retained scroll/clip bounds without replacing
 
 for (const gcStress of [false, true]) {
     test(
+        `GUI queued key activation bounds managed dispatch work (GC stress ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        (t) => {
+            const source = `${guiWrapper}
+const register=globalThis.__nonaIoLoop;let loop;globalThis.__nonaIoLoop=p=>{loop=p;register(p);};
+const emit=globalThis.guiEmit,stat=globalThis.guiControlStat;
+const button=new Element('button',{text:'Run'}),w=new Window().setRoot(button).open();
+while(loop.poll(0))loop.run();
+let open=true,children=0;register({active:()=>+open,total:()=>+open,poll:()=>1,run:()=>{children++;}});
+let jobs=0;
+const seen=[];button.on('keydown',e=>{seen.push(e);queueMicrotask(()=>jobs++);});button.on('activate',e=>{if(jobs!==1)throw new Error('missing callback checkpoint');seen.push(e);});button.on('keyup',e=>{
+seen.push(e);console.log('work',stat(96)-before);
+console.log(seen.map(e=>e.type).join(','),seen[0]!==seen[1]&&seen[1]!==seen[2],seen[0].target===button,seen[0].keyval===65293,seen[2].keyval===65293,children);
+open=false;w.dispose();});
+emit(5);emit(11);
+const before=stat(96);`;
+            const result = runGuiProbe(
+                guiControlProbe(source, gcStress, { fixedClock: true }),
+            );
+            assert.equal(result.error, undefined, result.stdout);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            t.diagnostic(result.stdout.trim());
+            const match = result.stdout.match(
+                /^work (\d+)\nkeydown,activate,keyup true true true true 2\n$/,
+            );
+            assert.ok(match, result.stdout);
+            if (gcStress)
+                assert.ok(
+                    Number(match[1]) < 2600,
+                    "three FIFO events must avoid rebuilding event types and empty job drains: " +
+                        result.stdout,
+                );
+        },
+    );
+    test(
         `GUI construction defers snapshot work until publication (GC stress ${gcStress})`,
         { skip: !canRunGuiProbe },
         (t) => {
             const source = `${guiWrapper}
 const stat=globalThis.guiControlStat,before=stat(96);
 let reads='';
-const a=new Element('button',{get text(){reads+='a';return 'Run';}});
+const a=new Element('entry',{get text(){reads+='a';return 'Run';}});
 const b=new Element('text',{get text(){reads+='b';return 'Status';},font:'gui-assets/Abel-Regular.ttf',fontFamily:'Abel',fontSize:20,lineHeight:26});
 console.log('construction',stat(96)-before,reads);
 const snapshot=a.properties,other=b.properties;
 a.update({text:'Start'});
 console.log('snapshots',Object.isFrozen(snapshot),Object.isFrozen(other),snapshot.text,a.properties.text,other.text,snapshot!==other,snapshot.padding===a.properties.padding);
+const nativeBefore=stat(96);
+acceptControlState(a,{code:5,text:''});const empty=state(a).props.text;
+acceptControlState(a,{code:5,text:'日本語 é 🐈'});
+console.log('native',stat(96)-nativeBefore,empty==='',snapshot.text==='Run',a.properties.text==='日本語 é 🐈',Object.isFrozen(a.properties));
 `;
             const result = runGuiProbe(guiControlProbe(source, gcStress));
             assert.equal(result.error, undefined, result.stdout);
             assert.equal(result.status, 0, result.stderr + result.stdout);
             const match = result.stdout.match(
-                /^construction (\d+) ab\nsnapshots true true Run Start Status true true\n$/,
+                /^construction (\d+) ab\nsnapshots true true Run Start Status true true\nnative (\d+) true true true true\n$/,
             );
             assert.ok(match, result.stdout);
             t.diagnostic(result.stdout.trim());
             // Two real property bags, including the sample's font fields.
             // Eagerly freezing unobserved constructor state used 7330 GCs.
             assert.ok(Number(match[1]) < 4000, result.stdout);
+            assert.ok(
+                Number(match[2]) < 400,
+                "unpublished native edits must not freeze every property: " +
+                    result.stdout,
+            );
         },
     );
 }

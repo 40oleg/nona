@@ -1242,6 +1242,70 @@ here before treating this branch as resolving #664. No successful X11/Wayland de
 live-scale, dependency-comparison or Ubuntu 20.04 receipt is claimed here;
 configured jobs, compilation and stubbed executable probes do not establish them.
 
+### Integrated bridge failure at fd822ec9 (#664)
+
+Original [job `141481394739`](https://github.com/40oleg/nona/actions/runs/46306018907/job/141481394739)
+and its [`gui-window-bridge` artifact](https://github.com/40oleg/nona/actions/runs/46306018907/artifacts/15333014175)
+retain the environment and original 146/149 suite result. Local receipts remain
+in `work/integrated-bridge-fd822ec9`. The font-work source declared `count`
+alongside the wrapper's window count. Its single shared source now has an independent real-front-end
+compile test, before platform execution; the native tests retain both files,
+system font, all work counters, rollback stages and captured-pixel assertions.
+The counter/fault thunks were also checked: their scalar calls forward the real
+library arguments/results and the one-shot failure is consumed before rollback.
+
+The authoritative stressed X11 driver returned 1 while its app was still alive
+(`process_status: null`); cleanup reaped PID 3981 with -15. Ready was observed
+at monotonic 294086 ms and Return observation failed at 340920 ms, 46834 ms
+later. The original deadline was registered at Unix 1795992916050 ms; the failure
+at 1795992963016 ms left approximately 33034 ms of its unchanged 80-second
+budget. Forty-two real background redraws completed, normally about 178–185 ms
+each. The snapshot, Unicode edit, checked toggle, physical click/activation,
+entry focus, Tab traversal and Return keydown are retained; absence of a second
+JS log does not establish absence of GTK activation.
+
+The separate stressed service replay also returned 1 with a live app, later
+reaped as -15 (PID 5046). Ready was 367381 ms, failure 417100 ms, and about
+30158 ms remained before its app deadline. It completed 44 redraws and retained
+4058 service records with zero drops. Return's native key-press reservation was
+409453.194 ms; the same button's activation callback reserved event 4 at
+409802.043 ms. Control ID 2/epoch 1 still had generation 1, was unmuted and
+had a non-closing owner; reserve returned a non-null record and queue depth
+rose from 6 to 7, below its 256-record capacity. The queue subsequently delivered Tab keydown at 410678.079 ms,
+blur at 411809.736, button focus at 412945.711, Tab keyup at 414087.731,
+Return keydown at 415208.680 and Return keyup at 416339.224. The activation
+remained behind those records at cleanup. Native iterations in this replay
+peaked at 4.382 ms; managed FIFO delivery gaps were approximately 1.13 seconds.
+
+The replay and authoritative run agree on the failed observation, live process
+and continued redraws. Only the replay exposes the activation reservation;
+that evidence cannot be attributed to the uninstrumented process. It supports
+a managed-throughput correction, not a GTK key-binding change.
+[GTK 4.14.5's button implementation](https://github.com/GNOME/gtk/blob/4.14.5/gtk/gtkbutton.c#L737-L773)
+uses a 250 ms GLib activation timer before `clicked`. Nona's capture handler
+already invokes GTK and consumes Return/KP_Enter for buttons/toggles; Space
+uses GTK default activation and entry keys propagate to GTK/IME. No JS key
+simulation or second activation path is added.
+
+The correction defers freezing copied native property bags until publication,
+reuses the event-type table and skips empty job drains only where no linked
+lifetime hook requires them. The tiny real-compiler regression reduced two
+unpublished entry edits from 6630 to 108 forced collections, preserving empty
+text, Unicode and frozen older snapshots. A mixed-poller key/job regression
+uses a fixed test clock to exclude service-throttle timing from its work count;
+it reduced forced collections from 2683 to 2496 and preserves independent callback
+details, a job checkpoint, both pollers and FIFO order. The canonical native
+drivers retain their real clocks. These CPU measurements
+do not establish native desktop latency. The
+unchanged production workload, child/redraw load and deadlines still require
+full hosted X11/Wayland runs in both GC modes. The physical driver additionally
+checks KP_Enter and a fresh keydown for each physical key. Return is rechecked
+after the existing IME/redraw work; KP_Enter and Space are rechecked after the
+existing first/second modal and after-folder progress, before another key or
+close/reopen. These natural workload barriers keep a delayed GTK default
+activation from satisfying the next key. The final total is checked again
+after lifecycle completion; no timer or idle wait is added.
+
 | Acceptance evidence                                                           | Current result                           |
 | ----------------------------------------------------------------------------- | ---------------------------------------- |
 | Ubuntu 24.04 X11/Xvfb, scales 1 and 2, both GC modes                          | Pending hosted receipts                  |

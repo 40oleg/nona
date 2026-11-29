@@ -143,6 +143,16 @@ def key(value):
     input_receipt["steps"].append({"key": value})
 
 
+def activate_run_key(value, keyval, expected):
+    marker = "keydown " + str(keyval) + " 0\n"
+    before = log_path.read_text(encoding="utf-8").count(marker)
+    key(value)
+    def activated():
+        output = log_path.read_text(encoding="utf-8")
+        return output.count(marker) == before + 1 and output.count("activated\n") == expected
+    wait(activated, ("Space" if value == "space" else value) + " activation")
+
+
 def terminate(signum, frame):
     # The Node runner's timeout must unwind the owned process-group cleanup.
     trace.emit("driver-signal", signal=signum, waiting=input_receipt.get("waiting"))
@@ -180,8 +190,9 @@ with (capture(destination) if diagnostic else nullcontext()), log_path.open("w",
             wait(lambda: logged("pointer button 1"), "Run service physical pointer delivery")
             wait(lambda: logged("activated"), "Run service physical activation")
             focus("Run service", "push button", "button")
-            # Focus the entry, exercise native focus traversal and both native
-            # activation keys, then a synchronously consumed application key.
+            # Focus the entry, exercise native focus traversal and Return, then
+            # a synchronously consumed application key. The other activation
+            # keys follow existing IME/modal progress barriers below.
             # GTK 4.14 rejects AT-SPI Component.GrabFocus. The accessible entry
             # delegates keyboard ownership to its internal GtkText. Use the real
             # pointer path, then observe BOTH native state and application focus.
@@ -191,10 +202,7 @@ with (capture(destination) if diagnostic else nullcontext()), log_path.open("w",
             activations = log_path.read_text(encoding="utf-8").count("activated\n")
             key("Tab")
             focus("Run service", "push button", "button")
-            key("Return")
-            wait(lambda: log_path.read_text(encoding="utf-8").count("activated\n") == activations + 1, "Return activation")
-            key("space")
-            wait(lambda: log_path.read_text(encoding="utf-8").count("activated\n") == activations + 2, "Space activation")
+            activate_run_key("Return", 65293, activations + 1)
             key("shift+Tab")
             focus("Service name", "text", "entry")
             key("ctrl+s")
@@ -232,6 +240,12 @@ with (capture(destination) if diagnostic else nullcontext()), log_path.open("w",
             text("🐈x", "ordinary insertion after Escape")
             assert len(input_lines()) == before + 1, "cancelled preedit affected later editing"
             input_receipt["steps"].append({"composition": "U+0065", "cancelled": True, "followup_text": "🐈x"})
+            # Recheck after the existing real IME/redraw work, before another
+            # Run key can hide a delayed duplicate from the previous key.
+            assert log_path.read_text(encoding="utf-8").count("activated\n") == activations + 1, "duplicate Return activation"
+            key("Tab")
+            focus("Run service", "push button", "button")
+            activate_run_key("KP_Enter", 65421, activations + 2)
         for index in [1, 2, 3, 4]:
             action("Choose folder")
             wait(lambda: logged("choosing " + str(index)), "chooser request " + str(index))
@@ -241,9 +255,23 @@ with (capture(destination) if diagnostic else nullcontext()), log_path.open("w",
                 action("Select" if index == 1 else "Cancel", within=(dialog, "Nona folder selection", "dialog"))
             wait(lambda: logged("folder " + str(index) + " " + (str(destination.resolve()) if index == 1 else "null")), "chooser result " + str(index))
             wait(lambda: logged("after-folder " + str(index) + " true true true"), "progress after chooser " + str(index))
+            if environment.get("GDK_BACKEND") == "x11" and index <= 2:
+                # These existing modal/after-folder phases service native GTK
+                # activation timers before the next key and before close/reopen.
+                assert log_path.read_text(encoding="utf-8").count("activated\n") == activations + index + 1, "duplicate " + ("KP_Enter" if index == 1 else "Space") + " activation"
+                if index == 1:
+                    click("Service name", "text")
+                    focus("Service name", "text", "entry")
+                    key("Tab")
+                    focus("Run service", "push button", "button")
+                    activate_run_key("space", 32, activations + 3)
         assert app.wait(timeout=4) == 0
         assert logged("progress true true true") and logged("normal exit")
         assert logged("parent-disposed") and logged("disposed-events 0")
+        if environment.get("GDK_BACKEND") == "x11":
+            # Recheck after all later native/default timers have been serviced:
+            # a duplicate delayed activation must not satisfy the next key.
+            assert log_path.read_text(encoding="utf-8").count("activated\n") == activations + 3, "duplicate physical button activation"
     except BaseException as error:
         trace.emit("driver-failed", owned_pid=app.pid, process_status=app.poll(), error=repr(error),
                    stdout_tail=log_path.read_text(encoding="utf-8")[-4096:])

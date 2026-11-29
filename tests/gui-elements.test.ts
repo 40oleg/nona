@@ -10,7 +10,7 @@ import {
 import { runInNewContext } from "node:vm";
 import { resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { compile } from "../src/compiler.js";
+import { compile, compileModuleToIR } from "../src/compiler.js";
 import { RuntimeBuilder, slot, failIf } from "../src/runtime/abi.js";
 import { guiSystemCall } from "../src/runtime/gui-abi.js";
 import { prependFunctionBuiltin } from "../src/runtime/function-builtin.js";
@@ -594,26 +594,15 @@ test("GUI pinned font identity and retained fixture compile in both GC modes", (
     }
 });
 
-for (const gcStress of [false, true])
-    test(
-        `GUI real recording bounds font loads by distinct files and releases failed owners (GC stress ${gcStress})`,
-        {
-            skip:
-                process.platform !== "linux" ||
-                process.arch !== "x64" ||
-                process.env.NONA_GTK_GUI_TESTS !== "1",
-        },
-        () => {
-            const font = JSON.stringify(
-                resolve("tests/fixtures/gui/Abel-Regular.ttf"),
-            );
-            const other = JSON.stringify(
-                resolve("site/samples/gui-assets/Abel-Regular.ttf"),
-            );
-            const source = `${guiWrapper}
-const count=globalThis.guiFontWork, fail=globalThis.guiFontFail;
+function fontWorkSource() {
+    const font = JSON.stringify(resolve("tests/fixtures/gui/Abel-Regular.ttf"));
+    const other = JSON.stringify(
+        resolve("site/samples/gui-assets/Abel-Regular.ttf"),
+    );
+    return `${guiWrapper}
+const fontWork=globalThis.guiFontWork, fail=globalThis.guiFontFail;
 const calls=${JSON.stringify(fontWorkCalls)};
-const stats=()=>calls.map((_,i)=>count(i));
+const stats=()=>calls.map((_,i)=>fontWork(i));
 const label=new Element('text',{text:Array.from({length:28},(_,i)=>'service stdout '+i).join('\\n'),font:${font},fontFamily:'Abel',height:780});
 const second=new Element('text',{text:'other file',font:${other},fontFamily:'Abel'});
 const system=new Element('text',{text:'system font'});
@@ -633,6 +622,29 @@ const before=stats();try{second.update({font:'/nonexistent-nona-second-font.ttf'
 console.log(JSON.stringify(stats().map((v,i)=>v-before[i])));
 w.dispose();globalThis.guiCapture(0);
 `;
+}
+
+test("GUI composed real font work probe compiles before native execution", () => {
+    compileModuleToIR(
+        fontWorkSource(),
+        resolve("gui-font-work-probe.mjs"),
+        undefined,
+        "",
+        "linux-x64",
+    );
+});
+
+for (const gcStress of [false, true])
+    test(
+        `GUI real recording bounds font loads by distinct files and releases failed owners (GC stress ${gcStress})`,
+        {
+            skip:
+                process.platform !== "linux" ||
+                process.arch !== "x64" ||
+                process.env.NONA_GTK_GUI_TESTS !== "1",
+        },
+        () => {
+            const source = fontWorkSource();
             const run = runGuiRenderWork(source, gcStress, "counts");
             assert.equal(run.status, 0, run.stderr + run.stdout);
             const rows = run.stdout.trim().split("\n");

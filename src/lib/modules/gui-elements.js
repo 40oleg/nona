@@ -269,10 +269,12 @@ function properties(kind, input, previous, keys) {
 }
 export function acceptControlState(element, event) {
     const s = state(element);
-    if (event.code === 5)
-        s.props = Object.freeze({ ...s.props, text: event.text });
-    if (event.code === 6)
-        s.props = Object.freeze({ ...s.props, checked: !!event.value });
+    if (event.code === 5) s.props = { ...s.props, text: event.text };
+    if (event.code === 6) s.props = { ...s.props, checked: !!event.value };
+    // Native state is private until properties publishes an immutable snapshot,
+    // just like constructor/text-update state. Always copy: published older
+    // snapshots must retain their original committed text/checked value.
+    s.propsFrozen = false;
 }
 export function deliverElementEvent(element, detail) {
     const s = state(element),

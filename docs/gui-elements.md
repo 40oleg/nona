@@ -314,14 +314,20 @@ The receiver and `event.target` are the element. `input` supplies `text`,
 pointer events supply `button`, control-local logical `x`/`y` and `modifiers`.
 Text/checked properties are updated before listeners, without resetting the
 native widget. Programmatic `update` emits no synthetic user input event.
+Native edits copy private state; reading `properties` publishes a frozen
+snapshot. Previously published snapshots retain their old text/checked values,
+including across empty committed edits. The construction/native-state regression
+in `tests/gui-controls.test.ts` checks publication and bounds unobserved edit work.
 
 GTK dispatch runs first, and JavaScript observes queued native signals later.
 Within input, events are FIFO in native signal order: captured pointer/key
 notifications precede semantic activation/change, and IME input is emitted when
 GTK changes committed text. GTK can emit multiple intermediate changes for one
-edit; each copied snapshot is delivered separately. Keyboard observers return
-false to GTK, gestures do not claim sequences, and JS listener return values
-are ignored. There is no `preventDefault`, synchronous JS propagation decision,
+edit; each copied snapshot is delivered separately. Ordinary observed keys
+propagate to GTK. Return/KP_Enter on buttons/toggles invoke GTK activation and
+consume the press at native capture, so default handling cannot activate again;
+entries retain GTK propagation and IME handling. Gestures do not claim sequences,
+and JS listener return values are ignored. There is no `preventDefault`, synchronous JS propagation decision,
 DOM bubbling or promise that the current native state equals an older queued
 snapshot. Listener additions take effect on the next event; removals/disposal
 take effect during delivery. Exceptions follow the normal I/O-loop policy.

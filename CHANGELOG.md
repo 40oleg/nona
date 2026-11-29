@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fix the composed native font-work probe's binding collision and compile its
+  shared source on every platform. Reduce GUI input snapshot and empty-checkpoint
+  work while retaining published snapshots, job/lifetime hooks and native key
+  activation. Extend physical button coverage to KP_Enter and delayed duplicate
+  detection. Full native validation remains hosted and pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Bound the desktop example's log by 28 logical stdout lines across pipe/UTF-8
   boundaries, and share identical-font setup within each candidate GTK recording.
   Retain all line layouts/drawing, real 10Hz child work and native acceptance
