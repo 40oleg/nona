@@ -1,6 +1,7 @@
 // Build and asset-copy commands: docs/gui.md#acceptance-application.
 import { Window, Element } from "nona:gui";
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 
 let sequence = 0,
     ticks = 0,
@@ -303,14 +304,45 @@ const child = spawn("/usr/bin/python3", [
     "-c",
     "import time\nfor i in range(900):\n print('service stdout %d' % i, flush=True)\n time.sleep(0.1)",
 ]);
-let logs = [];
-child.stdout.on("data", (chunk) => {
-    lines++;
-    logs.push(String(chunk).trim());
+const logDecoder = new StringDecoder("utf8");
+let logs = [],
+    pendingLog = "";
+function appendLog(value, final = false) {
+    let start = 0,
+        completed = lines;
+    // Pipe reads are neither lines nor UTF-8 boundaries. Consume every real
+    // line, retaining only the latest 28, and publish once per delivery.
+    while (start < value.length) {
+        const end = value.indexOf("\n", start),
+            stop = end < 0 ? value.length : end;
+        // The demo's numbered child records are short. Fail explicitly on a
+        // broken producer rather than retain unlimited data or split its text.
+        if (pendingLog.length + stop - start > 4096)
+            throw new RangeError("Child stdout line exceeds 4096 characters");
+        pendingLog += value.slice(start, stop);
+        if (end < 0) break;
+        retainLog();
+        start = end + 1;
+    }
+    if (final && pendingLog.length) retainLog(false);
+    if (!disposed && lines > completed)
+        logText.update({ text: logs.join("\n") });
+}
+function retainLog(newline = true) {
+    logs.push(
+        newline && pendingLog.endsWith("\r")
+            ? pendingLog.slice(0, -1)
+            : pendingLog,
+    );
+    pendingLog = "";
     if (logs.length > 28) logs.shift();
+    lines++;
+}
+child.stdout.on("data", (chunk) => {
+    appendLog(logDecoder.write(chunk));
     trace("stdout", { disposed });
-    if (!disposed) logText.update({ text: logs.join("\n") });
 });
+child.stdout.on("end", () => appendLog(logDecoder.end(), true));
 child.on("error", (error) => {
     trace("child-error", { message: error.message });
     process.exitCode = 1;

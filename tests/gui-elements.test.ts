@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import {
+    readFileSync,
+    mkdtempSync,
+    mkdirSync,
+    writeFileSync,
+    rmSync,
+} from "node:fs";
 import { runInNewContext } from "node:vm";
 import { resolve } from "node:path";
 import { createHash } from "node:crypto";
@@ -18,7 +24,11 @@ import {
     runGuiProbe,
 } from "./helpers/gui-native.js";
 import { withNativeTarget } from "../src/backend/machine/context.js";
-import { guiRenderProgram } from "./helpers/gui-render-native.js";
+import {
+    guiRenderProgram,
+    runGuiRenderWork,
+    fontWorkCalls,
+} from "./helpers/gui-render-native.js";
 import { linkHost } from "./helpers/program.js";
 
 function managed() {
@@ -583,6 +593,143 @@ test("GUI pinned font identity and retained fixture compile in both GC modes", (
         );
     }
 });
+
+for (const gcStress of [false, true])
+    test(
+        `GUI real recording bounds font loads by distinct files and releases failed owners (GC stress ${gcStress})`,
+        {
+            skip:
+                process.platform !== "linux" ||
+                process.arch !== "x64" ||
+                process.env.NONA_GTK_GUI_TESTS !== "1",
+        },
+        () => {
+            const font = JSON.stringify(
+                resolve("tests/fixtures/gui/Abel-Regular.ttf"),
+            );
+            const other = JSON.stringify(
+                resolve("site/samples/gui-assets/Abel-Regular.ttf"),
+            );
+            const source = `${guiWrapper}
+const count=globalThis.guiFontWork, fail=globalThis.guiFontFail;
+const calls=${JSON.stringify(fontWorkCalls)};
+const stats=()=>calls.map((_,i)=>count(i));
+const label=new Element('text',{text:Array.from({length:28},(_,i)=>'service stdout '+i).join('\\n'),font:${font},fontFamily:'Abel',height:780});
+const second=new Element('text',{text:'other file',font:${other},fontFamily:'Abel'});
+const system=new Element('text',{text:'system font'});
+const root=new Element('column',{clip:true},[label,second,system]);
+const w=new Window({width:64,height:64}).setRoot(root).open();
+console.log(JSON.stringify(stats()));
+for(let i=0;i<3;i++)label.update({color:i%2?'#203047':'#102030'});
+console.log(JSON.stringify(stats()));
+const capture=()=>{globalThis.guiCapture(1);return globalThis.guiFingerprint();};const stable=capture();
+for(const stage of [0,1,2,3,4,5,9]) {
+ const before=stats();fail(stage);
+ try {label.update({text:'failed '+stage});console.log('unexpected');}catch(e){console.log('rollback',label.properties.text.includes('service stdout 27'),capture()===stable);}
+ const after=stats(),delta=after.map((v,i)=>v-before[i]);
+ console.log('clean',delta[9]-(stage===9?1:0)===delta[10],delta[6]===[0,1,1,1,2,3,0][[0,1,2,3,4,5,9].indexOf(stage)],delta[7]===(stage===2||stage===3||stage===4||stage===5?1:0),delta[8]===0);
+}
+const before=stats();try{second.update({font:'/nonexistent-nona-second-font.ttf'});console.log('unexpected');}catch(e){console.log('later rollback',second.properties.font===${other},capture()===stable);}
+console.log(JSON.stringify(stats().map((v,i)=>v-before[i])));
+w.dispose();globalThis.guiCapture(0);
+`;
+            const run = runGuiRenderWork(source, gcStress, "counts");
+            assert.equal(run.status, 0, run.stderr + run.stdout);
+            const rows = run.stdout.trim().split("\n");
+            // Two files and the system font use isolated maps/contexts. All 30
+            // text records still get layouts and are actually shown, even clipped.
+            assert.deepEqual(
+                JSON.parse(rows[0]!),
+                [3, 2, 2, 3, 30, 30, 36, 2, 30, 3, 3, 30],
+            );
+            assert.deepEqual(
+                JSON.parse(rows[1]!),
+                [12, 8, 8, 12, 120, 120, 144, 8, 120, 12, 12, 120],
+            );
+            assert.deepEqual(
+                rows.slice(2, 16),
+                Array.from({ length: 7 }, () => [
+                    "rollback true true",
+                    "clean true true true true",
+                ]).flat(),
+            );
+            assert.equal(rows[16], "later rollback true true");
+            assert.deepEqual(
+                JSON.parse(rows[17]!),
+                [2, 2, 2, 1, 28, 28, 31, 2, 28, 2, 2, 28],
+            );
+        },
+    );
+
+for (const gcStress of [false, true])
+    test(
+        `GUI real shared font pixels match per-line setup and missing/replaced assets roll back (GC stress ${gcStress})`,
+        {
+            skip:
+                process.platform !== "linux" ||
+                process.arch !== "x64" ||
+                process.env.NONA_GTK_GUI_TESTS !== "1",
+        },
+        () => {
+            mkdirSync("work", { recursive: true });
+            const directory = mkdtempSync(resolve("work/gui-font-assets-"));
+            const font = resolve(directory, "live.ttf");
+            const bytes = readFileSync("tests/fixtures/gui/Abel-Regular.ttf");
+            try {
+                const source = `import {readFileSync as readAsset,writeFileSync as writeAsset,unlinkSync as removeAsset} from 'node:fs';
+${guiWrapper}
+const font=${JSON.stringify(font)}, original=readAsset(font);
+const cap=globalThis.guiCapture, hash=globalThis.guiFingerprint;
+const label=new Element('text',{text:'Nona\\ncafé 🙂\\nWide W',font,fontFamily:'Abel',fontSize:12,lineHeight:14,height:100});
+const bold=new Element('text',{x:31,y:8,width:40,text:'Nona',font,fontFamily:'Abel',fontWeight:700,fontSize:18,lineHeight:20,height:30});
+const log=new Element('stack',{width:56,height:40,scroll:true,clip:true},[label,bold]);
+const art=new Element('drawing',{y:45,height:16,commands:[{op:'circle',x:12,y:8,radius:6,color:'#e68c32'}]});
+const root=new Element('stack',{background:'#ffffff'},[log,art]);
+const w=new Window({width:64,height:64}).setRoot(root).open();
+console.log('loads',JSON.stringify([0,1,2,3].map(i=>globalThis.guiFontWork(i))));
+for(const scale of [1,2]){cap(scale);console.log('pixels',scale,hash());}
+log.update({scrollY:7});cap(1);const stable=hash();console.log('scroll',stable);
+for(const invalid of [false,true]) {
+ if(invalid)writeAsset(font,'invalid font');else removeAsset(font);
+ try{label.update({color:'#abcdef'});console.log('unexpected');}catch(e){cap(1);console.log('stale rollback',label.properties.color==='#000000',hash()===stable);}
+ writeAsset(font,original);
+}
+label.update({color:'#203047'});cap(1);console.log('restored',hash()!==stable);
+w.close();w.open();cap(2);console.log('reopen',hash());w.dispose();cap(0);
+`;
+                const output = [];
+                for (const perLine of [true, false]) {
+                    writeFileSync(font, bytes);
+                    const run = runGuiRenderWork(
+                        source,
+                        gcStress,
+                        perLine ? "per-line" : "shared",
+                    );
+                    assert.equal(run.status, 0, run.stderr + run.stdout);
+                    assert.doesNotMatch(run.stdout, /unexpected/);
+                    assert.match(
+                        run.stdout,
+                        /stale rollback true true\nstale rollback true true\nrestored true/,
+                    );
+                    const [loads, ...pixels] = run.stdout.trim().split("\n");
+                    assert.equal(
+                        loads,
+                        perLine ? "loads [4,4,4,4]" : "loads [1,1,1,1]",
+                        "actual library calls distinguish fresh per-line setup from recording reuse",
+                    );
+                    output.push(pixels.join("\n"));
+                }
+                assert.equal(
+                    output[1],
+                    output[0],
+                    "captured pixel fingerprints, scroll, sizes and weights must agree with fresh per-line setup",
+                );
+            } finally {
+                assert.equal(resolve(directory, ".."), resolve("work"));
+                rmSync(directory, { recursive: true, force: true });
+            }
+        },
+    );
 
 for (const gcStress of [false, true])
     test(

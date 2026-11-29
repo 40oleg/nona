@@ -53,6 +53,8 @@ export const guiRenderCalls: [string, string, string][] = [
     ["libfontconfig.so.1", "FcConfigAppFontAddFile", "pp"],
     ["libfontconfig.so.1", "FcConfigDestroy", "p"],
     ["libgobject-2.0.so.0", "g_object_unref", "p"],
+    ["libglib-2.0.so.0", "g_try_malloc0", "p"],
+    ["libglib-2.0.so.0", "g_free", "p"],
 ];
 export function registerGuiRenderCalls(b: RuntimeBuilder): void {
     for (const [library, name, signature] of guiRenderCalls)

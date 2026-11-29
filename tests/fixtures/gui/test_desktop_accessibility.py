@@ -1587,6 +1587,231 @@ class WireDriver(unittest.TestCase):
         self.assertEqual(self.bus.context.depth, 0)
         self.assertEqual(self.bus.finished, len(self.bus.started))
 
+    def test_parent_pipeline_uses_captured_service_windows_with_the_original_deadline(self):
+        capture = json.loads(Path(__file__).with_name("parent-read-windows.json").read_text(encoding="utf-8"))
+        for saved in capture["captures"]:
+            for origin in ["cache", "live-tree"]:
+                with self.subTest(mode=saved["mode"], origin=origin):
+                    self.now, self.delay = 0, 0
+                    self.captured_tree("discovery-tree.json")  # full 29-node tree, never pruned
+                    self.pid = saved["owned_pid"]
+                    self.exported = set(self.nodes) if origin == "cache" else {self.app.path}
+                    initial_hints, validate = [], access.WireNode.validate
+                    def first_validation(candidate, *args, **kwargs):
+                        initial_hints.append(tuple(getattr(candidate, "parent_hints", ())))
+                        return validate(candidate, *args, **kwargs)
+                    with patch.object(access.WireNode, "validate", new=first_validation):
+                        if origin == "cache":
+                            node = self.lookup()
+                        else:
+                            with patch.object(access, "cache_items", return_value=[]):
+                                node = self.lookup()
+                    self.assertIsNotNone(node)
+                    chain, current = [], access.reference(node)
+                    while current != access.reference(self.app):
+                        parent = self.ref(self.nodes[current[1]][2])
+                        chain.append({"child": current, "parent": parent})
+                        current = parent
+                    self.assertEqual(len(chain), 7)
+                    self.assertEqual(initial_hints, [tuple(edge["parent"] for edge in chain)],
+                                     "first validation must already have cache/tree identities")
+                    queries = saved["queries"]
+                    start = queries[0]["started_monotonic_ms"] / 1000
+                    deadline = saved["deadline_monotonic_ms"] / 1000
+                    parents = [q for q in queries if q["operation"].endswith("Properties.Get")]
+                    self.assertEqual([q["status"] for q in parents], ["ok"] * 3 + ["deadline-exhausted"])
+                    # Only three successful windows were measured. The fourth is
+                    # censored by timeout: model its earliest possible reply just
+                    # AFTER the recorded deadline, never claim a measured turn.
+                    windows = [(q["started_monotonic_ms"] + q["elapsed_ms"]) / 1000 for q in parents[:3]]
+                    windows.append(deadline + 0.001)
+                    metadata = queries[1]["elapsed_ms"] / 1000
+                    original = self.reply
+                    receipts = []
+                    # Reuse the exact found node for a subsequent input operation;
+                    # every action must perform new live reads, not reuse replies.
+                    for action in [False, True]:
+                        self.now = deadline - 8
+                        serial, admitted, per_window = [], [], {}
+                        def latency(path, method):
+                            admitted.append((path, method, self.now, len(access._gio_outstanding)))
+                            if method == "GetConnectionUnixProcessID": return 0
+                            if method in ["GetAll", "GetRole", "GetState"]: return metadata
+                            if method == "GetExtents": return 0.001
+                            window = next(t for t in windows if t > self.now)
+                            # A single GTK thread services queued requests at each
+                            # opportunity, with 1 ms of simulated work per reply.
+                            # No worker threads or zero-cost parallel server here.
+                            index = per_window.get(window, 0)
+                            per_window[window] = index + 1
+                            return window + index * 0.001 - self.now
+                        def sync(*args):
+                            serial.append((args[1], args[3]))
+                            elapsed = latency(args[1], args[3])
+                            self.now += min(elapsed, args[-2] / 1000)
+                            if elapsed > args[-2] / 1000: raise RuntimeError("wire timeout")
+                            return original(*args)
+                        self.bus.latency = latency
+                        self.bus.connection = SimpleNamespace(call_sync=original, call_finish=self.bus.call_finish)
+                        observation = {}
+                        # Discovery can occupy its full 28-slot share. Validation
+                        # must use only the four reserved slots, across all batches.
+                        occupied = {object() for _ in range(28)}
+                        access._gio_outstanding.update(occupied)
+                        try:
+                            with patch.object(access._connection, "call_sync", side_effect=sync), \
+                                 access.budget(8), access.recording_queries(observation):
+                                self.now = start  # preserve ALL previously spent lookup time
+                                if action:
+                                    self.assertEqual(node.getExtents(1).width, self.bounds[node.path][2])
+                                else:
+                                    receipt = {}
+                                    self.assertTrue(node.validate("Service name", "text", receipt))
+                                    self.assertEqual(receipt["live_ancestry"], chain)
+                                self.assertLess(self.now, deadline)
+                        finally:
+                            access._gio_outstanding.difference_update(occupied)
+                        parent_queries = [q for q in observation["queries"] if q["operation"].endswith("Properties.Get")]
+                        self.assertEqual(len(parent_queries), 6)
+                        self.assertEqual(len({q["started_monotonic_ms"] for q in parent_queries}), 2)
+                        self.assertFalse(any(method == "Get" for _, method in serial))
+                        attachment = next(q for q in observation["queries"] if q["operation"].endswith("GetChildren"))
+                        self.assertGreaterEqual(attachment["started_monotonic_ms"],
+                                                max(q["started_monotonic_ms"] + q["elapsed_ms"] for q in parent_queries))
+                        self.assertLessEqual(max(n for _, _, _, n in admitted), 32)
+                        self.assertEqual(len(access._gio_outstanding), 0)
+                        self.assertEqual(self.bus.active, 0)
+                        self.assertEqual(self.bus.context.depth, 0)
+                        receipts.append(round((self.now - start) * 1000))
+                    print("Parent service-window model", saved["mode"], origin, receipts)
+                    # Restore the ordinary boundary before the next captured case.
+                    access._connection.call_sync = self.reply
+                    self.bus.latency = lambda path, method: self.delay
+                    self.states[node.path] = 1 << 12
+                    issued, focused = len(self.bus.started), []
+                    self.assertIsNotNone(access.focused(Accessible(self.app), "Service name", "text", 12,
+                                                        pid=self.pid, trace=SimpleNamespace(tree=focused.append)))
+                    self.assertEqual(focused[-1]["nodes"][-1]["live_ancestry"], chain)
+                    self.assertEqual(sum(method == "Get" for _, _, method, _ in self.bus.started[issued:]), 6,
+                                     "repeat focus lookup must pipeline fresh Parent calls too")
+
+    def test_parent_hints_never_replace_live_links_or_final_attachment(self):
+        self.delay = 0
+        self.exported.update(self.nodes)
+        baseline = {p: [n, r, parent, list(children)] for p, (n, r, parent, children) in self.nodes.items()}
+        for fault in ["missing-hints", "partial-hints", "changed", "foreign-hint", "cycle-hint",
+                      "missing-object", "foreign-reply", "cycle-reply", "detached-after-read", "not-focused"]:
+            with self.subTest(fault=fault):
+                self.actions.clear()
+                self.nodes = {p: [n, r, parent, list(children)] for p, (n, r, parent, children) in baseline.items()}
+                node = self.lookup()
+                self.assertIsNotNone(node)
+                self.states["/entry"] = 1 << 12
+                if fault == "missing-hints": node.parent_hints = ()
+                if fault == "partial-hints": node.parent_hints = (self.ref("/box"),)
+                if fault == "changed":
+                    self.nodes["/alternate"] = ["", 101, "/frame", ["/box"]]
+                    self.nodes["/box"][2] = "/alternate"  # valid new live path, stale old hint
+                if fault == "foreign-hint": node.parent_hints = (self.ref("/box"), (":1.99", "/foreign"))
+                if fault == "cycle-hint": node.parent_hints = (self.ref("/box"), self.ref("/entry"))
+                if fault == "missing-object": del self.nodes["/box"]
+                if fault == "cycle-reply": self.nodes["/box"][2] = "/entry"
+                if fault == "not-focused": self.states["/entry"] = 0
+                original = self.reply
+                def reply(service, path, interface, method, *args):
+                    value = original(service, path, interface, method, *args)
+                    if method == "Get" and path == "/box":
+                        if fault == "foreign-reply": return SimpleNamespace(unpack=lambda: ((":1.99", "/foreign"),))
+                        if fault == "detached-after-read": self.nodes["/root"][3] = []
+                    return value
+                issued = len(self.bus.started)
+                with patch.object(access._connection, "call_sync", side_effect=reply), access.budget(0.2):
+                    if fault in ["missing-hints", "partial-hints", "not-focused"]:
+                        state = node.validate("Service name", "text", {})
+                        self.assertTrue(state)
+                        self.assertEqual(state.contains(12), fault != "not-focused")
+                    else:
+                        with self.assertRaises((RuntimeError, LookupError)):
+                            node.doAction(0)
+                self.assertFalse(any(service == ":1.99" for service, _, _, _ in self.bus.started[issued:]))
+                self.assertEqual(self.actions, [])
+                self.assertEqual(self.bus.active, 0)
+                self.assertEqual(len(access._gio_outstanding), 0)
+                self.assertEqual(self.bus.context.depth, 0)
+
+    def test_parent_pipeline_hung_late_and_cancelled_replies_keep_shared_admission(self):
+        self.delay = 0
+        self.exported.update(self.nodes)
+        node = self.lookup()
+        self.assertIsNotNone(node)
+        self.bus.latency = lambda path, method: 0.001
+        for fault in ["hung", "late", "cancelled"]:
+            with self.subTest(fault=fault):
+                self.bus.drop = lambda path, method: path == "/box" and method == "Get" and fault != "late"
+                self.bus.ignore_limits = fault == "late"
+                self.bus.cancel_delay = 100 if fault == "cancelled" else 0
+                self.bus.latency = lambda path, method: 0.25 if path == "/box" and method == "Get" else 0.001
+                observation, before = {}, self.now
+                with access.budget(0.05), access.recording_queries(observation):
+                    with self.assertRaises((RuntimeError, access._Deadline)):
+                        node.doAction(0)
+                self.assertLessEqual(self.now - before, 0.150001)
+                self.assertEqual(self.actions, [])
+                self.assertEqual(self.bus.context.depth, 0)
+                self.assertLessEqual(self.bus.peak, 32)
+                if fault in ["late", "cancelled"]:
+                    self.assertGreater(len(access._gio_outstanding), 0)
+                    frozen, issued = json.dumps(observation), len(self.bus.started)
+                    occupied = {object() for _ in range(32 - len(access._gio_outstanding))}
+                    access._gio_outstanding.update(occupied)
+                    try:
+                        with self.assertRaisesRegex(RuntimeError, "shared GIO outstanding"):
+                            node.doAction(0)
+                        self.assertEqual(len(self.bus.started), issued)
+                    finally: access._gio_outstanding.difference_update(occupied)
+                    # Check production teardown BEFORE delivering late callbacks.
+                    while any(not source.destroyed for _, _, source, _ in self.bus.context.events):
+                        self.bus.context.iteration(True)
+                    self.assertEqual(json.dumps(observation), frozen)
+                self.assertEqual(self.bus.active, 0)
+                self.assertEqual(len(access._gio_outstanding), 0)
+        self.bus.ignore_limits = False
+        self.bus.drop = lambda path, method: False
+        self.bus.latency = lambda path, method: 0.001
+        self.assertTrue(node.validate("Service name", "text", {}))
+
+    def test_parent_pipeline_keeps_rpc_and_path_caps(self):
+        self.delay = 0
+        self.exported.update(self.nodes)
+        node = self.lookup()
+        self.bus.latency = lambda path, method: 0.801 if method == "Get" else 0
+        before = self.now
+        with access.budget(8):
+            with self.assertRaises(RuntimeError): node.doAction(0)
+        self.assertLessEqual(self.now - before, 0.900001)
+        self.assertTrue(all(timeout <= 800 for _, _, _, timeout in self.bus.started))
+        self.assertEqual(self.bus.active, 0)
+        self.assertEqual(len(access._gio_outstanding), 0)
+        self.bus.latency = lambda path, method: 0
+        # More than the established 25-edge ancestry cap cannot authorize input
+        # or create speculative work for the rest of the (otherwise valid) path.
+        path = ["/entry"] + ["/deep" + str(i) for i in range(28)] + ["/frame", "/root"]
+        for index, current in enumerate(path[:-2]):
+            self.nodes[current] = ["Service name" if index == 0 else "", 105 if index == 0 else 101,
+                                   path[index + 1], []]
+        node.parent_hints = tuple(self.ref(p) for p in path[1:26])
+        issued = len(self.bus.started)
+        with access.budget(1):
+            with self.assertRaisesRegex(RuntimeError, "detached or foreign"):
+                node.doAction(0)
+        parents = [p for _, p, method, _ in self.bus.started[issued:] if method == "Get"]
+        self.assertLessEqual(len(parents), 25)
+        self.assertFalse(set(parents) & set(path[26:]))
+        self.assertEqual(self.actions, [])
+        self.assertEqual(self.bus.active, 0)
+        self.assertEqual(len(access._gio_outstanding), 0)
+        self.assertEqual(self.bus.context.depth, 0)
+
     def test_complete_33_node_desktop_tree_preserves_original_content_origin_mismatch(self):
         expected, frame = self.captured_tree("allocation-tree.json")
         self.bus.latency = lambda path, method: 0.197 if method == "GetExtents" else 0.051

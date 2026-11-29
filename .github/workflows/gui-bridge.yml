@@ -5,6 +5,8 @@ on:
             - "src/**"
             - "tests/gui-bridge.test.ts"
             - "tests/gui-elements.test.ts"
+            - "tests/gui-throughput.test.ts"
+            - "site/samples/gui.linux.mjs"
             - "tests/gui-controls.test.ts"
             - "tests/gui-controls-receipt.test.ts"
             - "tests/child-process-fairness.test.ts"
@@ -40,9 +42,10 @@ concurrency:
 jobs:
     window-bridge:
         runs-on: ubuntu-24.04
-        # Focused replay: 4 x 180 s drivers + compile/link within 15 min,
-        # with 10 min left for hosted setup and always-uploaded evidence.
-        timeout-minutes: 25
+        # Full suite (10 min), six render probes (6 x 60 s), two additional
+        # diagnostic drivers (2 x 180 s) and compile/link headroom fit in 25 min.
+        # Ten more minutes cover hosted setup and always-uploaded evidence.
+        timeout-minutes: 35
         steps:
             - uses: actions/checkout@v4
             - uses: actions/setup-node@v4
@@ -60,7 +63,7 @@ jobs:
             - name: Record environment
               run: |
                   mkdir -p work/gui-evidence
-                  { cat /etc/os-release; uname -m; dpkg-query -W libgtk-4-1 libglib2.0-0t64; git rev-parse HEAD; } > work/gui-evidence/environment.txt
+                  { cat /etc/os-release; uname -m; node --version; dpkg-query -W libgtk-4-1 libglib2.0-0t64 libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 libfontconfig1 libcairo2; git rev-parse HEAD; } > work/gui-evidence/environment.txt
             - name: Run focused bridge tests and real window in both compiler GC modes
               env:
                   NONA_GTK_GUI_TESTS: "1"
@@ -68,7 +71,7 @@ jobs:
                   # This new workflow is absent from default main: PR events
                   # execute the PR merge tree; manual dispatch cannot bootstrap it.
                   NONA_GUI_SERVICE_DIAGNOSTIC: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 671 && github.head_ref == 'nona/issue-664' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && (inputs.service_diagnostic || inputs.controls_witness)) && '1' || '0' }}
-                  NONA_GUI_CONTROLS_WITNESS: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 671 && github.head_ref == 'nona/issue-664' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && inputs.controls_witness) && '1' || '0' }}
+                  NONA_GUI_CONTROLS_WITNESS: ${{ (github.event_name == 'workflow_dispatch' && inputs.controls_witness) && '1' || '0' }}
                   GTK_A11Y: atspi
                   LC_ALL: C.UTF-8
                   NONA_GC_STRESS: "on"
@@ -79,13 +82,13 @@ jobs:
                   GSK_RENDERER: cairo
               run: |
                   set -o pipefail
-                  bridge_timeout=10m
+                  bridge_timeout=20m
                   if test "$NONA_GUI_SERVICE_DIAGNOSTIC" = 1; then
-                    bridge_timeout=15m
+                    bridge_timeout=25m
                   fi
-                  tests=(dist/tests/gui-control-geometry.test.js dist/tests/gui-controls-receipt.test.js dist/tests/gui-poll-bookkeeping.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js dist/tests/gui-startup.test.js dist/tests/child-process-fairness.test.js dist/tests/gui-bridge.test.js dist/tests/gui-elements.test.js dist/tests/gui-controls.test.js)
+                  tests=(dist/tests/gui-control-geometry.test.js dist/tests/gui-controls-receipt.test.js dist/tests/gui-poll-bookkeeping.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js dist/tests/gui-startup.test.js dist/tests/child-process-fairness.test.js dist/tests/gui-bridge.test.js dist/tests/gui-elements.test.js dist/tests/gui-throughput.test.js dist/tests/gui-controls.test.js)
                   if test "$NONA_GUI_CONTROLS_WITNESS" = 1; then
-                    tests=(--test-name-pattern='^(GUI real GTK accessibility,|GUI service diagnostic cross-links real fixture|input diagnostic|input setter diagnostic)' dist/tests/gui-controls.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js)
+                    tests=(--test-name-pattern='^(GUI real GTK accessibility,|GUI service diagnostic cross-links real fixture|input diagnostic|input setter diagnostic|GUI stdout|GUI real recording bounds|GUI real shared font)' dist/tests/gui-controls.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js dist/tests/gui-throughput.test.js dist/tests/gui-elements.test.js)
                   fi
                   timeout "$bridge_timeout" xvfb-run -a dbus-run-session -- node --test --test-concurrency=1 "${tests[@]}" 2>&1 | tee work/gui-evidence/tests.txt
             - name: Retain console ELF direct dependencies and headless output

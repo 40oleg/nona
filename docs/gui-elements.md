@@ -161,10 +161,23 @@ Missing/invalid PNG/font files, failed font registration and graphics status
 errors throw scene error `-6` and preserve the old scene. Allocation failures
 inside system libraries retain their platform failure behavior.
 
-Each local font uses a private Fontconfig configuration/Pango font map; the
-default process-wide font configuration is not changed. Temporary layouts,
-descriptions, maps/configurations and decoded image handles are released after
-recording. Cairo retains native glyph/image references needed by its recording
+Within one candidate recording, the renderer shares one private Fontconfig
+configuration, Pango font map and context for text records with identical font
+filenames (compared by bytes, independently of packet string offsets). Distinct
+filenames stay isolated even if their fonts declare the same family; system-font
+text shares a separate map/context without an application font configuration.
+The default process-wide font configuration is not changed. Every line still
+gets its own layout/description, position, size, weight, color and drawing call.
+All native owners, including partially initialized owners, are released on both
+commit and failure. Their packet-string keys live only during that native call;
+no font environment is reused across recordings. A new recording therefore
+rechecks assets at the same path, including deleted or invalid replacements.
+Tests in `tests/gui-elements.test.ts` count actual library-boundary calls, inject
+each setup failure, and compare captured pixels with fresh per-line setup at
+scales 1/2, including scroll/clipping and same-path asset rollback. These tests
+require the hosted GTK stack; compile-only checks do not establish their result.
+Decoded image handles are also released after recording.
+Cairo retains native glyph/image references needed by its recording
 until replacement/close. Removal/disposal rebuilds the scene and releases old
 references. No asset file descriptor or managed-buffer borrow survives a call.
 Updates currently rebuild the whole scene, including decoding/shaping; large

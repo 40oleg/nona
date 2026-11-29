@@ -172,7 +172,7 @@ test("GUI PR filters end with the Markdown exclusion and retain regression and m
     }
 });
 
-test("owned controls PR synchronization selects the focused independent replay within the workflow budget", () => {
+test("owned controls PR keeps the full bridge suite and separate replay; only explicit manual requests reduce coverage", () => {
     const workflow = readFileSync(".github/workflows/gui-bridge.yml", "utf8");
     const flag = (name: string, github: any, inputs = {}) => {
         const expression = workflow.match(
@@ -200,15 +200,16 @@ test("owned controls PR synchronization selects the focused independent replay w
                     },
                 },
             };
-            for (const name of [
-                "NONA_GUI_CONTROLS_WITNESS",
-                "NONA_GUI_SERVICE_DIAGNOSTIC",
-            ])
-                assert.equal(
-                    flag(name, github),
-                    expected,
-                    `${action}/${number}/${branch}/${owner}/${name}`,
-                );
+            assert.equal(
+                flag("NONA_GUI_CONTROLS_WITNESS", github),
+                "0",
+                `${action}/${number}/${branch}/${owner}: full suite on every PR`,
+            );
+            assert.equal(
+                flag("NONA_GUI_SERVICE_DIAGNOSTIC", github),
+                expected,
+                `${action}/${number}/${branch}/${owner}: separate replay`,
+            );
         }
     for (const [inputs, witness, diagnostic] of [
         [{}, "0", "0"],
@@ -244,12 +245,48 @@ test("owned controls PR synchronization selects the focused independent replay w
     }
     assert.ok(names.test("input diagnostic retains queued identity"));
     assert.ok(names.test("input setter diagnostic reads only the first byte"));
+    assert.ok(
+        names.test(
+            "GUI stdout retains the latest 28 logical lines independently of pipe segmentation",
+        ),
+    );
+    for (const stress of [false, true]) {
+        assert.ok(
+            names.test(
+                `GUI real recording bounds font loads by distinct files and releases failed owners (GC stress ${stress})`,
+            ),
+        );
+        assert.ok(
+            names.test(
+                `GUI real shared font pixels match per-line setup and missing/replaced assets roll back (GC stress ${stress})`,
+            ),
+        );
+    }
     assert.equal(names.test("GUI executable controls, copied text"), false);
     assert.deepEqual(selected[2]!.split(" "), [
         "dist/tests/gui-controls.test.js",
         "dist/tests/gui-service-trace.test.js",
         "dist/tests/gui-input-trace.test.js",
+        "dist/tests/gui-throughput.test.js",
+        "dist/tests/gui-elements.test.js",
     ]);
+    const full = workflow.match(/tests=\((dist\/tests\/[^)]+)\)/);
+    assert.ok(full);
+    const files = full[1]!.split(" ");
+    assert.deepEqual(files, [
+        "dist/tests/gui-control-geometry.test.js",
+        "dist/tests/gui-controls-receipt.test.js",
+        "dist/tests/gui-poll-bookkeeping.test.js",
+        "dist/tests/gui-service-trace.test.js",
+        "dist/tests/gui-input-trace.test.js",
+        "dist/tests/gui-startup.test.js",
+        "dist/tests/child-process-fairness.test.js",
+        "dist/tests/gui-bridge.test.js",
+        "dist/tests/gui-elements.test.js",
+        "dist/tests/gui-throughput.test.js",
+        "dist/tests/gui-controls.test.js",
+    ]);
+    assert.equal(new Set(files).size, files.length);
     // Derive the scenario budget from the actual driver slots and workflow.
     const controls = readFileSync("tests/gui-controls.test.ts", "utf8");
     const watchdogs = [
@@ -265,15 +302,18 @@ test("owned controls PR synchronization selects the focused independent replay w
             )?.[1],
         ) * 60000;
     const jobMs = Number(workflow.match(/timeout-minutes: (\d+)/)?.[1]) * 60000;
+    // Keep the original ten-minute full-suite allowance, six one-minute real
+    // render subprocesses, and the two additional diagnostic driver slots.
     assert.ok(
-        focusedMs - 2 * watchdogs.reduce((a, b) => a + b, 0) >= 180000,
-        "both GC modes leave three minutes for compile/link checks",
+        focusedMs - 600000 - 6 * 60000 - watchdogs.reduce((a, b) => a + b, 0) >=
+            180000,
+        "full coverage plus render regressions and separate replay leave compile/link headroom",
     );
     assert.ok(
         jobMs - focusedMs >= 600000,
         "ten minutes remain for setup and upload",
     );
-    assert.match(workflow, /bridge_timeout=10m/);
+    assert.match(workflow, /bridge_timeout=20m/);
     assert.match(workflow, /set -o pipefail/);
     assert.match(
         workflow,

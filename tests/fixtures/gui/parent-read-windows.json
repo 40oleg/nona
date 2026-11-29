@@ -1,0 +1,327 @@
+{
+    "source": {
+        "commit": "d48fac49",
+        "run": 46298587937,
+        "note": "Unmodified final validation queries from each failed first Service name lookup; raw files remain under work/desktop-235c/bridge-d48. Queries after metadata identify serial Parent calls. No successful fourth reply was captured."
+    },
+    "captures": [
+        {
+            "mode": "controls-x11-1-gc-true",
+            "path": "work/desktop-235c/bridge-d48/controls-x11-1-gc-true/controls.discovery.jsonl",
+            "sha256": "84e8e5f97a14df57cf474a508bf37710193d116fabd097e517035a835a33a127",
+            "owned_pid": 4089,
+            "deadline_monotonic_ms": 129607,
+            "candidate": {
+                "name": "Service name",
+                "role": 61,
+                "source": "Cache.GetItems",
+                "reference": [
+                    ":1.8",
+                    "/org/gtk/application/unknown/a11y/f78a6038_a98f_44a8_87a4_431489e145b6"
+                ],
+                "live_name": "Service name",
+                "live_role": "text",
+                "live_ancestry": [
+                    {
+                        "child": [
+                            ":1.8",
+                            "/org/gtk/application/unknown/a11y/f78a6038_a98f_44a8_87a4_431489e145b6"
+                        ],
+                        "parent": [
+                            ":1.8",
+                            "/org/gtk/application/unknown/a11y/ce63f5c5_939a_4bba_a156_b8f1b2150545"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.8",
+                            "/org/gtk/application/unknown/a11y/ce63f5c5_939a_4bba_a156_b8f1b2150545"
+                        ],
+                        "parent": [
+                            ":1.8",
+                            "/org/gtk/application/unknown/a11y/a5fbc692_6e4f_484c_8024_ab42677b8d60"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.8",
+                            "/org/gtk/application/unknown/a11y/a5fbc692_6e4f_484c_8024_ab42677b8d60"
+                        ],
+                        "parent": [
+                            ":1.8",
+                            "/org/gtk/application/unknown/a11y/31ed7992_e4b6_47b8_8700_a41989e127e5"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.8",
+                            "/org/gtk/application/unknown/a11y/31ed7992_e4b6_47b8_8700_a41989e127e5"
+                        ],
+                        "parent": [
+                            ":1.8",
+                            "/org/gtk/application/unknown/a11y/0b1c73d2_b8ad_414d_a1a5_2c4bb8cfb692"
+                        ]
+                    }
+                ]
+            },
+            "queries": [
+                {
+                    "operation": "org.freedesktop.DBus.GetConnectionUnixProcessID",
+                    "endpoint": {
+                        "service": "org.freedesktop.DBus",
+                        "path": "/org/freedesktop/DBus"
+                    },
+                    "started_monotonic_ms": 128754,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 0
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.GetAll",
+                    "endpoint": {
+                        "service": ":1.8",
+                        "path": "/org/gtk/application/unknown/a11y/f78a6038_a98f_44a8_87a4_431489e145b6"
+                    },
+                    "started_monotonic_ms": 128754,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 23
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetRole",
+                    "endpoint": {
+                        "service": ":1.8",
+                        "path": "/org/gtk/application/unknown/a11y/f78a6038_a98f_44a8_87a4_431489e145b6"
+                    },
+                    "started_monotonic_ms": 128754,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 23
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetState",
+                    "endpoint": {
+                        "service": ":1.8",
+                        "path": "/org/gtk/application/unknown/a11y/f78a6038_a98f_44a8_87a4_431489e145b6"
+                    },
+                    "started_monotonic_ms": 128754,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 23
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.Get",
+                    "started_monotonic_ms": 128777,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": ":1.8",
+                        "path": "/org/gtk/application/unknown/a11y/ce63f5c5_939a_4bba_a156_b8f1b2150545"
+                    },
+                    "elapsed_ms": 138
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.Get",
+                    "started_monotonic_ms": 128915,
+                    "timeout_ms": 691,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": ":1.8",
+                        "path": "/org/gtk/application/unknown/a11y/a5fbc692_6e4f_484c_8024_ab42677b8d60"
+                    },
+                    "elapsed_ms": 283
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.Get",
+                    "started_monotonic_ms": 129198,
+                    "timeout_ms": 408,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": ":1.8",
+                        "path": "/org/gtk/application/unknown/a11y/31ed7992_e4b6_47b8_8700_a41989e127e5"
+                    },
+                    "elapsed_ms": 276
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.Get",
+                    "started_monotonic_ms": 129475,
+                    "timeout_ms": 131,
+                    "request_limit": 1,
+                    "status": "deadline-exhausted",
+                    "endpoint": {
+                        "service": ":1.8",
+                        "path": "/org/gtk/application/unknown/a11y/0b1c73d2_b8ad_414d_a1a5_2c4bb8cfb692"
+                    },
+                    "error": "g-io-error-quark: Timeout was reached (24)",
+                    "elapsed_ms": 131
+                }
+            ]
+        },
+        {
+            "mode": "controls-x11-1-gc-true-service-diagnostic",
+            "path": "work/desktop-235c/bridge-d48/controls-x11-1-gc-true-service-diagnostic/controls.discovery.jsonl",
+            "sha256": "b8fdebe569b9e8985aeea3bf2fd99434f73270da134f495aa8305e566731a617",
+            "owned_pid": 4342,
+            "deadline_monotonic_ms": 174455,
+            "candidate": {
+                "name": "Service name",
+                "role": 61,
+                "source": "Cache.GetItems",
+                "reference": [
+                    ":1.19",
+                    "/org/gtk/application/unknown/a11y/8164a631_041d_4c2b_b48f_2cab561653d8"
+                ],
+                "live_name": "Service name",
+                "live_role": "text",
+                "live_ancestry": [
+                    {
+                        "child": [
+                            ":1.19",
+                            "/org/gtk/application/unknown/a11y/8164a631_041d_4c2b_b48f_2cab561653d8"
+                        ],
+                        "parent": [
+                            ":1.19",
+                            "/org/gtk/application/unknown/a11y/5f632fe6_521c_402a_85ba_92b2380de8b1"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.19",
+                            "/org/gtk/application/unknown/a11y/5f632fe6_521c_402a_85ba_92b2380de8b1"
+                        ],
+                        "parent": [
+                            ":1.19",
+                            "/org/gtk/application/unknown/a11y/f78a1a97_636f_4c12_bb5a_60d8d9ae7f3f"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.19",
+                            "/org/gtk/application/unknown/a11y/f78a1a97_636f_4c12_bb5a_60d8d9ae7f3f"
+                        ],
+                        "parent": [
+                            ":1.19",
+                            "/org/gtk/application/unknown/a11y/d6fd9343_f494_49b0_b1c2_fa45621dc379"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.19",
+                            "/org/gtk/application/unknown/a11y/d6fd9343_f494_49b0_b1c2_fa45621dc379"
+                        ],
+                        "parent": [
+                            ":1.19",
+                            "/org/gtk/application/unknown/a11y/aea380b4_9322_42ae_ae41_ccebcfcddd1f"
+                        ]
+                    }
+                ]
+            },
+            "queries": [
+                {
+                    "operation": "org.freedesktop.DBus.GetConnectionUnixProcessID",
+                    "endpoint": {
+                        "service": "org.freedesktop.DBus",
+                        "path": "/org/freedesktop/DBus"
+                    },
+                    "started_monotonic_ms": 173488,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 0
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.GetAll",
+                    "endpoint": {
+                        "service": ":1.19",
+                        "path": "/org/gtk/application/unknown/a11y/8164a631_041d_4c2b_b48f_2cab561653d8"
+                    },
+                    "started_monotonic_ms": 173488,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 25
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetRole",
+                    "endpoint": {
+                        "service": ":1.19",
+                        "path": "/org/gtk/application/unknown/a11y/8164a631_041d_4c2b_b48f_2cab561653d8"
+                    },
+                    "started_monotonic_ms": 173488,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 25
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetState",
+                    "endpoint": {
+                        "service": ":1.19",
+                        "path": "/org/gtk/application/unknown/a11y/8164a631_041d_4c2b_b48f_2cab561653d8"
+                    },
+                    "started_monotonic_ms": 173488,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 25
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.Get",
+                    "started_monotonic_ms": 173513,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": ":1.19",
+                        "path": "/org/gtk/application/unknown/a11y/5f632fe6_521c_402a_85ba_92b2380de8b1"
+                    },
+                    "elapsed_ms": 143
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.Get",
+                    "started_monotonic_ms": 173656,
+                    "timeout_ms": 798,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": ":1.19",
+                        "path": "/org/gtk/application/unknown/a11y/f78a1a97_636f_4c12_bb5a_60d8d9ae7f3f"
+                    },
+                    "elapsed_ms": 280
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.Get",
+                    "started_monotonic_ms": 173937,
+                    "timeout_ms": 518,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": ":1.19",
+                        "path": "/org/gtk/application/unknown/a11y/d6fd9343_f494_49b0_b1c2_fa45621dc379"
+                    },
+                    "elapsed_ms": 271
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.Get",
+                    "started_monotonic_ms": 174208,
+                    "timeout_ms": 246,
+                    "request_limit": 1,
+                    "status": "deadline-exhausted",
+                    "endpoint": {
+                        "service": ":1.19",
+                        "path": "/org/gtk/application/unknown/a11y/aea380b4_9322_42ae_ae41_ccebcfcddd1f"
+                    },
+                    "error": "g-io-error-quark: Timeout was reached (24)",
+                    "elapsed_ms": 246
+                }
+            ]
+        }
+    ]
+}

@@ -117,7 +117,6 @@ export const guiInputCalls: [string, string, string][] = [
     ),
     ["libgobject-2.0.so.0", "g_object_ref_sink", "p"],
     ["libglib-2.0.so.0", "g_strdup", "p"],
-    ["libglib-2.0.so.0", "g_free", "p"],
     ["libglib-2.0.so.0", "g_error_free", "p"],
     ["libglib-2.0.so.0", "g_error_matches", "ppp"],
     ["libgtk-4.so.1", "gtk_dialog_error_quark", ""],

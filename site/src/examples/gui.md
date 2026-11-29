@@ -22,7 +22,12 @@ cp site/samples/gui-assets/* work/gui-demo/gui-assets/
 ```
 
 The child uses Python only for this demonstration. Distribute `gui-assets/` with
-the ELF. Scroll log changes the retained scroll offset; automatic wheel scrolling
+the ELF. The log retains the latest 28 complete logical lines, preserving UTF-8,
+CRLF and whitespace across partial or coalesced pipe deliveries; EOF publishes
+the final unterminated line. A producer line over 4096 UTF-16 code units fails
+explicitly instead of accumulating unlimited pending data. The real child still
+writes every 100 ms. Font setup is shared only within each candidate recording;
+the next recording rechecks its assets. Scroll log changes the retained scroll offset; automatic wheel scrolling
 and scrollbars are not implemented. Ctrl+S switches pages, Ctrl+L scrolls and
 Ctrl+R resizes. Tab/Shift+Tab and Enter/Space use GTK focus and activation.
 

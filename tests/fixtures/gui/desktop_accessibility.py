@@ -253,7 +253,7 @@ def children(node, errors=None, count=None, *, checkpoints=False, references=Tru
             for ref in refs:
                 if checkpoints: yield _CHECKPOINT
                 try:
-                    yield wire_node(ref, node.application, node.scope)
+                    yield node.child(ref)
                 except ACCESS_ERRORS as error:
                     remember(errors, "GetChildren child reference", error)
         except ACCESS_ERRORS as error:
@@ -466,6 +466,12 @@ class WireNode:
         self.app, self.path = application.app, ref[1]
         self.application, self.scope = application, scope
         self.identity = None
+        self.parent_hints = ()  # bounded identities only; never live evidence
+
+    def child(self, ref):
+        node = wire_node(ref, self.application, self.scope)
+        node.parent_hints = (reference(self), *self.parent_hints)[:25]
+        return node
 
     def rpc(self, interface, method, signature, parameters=None):
         return bus_call(reference(self)[0], self.path, interface, method, parameters, signature)
@@ -492,7 +498,7 @@ class WireNode:
 
     def getChildAtIndex(self, index):
         ref = self.rpc("org.a11y.atspi.Accessible", "GetChildAtIndex", "((so))", GLib.Variant("(i)", (index,)))
-        return wire_node(ref, self.application, self.scope)
+        return self.child(ref)
 
     def getRoleName(self):
         number = self.rpc("org.a11y.atspi.Accessible", "GetRole", "(u)")
@@ -501,7 +507,54 @@ class WireNode:
     def getState(self):
         return WireState(self.rpc("org.a11y.atspi.Accessible", "GetState", "(au)"))
 
-    def clear_cache_single(self): pass  # this adapter never retains remote data
+    def clear_cache_single(self): pass  # only path hints survive; live replies never do
+
+    def live_parents(self, first_parent, *, pipeline=True):
+        # Hints identify only this candidate's bounded path. Each edge still
+        # comes from GetAll or a new live Parent reply, including repeat input.
+        links, seen, child = {}, {reference(self)}, reference(self)
+        if pipeline:
+            for ref in self.parent_hints[:25]:
+                wire_node(ref, self.application, self.scope)
+                parent = tuple(ref)
+                if parent in seen: raise RuntimeError("cyclic accessible ancestry hint")
+                seen.add(parent)
+                links[child], child = parent, parent
+        wire_node(first_parent, self.application, self.scope)
+        current = tuple(first_parent)
+        if reference(self) in links and current != links[reference(self)]:
+            raise RuntimeError("changed accessible ancestry hint")
+        yield first_parent
+        owner = reference(self.application)
+        while current != owner:
+            if current not in links:
+                # Unknown identities keep the existing authoritative live path
+                # and the same deadline. Never speculate beyond a missing link.
+                parent = wire_node(current, self.application, self.scope).get_property("Accessible", "Parent")
+                yield parent
+                current = tuple(parent)
+                continue
+            # Discovery reserves four slots. Reuse its existing global admission
+            # and cancellation owner; no extra tasks or unbounded fan-out.
+            with GioCalls("ancestry", limit=4) as batch:
+                planned, requests = current, []
+                for _ in range(4):
+                    if planned == owner: break
+                    ancestor = wire_node(planned, self.application, self.scope)
+                    batch.add(planned, ancestor, "org.freedesktop.DBus.Properties", "Get",
+                              GLib.Variant("(ss)", ("org.a11y.atspi.Accessible", "Parent")), "(v)")
+                    requests.append(planned)
+                    if planned not in links: break
+                    planned = links[planned]
+                for ref in requests:
+                    if ref != current: raise RuntimeError("changed accessible ancestry hint")
+                    parent = batch.take(ref)
+                    wire_node(parent, self.application, self.scope)
+                    parent = tuple(parent)
+                    if ref in links and parent != links[ref]:
+                        raise RuntimeError("changed accessible ancestry hint")
+                    yield parent
+                    current = parent
 
     def validate(self, name, role, record, *, pid_checked=False):
         # Every independent identity/state/attachment read is current. Keep
@@ -544,17 +597,17 @@ class WireNode:
         owner, scope = reference(self.application), reference(self.scope)
         current, seen, scoped, top = reference(self), set(), False, None
         record["live_ancestry"] = []
-        for _ in range(25):
-            scoped = scoped or current == scope
-            if current == owner: break
-            if current in seen: raise RuntimeError("cyclic accessible ancestry")
-            seen.add(current)
-            ancestor = wire_node(current, self.application, self.scope)
-            parent = props["Parent"] if current == reference(self) else ancestor.get_property("Accessible", "Parent")
-            wire_node(parent, self.application, self.scope)  # reject null/foreign links
-            parent = tuple(parent)
-            record["live_ancestry"].append({"child": current, "parent": parent})
-            top, current = current, parent
+        with closing(self.live_parents(props["Parent"], pipeline=not pid_checked)) as parents:
+            for _ in range(25):
+                scoped = scoped or current == scope
+                if current == owner: break
+                if current in seen: raise RuntimeError("cyclic accessible ancestry")
+                seen.add(current)
+                parent = next(parents)
+                wire_node(parent, self.application, self.scope)  # reject null/foreign links
+                parent = tuple(parent)
+                record["live_ancestry"].append({"child": current, "parent": parent})
+                top, current = current, parent
         if current != owner or not scoped:
             raise RuntimeError("detached or foreign accessible scope")
         # Check attachment after the dependent ancestry reads, so a window
@@ -572,6 +625,7 @@ class WireNode:
                 modal = scope_state and scope_state.contains(_atspi.STATE_MODAL)
             if not modal: raise RuntimeError("stale or unavailable modal scope")
         self.identity = (record["live_name"], record["live_role"])
+        self.parent_hints = tuple(edge["parent"] for edge in record["live_ancestry"])
         record["validation"] = "live"
         return state
 
@@ -727,7 +781,18 @@ class BulkLookup:
             try:
                 self.receipt["phase"] = "resolve-candidate"
                 if isinstance(self.tree, WireNode):
-                    yield wire_node(ref, self.source, self.tree.scope)
+                    node = wire_node(ref, self.source, self.tree.scope)
+                    # Retain the connected row identities, including any known
+                    # links above a modal scope. Missing rows end the hint only.
+                    current, parents, seen = ref, [], {ref}
+                    while current != self.application and current in self.items and len(parents) < 25:
+                        current = tuple(self.items[current][2])
+                        if current in seen: raise RuntimeError("cyclic accessible ancestry hint")
+                        wire_node(current, self.source, self.tree.scope)
+                        seen.add(current)
+                        parents.append(current)
+                    node.parent_hints = tuple(parents)
+                    yield node
                     continue
                 for expected, index in reversed(chain):
                     if index < 0: raise RuntimeError("transient cached index")
@@ -946,11 +1011,11 @@ def wire_search(tree, bulk, modal_action, name, role):
                     try:
                         refs = batch.take(source["key"])
                         if not isinstance(refs, (tuple, list)): raise RuntimeError("invalid GetChildren reply")
-                        def resolved(refs=refs):
+                        def resolved(refs=refs, parent=source["parent"]):
                             for ref in refs:
                                 check_deadline()
                                 try:
-                                    node = wire_node(ref, bulk.source, tree.scope)
+                                    node = parent.child(ref)
                                     bulk.receipt["resolved_edges"] += 1
                                     yield node
                                 except ACCESS_ERRORS as error:

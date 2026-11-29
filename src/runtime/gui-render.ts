@@ -118,6 +118,7 @@ export function guiRendering(b: RuntimeBuilder): void {
         a.store(cr, "rcx");
         a.store(record, "rdx");
         a.store(slot(80), "r8");
+        a.store(slot(88), "r9");
         a.load("rax", { base: "rdx" }, 32);
         const labels = Array.from({ length: 9 }, (_, i) =>
                 a.unique("op" + (i + 1)),
@@ -171,6 +172,7 @@ export function guiRendering(b: RuntimeBuilder): void {
         a.load("rcx", cr);
         a.load("rdx", record);
         a.load("r8", slot(80));
+        a.load("r9", slot(88));
         a.call("gui.drawText");
         a.jmp(done);
         a.label(labels[6]!);
@@ -236,37 +238,142 @@ function stringPointer(a: Assembler, field: number, dest: "rcx" | "rdx") {
 }
 
 function textRenderer(b: RuntimeBuilder) {
+    // A recording owns a short list of font environments. Keys point into the
+    // checked packet only during gui.scene; compare their bytes, not offsets.
+    // Different files remain isolated even when they declare the same family.
+    // There is no reuse across recordings: asset changes/failures stay visible.
+    // Entry: next, filename, map, config, context (40 native bytes).
+    b.fn("gui.textFont", 88, (a) => {
+        a.store(slot(32), "rcx");
+        a.store(slot(40), "rdx");
+        a.load("rax", { base: "rcx" });
+        const search = a.unique("search"),
+            create = a.unique("create"),
+            compare = a.unique("compare"),
+            next = a.unique("next"),
+            found = a.unique("found"),
+            fail = a.unique("fail"),
+            done = a.unique("done"),
+            system = a.unique("system");
+        a.label(search);
+        a.test("rax", "rax");
+        a.jcc("e", create);
+        a.store(slot(48), "rax");
+        a.load("r10", { base: "rax", disp: 8 });
+        a.load("r11", slot(40));
+        a.label(compare);
+        a.load("rcx", { base: "r10" }, 8);
+        a.load("rdx", { base: "r11" }, 8);
+        a.cmp("rcx", "rdx");
+        a.jcc("ne", next);
+        a.test("rcx", "rcx");
+        a.jcc("e", found);
+        a.add("r10", 1);
+        a.add("r11", 1);
+        a.jmp(compare);
+        a.label(next);
+        a.load("r10", slot(48));
+        a.load("rax", { base: "r10" });
+        a.jmp(search);
+        a.label(create);
+        call(a, "g_try_malloc0", [40]);
+        a.test("rax", "rax");
+        a.jcc("e", fail);
+        a.store(slot(48), "rax");
+        // Link immediately so all partial initialization rolls back through the
+        // same deterministic scene cleanup as successful owners.
+        a.load("r10", slot(32));
+        a.load("r11", { base: "r10" });
+        a.store({ base: "rax" }, "r11");
+        a.store({ base: "r10" }, "rax");
+        a.load("rdx", slot(40));
+        a.store({ base: "rax", disp: 8 }, "rdx");
+        for (const [name, offset] of [
+            ["pango_cairo_font_map_new", 16],
+            ["FcInitLoadConfigAndFonts", 24],
+        ] as const) {
+            if (offset === 24) {
+                a.load("r10", slot(40));
+                a.load("rax", { base: "r10" }, 8);
+                a.test("rax", "rax");
+                a.jcc("e", system);
+            }
+            call(a, name, []);
+            a.load("r10", slot(48));
+            a.store({ base: "r10", disp: offset }, "rax");
+            a.test("rax", "rax");
+            a.jcc("e", fail);
+        }
+        a.load("r10", slot(48));
+        call(a, "FcConfigAppFontAddFile", [
+            { base: "r10", disp: 24 },
+            slot(40),
+        ]);
+        narrow(a);
+        a.test("rax", "rax");
+        a.jcc("e", fail);
+        a.load("r10", slot(48));
+        call(a, "pango_fc_font_map_set_config", [
+            { base: "r10", disp: 16 },
+            { base: "r10", disp: 24 },
+        ]);
+        a.label(system);
+        a.load("r10", slot(48));
+        call(a, "pango_font_map_create_context", [{ base: "r10", disp: 16 }]);
+        a.load("r10", slot(48));
+        a.store({ base: "r10", disp: 32 }, "rax");
+        a.jmp(done);
+        a.label(found);
+        a.load("r10", slot(48));
+        a.load("rax", { base: "r10", disp: 32 });
+        a.jmp(done);
+        a.label(fail);
+        a.mov("rax", 0);
+        a.label(done);
+    });
+    b.fn("gui.textFontsFree", 56, (a) => {
+        a.store(slot(32), "rcx");
+        const loop = a.unique("loop"),
+            done = a.unique("done");
+        a.label(loop);
+        a.load("r10", slot(32));
+        a.test("r10", "r10");
+        a.jcc("e", done);
+        a.load("rax", { base: "r10" });
+        a.store(slot(40), "rax");
+        for (const [offset, name] of [
+            [32, "g_object_unref"],
+            [16, "g_object_unref"],
+            [24, "FcConfigDestroy"],
+        ] as const) {
+            a.load("r10", slot(32));
+            a.load("rcx", { base: "r10", disp: offset });
+            const skip = a.unique("skip");
+            a.test("rcx", "rcx");
+            a.jcc("e", skip);
+            call(a, name, ["rcx"]);
+            a.label(skip);
+        }
+        call(a, "g_free", [slot(32)]);
+        a.load("rax", slot(40));
+        a.store(slot(32), "rax");
+        a.jmp(loop);
+        a.label(done);
+    });
     b.fn("gui.drawText", 184, (a) => {
         a.store(cr, "rcx");
         a.store(record, "rdx");
         a.store(slot(80), "r8");
-        // map, FcConfig, Pango context, layout, description, result
+        a.store(slot(144), "r9");
+        // Layout, description and result are line-local. The map, config and
+        // context belong to the candidate recording, never GTK or managed GC.
         a.mov("rax", 0);
-        for (const offset of [88, 96, 104, 112, 120, 128])
-            a.store(slot(offset), "rax");
+        for (const offset of [112, 120, 128]) a.store(slot(offset), "rax");
         const fail = a.unique("fail"),
-            cleanup = a.unique("cleanup"),
-            systemFont = a.unique("systemFont");
-        call(a, "pango_cairo_font_map_new", []);
-        a.store(slot(88), "rax");
-        a.test("rax", "rax");
-        a.jcc("e", fail);
-        reload(a);
-        a.load("rax", { base: "r10", disp: 124 }, 32);
-        a.test("rax", "rax");
-        a.jcc("e", systemFont);
-        call(a, "FcInitLoadConfigAndFonts", []);
-        a.store(slot(96), "rax");
-        a.test("rax", "rax");
-        a.jcc("e", fail);
+            cleanup = a.unique("cleanup");
         stringPointer(a, 124, "rdx");
-        call(a, "FcConfigAppFontAddFile", [slot(96), "rdx"]);
-        narrow(a);
-        a.test("rax", "rax");
-        a.jcc("e", fail);
-        call(a, "pango_fc_font_map_set_config", [slot(88), slot(96)]);
-        a.label(systemFont);
-        call(a, "pango_font_map_create_context", [slot(88)]);
+        a.load("rcx", slot(144));
+        a.call("gui.textFont");
         a.store(slot(104), "rax");
         a.test("rax", "rax");
         a.jcc("e", fail);
@@ -311,9 +418,6 @@ function textRenderer(b: RuntimeBuilder) {
         for (const [offset, name] of [
             [120, "pango_font_description_free"],
             [112, "g_object_unref"],
-            [104, "g_object_unref"],
-            [88, "g_object_unref"],
-            [96, "FcConfigDestroy"],
         ] as const) {
             a.load("rcx", slot(offset));
             a.test("rcx", "rcx");
@@ -440,7 +544,7 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.mov("rax", 0);
         // Only roll back controls after this invocation staged them. Graphics
         // failures before prepare must not retire a previous committed scene.
-        for (const offset of [88, 96, 104, 112, 120, 128, 160])
+        for (const offset of [88, 96, 104, 112, 120, 128, 160, 168])
             a.store(slot(offset), "rax");
         const invalid = a.unique("invalid"),
             failed = a.unique("failed"),
@@ -571,6 +675,7 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.load("rcx", slot(96));
         a.load("rdx", slot(112));
         a.load("r8", slot(72));
+        a.lea("r9", slot(168));
         a.load("rax", { base: "rdx" }, 32);
         const skipControl = a.unique("skipControl");
         a.cmp("rax", 10);
@@ -661,6 +766,8 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.mov("rax", -6);
         a.store(slot(128), "rax");
         a.label(cleanup);
+        a.load("rcx", slot(168));
+        a.call("gui.textFontsFree");
         for (const [offset, name] of [
             [96, "cairo_destroy"],
             [88, "cairo_surface_destroy"],

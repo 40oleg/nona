@@ -82,7 +82,7 @@ modes. Only explicit `NONA_GUI_SERVICE_DIAGNOSTIC=1` requests an additional
 **diagnostic-only** native recorder through `tests/helpers/gui-service-trace.ts`.
 The bridge workflow exposes this as the manual `service_diagnostic` input.
 PR #671 on the owned `40oleg/nona:nona/issue-664` branch automatically enables
-the focused witness and separate replay on opening, synchronization and reopening;
+the separate replay alongside the full bridge suite on opening, synchronization and reopening;
 other PRs keep the ordinary bridge route without the replay.
 The replay writes a separate `controls-*-service-diagnostic` evidence directory,
 uses the driver flag `--service-diagnostic`, and retains its own source, image,
@@ -176,11 +176,11 @@ through the driver's call receipts and the production changed callback.
 The smallest hosted follow-up is the next PR #671 synchronization. The bridge
 workflow is absent from default `main` at `7cd3f00`, so a manual dispatch cannot
 bootstrap this evidence; the PR event uses its merge tree. Once available on
-default main, manual **GUI window bridge** with `controls_witness: true` also
-selects the same route. It runs the complete, uninstrumented production
+default main, manual **GUI window bridge** with `controls_witness: true`
+selects a reduced route. Both routes run the complete, uninstrumented production
 controls driver in both GC modes and one separately identified trace replay per
-mode. It selects the real controls test and recorder checks, without rerunning unrelated native
-suites; other PRs keep full bridge coverage and the eight-row desktop matrix remains
+mode. Normal PR pushes keep the full bridge suite; only the explicit manual
+witness selects the controls/recorder and stream/font regressions. The eight-row desktop matrix remains
 unchanged. Both runs retain source/image/result/stdout/stderr, input/complete-tree
 receipts, and the trace directory on failure as well as success. A trace pass
 cannot repair a canonical failure. The helper saves the canonical result and runs
@@ -188,9 +188,11 @@ the independent replay before asserting the canonical status. Node's serial test
 runner continues to the other GC mode after a failed test; `pipefail` keeps the
 step red and `always()` uploads the entire evidence root. There is no bail,
 continue-on-error, retry or native assertion change. Four unchanged 180-second
-driver watchdogs total 12 minutes; the focused shell allows 15 minutes including
-compile/link checks, and the 25-minute job leaves 10 minutes for hosted setup and
-artifact upload. Runs without diagnostic replay keep the 10-minute shell limit;
+driver watchdogs total 12 minutes. The shell allows 25 minutes with replay:
+the original 10-minute full-suite allowance, six one-minute render probes, the
+two additional three-minute driver slots and three minutes of compile/link
+headroom. The 35-minute job leaves 10 minutes for hosted setup and
+artifact upload. Runs without diagnostic replay have a 20-minute shell limit;
 manual `service_diagnostic` also gets the replay budget. A shell/job
 timeout still fails visibly and retains available receipts; it establishes no
 native pass. This route has been prepared, not dispatched.
@@ -250,6 +252,14 @@ and refreshes partial caches concurrently. Modal filesystem containers stay
 deferred, indexed fallback stays lazy, and the original libatspi path remains.
 Independent current name/numeric role/state/PID validation reads overlap;
 dependent Parent links and final current root attachment remain mandatory.
+Cache ref/owner/parent rows and traversed live edges supply at most 25 ancestor
+identities per candidate. Validation pipelines at most four live Parent requests
+on that path through the same GIO owner, consumes actual replies in chain order,
+and rejects changed, foreign or cyclic links. Missing hints use the existing
+serial live fallback within the same deadline. A successfully checked path can
+guide repeat actions/focus, but every Parent is read again before input. Root
+GetChildren remains fresh after the last dependent read; no cached link proves
+attachment. Snapshot's separate start/end guard remains unchanged.
 Retained modal controls also recheck the exact scope identity and MODAL state
 before input. Discovery reserves capacity for validation so combined outstanding
 requests stay at most 32. Early success cancels speculative work without waiting
@@ -266,7 +276,7 @@ both initial lookup observations and stressed ready/wait timestamps, with SHA256
 provenance for the production JSONL files. The single-threaded clock regression
 uses the observed service intervals and cache sizes, with explicitly simulated
 60 ms service opportunities. Cache rows grow in captured discovery order; the
-first 17 cannot reveal the target. It reaches and freshly validates node 21 in
+first 17 cannot reveal the target. Before Parent pipelining it freshly validated node 21 in
 6229 ms (7140 ms including registration) and repeats in 6120 ms, peaking at nine
 outstanding requests. Running that same regression against the original helper
 fails on an absent result at the unchanged deadline. These model results do not
@@ -274,6 +284,23 @@ establish hosted GTK success. Additional regressions retain the wide-tree cases
 and cover reordered, stale, foreign, malformed, hung and late replies, failed
 cleanup, cancelled early stops, live focus and modal identity changes. Complete
 snapshots still require every live result and retain their original bounds.
+
+[`parent-read-windows.json`](parent-read-windows.json) preserves both `d48fac49`
+final validation tails and raw-file SHA256 provenance. Production validated the
+candidate metadata, then spent 138/283/276 ms on three successful Parent reads;
+the fourth exhausted the original deadline. The diagnostic tail independently
+records the same failure stage. Its timeout does not establish a fourth service
+window. The regression maps each tail's three successful completion windows to
+the full 29-node captured tree, retaining all already-spent lookup time. One
+simulated server thread spends 1 ms per queued reply; the first possible reply
+after the censored fourth wait is modeled after the original deadline. These
+dispatch assumptions are explicit model inputs, not measured GTK throughput.
+Both cache and live-tree hints validate in 720 ms (721 ms including repeat
+GetExtents), while the original serial path times out. Six actual Parent replies
+and final root attachment remain required. The tests check the initial hints
+before any successful validation, repeat focus, 28 occupied discovery slots,
+missing/stale links, hung/late replies, delayed cancellation, the unchanged
+800 ms RPC/25-edge caps and frozen failure receipts. Native success is pending.
 
 Records contain CLOCK_MONOTONIC nanoseconds, phase ID and two numeric scalars:
 native GUI operation/requested idle milliseconds, GLib iteration result or

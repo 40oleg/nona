@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { compile } from "../src/compiler.js";
 import { runInNewContext } from "node:vm";
+import { StringDecoder } from "node:string_decoder";
 import {
     guiManagedSource,
     guiWrapper,
@@ -116,6 +117,7 @@ test("GUI acceptance layout matches independent logical and device fixtures", ()
         "",
     );
     const context: any = {
+        StringDecoder,
         TextEncoder,
         TextDecoder,
         performance: { now: () => 0 },
@@ -164,6 +166,7 @@ test("GUI acceptance startup failure leaves no background child or timers", () =
     let children = 0,
         timers = 0;
     const context = {
+        StringDecoder,
         TextEncoder,
         TextDecoder,
         performance: { now: () => 0 },

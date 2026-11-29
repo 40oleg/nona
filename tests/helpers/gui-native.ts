@@ -162,6 +162,7 @@ export function guiProbe(
     // clock us, initialization calls, signal connection attempts.
     b.data("gui.test.stats", new Uint8Array(192), ".data");
     b.data("gui.test.windows", new Uint8Array(1024), ".data");
+    b.data("gui.test.fontOwners", new Uint8Array(65536), ".data");
     const stat = (index: number) => ({
         rip: "gui.test.stats",
         addend: index * 8,
@@ -425,6 +426,16 @@ export function guiProbe(
                 if (name === "cairo_recording_surface_create") {
                     bump(a, 8);
                     a.mov("rax", 0x1000);
+                } else if (name === "g_try_malloc0") {
+                    a.cmp("rdi", 40);
+                    failIf(a, "ne");
+                    bump(a, 22);
+                    a.mov("r10", 40);
+                    a.imul("rax", "r10");
+                    a.cmp("rax", 65536 - 40);
+                    failIf(a, "ae");
+                    a.lea("r10", { rip: "gui.test.fontOwners" });
+                    a.add("rax", "r10");
                 } else if (name === "cairo_surface_destroy") bump(a, 9);
                 else if (name === "cairo_create") {
                     bump(a, 10);

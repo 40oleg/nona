@@ -7,8 +7,153 @@ import { renderCall as call } from "../../src/runtime/gui-render-api.js";
 import { prependFunctionBuiltin } from "../../src/runtime/function-builtin.js";
 import { withNativeTarget } from "../../src/backend/machine/context.js";
 import { probeProgram } from "./gui-native.js";
+import type { NativeProgram } from "../../src/backend/machine/model.js";
+import { mkdirSync, writeFileSync, chmodSync } from "node:fs";
+import { resolve, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { linkHost } from "./program.js";
 
-export function guiRenderProgram(source: string, gcStress: boolean) {
+export function runGuiRenderWork(
+    source: string,
+    gcStress: boolean,
+    kind: "counts" | "shared" | "per-line",
+) {
+    const directory = resolve(
+        "work/gui-evidence/render-work-" + kind + "-gc-" + gcStress,
+    );
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, "fixture.mjs"), source);
+    const program = instrumentFontWork(
+        guiRenderProgram(source, gcStress, kind === "per-line"),
+    );
+    const image = linkHost(program, "linux-x64"),
+        binary = join(directory, "probe");
+    writeFileSync(binary, image);
+    chmodSync(binary, 0o755);
+    const hash = (value: string | Uint8Array) =>
+        createHash("sha256").update(value).digest("hex");
+    writeFileSync(
+        join(directory, "build.json"),
+        JSON.stringify({
+            target: "linux-x64",
+            gcStress,
+            kind,
+            sourceSha256: hash(source),
+            imageSha256: hash(image),
+        }),
+    );
+    const result = spawnSync(binary, [], {
+        timeout: 60000,
+        encoding: "utf8",
+        windowsHide: true,
+    });
+    writeFileSync(join(directory, "stdout.txt"), result.stdout || "");
+    writeFileSync(join(directory, "stderr.txt"), result.stderr || "");
+    writeFileSync(
+        join(directory, "result.json"),
+        JSON.stringify({
+            status: result.status,
+            signal: result.signal,
+            error: result.error?.message,
+        }),
+    );
+    return result;
+}
+
+export const fontWorkCalls = [
+    "pango_cairo_font_map_new",
+    "FcInitLoadConfigAndFonts",
+    "FcConfigAppFontAddFile",
+    "pango_font_map_create_context",
+    "pango_layout_new",
+    "pango_font_description_new",
+    "g_object_unref",
+    "FcConfigDestroy",
+    "pango_font_description_free",
+    "g_try_malloc0",
+    "g_free",
+    "pango_cairo_show_layout",
+] as const;
+
+// Count actual production-to-library calls, forwarding to the real GTK stack.
+// A one-shot null result lets the same production rollback path be exercised.
+export function instrumentFontWork(program: NativeProgram) {
+    const b = new RuntimeBuilder();
+    b.bundle = program;
+    b.data(
+        "gui.fontWork",
+        new Uint8Array(8 * (fontWorkCalls.length + 1)),
+        ".data",
+    );
+    const stat = (i: number) => ({ rip: "gui.fontWork", addend: 8 * i });
+    fontWorkCalls.forEach((name, i) => {
+        const target = "gui.abi." + name,
+            wrapper = "gui.fontWork." + name;
+        for (const fragment of program.fragments)
+            for (const fixup of fragment.fixups)
+                if (fixup.target === target) fixup.target = wrapper;
+        // Old renderers have no owner allocation. Leave the count at zero.
+        if (!program.fragments.some((f) => f.name === target)) return;
+        b.fn(wrapper, 72, (a) => {
+            for (const [j, reg] of (
+                ["rcx", "rdx", "r8", "r9"] as const
+            ).entries())
+                a.store(slot(32 + j * 8), reg);
+            a.load("rax", stat(i));
+            a.add("rax", 1);
+            a.store(stat(i), "rax");
+            const forward = a.unique("forward"),
+                done = a.unique("done");
+            a.load("rax", stat(fontWorkCalls.length));
+            a.cmp("rax", i + 1);
+            a.jcc("ne", forward);
+            a.mov("rax", 0);
+            a.store(stat(fontWorkCalls.length), "rax");
+            a.jmp(done);
+            a.label(forward);
+            for (const [j, reg] of (
+                ["rcx", "rdx", "r8", "r9"] as const
+            ).entries())
+                a.load(reg, slot(32 + j * 8));
+            a.call(target);
+            a.label(done);
+        });
+    });
+    for (const [name, fail] of [
+        ["guiFontWork", false],
+        ["guiFontFail", true],
+    ] as const) {
+        const symbol = "gui.fontWork." + name;
+        prependFunctionBuiltin(b, symbol, name, 1, "rt.globalObject");
+        b.fn(symbol + ".code", 8, (a) => {
+            a.movsd("xmm0", { base: "r8", disp: 8 });
+            a.cvttsd2si("rax", "xmm0");
+            a.cmp("rax", fontWorkCalls.length);
+            failIf(a, "ae");
+            if (fail) {
+                a.add("rax", 1);
+                a.store(stat(fontWorkCalls.length), "rax");
+            } else {
+                a.shl("rax", 3);
+                a.lea("r10", stat(0));
+                a.add("r10", "rax");
+                a.load("rax", { base: "r10" });
+            }
+            a.cvtsi2sd("xmm0", "rax");
+            a.mov("rax", 3);
+            a.store({ base: "rcx" }, "rax");
+            a.storesd({ base: "rcx", disp: 8 }, "xmm0");
+        });
+    }
+    return program;
+}
+
+export function guiRenderProgram(
+    source: string,
+    gcStress: boolean,
+    perLineFonts = false,
+) {
     const program = probeProgram(source, gcStress, "linux-x64"),
         b = new RuntimeBuilder();
     b.bundle = program;
@@ -16,6 +161,24 @@ export function guiRenderProgram(source: string, gcStress: boolean) {
     program.fragments.push(...helpers.fragments);
     program.functions.push(...helpers.functions);
     program.imports.push(...helpers.imports);
+    if (perLineFonts) {
+        for (const fragment of program.fragments)
+            for (const fixup of fragment.fixups)
+                if (fixup.target === "gui.drawText")
+                    fixup.target = "gui.test.perLineText";
+        // Reference workload: make every line use fresh production font setup,
+        // just as before recording-scoped reuse. Preserve all drawing inputs.
+        b.fn("gui.test.perLineText", 72, (a) => {
+            a.mov("rax", 0);
+            a.store(slot(48), "rax");
+            a.lea("r9", slot(48));
+            a.call("gui.drawText");
+            a.store(slot(56), "rax");
+            a.load("rcx", slot(48));
+            a.call("gui.textFontsFree");
+            a.load("rax", slot(56));
+        });
+    }
     prependFunctionBuiltin(b, "gui", "guiNative", 1, "rt.globalObject");
     for (const [name, signature] of [
         ["cairo_image_surface_create", "ppp"],
@@ -138,6 +301,39 @@ export function guiRenderProgram(source: string, gcStress: boolean) {
         a.sub("rdx", 1);
         a.jcc("ne", loop);
         a.label(result);
+        a.cvtsi2sd("xmm0", "rax");
+        a.mov("rax", 3);
+        a.store({ base: "rcx" }, "rax");
+        a.storesd({ base: "rcx", disp: 8 }, "xmm0");
+    });
+    // Fingerprint every captured device pixel without a managed per-pixel loop
+    // (which would turn forced GC into the dominant cost of the regression).
+    prependFunctionBuiltin(
+        b,
+        "gui.fingerprint",
+        "guiFingerprint",
+        0,
+        "rt.globalObject",
+    );
+    b.fn("gui.fingerprint.code", 8, (a) => {
+        a.load("r10", memory(8));
+        a.test("r10", "r10");
+        failIf(a, "e");
+        a.load("r11", memory(16));
+        a.imul("r11", "r11");
+        a.shl("r11", 12);
+        a.mov("rax", 2166136261);
+        const loop = a.unique("loop");
+        a.label(loop);
+        a.load("rdx", { base: "r10" }, 32);
+        a.xor("rax", "rdx");
+        a.mov("rdx", 16777619);
+        a.imul("rax", "rdx");
+        a.shl("rax", 32);
+        a.shr("rax", 32);
+        a.add("r10", 4);
+        a.sub("r11", 1);
+        a.jcc("ne", loop);
         a.cvtsi2sd("xmm0", "rax");
         a.mov("rax", 3);
         a.store({ base: "rcx" }, "rax");

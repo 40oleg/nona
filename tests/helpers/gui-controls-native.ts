@@ -245,6 +245,16 @@ export function guiControlProbe(
         const done = a.unique("done");
         a.test("rdi", "rdi");
         a.jcc("e", done);
+        // Font environments use the probe's separate native arena; this stat
+        // continues to count only copied control/event strings.
+        const string = a.unique("string");
+        a.lea("r10", { rip: "gui.test.fontOwners" });
+        a.cmp("rdi", "r10");
+        a.jcc("b", string);
+        a.add("r10", 65536);
+        a.cmp("rdi", "r10");
+        a.jcc("b", done);
+        a.label(string);
         bump(a, 32);
         a.label(done);
     });

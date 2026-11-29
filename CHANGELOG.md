@@ -2,11 +2,26 @@
 
 ## Unreleased
 
+- Bound the desktop example's log by 28 logical stdout lines across pipe/UTF-8
+  boundaries, and share identical-font setup within each candidate GTK recording.
+  Retain all line layouts/drawing, real 10Hz child work and native acceptance
+  assertions. Scoped stream regressions pass locally; real font-load counts,
+  pixels and desktop responsiveness still require hosted validation
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Add diagnostic-only committed-text, input ownership/FIFO and managed-delivery
-  tracing for the remaining forced-GC GTK controls failure, with a focused hosted
-  production witness route on PR synchronization and explicit UTF-8 receipts.
+  tracing for the remaining forced-GC GTK controls failure, with a separate hosted
+  production replay alongside the full bridge suite on PR synchronization and
+  explicit UTF-8 receipts. Reduced witness selection requires a manual request.
   Preserve canonical deadlines, assertions and desktop
   coverage; no production fix or new native acceptance result is claimed
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Pipeline bounded live Parent reads along known candidate paths in the desktop
+  acceptance driver, including repeat actions/focus. Preserve current replies,
+  final fresh attachment, global admission and unchanged deadlines; add captured
+  production/diagnostic service-window and stale/missing/capped regressions.
+  Hosted native validation remains pending
   ([#664](https://github.com/40oleg/nona/issues/664)).
 
 - Compare actual GTK control borders and clipping viewports with the independent

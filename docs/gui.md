@@ -702,6 +702,98 @@ service/log/settings/folder use case, not an automatic port of the seven-page ap
 
 ### Focused checks and current receipt status
 
+The later uninstrumented desktop run
+[`46293745350`, job `141450043841`](https://github.com/40oleg/nona/actions/runs/46293745350/job/141450043841)
+remains a failure. Its immutable `work/desktop-235c` row records Ubuntu 24.04.5,
+GTK 4.14.5, Pango 1.52.1, Fontconfig 2.15.0 and Cairo 1.18.0, X11 scale 1,
+compiler GC off. The complete 33-node tree took 177 queries/650 ms. Actual input
+and Run service borders and viewports matched `(16,186,260,36)` and
+`(284,186,150,36)`. Pointer, Tab, Return and Space worked. After Shift+Tab the
+application logged Service name focus at 28,818 ms, but fresh AT-SPI validation
+exhausted eight seconds with repeated GetAll timeouts (per-RPC cap 800 ms).
+Recomputing successive ten-interval medians from its 100 ms timer events gives
+101, 104, 153, 200, 281, 364, 474, 604 and 873 ms. This demonstrates progressive
+ordinary-mode application delay before the chooser; it is not a GC-only result.
+
+Source investigation found two amplifiers: the example retained 28 pipe chunks
+instead of logical lines, and the renderer initialized a font map and loaded
+Fontconfig plus the same bundled font separately for every line on every scene
+update. Coalesced child output could therefore enlarge the retained log and
+multiply expensive font setup while the native loop fell behind. This explains
+a plausible positive feedback path; the row does not profile these calls, so
+their share of the measured delay has not been established.
+
+The current example consumes all child output with incremental UTF-8 decoding,
+retains 28 complete LF/CRLF logical lines, preserves whitespace and partial lines
+until completion/EOF, and rejects a producer line over 4096 UTF-16 code units
+without retaining unbounded pending text. It still runs the same real 10Hz child,
+timer/Promise work, displayed font/content, scroll/clip geometry and drawing.
+The display-free regression executes this sample, runtime decoder, layout and
+packet writer: all-at-once, one-byte and mixed deliveries of 903 logical lines
+produce the same last 28 lines and 31 text records (three fixed labels).
+Executing the pre-repair sample through the same managed boundary with that
+single coalesced delivery displayed 903 lines and emitted 906 text records;
+the repaired sample displayed 28 and emitted 31. These are measured packet
+counts, independent of GTK timing. A small
+real 10Hz subprocess also supplies actual stdout; no generated child line is
+discarded from processing. This bounds retained work rather than slowing the
+producer or omitting draw records.
+
+The native repair shares font environments only within each candidate recording
+(see [font ownership](gui-elements.md#text-images-and-assets)). For this example's
+31 text records using one file, the source path now requires one map/config/font
+registration/context rather than 31; all 31 layouts and drawing calls remain.
+That reduction is a source-level expectation, not a locally measured native
+speedup. Hosted tests count actual calls for repeated recordings, separate files
+and system fonts; check partial setup failure/cleanup; and compare full-capture
+pixel fingerprints against fresh per-line setup at scales 1/2 with size/weight,
+scroll/clipping, deleted/invalid same-path assets, rollback and reopen. Existing
+absolute pixel/ink metrics and negative cases remain in place. The GUI bridge
+workflow runs these tests even on its focused diagnostic route, retaining source,
+binary hashes, executable, raw output and result under `render-work-*` alongside
+the existing environmental receipt. The four-line pixel fixture also checks
+four real map/config/font/context setups in its per-line reference against one
+in its shared path. Both compiler GC modes remain required; these counts are
+hosted assertions, not measured results from this checkout.
+
+Local verification used serial display-free stream, workflow routing and suite
+manifest tests, TypeScript `--noEmit`, focused formatting, `git diff --check` and
+the documentation link checker. The manifest check initially found five existing
+GUI diagnostic test files without a suite; those files and the new throughput
+test are now registered together. No compiler/native workload ran locally.
+The native load-count/pixel tests and complete production desktop/input campaign
+remain hosted. No acceptance timeout, GC setting, native assertion, staged
+recorder or separate missing-empty-event diagnostic was changed. The frozen
+failures above and their full artifacts remain evidence; this repair does not
+claim a successful desktop acceptance or quantify end-to-end latency improvement.
+
+The related controls receipt at `d48fac49` remains separate: ordinary production
+and diagnostic runs passed, while both forced-GC processes timed out at first
+entry lookup. Its eight-second trace recorded 39 polls, 49 GLib iterations
+(24 ms), and 7975 ms outside native polling; this does not identify the desktop
+failure's cause. Archive `15325705429` retains SHA-256
+`385ad3a018a29babb60208e81bce390ea20899d51adc783c9f94d57d04e5479a`.
+Run [46298587937](https://github.com/40oleg/nona/actions/runs/46298587937)
+selected only seven control/diagnostic tests. That reduced PR route is repaired:
+normal PR pushes now retain the full bridge suite, including the stream/font
+regressions, with a separately identified service replay on owned PR #671.
+Only explicit manual `controls_witness` requests reduce selection; they still
+include the stream/font regressions. Tests execute once in either route. The
+shell budgets are 20 minutes normally and 25 with replay; the job allows 35
+minutes, including setup/upload. These orchestration bounds accommodate the
+restored full suite and six one-minute render probes; application, observation,
+per-RPC and driver acceptance bounds remain unchanged.
+
+The same retained `d48fac49` production trace did find and validate Service name:
+after successful GetAll/role/state it spent 138/283/276 ms on three sequential
+Parent reads, and the fourth exhausted the original deadline. The diagnostic
+process independently reached the same stage. The driver now uses bounded path
+hints only to overlap new live Parent requests; it still checks every reply and
+final fresh attachment. The captured-window regression and its explicit server
+model assumptions are described in the [driver fixture reference](../tests/fixtures/gui/README.md).
+Its 720 ms validation / 721 ms repeat-operation results are simulated, not native
+responsiveness measurements. The empty-input diagnostic remains open.
+
 Production bridge [run 46293745475, job 141442934915](https://github.com/40oleg/nona/actions/runs/46293745475/job/141442934915)
 at `235c57ec` passed the ordinary controls driver and complete 29-node/157-query
 snapshots in both GC modes. Forced GC first failed its exact eight-second
@@ -1066,7 +1158,12 @@ with traversal. It yields the first valid target before waiting for speculative
 siblings, defers modal filesystem containers, and retains lazy indexed and
 libatspi-only fallbacks. Name, numeric role, state and daemon PID are read fresh
 concurrently; every dependent ancestry link and the final current root attachment
-are still checked. Retained modal controls recheck scope name/role/MODAL state
+are still checked. Up to 25 ancestor identities from cache rows or the traversed
+live tree guide batches of at most four fresh Parent reads on the candidate path.
+Replies are assembled and checked in chain order; missing hints use authoritative
+serial reads, while stale, foreign and cyclic links fail closed. Repeat actions
+and focus observations read the entire path again. Final root GetChildren runs
+after these dependent reads. Retained modal controls recheck scope name/role/MODAL state
 before input. Discovery reserves four operation slots for current validation;
 combined outstanding requests remain at most 32. Early stops, failures and
 snapshots share frozen evidence, `call_finish()` consumption and the existing
@@ -1086,8 +1183,8 @@ and lookup/ready records in
 production JSONL hashes. It models observed request intervals on simulated
 60 ms service opportunities, preserves 911 ms of initial registration wait,
 and grows the partial cache in discovery order through all six captured sizes.
-The first 17 rows still omit the target. The revised path reaches and freshly
-validates node 21 in 6229 simulated milliseconds (7140 including registration),
+The first 17 rows still omit the target. Before Parent pipelining, the path freshly
+validated node 21 in 6229 simulated milliseconds (7140 including registration),
 then repeats in 6120 ms, peaking at nine outstanding requests. The same test
 against the original serial helper returns no target at the unchanged deadline.
 These are model results, not measured GTK improvements. Tests also exercise
