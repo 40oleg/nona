@@ -1022,7 +1022,7 @@ export function checkServerIdentity(hostname, cert) {
 export function verifyPeer(chain, options, hostname, now = Date.now()) {
     let certificates;
     try {
-        certificates = chain.map(parseCertificate);
+        certificates = chain.map((raw) => parseCertificate(raw, false));
     } catch {
         return {
             authorized: false,
