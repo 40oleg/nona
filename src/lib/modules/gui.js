@@ -327,6 +327,36 @@ export class Window {
             ),
         };
     }
+    inspectControl(element) {
+        this._requireOpen();
+        const s = state(element),
+            target = this._attached.get(s.id);
+        if (!target || target.element !== element)
+            throw new Error("GUI control is not attached");
+        command(13, this._session);
+        scratch[10] = s.id;
+        scratch[11] = target.epoch;
+        scratch.fill(0, 16, 26);
+        call();
+        // Graphene writes float32 border bounds, including signed/fractional
+        // origins. These are actual GTK queries, never retained scene bounds.
+        const rect = (offset) => ({
+            x: scratchView.getFloat32(offset, true),
+            y: scratchView.getFloat32(offset + 4, true),
+            width: scratchView.getFloat32(offset + 8, true),
+            height: scratchView.getFloat32(offset + 12, true),
+        });
+        return {
+            id: s.id,
+            epoch: target.epoch,
+            border: rect(64),
+            viewport: rect(80),
+            contentOrigin: {
+                x: scratchView.getFloat32(96, true),
+                y: scratchView.getFloat32(100, true),
+            },
+        };
+    }
     setRoot(element) {
         if (this._disposed) throw new Error("GUI Window is disposed");
         setWindowRoot(this, element);

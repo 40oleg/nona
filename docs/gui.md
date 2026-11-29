@@ -219,6 +219,26 @@ dispatch/redraw. Width/height are surface logical pixels and can include native
 decoration extents; retained `Element.bounds` uses content coordinates. Device
 fixture conversion multiplies logical bounds by the measured integer scale.
 
+`window.inspectControl(element)` requires an open window and an attached native
+button, entry or toggle. It returns copied `id`, `epoch`, `border`, `viewport`
+and `contentOrigin` fields. Both rectangles have `{x, y, width, height}` in the
+real `GtkWindow`'s logical coordinate system. Native command 13 validates the
+window slot/session and element ID/epoch, requires mapped widgets in that root,
+and verifies that the actual control descends from its viewport. It fails for
+detached, stale, foreign, unmapped or untransformable subjects. It does not
+dispatch events or expose native pointers.
+
+The bridge calls `gtk_widget_compute_bounds(actualWidget, realWindow)` for the
+interactive control and separately for the `GtkViewport` returned by
+`gtk_scrolled_window_get_child`. It never returns the wrapper's rectangle in
+place of the actual control. `contentOrigin` comes from a separate
+`gtk_widget_compute_point(actualWidget, realWindow, {0,0})` query. These reads
+borrow native GTK objects synchronously, perform no managed allocation and
+read no scene/retained geometry. A GTK minimum can enlarge a control beyond its
+clipping viewport; the query reports that difference unchanged. It is a
+diagnostic observation, not a new layout or placement API. See the
+[focused data-flow and wrapper tests](../tests/gui-control-geometry.test.ts).
+
 ## Private bridge protocol, version 4
 
 The module captures/removes `__nonaGui`. Its single argument is a Uint32Array
@@ -512,12 +532,14 @@ bounded application/modal ownership queries and nested native request budgets.
 The wire cases additionally model an initially three-row lazy cache, successful
 GetChildren with a slow/null indexed accessor, bounded requests, protocol
 arguments/results, stale hints, foreign refs, destroyed/replaced objects,
-detached windows and retained modal scopes. These edited tests have not been run
-by the local worker; the coordinator must execute them with concurrency one.
+detached windows and retained modal scopes. Display-free tests exercise these
+cases with concurrency one; native timing and delivery require hosted evidence.
 These helpers serve both X11 and Wayland drivers; neither input
-transport changes. Accessibility receipts include parentage and
-window-relative allocated bounds; the entry and Run service button must match
-the independent layout fixture. [GTK 4.14's AT-SPI implementation](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicomponent.c)
+transport changes. Accessibility receipts include live parentage and raw
+window-relative input extents. Actual control borders and clipping viewports
+are queried separately through `inspectControl`; both controls must match the
+independent layout fixture exactly. Raw AT-SPI extents are not border-position
+measurements. [GTK 4.14's AT-SPI implementation](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicomponent.c)
 returns zero for screen-origin conversion, so X11 pointer input uses window-relative logical bounds and the
 scale measured from X11 geometry versus GTK's frame allocation. It records both
 the logical rectangle and device-pixel target. Using the zero screen origin
@@ -699,11 +721,88 @@ node --test --test-concurrency=1 dist/tests/gui-desktop.test.js dist/tests/gui-b
 python3 -m unittest discover -s tests/fixtures/gui -p 'test_desktop*.py'
 ```
 
-For local native testing on Ubuntu, install the test packages listed in the
-workflow, compile its Weston module, run `build-desktop.mjs`, then invoke
-`desktop.py launch` with the desired backend/scale. The workflow contains the exact
-commands. Real bridge tests additionally use `NONA_GTK_GUI_TESTS=1` and
-`NONA_GTK_INPUT_TESTS=1` inside an isolated X11/D-Bus session.
+The build/native commands above belong to the hosted workflows. Full builds,
+native probes, display campaigns and the complete backend/scale/GC matrix stay
+hosted. Local verification uses only small targeted checks, serially, without
+installing dependencies. The workflow contains the exact native commands and
+isolated X11/D-Bus environment.
+
+### Desktop allocation failure at job 141393030411
+
+The original `work/desktop-d396432c` archive records X11, scale 1, ordinary GC,
+PID 4725, GTK 4.14.5 and source
+`3c8e6bbc60049cd55ba4f32fb5c03e5afd5c8aaa`. Its complete 33-node snapshot and
+initial screenshot survived; input is `[]` because the driver failed before the
+first click. The tree is frozen in
+[allocation-tree.json](../tests/fixtures/gui/allocation-tree.json). The original
+accessibility JSON SHA-256 is
+`1db19ee68241533b2f8e5b908b8a5fa309b9d0c63c141bcb0b654a9a18913f12`;
+the screenshot hash is
+`568858be80d6ee37623de3f923f367d9e7d04bbd4444723d425b8b022e21e96c`.
+
+| Control                     | Independent border fixture | Raw live AT-SPI WINDOW GetExtents | Immediate panel and scroll wrapper |
+| --------------------------- | -------------------------- | --------------------------------- | ---------------------------------- |
+| Service name (`text`)       | `[16,186,260,36]`          | `[25,187,260,36]`                 | `[16,186,260,36]`                  |
+| Run service (`push button`) | `[284,186,150,36]`         | `[301,191,150,36]`                | `[284,186,150,36]`                 |
+
+This failure compares incompatible coordinate conventions.
+[GTK 4.14.5 widget allocation and bounds](https://github.com/GNOME/gtk/blob/4.14.5/gtk/gtkwidget.c)
+place CSS border/padding before the widget's content origin.
+`gtk_widget_accessible_get_bounds` obtains x/y from `compute_point({0,0})`, then
+obtains width/height from `compute_bounds`, whose rectangle is the CSS border.
+[AT-SPI Component](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicomponent.c)
+translates that origin for WINDOW coordinates. Consequently its origin and size
+do not describe one border rectangle. The observed offsets alone cannot
+establish a moved widget or supply theme constants to subtract.
+
+[Production placement](../src/runtime/gui-input.ts) positions the scrolled wrapper
+at the retained clip origin and its actual widget within `GtkFixed` at retained
+origin minus clip origin, with a separate widget size request. The saved
+screenshot's visible borders agree with the intended placement. Together with
+GTK's allocation code, this supports a measurement-convention error and provides
+no evidence requiring a production position adjustment. The original archive
+lacks an exact native border query, so it cannot certify exact widget geometry;
+a matching panel or wrapper cannot fill that gap.
+
+The corrected driver requires `control-native.json` for **both actual controls**
+and their actual clipping viewports, each queried relative to the real window.
+It compares all four numbers exactly with the unchanged independent fixture,
+then compares device conversion using the observed surface scale. It separately
+retains `control-atspi.json` with fresh name/role/PID/reference/live ancestry and
+raw input extents. Raw origin/size must agree with the independent native content
+origin/border-size queries; no normalization, theme offset or tolerance is used.
+The complete snapshot, physical pointer activation, focus, keyboard, IME,
+chooser and lifecycle assertions and existing deadlines remain required.
+
+Display-free allocation tests first failed on missing native-border acceptance.
+They now reject moved/shrunk actual widgets inside correct viewports for both
+controls, wrong viewports, missing controls and stale/foreign identity. Separate
+managed and native-emitter data-flow checks exercise actual query selection,
+GTK failure handling and unchanged viewport returns when a widget moves/shrinks.
+These checks do not execute native code. The complete X11/Wayland, scales 1/2,
+GC off/on matrix remains hosted and pending; this correction does not turn the
+original failed job into a pass.
+
+Every hosted matrix row first runs the uninstrumented production binary through
+the entire input/IME/chooser/lifecycle acceptance. It then runs four separately
+built negative binaries from the identical full application source.
+[Fixture-only native wrappers](../tests/helpers/gui-allocation-fault.ts) execute
+the real production reconciliation, then move the actual entry/button child by
+one logical pixel or reduce its native requested width by one. They select the
+native entry by kind and Run service by its GTK label, and leave the wrapper and
+viewport alone. Ordinary compiler/CLI images contain no fault hook or mutator.
+The unchanged production inspection query must expose the corrupted widget;
+the original independent fixture must reject it, while both viewports and the
+other control remain exact. A missing mutation, wrong rejection, changed
+viewport or incomplete identity fails the negative run. Separate image hashes,
+raw native/AT-SPI/tree/capture evidence and `REJECTED.json` retain each result;
+negative runs cannot produce or replace production `PASS.json`. Each retains
+the existing 180-second driver watchdog and 8/60/80-second observation/lifecycle
+bounds. Every negative uses a fresh display/compositor at the requested initial
+scale, after production's display has closed; the original live-scale workload
+is preserved. A display-free launcher regression checks this isolation and
+requires production success before starting any negative. These native negative
+controls also remain pending hosted execution.
 
 **Native acceptance remains blocked.** The owner verified the raw archive from
 PR #671 head `a530a6fb7fd875d90a9946c8f6e0a46cf1ee6393`, Ubuntu 24.04.5 x64,
@@ -797,10 +896,9 @@ and complete action/outcome receipts in all eight display/scale/GC configuration
 plus the existing child/window lifecycle checks. Keep GC stress, real redraws,
 input, chooser operations, cleanup and the 8/60/80-second deadlines. The wire
 regression's controlled service turns are a request-work bound, not a measured
-GTK service gap or a native latency result. If wire replies still time out,
-quantify poll entry/exit timestamps, iteration counts and gaps in native fixture
-diagnostics before changing scheduling; no application callbacks or readiness
-movement may be used to obtain those measurements.
+GTK service gap or a native latency result. The native recorder described below
+now supplies poll entry/exit timestamps, iteration counts and gaps independently
+of application callbacks or readiness movement.
 
 The diagnostic controls run used the fixture-only native service recorder described
 in the [fixture guide](../tests/fixtures/gui/README.md). It retains a decoded

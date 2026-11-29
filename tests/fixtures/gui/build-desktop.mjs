@@ -9,10 +9,20 @@ import {
 } from "node:fs";
 import { resolve, join } from "node:path";
 import { compile } from "../../../dist/src/compiler.js";
+import {
+    allocationFaults,
+    guiAllocationFault,
+} from "../../../dist/tests/helpers/gui-allocation-fault.js";
 
-const [destination, mode = "off"] = process.argv.slice(2);
-if (!destination || !["on", "off"].includes(mode))
-    throw new Error("Usage: build-desktop.mjs <output-directory> on|off");
+const [destination, mode = "off", negatives] = process.argv.slice(2);
+if (
+    !destination ||
+    !["on", "off"].includes(mode) ||
+    (negatives && negatives !== "--allocation-negatives")
+)
+    throw new Error(
+        "Usage: build-desktop.mjs <output-directory> on|off [--allocation-negatives]",
+    );
 const directory = resolve(destination);
 mkdirSync(directory, { recursive: true });
 for (const [source, name] of [
@@ -28,10 +38,20 @@ for (const [source, name] of [
     writeFileSync(join(directory, name), result.image);
     chmodSync(join(directory, name), 0o755);
 }
+if (negatives)
+    for (const fault of allocationFaults) {
+        const file = join(directory, "desktop-" + fault);
+        writeFileSync(file, guiAllocationFault(mode === "on", fault));
+        chmodSync(file, 0o755);
+    }
 cpSync("site/samples/gui-assets", join(directory, "gui-assets"), {
     recursive: true,
 });
 writeFileSync(
     join(directory, "compiler.json"),
-    JSON.stringify({ target: "linux-x64", gcStress: mode === "on" }),
+    JSON.stringify({
+        target: "linux-x64",
+        gcStress: mode === "on",
+        allocationFaults: negatives ? allocationFaults : [],
+    }),
 );

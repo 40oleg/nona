@@ -1,4 +1,96 @@
 """Pure acceptance assertions. Environment requests are never desktop evidence."""
+import math
+
+
+def _control_observations(native, raw, frame, fixture, surface):
+    """Compare independently queried GTK borders and clipping viewports.
+
+    AT-SPI WINDOW extents remain raw: GTK 4.14 uses a content origin and a
+    border size. They establish live input identity, not the border position.
+    No retained application geometry participates in either measurement.
+    """
+    for field in ["pid", "session", "slot", "surface", "scaleFactor"]:
+        assert native.get(field) == surface[field], "foreign native allocation " + field
+    scale = native["scaleFactor"]
+    assert scale in [1, 2], "unmeasured native scale"
+    assert frame["role"] == "frame" and frame["name"] == "Nona desktop acceptance", "wrong native window"
+    assert frame["window_bounds"] == [0, 0, *fixture["contentSize"]], "window allocation"
+    result = {}
+    for key, name, role in [("input", "Service name", "text"), ("run", "Run service", "push button")]:
+        assert key in native["controls"] and key in raw, "missing actual control " + key
+        actual, accessible = native["controls"][key], raw[key]
+        assert actual["id"] > 0 and actual["epoch"] > 0, "missing native control identity"
+        assert accessible["owned_pid"] == surface["pid"], "foreign accessible PID"
+        assert (accessible["live_name"], accessible["live_role"], accessible["validation"]) == (name, role, "live"), "wrong live control"
+        current, visited = tuple(accessible["reference"]), set()
+        frame_ref = tuple(frame["reference"])
+        for edge in accessible["live_ancestry"]:
+            assert tuple(edge["child"]) == current and current not in visited, "broken live ancestry"
+            visited.add(current)
+            current = tuple(edge["parent"])
+            assert current[0] == frame_ref[0], "foreign live ancestry"
+            if current == frame_ref: break
+        assert current == frame_ref, "control outside native window ancestry"
+        observed = {}
+        for field in ["border", "viewport"]:
+            rect = [actual[field][k] for k in ["x", "y", "width", "height"]]
+            assert all(type(v) in [int, float] and math.isfinite(v) for v in rect), "nonfinite " + field
+            device = [v * scale for v in rect]
+            observed[field], observed[field + "_device"] = rect, device
+        result[key] = observed
+    assert native["controls"]["input"]["id"] != native["controls"]["run"]["id"], "aliased controls"
+    assert raw["input"]["reference"] != raw["run"]["reference"], "aliased accessibles"
+    return result
+
+
+def _assert_control_fixture(observed, fixture, scale):
+    for key, actual in observed.items():
+        for field in ["border", "viewport"]:
+            assert actual[field] == fixture["logical"][key], (key, field, actual[field], fixture["logical"][key])
+            assert actual[field + "_device"] == fixture["device"][str(scale)][key], (key, field, "native scale conversion")
+
+
+def _assert_raw_origins(native, raw):
+    for key, actual in native["controls"].items():
+        # A second native query checks GTK's specific convention, without
+        # subtracting a guessed theme inset or altering any raw measurement.
+        origin = actual["contentOrigin"]
+        assert raw[key]["window_bounds"] == [math.floor(origin["x"]), math.floor(origin["y"]),
+                                            math.ceil(actual["border"]["width"]), math.ceil(actual["border"]["height"])], "AT-SPI/content origin mismatch"
+
+
+def validate_control_allocations(native, raw, frame, fixture, surface):
+    observed = _control_observations(native, raw, frame, fixture, surface)
+    _assert_control_fixture(observed, fixture, native["scaleFactor"])
+    _assert_raw_origins(native, raw)
+    return observed
+
+
+def validate_allocation_negative(native, raw, frame, fixture, surface, fault):
+    """An injected native widget fault must fail the ORIGINAL fixture exactly.
+
+    This supplements the full production run. It can never authorize normal
+    acceptance, even if the deliberately corrupted widget has useful input.
+    """
+    assert fault in ["input-move", "input-shrink", "run-move", "run-shrink"], "unknown native fault"
+    key, kind = fault.split("-")
+    observed = _control_observations(native, raw, frame, fixture, surface)
+    try:
+        _assert_control_fixture(observed, fixture, native["scaleFactor"])
+    except AssertionError as error:
+        assert error.args[0][:2] == (key, "border"), "wrong native rejection: " + str(error)
+        rejection = str(error)
+    else:
+        raise AssertionError("native fault escaped the original fixture")
+    for control, actual in observed.items():
+        # Check the deliberate native defect without changing the fixture or
+        # substituting expected geometry into any measurement.
+        for index, (measured, expected) in enumerate(zip(actual["border"], fixture["logical"][control])):
+            delta = (1 if kind == "move" else -1) if control == key and index == (0 if kind == "move" else 2) else 0
+            assert measured - expected == delta, "wrong actual widget fault"
+        assert actual["viewport"] == fixture["logical"][control], "fault moved/shrank viewport"
+    _assert_raw_origins(native, raw)
+    return {"fault": fault, "original_fixture_rejection": rejection, "observed": observed}
 
 
 def observed_surface(event, backend):

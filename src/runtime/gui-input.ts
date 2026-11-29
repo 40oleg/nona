@@ -70,6 +70,7 @@ export const guiInputCalls: [string, string, string][] = [
         ["gtk_fixed_remove", "pp"],
         ["gtk_scrolled_window_new", ""],
         ["gtk_scrolled_window_set_child", "pp"],
+        ["gtk_scrolled_window_get_child", "p"],
         ["gtk_scrolled_window_set_policy", "ppp"],
         ["gtk_button_new", ""],
         ["gtk_button_set_label", "pp"],
@@ -92,6 +93,11 @@ export const guiInputCalls: [string, string, string][] = [
         ["gtk_widget_add_controller", "pp"],
         ["gtk_widget_set_focusable", "pp"],
         ["gtk_widget_insert_after", "ppp"],
+        ["gtk_widget_compute_bounds", "ppp"],
+        ["gtk_widget_compute_point", "pppp"],
+        ["gtk_widget_get_root", "p"],
+        ["gtk_widget_get_mapped", "p"],
+        ["gtk_widget_is_ancestor", "pp"],
         ["gtk_event_controller_key_new", ""],
         ["gtk_event_controller_focus_new", ""],
         ["gtk_gesture_click_new", ""],
@@ -155,7 +161,101 @@ export function guiInput(b: RuntimeBuilder): void {
     inputQueue(b);
     inputCallbacks(b);
     inputControls(b);
+    inspectControl(b);
     folderChooser(b);
+}
+
+function inspectControl(b: RuntimeBuilder) {
+    // RCX=validated window record, RDX=borrowed command buffer. This query is
+    // leaf with respect to the managed heap. GTK owns every pointer; no retained
+    // geometry enters the query and no native pointer escapes to JavaScript.
+    b.fn("gui.input.inspect", 104, (a) => {
+        a.store(slot(56), "rdx");
+        a.load("rax", { base: "rcx" });
+        a.store(slot(48), "rax"); // the real GtkWindow, NOT its overlay/fixed
+        a.load("r10", { base: "rcx", disp: 112 });
+        const invalid = a.unique("invalid"),
+            next = a.unique("next"),
+            loop = a.unique("loop"),
+            found = a.unique("found"),
+            done = a.unique("done");
+        a.test("r10", "r10");
+        a.jcc("e", invalid);
+        a.mov("r9", guiControlSlots);
+        a.label(loop);
+        a.load("r11", slot(56));
+        a.load("rax", { base: "r11", disp: 40 }, 32);
+        a.load("rdx", f(C.id));
+        a.cmp("rax", "rdx");
+        a.jcc("ne", next);
+        a.load("rax", { base: "r11", disp: 44 }, 32);
+        a.load("rdx", f(C.epoch));
+        a.cmp("rax", "rdx");
+        a.jcc("e", found);
+        a.label(next);
+        a.add("r10", C.size);
+        a.sub("r9", 1);
+        a.jcc("ne", loop);
+        a.jmp(invalid);
+        a.label(found);
+        for (const [field, local] of [
+            [C.widget, 64],
+            [C.wrapper, 72],
+        ] as const) {
+            a.load("rax", f(field));
+            a.test("rax", "rax");
+            a.jcc("e", invalid);
+            a.store(slot(local), "rax");
+        }
+        // GtkScrolledWindow inserts a real GtkViewport around our GtkFixed.
+        // Query that clipping widget, not a geometrically matching ancestor.
+        call(a, "gtk_scrolled_window_get_child", [slot(72)]);
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.store(slot(80), "rax");
+        // Reject stale/reparented/unmapped subjects before reading allocations.
+        for (const widget of [64, 72, 80]) {
+            call(a, "gtk_widget_get_root", [slot(widget)]);
+            a.load("rdx", slot(48));
+            a.cmp("rax", "rdx");
+            a.jcc("ne", invalid);
+            call(a, "gtk_widget_get_mapped", [slot(widget)]);
+            narrow(a);
+            a.test("rax", "rax");
+            a.jcc("e", invalid);
+        }
+        call(a, "gtk_widget_is_ancestor", [slot(64), slot(80)]);
+        narrow(a);
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        for (const [widget, offset] of [
+            [64, 64],
+            [80, 80],
+        ] as const) {
+            a.load("r8", slot(56));
+            a.add("r8", offset);
+            call(a, "gtk_widget_compute_bounds", [
+                slot(widget),
+                slot(48),
+                "r8",
+            ]);
+            narrow(a);
+            a.test("rax", "rax");
+            a.jcc("e", invalid);
+        }
+        a.lea("r8", mem("zero")); // Graphene point {float 0, float 0}
+        a.load("r9", slot(56));
+        a.add("r9", 96);
+        call(a, "gtk_widget_compute_point", [slot(64), slot(48), "r8", "r9"]);
+        narrow(a);
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.mov("rax", 0);
+        a.jmp(done);
+        a.label(invalid);
+        a.mov("rax", -2);
+        a.label(done);
+    });
 }
 
 function inputQueue(b: RuntimeBuilder) {

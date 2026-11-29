@@ -1485,9 +1485,9 @@ class WireDriver(unittest.TestCase):
         self.assertEqual(sum(path == "/box" and method == "GetRole" for path, _, method, _ in self.calls), 1)
         self.assertIsNotNone(frame.identity)
 
-    def captured_tree(self):
-        """The ordinary-GC production receipt's full 29-node tree and bounds."""
-        tree = json.loads(Path(__file__).with_name("snapshot-tree.json").read_text(encoding="utf-8"))
+    def captured_tree(self, fixture="snapshot-tree.json"):
+        """Full, unpruned production trees and their original WINDOW bounds."""
+        tree = json.loads(Path(__file__).with_name(fixture).read_text(encoding="utf-8"))
         self.service, app_path = tree[0]["parent"]["reference"]
         self.app.path, self.app.app.bus_name = app_path, self.service
         self.nodes = {app_path: [tree[0]["parent"]["name"], 100, None, [tree[0]["reference"][1]]]}
@@ -1502,8 +1502,38 @@ class WireDriver(unittest.TestCase):
             self.bounds[path] = tuple(row["window_bounds"])
         self.exported = set(self.nodes)
         frame = access.wire_node(tree[0]["reference"], self.app, self.app)
-        frame.identity = ("Nona controls probe", "frame")
+        frame.identity = (tree[0]["name"], "frame")
         return tree, frame
+
+    def test_complete_33_node_desktop_tree_preserves_original_content_origin_mismatch(self):
+        expected, frame = self.captured_tree("allocation-tree.json")
+        self.bus.latency = lambda path, method: 0.197 if method == "GetExtents" else 0.051
+        with tempfile.TemporaryDirectory() as directory:
+            result = access.write_snapshot(Path(directory) / "tree.json", frame, 1, pid=42)
+        self.assertTrue(result["complete"])
+        self.assertEqual(json.loads(json.dumps(result["tree"])), expected)
+        self.assertEqual(len(result["tree"]), 33)
+        self.assertEqual(result["query_count"], 177)
+        self.assertLess(result["elapsed_ms"], 8000)
+        self.assertLessEqual(self.bus.peak, 32)
+        # Neither the actual interactive node nor its shifted origin disappears.
+        entry = next(r for r in result["tree"] if r["name"] == "Service name")
+        self.assertEqual(entry["window_bounds"], [25, 187, 260, 36])
+
+    def test_component_receipt_rechecks_pid_identity_ancestry_and_raw_input_bounds(self):
+        self.delay = 0
+        node = self.lookup("Select", "push button")
+        observed = access.component_receipt(node, 1, pid=42)
+        self.assertEqual(observed["live_name"], "Select")
+        self.assertEqual(observed["live_role"], "push button")
+        self.assertEqual(observed["validation"], "live")
+        self.assertTrue(observed["live_ancestry"])
+        self.assertEqual(observed["window_bounds"], [12, 13, 300, 36])
+        with self.assertRaisesRegex(RuntimeError, "unowned"):
+            access.component_receipt(node, 1, pid=99)
+        self.nodes["/button"][0] = "Replaced"
+        with self.assertRaisesRegex(RuntimeError, "stale"):
+            access.component_receipt(node, 1, pid=42)
 
     def test_snapshot_pipelines_the_full_captured_tree_under_gc_service_latency(self):
         expected, frame = self.captured_tree()

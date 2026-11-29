@@ -325,10 +325,12 @@ const timer = setInterval(() => {
         trace("promise", { disposed });
     });
 }, 100);
+let inspectedControls = false;
 const observations = setInterval(() => {
-    if (window.isOpen)
+    if (window.isOpen) {
+        const surface = window.inspectSurface();
         trace("surface", {
-            ...window.inspectSurface(),
+            ...surface,
             bounds: {
                 input: input.bounds,
                 run: run.bounds,
@@ -336,6 +338,19 @@ const observations = setInterval(() => {
                 log: log.bounds,
             },
         });
+        if (!inspectedControls && surface.mapped) {
+            trace("control-allocation", {
+                slot: surface.slot,
+                surface: surface.surface,
+                scaleFactor: surface.scaleFactor,
+                controls: {
+                    input: window.inspectControl(input),
+                    run: window.inspectControl(run),
+                },
+            });
+            inspectedControls = true;
+        }
+    }
 }, 150);
 const deadline = setTimeout(() => {
     trace("deadline");

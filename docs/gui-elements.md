@@ -57,7 +57,10 @@ and `disposed` are readable. Properties, padding and copied drawing commands
 are frozen snapshots; children and bounds are copies. Bounds are the last
 successfully committed border-box allocation in window coordinates before
 ancestor clipping, or null before rendering. Detached elements retain their
-last bounds. Undocumented underscore-prefixed window fields are private.
+last bounds. They describe retained layout, not a live GTK allocation query;
+use [window.inspectControl(element)](gui.md#mapped-surface-diagnostics) for
+independent actual control borders and clipping viewport bounds. Undocumented
+underscore-prefixed window fields are private.
 
 `Window.setRoot(elementOrNull)`, `Element.update(patch)` and
 `Element.setChildren(array)` validate the complete candidate before native work.
@@ -121,8 +124,9 @@ Flow-axis fill children share remaining space equally after fixed/auto children
 and gaps, then clamp individually; unused space after clamping is not
 redistributed. Overflow does not shrink. Cross-axis fill uses available space.
 Children paint outside allocations unless clipped. Text, images and drawing
-surfaces always clip themselves. Scroll/clipping is visual only; input, focus,
-hit testing and native controls remain subsequent work.
+surfaces always clip themselves. Native controls use a clipping viewport in
+the GTK overlay; ancestor scroll offsets move that viewport and its child.
+GTK owns control input, focus and hit testing within the visible allocation.
 
 Layout stays in logical coordinates without rounding. GTK supplies device
 scale to Cairo during drawing; the scene does not multiply it again. The private

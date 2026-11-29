@@ -392,7 +392,8 @@ export function guiHelpers(): RuntimeBuilder {
             folder = a.unique("folder"),
             focus = a.unique("focus"),
             shortcuts = a.unique("shortcuts"),
-            inspect = a.unique("inspect");
+            inspect = a.unique("inspect"),
+            inspectControl = a.unique("inspectControl");
         a.cmp("rax", 9);
         a.jcc("e", cancel);
         // Every mutating command validates both slot and generation.
@@ -420,11 +421,17 @@ export function guiHelpers(): RuntimeBuilder {
             [8, folder],
             [10, shortcuts],
             [11, inspect],
+            [13, inspectControl],
         ] as const) {
             a.cmp("rax", op);
             a.jcc("e", label);
         }
         a.jmp(invalid);
+        a.label(inspectControl);
+        a.load("rcx", slot(80));
+        a.load("rdx", slot(72));
+        a.call("gui.input.inspect");
+        a.jmp(done);
         a.label(inspect);
         a.load("rcx", slot(80));
         a.load("rdx", slot(72));

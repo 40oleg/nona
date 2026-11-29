@@ -14,6 +14,49 @@ instrumentation. `no-display.mjs` checks failure without a display and `console.
 is the identical-source dependency/headless control for both compiler revisions.
 See [installation, commands and pending receipt status](../../../docs/gui.md).
 
+Desktop geometry has three distinct sources. `layout.json` records retained
+intent and its device conversion. `control-native.json` records actual GTK
+`compute_bounds` queries of **both** interactive controls and each actual
+`GtkViewport`, separately relative to the real `GtkWindow`. A separate native
+`compute_point({0,0})` query records the control's CSS content origin.
+`control-atspi.json` preserves fresh raw WINDOW GetExtents plus role, name,
+owned PID, object reference and live ancestry. `input.json` additionally retains
+raw AT-SPI receipts for each pointer target. Those input rectangles are never
+rewritten as border bounds. `control-allocations.json` contains exact independent
+fixture comparisons for both native borders and viewports, including measured
+scale conversion. Native receipts and raw AT-SPI observations are saved before
+asserting their agreement.
+
+`allocation-tree.json` preserves the complete 33-node desktop tree from failed
+job 141393030411 (source `3c8e6bbc60049cd55ba4f32fb5c03e5afd5c8aaa`),
+including its actual interactive nodes and their shifted raw origins. The
+original `work/desktop-d396432c` failures, screenshot and empty input receipt
+remain untouched. The allocation tests label their hypothetical native query
+returns explicitly; the original job did not collect native border queries.
+They reject moved/shrunk widgets inside correct viewports, either wrong viewport,
+missing controls and stale/foreign input identity. The full snapshot regression
+replays every node in deterministic order; it does not prune the tree or extend
+the 8-second snapshot/800 ms RPC deadlines. These tests and the managed/native
+instruction data-flow checks do not establish hosted GTK execution. The full
+X11/Wayland × scales 1/2 × GC off/on workload, pointer, IME, chooser and lifecycle
+assertions remain required. Builds/native runs stay hosted; local checks are
+small, targeted and serial.
+
+With `build-desktop.mjs ... --allocation-negatives` and
+`desktop.py launch ... --allocation-negatives`, the hosted matrix first completes
+the full ordinary production workload. It then requires four deliberately faulty
+native binaries from the same application source to reject the original fixture:
+`input-move`, `input-shrink`, `run-move`, `run-shrink`. Test-only native commit
+wrappers mutate the actual GTK child, never its scrolled wrapper/viewport.
+They expose no product mutation API. Each negative keeps separate image hashes,
+raw receipts and `REJECTED.json`; it can neither generate production `PASS.json`
+nor compensate for a production failure. A wrong/missing fault or a moved/shrunk
+viewport fails. All existing per-driver/watchdog deadlines remain unchanged.
+Each negative starts a fresh display/compositor at the requested scale after
+production cleanup, so the live-scale row cannot contaminate later scale-1
+negative controls. The display-free launcher regression also rejects starting
+negatives after a production failure.
+
 Stage 3's `controls.mjs` and `drive-controls.py` exercise native controls,
 AT-SPI roles/names, Unicode text, folder selection/cancellation and close/reopen
 with background timers, Promises and child stdout. X11 additionally injects

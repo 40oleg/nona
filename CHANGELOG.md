@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Compare actual GTK control borders and clipping viewports with the independent
+  desktop fixture using `Window.inspectControl`. Preserve raw AT-SPI content
+  origins for input instead of treating them as border origins; retain exact
+  rejection checks for moved/shrunk controls and the complete live tree. The
+  X11/Wayland, scale 1/2 and GC off/on native matrix remains hosted and pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Retry transient Windows sharing violations when semantic replay removes its
   own executable, with bounded waits and compilation/execution receipts saved
   before cleanup. Permanent cleanup errors still fail the worker.

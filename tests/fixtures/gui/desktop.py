@@ -16,8 +16,8 @@ import struct
 import time
 import traceback
 from types import SimpleNamespace
-from desktop_receipts import observed_surface, validate
-from desktop_accessibility import desktop, write_snapshot, validate_input, find as find_accessible, focused, x11_point, wait, assert_text, Trace, bus_diagnostics
+from desktop_receipts import observed_surface, validate, validate_control_allocations, validate_allocation_negative
+from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, wait, assert_text, Trace, bus_diagnostics
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -139,17 +139,35 @@ def launch(args):
                 except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                     return False
             wait(ready, description=args.backend + " display readiness", process=display)
-            driver = ["dbus-run-session", "--", "/usr/bin/python3", __file__, "drive",
-                      "--backend", args.backend, "--scale", str(args.scale), "--binary", args.binary,
-                      "--output", str(destination)]
-            if args.live_scale: driver.append("--live-scale")
-            with (destination / "driver.stdout.txt").open("w") as driver_out, (destination / "driver.stderr.txt").open("w") as driver_err:
-                try:
-                    with owned(driver, env=environment, stdout=driver_out, stderr=driver_err) as driver_process:
-                        assert driver_process.wait(timeout=180) == 0, "desktop driver failed; see artifacts"
-                finally:
-                    pid_file = destination / "application.pid"
-                    if pid_file.exists(): stop_group(int(pid_file.read_text()))
+            def drive_once(binary, evidence, fault=None):
+                evidence.mkdir(parents=True, exist_ok=True)
+                driver = ["dbus-run-session", "--", "/usr/bin/python3", __file__, "drive",
+                          "--backend", args.backend, "--scale", str(args.scale), "--binary", str(binary),
+                          "--output", str(evidence)]
+                if fault: driver += ["--expect-allocation-failure", fault]
+                elif args.live_scale: driver.append("--live-scale")
+                with (evidence / "driver.stdout.txt").open("w") as driver_out, (evidence / "driver.stderr.txt").open("w") as driver_err:
+                    try:
+                        with owned(driver, env=environment, stdout=driver_out, stderr=driver_err) as driver_process:
+                            assert driver_process.wait(timeout=180) == 0, "desktop driver failed; see artifacts"
+                    finally:
+                        pid_file = evidence / "application.pid"
+                        if pid_file.exists(): stop_group(int(pid_file.read_text()))
+            drive_once(args.binary, destination, args.expect_allocation_failure)
+    if args.allocation_negatives:
+        # Production must pass completely, then release its display. In the
+        # live-scale row Weston now has scale 2; a fresh compositor for EVERY
+        # negative independently establishes the requested initial scale again.
+        # Each case has separate display/app groups and can only write REJECTED.
+        for fault in ["input-move", "input-shrink", "run-move", "run-shrink"]:
+            negative = argparse.Namespace(**vars(args))
+            negative.binary = str(Path(args.binary).with_name("desktop-" + fault))
+            negative.output = str(destination / fault)
+            negative.expect_allocation_failure = fault
+            negative.allocation_negatives = False
+            negative.live_scale = False
+            launch(negative)
+            assert (destination / fault / "REJECTED.json").is_file(), "missing native negative rejection"
 
 
 def drive(args):
@@ -211,8 +229,10 @@ def drive(args):
         inputs.append({"keys": names, "transport": "weston-seat" if args.backend == "wayland" else "XTest"})
     def click(name, role=None):
         node = accessible(name, role)
+        receipt = component_receipt(node, pyatspi.WINDOW_COORDS, pid=app.pid)
+        inputs.append({"atspi": receipt})
+        bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], receipt["window_bounds"])))
         if args.backend == "wayland":
-            bounds = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
             weston("focus")
             validate_input(node)
             weston("move %f %f" % (bounds.x + bounds.width / 2, bounds.y + bounds.height / 2))
@@ -220,7 +240,6 @@ def drive(args):
         else:
             wid = run(["xdotool", "search", "--all", "--pid", str(app.pid), "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()[-1]
             run(["xdotool", "windowfocus", "--sync", wid])
-            bounds = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
             frame_node = accessible("Nona desktop acceptance", "frame")
             frame = frame_node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
             geometry = dict(line.split("=", 1) for line in run(
@@ -270,6 +289,11 @@ def drive(args):
                 observation["owned_pid"] = app.pid
                 trace.emit("launched", owned_pid=app.pid, binary=args.binary)
                 (destination / "application.pid").write_text(str(app.pid))
+                (destination / "image.json").write_text(json.dumps({
+                    "binary": str(Path(args.binary).resolve()),
+                    "sha256": hashlib.sha256(Path(args.binary).read_bytes()).hexdigest(),
+                    "allocation_fault": args.expect_allocation_failure,
+                }, indent=2))
                 # Forced collections during synchronous module/scene setup can
                 # take tens of seconds before the first ready trace exists.
                 observe(lambda: seen("ready"), "application ready", seconds=60)
@@ -287,13 +311,22 @@ def drive(args):
                 frame = accessible("Nona desktop acceptance", "frame")
                 write_snapshot(destination / "accessibility.json", frame, pyatspi.WINDOW_COORDS,
                                pid=app.pid, errors=accessibility_errors, trace=trace)
-                allocations = {}
-                for name, role, logical in [("Service name", "text", "input"), ("Run service", "push button", "run")]:
-                    control = accessible(name, role)
-                    assert control.getRoleName() == role
-                    bounds = control.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
-                    allocations[name] = [bounds.x, bounds.y, bounds.width, bounds.height]
-                    assert allocations[name] == fixture["logical"][logical], (name, allocations[name])
+                native = observe(lambda: next((e for e in events() if e["type"] == "control-allocation"), None),
+                                 "native control border and viewport queries")
+                (destination / "control-native.json").write_text(json.dumps(native, indent=2))
+                raw = {}
+                try:
+                    for name, role, logical in [("Service name", "text", "input"), ("Run service", "push button", "run")]:
+                        control = accessible(name, role)
+                        raw[logical] = component_receipt(control, pyatspi.WINDOW_COORDS, pid=app.pid)
+                finally:
+                    (destination / "control-atspi.json").write_text(json.dumps(raw, indent=2))
+                snapshot = json.loads((destination / "accessibility.json").read_text())
+                if args.expect_allocation_failure:
+                    rejected = validate_allocation_negative(native, raw, snapshot["tree"][0], fixture, first, args.expect_allocation_failure)
+                    (destination / "REJECTED.json").write_text(json.dumps(rejected, indent=2))
+                    return
+                allocations = validate_control_allocations(native, raw, snapshot["tree"][0], fixture, first)
                 (destination / "control-allocations.json").write_text(json.dumps(allocations, indent=2))
                 click("Run service", "push button")
                 observe(lambda: seen("pointerdown", name="Run service") and seen("state", actions=1), "Run service physical pointer activation")
@@ -394,6 +427,8 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--module", default="work/gui-evidence/weston-input.so")
     parser.add_argument("--live-scale", action="store_true")
+    parser.add_argument("--allocation-negatives", action="store_true")
+    parser.add_argument("--expect-allocation-failure", choices=["input-move", "input-shrink", "run-move", "run-shrink"])
     args = parser.parse_args()
     os.umask(0o077)
     # Adopt and reap descendants if an app/driver dies before waiting its child.

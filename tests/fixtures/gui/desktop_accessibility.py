@@ -1181,6 +1181,22 @@ def validate_input(*nodes):
                 raise RuntimeError("stale or defunct input coordinate subject")
 
 
+def component_receipt(node, coordinates, *, pid):
+    """Fresh raw input bounds plus live identity/ancestry, never normalized."""
+    with budget(8):
+        record = {"owned_pid": pid, "reference": reference(node)}
+        if not isinstance(node, WireNode) or node.identity is None or not node.validate(*node.identity, record):
+            raise RuntimeError("stale or defunct component receipt subject")
+        if process_id(node) != pid:
+            raise RuntimeError("unowned component receipt subject")
+        # Identity, ancestry and PID were just checked in this same budget.
+        # Read the wire once instead of repeating the whole validation walk.
+        bounds = node.rpc("org.a11y.atspi.Component", "GetExtents", "((iiii))",
+                          GLib.Variant("(u)", (int(coordinates),)))
+        record["window_bounds"] = list(bounds)
+        return record
+
+
 def x11_point(bounds, frame, geometry):
     # GTK 4.14's AT-SPI SCREEN coordinate conversion returns origin (0, 0).
     # WINDOW extents are logical; XTest needs device pixels relative to the XID.
