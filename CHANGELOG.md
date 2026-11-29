@@ -2,14 +2,12 @@
 
 ## Unreleased
 
-- Expose the certificate-inspection subset of `crypto.X509Certificate`: PEM/DER
-  inputs, validity dates, SHA-256 certificate fingerprints, SAN text and IPv4/IPv6
-  SAN matching, with copied input views and no networking dependency.
-  Verify HTTPS peer pinning against the live leaf certificate with validity,
-  IP SAN and SHA-256 checks while retaining CA/signature and identity verification.
-  Document request diagnostics and the transport trust boundary; add loopback
-  TLS 1.3 and keep-alive policy regressions with checked-in certificates.
-  ([#668](https://github.com/40oleg/nona/issues/668))
+- Exclude Markdown-only changes from PR validation workflows while retaining
+  existing domain filters, PR-close cleanup and `main` push triggers. Document
+  the release-head `[skip ci]` convention, required hosted measurements and
+  merge-commit validation, including the external harness coordination needed
+  to apply it. ([#368](https://github.com/40oleg/nona/issues/368))
+
 - Expose callback `dns.lookup` through the existing TCP resolver. Add isolated,
   pinned real `pg` and `pg-copy-streams` fixtures for hostname/IP connections,
   Cyrillic parameters, rollback and byte-exact streaming COPY, with required
@@ -25,6 +23,15 @@
   native/Node comparisons, plus hosted Windows/Linux move validation; document
   the remaining CFG, numeric and backend correspondence assumptions.
   ([#658](https://github.com/40oleg/nona/issues/658))
+- Expose the certificate-inspection subset of `crypto.X509Certificate`: PEM/DER
+  inputs, validity dates, SHA-256 certificate fingerprints, SAN text and IPv4/IPv6
+  SAN matching, with copied input views and no networking dependency.
+  Verify HTTPS peer pinning against the live leaf certificate with validity,
+  IP SAN and SHA-256 checks while retaining CA/signature and identity verification.
+  Document request diagnostics and the transport trust boundary; add loopback
+  TLS 1.3 and keep-alive policy regressions with checked-in certificates.
+  ([#668](https://github.com/40oleg/nona/issues/668))
+
 - Add reusable Lean Number semantics and proofs for int32 admission, signed
   remainder and the exact static power-of-two divisor guard, with explicit
   binary64/target assumptions and native Node comparison regressions.
