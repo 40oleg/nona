@@ -880,6 +880,15 @@
             "note": "Implementation bridge excluded from public builtin inventory; not a supported application API."
         },
         {
+            "id": "module.internal.fetch",
+            "specifier": "nona:internal/fetch",
+            "aliases": [],
+            "visibility": "internal",
+            "capabilities": ["api.internal-modules"],
+            "evidence": ["src/frontend/builtin-modules.ts"],
+            "note": "Private provider for global fetch, excluded from public builtin inventory; not a supported module API."
+        },
+        {
             "id": "module.internal.tls-crypto",
             "specifier": "nona:internal/tls-crypto",
             "aliases": [],

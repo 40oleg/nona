@@ -42,7 +42,8 @@
                 "intrinsics",
                 "source-budget",
                 "top-level-await",
-                "bench-report"
+                "bench-report",
+                "compiler-benchmark"
             ]
         },
         "native-packaging": {
@@ -95,6 +96,10 @@
                 "http-agent-fixtures",
                 "http-agent-retained-control"
             ]
+        },
+        "fetch": {
+            "description": "Fetch source and native acceptance regressions (GitHub-hosted Windows and Linux check jobs).",
+            "files": ["fetch", "fetch-source"]
         },
         "dns": {
             "description": "Callback DNS lookup and pg DNS-call equivalent (explicit hosted Linux and Windows check steps).",

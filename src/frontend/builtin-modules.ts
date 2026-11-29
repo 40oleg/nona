@@ -33,6 +33,7 @@ import { entropySource } from "../selfhost-adapters.js";
 import { httpsModuleSource } from "./https-module.js";
 import { tlsCryptoModuleSource } from "./tls-crypto-module.js";
 import { tlsModuleSource } from "./tls-module.js";
+import { modulesFetch } from "../lib/sources.generated.js";
 import { x509ModuleSource, x509StoreModuleSource } from "./x509-module.js";
 import {
     nodeCompatModules,
@@ -186,6 +187,7 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:internal/native", () => nativeModuleSource],
     ["nona:json", () => jsonModuleSource],
     ["nona:internal/commonjs", () => commonJsModuleSource],
+    ["nona:internal/fetch", () => modulesFetch],
     ["nona:internal/tls-crypto", () => tlsCryptoModuleSource],
     ["nona:internal/x509", () => x509ModuleSource],
     ["nona:internal/x509-store", x509StoreModuleSource],
@@ -315,6 +317,10 @@ export function withBuiltinModules(
             inventory
                 .filter((record) => includeOptIn || record.path !== "nona:gui")
                 .map((record) => record.path),
+        builtinGlobalCandidates: () =>
+            target === "win32-x64" || target === "linux-x64"
+                ? ["nona:internal/fetch"]
+                : [],
         ...(host.candidates
             ? { candidates: (referrer: string) => host.candidates!(referrer) }
             : {}),

@@ -960,10 +960,28 @@ for (const suite of suites) {
         corpus: suiteCorpus,
         profile: suiteProfile,
     }[suite];
-    if (!run) throw new Error("unknown suite " + suite);
+    if (!run && suite !== "compiler") throw new Error("unknown suite " + suite);
     const t0 = performance.now();
-    const result = run();
+    const result =
+        suite === "compiler"
+            ? await (async () => {
+                  const config = opt("compiler-config", undefined);
+                  if (!config)
+                      throw new Error(
+                          "--suite compiler requires --compiler-config <manifest.json>; see docs/compiler-performance.md",
+                      );
+                  const { runSuite } = await import("./compiler/run.mjs");
+                  return runSuite(
+                      JSON.parse(readFileSync(config, "utf8")),
+                      join(outDir, "compiler-raw"),
+                  );
+              })()
+            : run();
     result.seconds = +((performance.now() - t0) / 1000).toFixed(1);
+    // The opt-in historical pg observation reports evidence validity separately
+    // from Node equivalence. Ordinary/synthetic compiler validation is unchanged.
+    if (suite === "compiler" && !(result.evidenceOk ?? result.ok))
+        process.exitCode = 1;
     writeFileSync(
         join(outDir, suite + ".json"),
         JSON.stringify({ info, ...result }, null, 1),

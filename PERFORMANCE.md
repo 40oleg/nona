@@ -1,5 +1,54 @@
 # Performance: Nona vs Node.js, Deno and Bun
 
+## Compiler performance investigation — 2026-11-29 public pg observation
+
+The [#670 port report](https://github.com/40oleg/nona/issues/670) says the v0.36.0
+native Linux x64 CLI exceeded a 90-second deadline on `pg`, `submodules` and
+VI Toolkit main, while the Node-hosted CLI completed. These observations have
+unknown cache state, memory and exit status; they are not measured build times
+or attribution. The [raw intake receipt](bench/compiler/baselines/2026-11-28-intake.json)
+pins the release and preserves the missing evidence.
+
+The [dated measured baseline](bench/compiler/baselines/2026-11-28-commonjs.md)
+records **96/96** completed builds in the
+[hosted run](https://github.com/40oleg/nona/actions/runs/46173399322), with
+[verified archive metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15277220718).
+The official v0.36.0 native and same-tag Node-hosted compilers built the same
+8- and 256-package synthetic CommonJS graphs on Ubuntu x64. For 256 packages,
+native empty-cache builds took 58.45–60.52 s versus 4.44–4.56 s for Node-hosted;
+retained-cache ranges were 48.79–50.13 s and 3.37–3.54 s. Every generated executable
+produced the expected output. Lowering and code generation accounted for
+80.45–82.92% of native traced wall time; enabled/disabled diagnostic-native elapsed
+ratios ranged from 0.96 to 1.01. The dated report retains exact hashes, machine
+details, measured ranges and provenance supplied by the coordinator.
+
+The separate [2026-11-29 public pg observation](bench/compiler/baselines/2026-11-29-public-pg.md)
+records **48/48 attempts** on the unchanged #672 `pg@8.16.3` /
+`pg-copy-streams@7.0.0` fixture in the
+[hosted run](https://github.com/40oleg/nona/actions/runs/46204679101), with
+[public artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15291444705).
+All 12 native attempts at 90 s timed out, including retained caches left empty
+by timed-out seeds. All 36 other builds completed. Untouched release-native
+300 s builds took 162.98–163.18 s empty and 55.90–58.95 s retained, versus
+9.25–9.32 s and 4.96–5.04 s for Node-hosted. All 36 fresh ELF programs exited 1
+with identical missing-`dns` stderr and empty stdout; Node exited 0 with the
+expected PASS line. All 12 completed native/source pairs agreed with each other
+and diverged from Node. Complete public pg native traces attribute 77.12–79.56%
+of elapsed to lowering plus exclusive code generation; four interrupted traces
+remain separate. The report retains RSS by budget/state, exact hashes, cache
+provenance and observed diagnostic overhead. See the
+[compiler protocol](docs/compiler-performance.md) for the acceptance distinctions.
+
+The [acceptance evidence mapping](docs/compiler-performance.md#acceptance-evidence-checklist)
+links the public pg baseline and hosted receipts that satisfy #670's performance
+criteria. The private VI Toolkit checkout was not exercised; its revision,
+lockfile, probe sources, full flags and original raw artifacts remain unavailable.
+The private reproduction recipe is separate from acceptance. The public and
+synthetic measurements do not establish the cause of its reported timeouts or a
+successful port. Earlier failed-dispatch evidence stays in the intake receipt.
+No performance improvement is claimed; existing runtime measurements below retain
+their original scope.
+
 ## Current release (v0.36.0) against Node.js, Deno and Bun
 
 Measured on 2026-11-23 at [15b7f4b397dc](https://github.com/40oleg/nona/commit/15b7f4b397dc3d20644beb2b0ec8e71e4ffd0e13) in the [hosted benchmark](https://github.com/40oleg/nona/actions/runs/45120442439). The seven suites and both HTTP generators ran on one GitHub-hosted Ubuntu runner with AMD EPYC 9V45 96-Core Processor, 4 vCPUs and 15.6 GiB of RAM (linux 7.0.0-1017-azure x64).
