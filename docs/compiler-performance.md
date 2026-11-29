@@ -46,7 +46,7 @@ The coordinator supplied the verified
 The [hosted run](https://github.com/40oleg/nona/actions/runs/46173399322)
 completed **96/96** planned builds: 32 untouched-release and 64 diagnostic builds,
 all with the expected executable outputs. Its
-[raw artifact](https://github.com/40oleg/nona/actions/runs/46173399322/artifacts/15277220718)
+[raw artifact 15277220718](https://api.github.com/repos/40oleg/nona/actions/artifacts/15277220718)
 contains machine identity, input/compiler hashes, cache inventories, timings,
 RSS, executed outputs and exclusive phase traces. On the 256-package graph,
 empty-cache native builds took 58.45–60.52 s versus 4.44–4.56 s for the Node-hosted

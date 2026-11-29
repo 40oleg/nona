@@ -12,7 +12,7 @@ pins the release and preserves the missing evidence.
 The [dated measured baseline](bench/compiler/baselines/2026-11-28-commonjs.md)
 records **96/96** completed builds in the
 [hosted run](https://github.com/40oleg/nona/actions/runs/46173399322), with
-[verified raw evidence](https://github.com/40oleg/nona/actions/runs/46173399322/artifacts/15277220718).
+[verified archive metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15277220718).
 The official v0.36.0 native and same-tag Node-hosted compilers built the same
 8- and 256-package synthetic CommonJS graphs on Ubuntu x64. For 256 packages,
 native empty-cache builds took 58.45–60.52 s versus 4.44–4.56 s for Node-hosted;
