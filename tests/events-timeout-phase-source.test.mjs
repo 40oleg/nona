@@ -50,6 +50,21 @@ const original = readFileSync(
 );
 const originalBody = original.toString().slice(original.indexOf(10) + 1);
 
+// Mutate inside the timer loop after drain and all GUI service checkpoints.
+const callbackEnd =
+    "            }\n            if (immediateHead < immediates.length) immediatePhase();";
+function stopAfterLastReference(source) {
+    assert.equal(
+        source.split(callbackEnd).length,
+        2,
+        "unique regression anchor",
+    );
+    return source.replace(
+        callbackEnd,
+        "                if (referenced === 0) break;\n" + callbackEnd,
+    );
+}
+
 // Use the real timer/events sources, replacing only the host clock/wait and
 // process exit registration. No native emission or real waiting in these cases.
 function run(
@@ -176,10 +191,7 @@ test("referencing only the late timer in memory keeps staged future alive and pr
 });
 
 test("all-due contract rejects an early break after the last referenced callback", () => {
-    const broken = timers.replace(
-        "                drain();\n            }\n            if (immediateHead",
-        "                drain();\n                if (referenced === 0) break;\n            }\n            if (immediateHead",
-    );
+    const broken = stopAfterLastReference(timers);
     assert.notEqual(broken, timers);
     assert.equal(
         run(timeoutFuture, { source: broken }).stdout,
@@ -339,10 +351,7 @@ for (const [name, expected] of [
                         () => run(probe.source, { pause: 0 }),
                         /all-due setup pause/,
                     );
-                    const broken = timers.replace(
-                        "                drain();\n            }\n            if (immediateHead",
-                        "                drain();\n                if (referenced === 0) break;\n            }\n            if (immediateHead",
-                    );
+                    const broken = stopAfterLastReference(timers);
                     assert.notEqual(broken, timers);
                     assert.notEqual(
                         run(probe.source, { source: broken }).stdout,

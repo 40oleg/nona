@@ -140,11 +140,11 @@ export function instrumentScalar(text) {
             region("admission", admission) +
             "                pop();",
     );
-    replace(
-        "                run(timer);\n                drain();",
-        "                run(timer);\n                drain();" +
-            region("after", after),
-    );
+    // Observe after drain and any trailing GUI service checkpoint, using the
+    // same loop boundary present in the original historical timer sources.
+    const callbackEnd =
+        "            }\n            if (immediateHead < immediates.length) immediatePhase();";
+    replace(callbackEnd, region("after", after) + callbackEnd);
     return (
         text +
         `
