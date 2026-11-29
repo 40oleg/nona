@@ -86,6 +86,10 @@
                 "http-agent-retained-control"
             ]
         },
+        "fetch": {
+            "description": "Fetch source and native acceptance regressions (GitHub-hosted Windows and Linux check jobs).",
+            "files": ["fetch", "fetch-source"]
+        },
         "dns": {
             "description": "Callback DNS lookup and pg DNS-call equivalent (explicit hosted Linux and Windows check steps).",
             "files": ["dns"]
