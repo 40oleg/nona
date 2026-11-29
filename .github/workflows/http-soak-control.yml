@@ -7,8 +7,6 @@ on:
             - "scripts/fixtures/http-soak*.mjs"
             - "bench/http/soak-server.mjs"
             - ".github/workflows/http-soak*.yml"
-            - "docs/network.md"
-            - "bench/README.md"
             - "package.json"
             - "package-lock.json"
     workflow_dispatch:

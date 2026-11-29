@@ -16,17 +16,15 @@ on:
                 ".github/workflows/pages.yml",
             ]
     pull_request:
+        # Skip Markdown in PR paths; main builds still include Markdown.
+        # The negated pattern must stay last.
         paths:
-            [
-                "site/**",
-                "docs/**",
-                "examples/**",
-                "src/**",
-                "README.md",
-                "CHANGELOG.md",
-                "AGENTS.md",
-                ".github/workflows/pages.yml",
-            ]
+            - "site/**"
+            - "docs/**"
+            - "examples/**"
+            - "src/**"
+            - ".github/workflows/pages.yml"
+            - "!**/*.md"
     workflow_dispatch:
 permissions:
     contents: read
