@@ -127,6 +127,7 @@ class Allocations(unittest.TestCase):
 
 class NativeLaunch(unittest.TestCase):
     def test_each_negative_starts_a_fresh_compositor_after_full_production_live_scale(self):
+        (driver.ROOT / "work").mkdir(exist_ok=True)
         for fail_production in [False, True]:
             displays, commands, active, scale = [], [], [], [1]
             @contextmanager
