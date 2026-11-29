@@ -13,6 +13,15 @@
   merge-commit validation, including the external harness coordination needed
   to apply it. ([#368](https://github.com/40oleg/nona/issues/368))
 
+- Add an opt-in CommonJS compiler benchmark, deterministic redistributable graph,
+  bounded Linux process-tree supervision, isolated cache comparisons and checked
+  diagnostic-build profiling with nested/incomplete phase receipts. Add a dedicated
+  hosted workflow, record the verified 2026-11-28 synthetic baseline (96/96), and
+  prepare a separate pinned public pg/pg-copy-streams hosted load comparison with
+  explicit historical compatibility outcomes and independent Node validation.
+  Original VI Toolkit reproduction and timing attribution remain pending.
+  ([#670](https://github.com/40oleg/nona/issues/670))
+
 - Expose callback `dns.lookup` through the existing TCP resolver. Add isolated,
   pinned real `pg` and `pg-copy-streams` fixtures for hostname/IP connections,
   Cyrillic parameters, rollback and byte-exact streaming COPY, with required
