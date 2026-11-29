@@ -85,6 +85,57 @@ test("GUI element defaults remain immutable own properties and updates are isola
     assert.deepEqual(json(b.properties.padding), [0, 0, 0, 0]);
 });
 
+test("GUI constructor getters normalize once and publish stable frozen snapshots before rollback", () => {
+    const m = managed(),
+        reads: string[] = [],
+        padding = [1, 2, 3, 4];
+    const root = new m.Element("column", {
+        get padding() {
+            reads.push("padding");
+            return padding;
+        },
+        get gap() {
+            reads.push("gap");
+            return 8;
+        },
+    });
+    const label = new m.Element("text", {
+        get text() {
+            reads.push("text");
+            return "original";
+        },
+    });
+    root.setChildren([label]);
+    padding[0] = 100;
+    const window = new m.Window().setRoot(root).open(),
+        snapshot = root.properties;
+    assert.equal(root.properties, snapshot);
+    assert.ok(Object.isFrozen(snapshot));
+    assert.ok(Object.isFrozen(snapshot.padding));
+    assert.deepEqual(json(snapshot.padding), [1, 2, 3, 4]);
+    const descriptor = Object.getOwnPropertyDescriptor(snapshot, "gap")!;
+    assert.deepEqual(descriptor, {
+        value: 8,
+        writable: false,
+        enumerable: true,
+        configurable: false,
+    });
+    m.fail();
+    assert.throws(() => root.update({ gap: 16 }), /scene update/);
+    assert.equal(root.properties, snapshot);
+    // The label has not published a snapshot before its failed update.
+    m.fail();
+    assert.throws(() => label.update({ text: "failed" }), /scene update/);
+    assert.equal(label.properties.text, "original");
+    assert.ok(Object.isFrozen(label.properties));
+    root.update({ gap: 12 });
+    assert.equal(snapshot.gap, 8);
+    assert.equal(root.properties.gap, 12);
+    assert.notEqual(root.properties, snapshot);
+    assert.deepEqual(reads, ["padding", "gap", "text"]);
+    window.dispose();
+});
+
 test("GUI scene packet preserves signed and fractional drawing scalars in little endian", () => {
     const m = managed();
     const root = new m.Element("drawing", {

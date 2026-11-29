@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Defer freezing private GUI constructor properties until their first public
+  snapshot. Preserve validation, copied padding/drawing data and transactional
+  updates while reducing forced-GC construction work; the real desktop setup's
+  60-second Linux stress scenario still requires hosted confirmation
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Bound native GUI discovery traversal by the existing monotonic observation
   deadline. Cache only accessible name/numeric role, keep child enumeration live,
   and revalidate the exact owned interface before native access. Retain partial

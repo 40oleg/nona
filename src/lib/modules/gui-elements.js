@@ -262,9 +262,10 @@ function properties(kind, input, previous, keys) {
         throw new RangeError("Inconsistent GUI sizing constraints");
     if (kind === "entry" && Array.from(out.text).length > 1024)
         throw new RangeError("GUI entry text exceeds 1024 Unicode characters");
-    // Updated text state stays private until the properties getter publishes
-    // it. Freezing every unchanged field on each background paint is redundant.
-    return kind === "text" && previous ? out : Object.freeze(out);
+    // Constructor state and updated text stay private until the properties
+    // getter publishes them. Avoid walking every field of unobserved snapshots.
+    // Padding and copied drawing commands are already frozen independently.
+    return !previous || kind === "text" ? out : Object.freeze(out);
 }
 export function acceptControlState(element, event) {
     const s = state(element);
@@ -350,7 +351,7 @@ export class Element {
             id: nextElementId++,
             kind,
             props: properties(kind, props),
-            propsFrozen: true,
+            propsFrozen: false,
             children: [],
             parent: null,
             owner: null,

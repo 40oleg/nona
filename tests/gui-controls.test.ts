@@ -578,6 +578,36 @@ test("GUI control viewport follows retained scroll/clip bounds without replacing
     w.dispose();
 });
 
+for (const gcStress of [false, true]) {
+    test(
+        `GUI construction defers snapshot work until publication (GC stress ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        (t) => {
+            const source = `${guiWrapper}
+const stat=globalThis.guiControlStat,before=stat(96);
+let reads='';
+const a=new Element('button',{get text(){reads+='a';return 'Run';}});
+const b=new Element('text',{get text(){reads+='b';return 'Status';},font:'gui-assets/Abel-Regular.ttf',fontFamily:'Abel',fontSize:20,lineHeight:26});
+console.log('construction',stat(96)-before,reads);
+const snapshot=a.properties,other=b.properties;
+a.update({text:'Start'});
+console.log('snapshots',Object.isFrozen(snapshot),Object.isFrozen(other),snapshot.text,a.properties.text,other.text,snapshot!==other,snapshot.padding===a.properties.padding);
+`;
+            const result = runGuiProbe(guiControlProbe(source, gcStress));
+            assert.equal(result.error, undefined, result.stdout);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            const match = result.stdout.match(
+                /^construction (\d+) ab\nsnapshots true true Run Start Status true true\n$/,
+            );
+            assert.ok(match, result.stdout);
+            t.diagnostic(result.stdout.trim());
+            // Two real property bags, including the sample's font fields.
+            // Eagerly freezing unobserved constructor state used 7330 GCs.
+            assert.ok(Number(match[1]) < 4000, result.stdout);
+        },
+    );
+}
+
 for (const stress of [false, true])
     test(
         `GUI executable controls, copied text, FIFO overflow, cleanup and late chooser (GC stress ${stress})`,
