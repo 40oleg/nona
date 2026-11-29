@@ -6,7 +6,10 @@ import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileToIR, compileModuleToIR } from "../src/compiler.js";
-import { withBuiltinModules } from "../src/frontend/builtin-modules.js";
+import {
+    builtinSpecifiers,
+    withBuiltinModules,
+} from "../src/frontend/builtin-modules.js";
 import {
     moduleRecordsPreludeSource,
     promisePreludeSource,
@@ -70,6 +73,40 @@ function boundary() {
     );
     return context;
 }
+test("private fetch provider installs a lazy global without a public builtin alias", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const host = withBuiltinModules(emptyHost, target);
+        assert.deepEqual(host.builtinAliases!("nona:internal/fetch"), []);
+        assert.ok(!builtinSpecifiers(target).has("nona:internal/fetch"));
+    }
+    const context = boundary();
+    runInContext(
+        `var made=0,ran=0,fetchFunction=function(){return 42};
+ __nonaRegexpVm.registerModule(0,'nona:internal/fetch',function(){ran++},[],undefined,[],[],undefined,[],function(){made++;return __nonaRegexpVm.createNamespace(['default'],[function(){return fetchFunction}])});`,
+        context,
+    );
+    assert.equal(runInContext("made+ran", context), 0);
+    assert.equal(
+        runInContext(
+            '__nonaRegexpVm.getBuiltinModule("nona:internal/fetch")',
+            context,
+        ),
+        undefined,
+    );
+    assert.equal(
+        runInContext("fetch===fetchFunction&&fetch()===42", context),
+        true,
+    );
+    assert.equal(runInContext("made===1&&ran===1", context), true);
+    assert.equal(
+        runInContext("fetch===fetchFunction&&made===1&&ran===1", context),
+        true,
+    );
+    assert.equal(
+        runInContext("fetch=function(){return 7};fetch()", context),
+        7,
+    );
+});
 test("scalar and constructor reads of unknown globals do not select builtin inventory", () => {
     for (const source of [
         'console.log(typeof globalThis[["Pro","xy"].join("")])',
@@ -310,7 +347,7 @@ test("builtin lookup evaluates actual fs exports once and preserves lazy failure
 test("computed, reflected and imported builtin methods conservatively select inventory", () => {
     for (const source of [
         'process[process.argv[2]]("process")',
-        'const p=process;const key="get"+"BuiltinModule";p[key]("process")',
+        'const p=process;const key="get"+process.argv[2];p[key]("process")',
         'let p;p=process;p[process.argv[2]]("process")',
         'const {getBuiltinModule:get}=process;get("process")',
         'Reflect.get(process,"getBuiltinModule")("process")',
@@ -341,6 +378,19 @@ test("computed, reflected and imported builtin methods conservatively select inv
                 !ir.scripts!.includes("node:process"),
                 source + " must retain selective literal linking",
             );
+    }
+});
+
+test("constant builtin keys select only the requested provider", () => {
+    const source =
+        'const p=process;const key="get"+"BuiltinModule";p[key]("process")';
+    for (const ir of [
+        compileToIR(source, "builtin.js", emptyHost, "linux-x64"),
+        compileModuleToIR(source, "builtin.mjs", emptyHost, "", "linux-x64"),
+    ]) {
+        assert.ok(ir.scripts!.includes("node:process"));
+        assert.ok(!ir.scripts!.includes("node:fs"));
+        assert.ok(!ir.scripts!.includes("nona:internal/fetch"));
     }
 });
 

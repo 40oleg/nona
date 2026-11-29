@@ -5,6 +5,10 @@ work/
 # Historical #632 input: exact bytes are evidence, SHA-pinned by the probe/tests.
 tests/fixtures/abort-timeout/original.mjs
 tests/fixtures/abort-timeout/platform-original.mjs
+# Historical #672 fixture: exact bytes are SHA-pinned in bench/compiler/fixture.mjs.
+bench/compiler/fixtures/pg-load/package.json
+bench/compiler/fixtures/pg-load/package-lock.json
+bench/compiler/fixtures/pg-load/load.cjs
 node_modules/
 package-lock.json
 site/package-lock.json

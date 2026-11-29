@@ -2,11 +2,25 @@
 
 ## Unreleased
 
+- Retry transient Windows sharing violations when semantic replay removes its
+  own executable, with bounded waits and compilation/execution receipts saved
+  before cleanup. Permanent cleanup errors still fail the worker.
+  ([#678](https://github.com/40oleg/nona/issues/678))
+
 - Exclude Markdown-only changes from PR validation workflows while retaining
   existing domain filters, PR-close cleanup and `main` push triggers. Document
   the release-head `[skip ci]` convention, required hosted measurements and
   merge-commit validation, including the external harness coordination needed
   to apply it. ([#368](https://github.com/40oleg/nona/issues/368))
+
+- Add an opt-in CommonJS compiler benchmark, deterministic redistributable graph,
+  bounded Linux process-tree supervision, isolated cache comparisons and checked
+  diagnostic-build profiling with nested/incomplete phase receipts. Add a dedicated
+  hosted workflow, record the verified 2026-11-28 synthetic baseline (96/96), and
+  prepare a separate pinned public pg/pg-copy-streams hosted load comparison with
+  explicit historical compatibility outcomes and independent Node validation.
+  Original VI Toolkit reproduction and timing attribution remain pending.
+  ([#670](https://github.com/40oleg/nona/issues/670))
 
 - Expose callback `dns.lookup` through the existing TCP resolver. Add isolated,
   pinned real `pg` and `pg-copy-streams` fixtures for hostname/IP connections,
@@ -16,6 +30,17 @@
   platform-resolved hostname in integration checks. Document resolver timeout
   limits and outstanding Linux verification.
   ([#665](https://github.com/40oleg/nona/issues/665))
+
+- Add global `fetch` over the native HTTP/HTTPS clients on Windows/Linux x64:
+  UTF-8 JSON and binary uploads, readable error responses, redirect replay,
+  protected cancellation and byte-bounded incremental response streams. Preserve
+  lazy selective linking and global shadowing; document response ownership and
+  the supported subset with self-contained native/Node and queue regressions.
+  Reject protocol upgrades with connection cleanup and resolve constant global
+  keys by lexical binding, even when unrelated scopes reuse their names.
+  Keep the lazy provider private to global discovery and record it in the
+  completeness inventory without exposing a public builtin lookup alias.
+  ([#666](https://github.com/40oleg/nona/issues/666))
 
 - Extend the Lean move model with block-local alias validity, multi-definition
   liveness, continuation observations, bounded dead-write elimination and adjacent
