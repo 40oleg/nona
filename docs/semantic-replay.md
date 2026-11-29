@@ -145,13 +145,26 @@ For [repair #678](https://github.com/40oleg/nona/issues/678), the normal
 `91cbdfeb53f657bfe7f22612075f1240d6ae1fc6`:
 [hosted run](https://github.com/40oleg/nona/actions/runs/46240250395) and
 [bounded Windows job](https://github.com/40oleg/nona/actions/runs/46240250395/job/141275204281).
-At the 2026-11-29 08:07 UTC check, GitHub reported the Windows job as queued
-with no assigned runner and zero uploaded artifacts. Acceptance remains blocked
-until its retained report proves all 163 fixtures and 376 native executions
-completed without failures. Local Windows checks passed all 43 replay tests,
-including the filesystem-backed receipt tests, replay type checking, formatting,
-inventory validation and documentation links. These checks and older runs cannot
-satisfy the hosted acceptance requirement.
+At the 2026-11-29 08:12 UTC recheck, GitHub still reported the Windows job as
+queued, with `runner_id: 0`, no steps or logs, and zero uploaded artifacts for
+the run. The repository had five active jobs and 33 queued runs. The repair SHA
+had no other workflow runs. This is an unresolved hosted startup blocker;
+#678 must remain open until the normal job completes and its retained artifact
+is inspected.
+
+Acceptance requires the Windows `summary.json` to identify the repair
+`sourceSha`, `platform: "win32"`, `lane: "pr"`, `complete: true`, 163 completed
+case records and no failures. Verify all 376 native receipts and successful
+worker exits in the case/mode reports (163 default, 163 full, 50 explicit),
+including `parameter-module-proxy-6` in full mode. Inventory counts alone do not
+prove execution. Record the successful job and raw artifact links here after
+inspection; preserve the original failed run above.
+
+The review follow-up reran the local Windows checks: all 43 replay tests passed
+with zero skips, including every filesystem-backed receipt test. Replay type
+checking, document formatting, inventory validation and documentation links also
+passed. The replay implementation and tests are unchanged from the dispatched
+repair SHA. These local checks and older runs cannot satisfy hosted acceptance.
 
 ## Genuine omission control
 
