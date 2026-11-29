@@ -462,6 +462,17 @@ siblings before descendants and defers filesystem containers until the rest of
 the dialog, including its action bar, has been searched. Deferred branches remain
 available if necessary. A failed lookup invalidates each visited native interface
 for the next attempt, including descendants absent from cached child arrays.
+
+The shared driver rechecks GetItems between live child and metadata operations,
+including disappearing child indexes, so a cache exported or populated during a
+slow walk can supply a later candidate. Rechecks preserve suspended child
+iterators and visited nodes: an unavailable, partial or stale cache must not
+restart or starve live traversal. Unchanged stale candidate hints are attempted
+only once per lookup. After each completed cache request, successful or failed,
+the per-application cooldown grows from 250 ms to 500 ms, then caps at 1000 ms.
+Repeated lookup attempts within one wait share that cooldown; the next independent
+observation starts with a fresh cache request and retains no snapshot data.
+
 [libatspi 2.52](https://github.com/GNOME/at-spi2-core/blob/AT_SPI2_CORE_2_52_0/atspi/atspi-accessible.c)
 provides selective cache masks and derives standard role names from the numeric
 role. Bulk metadata removes unrelated name/role requests and indexed walks;
@@ -470,7 +481,10 @@ native reacquisition still costs one request per observed ancestor edge. The dis
 partial cached/native trees, timed wide partial snapshots, large file lists,
 owned modal scope, bulk interface errors, exact control identity,
 stale/disposed/mismatched candidates, stalled first connections/reconnections
-and a stalled traversal. These helpers serve both X11 and Wayland drivers; neither input
+and a stalled traversal. They also cover unavailable-then-exported caches during
+slow fallback, permanent cache errors, partial/stale snapshots, cooldowns,
+bounded application/modal ownership queries and nested native request budgets.
+These helpers serve both X11 and Wayland drivers; neither input
 transport changes. Accessibility receipts include parentage and
 window-relative allocated bounds; the entry and Run service button must match
 the independent layout fixture. [GTK 4.14's AT-SPI implementation](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicomponent.c)
@@ -514,11 +528,25 @@ filter, stale/defunct candidate and query-error outcomes. Each traversal records
 its start, elapsed time and inherited monotonic deadline, retaining partial nodes
 and errors on budget exhaustion. The concise `bulk` receipt records snapshot
 availability/item count, last lookup phase, resolved ancestor edges, live
-GetChildren/indexed-child/metadata work and capability/candidate errors. Snapshot
+GetChildren/indexed-child/metadata work and capability/candidate errors. It also
+records the total cache-attempt count, the latest 16 cache query receipts with
+timestamps, elapsed time, status, item count or error, and the next retry time.
+Each traversal retains a total query count and the latest 32 query receipts:
+operation, monotonic start, elapsed time, timeout, native request limit and
+success/error/deadline status, with error text capped at 400 characters. Snapshot
 availability is the result of an actual typed GetItems call, not introspection
-alone; live fallback is explicit. The eight-second lookup deadline is checked
-within enumeration and between reads; native tree/name/role/state timeouts are
-limited to the smaller of 800 ms and the remaining budget.
+alone; live fallback is explicit. Ownership, cache rechecks, fallback and live
+validation share one eight-second lookup deadline, inherited from the enclosing
+wait when shorter. It is checked within enumeration and between reads; native
+tree/name/role/state timeouts are capped at 800 ms and reserve the remaining
+budget for the accessor's possible request sequence. Name, ChildCount and
+GetState reserve for two requests; GetRoleName and GetChildAtIndex reserve for
+three. State membership calls receive their own remaining-budget timeout and
+receipt. A late result cannot satisfy a wait.
+Application and retained modal ownership use GIO GetConnectionUnixProcessID on
+the accessibility bus daemon, with the same 800 ms/remaining-budget bound.
+Missing bus identity or a query error leaves ownership unverified; the driver
+never falls back to libatspi's PID query, which ignores its configured timeout.
 GIO connection setup uses one daemon worker with its caller wait also bounded
 by the smaller of 800 ms and the remaining budget. This covers first session
 connection, address lookup and accessibility-bus reconnection:
@@ -527,10 +555,8 @@ uses the default timeout without a cancellable, so cancellation alone cannot
 bound the caller. Timed-out setup is cancelled, late private connections are
 closed asynchronously and never installed, and retries fall back to live
 libatspi while that one constructor remains pending. Errors identify the setup
-stage; the worker may outlive the caller during an uncancellable Hello. The inherited
-libatspi PID query to the bus daemon uses its own timeout; the driver checks the
-deadline before/after it but cannot preempt that call. A late result cannot
-satisfy a wait. The 60-second ready and 80-second controls lifecycle limits are
+stage; the worker may outlive the caller during an uncancellable Hello.
+The 60-second ready and 80-second controls lifecycle limits are
 unchanged. On failure, before killing the owned app, a
 three-second diagnostic-only `gdbus` probe asks the accessibility bus daemon for
 connection PIDs, then introspects only the owned service's root/cache objects.

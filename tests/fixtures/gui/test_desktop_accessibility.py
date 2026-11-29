@@ -48,6 +48,14 @@ class Driver(unittest.TestCase):
         self.api_patch = patch.object(access, "_atspi", api)
         self.api_patch.start()
         self.addCleanup(self.api_patch.stop)
+        # Existing display-free trees supply local process identities. Wire
+        # deadline tests below restore the real helper and fake only GIO.
+        # Allow these regressions to run on the old driver too: they must fail
+        # on elapsed time/acceptance, rather than on a missing helper at setup.
+        self.native_process_id = getattr(access, "process_id", lambda node: node.get_process_id())
+        identity_patch = patch.object(access, "process_id", side_effect=lambda node: node.get_process_id(), create=True)
+        identity_patch.start()
+        self.addCleanup(identity_patch.stop)
         for number, role in enumerate(["application", "panel", "frame", "dialog", "push button", "text", "label", "table row", "tree table"]):
             setattr(api, "ROLE_" + role.upper().replace(" ", "_"), number + 100)
 
@@ -169,6 +177,186 @@ class Driver(unittest.TestCase):
         self.assertEqual(turns.count("GetItems"), 1)
         self.assertEqual(turns.count("child"), 8)
 
+    def test_cache_exported_during_slow_fallback_can_supply_the_native_target(self):
+        # A one-shot GetItems followed by this live walk cannot reach the entry
+        # in 8 s. Later export is observable only by requerying DURING the walk.
+        # At 300 ms/turn the old full walk plus validation costs 8.4 s (missing
+        # cache), or 8.1 s (partial root hint), even with instantaneous Name/PID.
+        for initial in ["unavailable", "partial"]:
+            with self.subTest(initial=initial):
+                app, add, items = self.bulk_tree()
+                parent = add(app, "Owned frame", "frame")
+                for _ in range(6): parent = add(parent)
+                entry = add(parent, "Service name", "text")
+                snapshot = items()
+                now, cache_calls, indexed, at_export, observations, activated = 0, [], [], [], [], []
+                def rpc():
+                    nonlocal now
+                    now += min(0.3, max(0, access.remaining_ms()) / 1000)
+                for node in list(walk(app)):
+                    def child(index, node=node):
+                        rpc()
+                        indexed.append(node)
+                        return node.children[index]
+                    node.getChildAtIndex = child
+                    node.getRoleName = lambda node=node: (rpc(), node.role)[1]
+                entry.getState = lambda: (rpc(), SimpleNamespace(contains=lambda state: False))[1]
+                entry.queryAction = lambda: SimpleNamespace(doAction=lambda i: activated.append((entry, i)) or True)
+                def cache(application):
+                    cache_calls.append(now)
+                    rpc()
+                    if now >= 1.0:
+                        at_export.extend(indexed)
+                        return snapshot
+                    if initial == "unavailable": raise RuntimeError("UnknownMethod: Object does not exist")
+                    return snapshot[:1]
+                def child_refs(node):
+                    rpc()
+                    return [access.reference(c) for c in node.children]
+                with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+                     patch.object(access, "cache_items", side_effect=cache), \
+                     patch.object(access, "child_references", side_effect=child_refs):
+                    found = find(Accessible(app), "Service name", "text", pid=42,
+                                 trace=SimpleNamespace(tree=observations.append))
+                self.assertIs(found, entry)
+                self.assertLess(now, 8)
+                self.assertGreater(len(cache_calls), 1)
+                self.assertIn(app, at_export, "live traversal must advance before the later snapshot")
+                self.assertTrue(found.queryAction().doAction(0))
+                self.assertEqual(activated, [(entry, 0)])
+                self.assertEqual(observations[-1]["nodes"][-1]["validation"], "live")
+
+    def test_cache_rechecks_preserve_live_progress_when_cache_never_completes(self):
+        for mode in ["unavailable", "partial", "stale"]:
+            with self.subTest(mode=mode):
+                app, add, items = self.bulk_tree()
+                parent = app
+                for _ in range(8): parent = add(parent)
+                entry = add(parent, "Old caption", "text")
+                snapshot = items() if mode == "stale" else items()[:1]
+                entry.name = "Service name"
+                now, cache_calls, edges = 0, [], []
+                def rpc():
+                    nonlocal now
+                    now += min(0.1, max(0, access.remaining_ms()) / 1000)
+                for node in list(walk(app)):
+                    def child(index, node=node):
+                        rpc()
+                        edges.append((node, index))
+                        return node.children[index]
+                    node.getChildAtIndex = child
+                    node.getRoleName = lambda node=node: (rpc(), node.role)[1]
+                def cache(application):
+                    cache_calls.append(now)
+                    if mode == "unavailable": raise RuntimeError("UnknownMethod: Object does not exist")
+                    return snapshot
+                with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+                     patch.object(access, "cache_items", side_effect=cache), \
+                     patch.object(access, "child_references", side_effect=RuntimeError("UnknownMethod")), access.budget(3):
+                    self.assertIs(find(Accessible(app), "Service name", "text", pid=42), entry)
+                self.assertGreater(len(cache_calls), 1)
+                self.assertEqual(len(edges), 9)
+                self.assertEqual(len(set(edges)), 9, "cache retries must not restart the live walk")
+                self.assertTrue(all(b - a >= 0.24 for a, b in zip(cache_calls, cache_calls[1:])),
+                                "permanent errors and incomplete snapshots must not hammer the bus")
+
+    def test_empty_walk_retries_share_cache_cooldown_until_export(self):
+        app, add, items = self.bulk_tree()
+        entry = add(app, "Service name", "text")
+        snapshot = items()
+        app.children, app.childCount = (), 0
+        now, calls = 0, []
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+        def cache(application):
+            calls.append(now)
+            if now < 0.4: raise RuntimeError("UnknownMethod: Object does not exist")
+            app.children, app.childCount = (entry,), 1
+            return snapshot
+        with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+             patch.object(access.time, "sleep", side_effect=sleep), \
+             patch.object(access, "cache_items", side_effect=cache), \
+             patch.object(access, "child_references", side_effect=lambda n: [access.reference(c) for c in n.children]):
+            self.assertIs(access.wait(lambda: find(Accessible(app), "Service name", "text", pid=42),
+                                      description="entry after export", seconds=1.5), entry)
+            self.assertLessEqual(len(calls), 4)
+            self.assertTrue(all(b - a >= 0.24 for a, b in zip(calls, calls[1:])))
+            # The next independent observation must get its own first snapshot.
+            self.assertIs(find(Accessible(app), "Service name", "text", pid=42), entry)
+        self.assertEqual(calls[-1], now)
+        self.assertGreaterEqual(len(calls), 3)
+
+    def test_unchanged_stale_candidate_does_not_starve_live_replacement(self):
+        app, add, items = self.bulk_tree()
+        parent = app
+        for _ in range(4): parent = add(parent)
+        stale = add(parent, "Service name", "text")
+        snapshot = items()
+        stale.name = "Old caption"
+        entry = add(parent, "Service name", "text")
+        now, validations, observations = 0, [], []
+        def rpc():
+            nonlocal now
+            now += min(0.1, max(0, access.remaining_ms()) / 1000)
+        for node in list(walk(app)):
+            def child(index, node=node):
+                rpc()
+                return node.children[index]
+            node.getChildAtIndex = child
+            node.getRoleName = lambda node=node: (rpc(), node.role)[1]
+        stale.clear_cache_single = lambda: validations.append(stale)
+        with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+             patch.object(access, "cache_items", return_value=snapshot), \
+             patch.object(access, "child_references", side_effect=RuntimeError("UnknownMethod")), access.budget(2.5):
+            self.assertIs(find(Accessible(app), "Service name", "text", pid=42,
+                               trace=SimpleNamespace(tree=observations.append)), entry)
+        receipt = observations[-1]
+        self.assertEqual([n["validation"] for n in receipt["nodes"] if "validation" in n], ["stale", "live"])
+        self.assertEqual(len(validations), 2, "validate the hint once, then read the real fallback node")
+        self.assertGreater(receipt["bulk"][0]["cache_attempts"], 1)
+
+    def test_cache_recheck_between_disappearing_children_keeps_the_shared_deadline_and_receipt(self):
+        app, add, items = self.bulk_tree()
+        parent = add(app)
+        entry = add(parent, "Service name", "text")
+        snapshot = items()
+        # Many transient holes can keep next(children) busy without yielding a
+        # node. Recheck between RPCs, rather than waiting for a whole node/slice.
+        app.children = (LookupError("not exported"),) * 40 + (parent,)
+        app.childCount = 41
+        snapshot[1] = (*snapshot[1][:3], 40, *snapshot[1][4:])
+        now, latency, observations = 0, 0.1, []
+        def child(index):
+            nonlocal now
+            now += min(latency, max(0, access.remaining_ms()) / 1000)
+            return Accessible.__getitem__(app, index)
+        app.getChildAtIndex = child
+        def cache(application):
+            if now < 0.3: raise RuntimeError("UnknownMethod: Object does not exist")
+            return snapshot
+        with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+             patch.object(access, "cache_items", side_effect=cache), \
+             patch.object(access, "child_references", side_effect=RuntimeError("UnknownMethod")), access.budget(1):
+            self.assertIs(find(Accessible(app), "Service name", "text", pid=42), entry)
+        # A failed lookup keeps the original cache failure independently of the
+        # bounded recent RPC tail, without opening a second acceptance budget.
+        now, latency = 0, 0.01
+        app.children, app.childCount = (LookupError("not exported"),) * 100, 100
+        with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+             patch.object(access, "cache_items", side_effect=RuntimeError("UnknownMethod: Object does not exist")), \
+             patch.object(access, "child_references", side_effect=RuntimeError("UnknownMethod")), access.budget(0.5):
+            self.assertIsNone(find(Accessible(app), "Absent", "text", pid=42,
+                                   trace=SimpleNamespace(tree=observations.append)))
+        receipt = observations[-1]
+        self.assertEqual(receipt["status"], "deadline-exhausted")
+        self.assertLessEqual(receipt["elapsed_ms"], 500)
+        self.assertGreater(receipt["query_count"], 32)
+        self.assertEqual(len(receipt["queries"]), 32)
+        self.assertTrue(any(q["status"] == "error" for q in receipt["queries"]))
+        self.assertIn("UnknownMethod", receipt["bulk"][0]["cache_queries"][0]["error"])
+        self.assertTrue(all(q["elapsed_ms"] >= 0 and q["timeout_ms"] <= 500 for q in receipt["queries"]))
+
     def test_unsupported_bulk_format_keeps_a_concise_live_fallback_receipt(self):
         app, add, items = self.bulk_tree()
         entry = add(app, "Service name", "text")
@@ -248,6 +436,221 @@ class Driver(unittest.TestCase):
             self.assertGreater(call[7], 0)
             self.assertLessEqual(call[7], 300)
 
+    def test_stalled_application_and_modal_pid_queries_share_the_lookup_deadline(self):
+        for scope in ["application", "modal"]:
+            with self.subTest(scope=scope):
+                app, add, items = self.bulk_tree()
+                dialog = add(app, "Owned chooser", "dialog")
+                add(dialog, "Select", "push button")
+                now, calls, snapshots = 0, [], []
+                def unbounded_pid():
+                    nonlocal now
+                    now += 25  # libatspi's libdbus timeout -1 ignores setTimeout.
+                    return 42
+                app.get_process_id = dialog.get_process_id = unbounded_pid
+                def call(*args):
+                    nonlocal now
+                    calls.append(args)
+                    self.assertEqual(args[:4], ("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                               "org.freedesktop.DBus", "GetConnectionUnixProcessID"))
+                    self.assertEqual(args[4:6], (("(s)", (":1.42",)), "(u)"))
+                    self.assertGreater(args[7], 0)
+                    self.assertLessEqual(args[7], int((0.25 - now) * 1000))
+                    if scope == "modal" and len(calls) == 1:
+                        now += 0.0625
+                        return SimpleNamespace(unpack=lambda: (42,))
+                    now += args[7] / 1000
+                    raise RuntimeError("PID lookup timed out")
+                connection = SimpleNamespace(is_closed=lambda: False, call_sync=call)
+                gio = SimpleNamespace(DBusCallFlags=SimpleNamespace(NONE=0))
+                glib = SimpleNamespace(Variant=lambda signature, value: (signature, value),
+                                       VariantType=SimpleNamespace(new=lambda signature: signature))
+                with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+                     patch.object(access, "Gio", gio), patch.object(access, "GLib", glib), \
+                     patch.object(access, "_connection", connection), \
+                     patch.object(access, "process_id", self.native_process_id), access.budget(0.25):
+                    self.assertIsNone(find(Accessible(app), "Select", "push button", pid=42,
+                                           within=(dialog, "Owned chooser", "dialog") if scope == "modal" else None,
+                                           trace=SimpleNamespace(tree=snapshots.append)))
+                self.assertLessEqual(now, 0.25)
+                self.assertEqual(len(calls), 2 if scope == "modal" else 1)
+                receipt = snapshots[-1]
+                self.assertEqual(receipt["status"], "deadline-exhausted")
+                self.assertLessEqual(receipt["elapsed_ms"], 250)
+                rpc = [q for q in receipt["queries"] if q["operation"].endswith(".GetConnectionUnixProcessID")][-1]
+                self.assertIn("PID lookup timed out", rpc["error"])
+                self.assertEqual(rpc["status"], "deadline-exhausted")
+
+    def test_bounded_pid_lookup_validates_the_live_modal_service_before_action(self):
+        for owner_pid in [42, 41]:
+            with self.subTest(owner_pid=owner_pid):
+                app, add, items = self.bulk_tree()
+                dialog = add(app, "Owned chooser", "dialog")
+                button = add(dialog, "Select", "push button")
+                snapshot = items()
+                # The retained modal proxy may now point to another connection.
+                dialog.app = SimpleNamespace(bus_name=":1.41" if owner_pid == 41 else ":1.42")
+                access._atspi.STATE_MODAL = 99
+                dialog.getState = lambda: SimpleNamespace(contains=lambda state: state == 99)
+                app.get_process_id = dialog.get_process_id = lambda: self.fail("unbounded PID query")
+                calls, activated, snapshots = [], [], []
+                button.queryAction = lambda: SimpleNamespace(doAction=lambda index: activated.append((button, index)) or True)
+                def call(*args):
+                    calls.append(args)
+                    service = args[4][1][0]
+                    return SimpleNamespace(unpack=lambda: (42 if service == ":1.42" else 41,))
+                connection = SimpleNamespace(is_closed=lambda: False, call_sync=call)
+                gio = SimpleNamespace(DBusCallFlags=SimpleNamespace(NONE=0))
+                glib = SimpleNamespace(Variant=lambda signature, value: (signature, value),
+                                       VariantType=SimpleNamespace(new=lambda signature: signature))
+                with patch.object(access, "Gio", gio), patch.object(access, "GLib", glib), \
+                     patch.object(access, "_connection", connection), \
+                     patch.object(access, "process_id", self.native_process_id), \
+                     patch.object(access, "cache_items", return_value=snapshot), \
+                     patch.object(access, "child_references", return_value=[access.reference(dialog)]):
+                    found = find(Accessible(app), "Select", "push button", pid=42,
+                                 within=(dialog, "Owned chooser", "dialog"), trace=SimpleNamespace(tree=snapshots.append))
+                self.assertEqual([c[4][1][0] for c in calls], [":1.42", dialog.app.bus_name])
+                if owner_pid == 42:
+                    self.assertIs(found, button)
+                    self.assertTrue(found.queryAction().doAction(0))
+                    self.assertEqual(activated, [(button, 0)])
+                    self.assertEqual(snapshots[-1]["nodes"][-1]["validation"], "live")
+                else:
+                    self.assertIsNone(found)
+                    self.assertEqual(activated, [])
+                    self.assertEqual(snapshots[-1]["scope"]["validation"], "unowned")
+
+    def test_state_membership_rpc_uses_remaining_budget_and_records_late_replies(self):
+        for membership, value in [("DEFUNCT", 6), ("MODAL", 99), ("FOCUSED", 12)]:
+            for response in ["reply", "error"]:
+                with self.subTest(membership=membership, response=response):
+                    app, add, items = self.bulk_tree()
+                    dialog = add(app, "Owned chooser", "dialog")
+                    entry = add(dialog, "Service name", "text")
+                    access._atspi.STATE_MODAL = 99
+                    now, timeout, starts, snapshots = 0, 800, [], []
+                    def set_timeout(milliseconds, startup):
+                        nonlocal timeout
+                        timeout = milliseconds
+                    def contains(state):
+                        nonlocal now
+                        if state == value:
+                            starts.append((now, timeout))
+                            now += timeout / 1000
+                            if response == "error": raise RuntimeError("membership GetState timed out")
+                            return state != 6  # late positive MODAL/FOCUSED must not be accepted
+                        now += 0.0625
+                        return False
+                    def state():
+                        nonlocal now
+                        now += 0.0625  # getState itself leaves less time for contains().
+                        return SimpleNamespace(contains=contains)
+                    target = dialog if membership == "MODAL" else entry
+                    target.getState = state
+                    with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+                         patch.object(access._atspi, "setTimeout", side_effect=set_timeout), \
+                         patch.object(access, "cache_items", return_value=items()), access.budget(0.25):
+                        kwargs = dict(pid=42, trace=SimpleNamespace(tree=snapshots.append))
+                        if membership == "FOCUSED":
+                            found = access.focused(Accessible(app), "Service name", "text", value, **kwargs)
+                        else:
+                            found = find(Accessible(app), "Service name", "text",
+                                         within=(dialog, "Owned chooser", "dialog") if membership == "MODAL" else None,
+                                         **kwargs)
+                    self.assertIsNone(found)
+                    self.assertLessEqual(now, 0.25)
+                    self.assertEqual(len(starts), 1)
+                    self.assertLessEqual(starts[0][1], int((0.25 - starts[0][0]) * 1000))
+                    receipt = snapshots[-1]
+                    self.assertEqual(receipt["status"], "deadline-exhausted")
+                    rpc = [q for q in receipt["queries"] if q["operation"] == "State.contains " + membership][-1]
+                    self.assertEqual(rpc["status"], "deadline-exhausted")
+                    self.assertGreater(rpc["elapsed_ms"], 0)
+                    self.assertLessEqual(receipt["elapsed_ms"], 250)
+                    if response == "error": self.assertIn("membership GetState timed out", rpc["error"])
+
+    def test_nested_native_requests_share_one_accessor_budget(self):
+        # libatspi 2.52's cache test can refresh states before the main RPC.
+        # Extended roles add GetRoleName; indexed children test the cache twice.
+        # Wrap the ACCESSOR once: separately wrapped RPCs would miss this bug.
+        for operation, phase, requests in [
+            ("Name", "search", 2), ("Role", "search", 3),
+            ("Name", "validation", 2), ("Role", "validation", 3),
+            ("GetState", "validation", 2), ("ChildCount", "search", 2),
+            ("GetChildAtIndex", "search", 3), ("GetChildAtIndex", "candidate", 3),
+        ]:
+            # The longer fake budget also catches accidentally dividing the
+            # normal 800 ms cap instead of dividing the total remaining time.
+            for seconds, latency in [(0.2, 0.01), (0.2, 0.19), (5, 0.6)]:
+                with self.subTest(operation=operation, phase=phase, seconds=seconds, latency=latency):
+                    now, timeout, reads, starts, snapshots, activated = 0, 800, {}, [], [], []
+                    def set_timeout(milliseconds, startup):
+                        nonlocal timeout
+                        self.assertEqual(milliseconds, startup)
+                        timeout = milliseconds
+                    def accessor(name, value):
+                        nonlocal now
+                        reads[name] = reads.get(name, 0) + 1
+                        if name != operation or (phase == "validation" and name != "GetState" and reads[name] == 1):
+                            return value
+                        for index in range(requests):
+                            starts.append((now, timeout))
+                            now += min(latency, timeout / 1000)
+                            # An implicit refresh ignores its error and the
+                            # accessor still issues its main request afterward.
+                            if latency > timeout / 1000 and index == requests - 1:
+                                raise RuntimeError("nested native request timed out")
+                        return value
+                    class Native(Accessible):
+                        @property
+                        def name(self): return accessor("Name", self._name)
+                        @name.setter
+                        def name(self, value): self._name = value
+                        @property
+                        def childCount(self): return accessor("ChildCount", len(self.children))
+                        @childCount.setter
+                        def childCount(self, value): pass
+                        def getRoleName(self): return accessor("Role", self.role)
+                        def getState(self): return accessor("GetState", super().getState())
+                        def getChildAtIndex(self, index): return accessor("GetChildAtIndex", self.children[index])
+                    entry = Accessible(name="Service name", role="text")
+                    if phase == "candidate":
+                        app, add, items = self.bulk_tree()
+                        entry = add(app, "Service name", "text")
+                        snapshot = items()
+                        app.getChildAtIndex = lambda index: accessor("GetChildAtIndex", entry)
+                        root, expected, kwargs = Accessible(app), entry, {"pid": 42}
+                    elif operation in ["ChildCount", "GetChildAtIndex"]:
+                        root, expected, kwargs, snapshot = Native(entry), entry, {}, []
+                    else:
+                        root = Native(name="Service name", role="text")
+                        expected, kwargs, snapshot = root, {}, []
+                    expected.queryAction = lambda: SimpleNamespace(doAction=lambda index: activated.append((expected, index)) or True)
+                    with patch.object(access.time, "monotonic", side_effect=lambda: now), \
+                         patch.object(access._atspi, "setTimeout", side_effect=set_timeout), \
+                         patch.object(access, "cache_items", return_value=snapshot), \
+                         patch.object(access, "child_references", side_effect=RuntimeError("UnknownMethod")), access.budget(seconds):
+                        found = find(root, "Service name", "text", trace=SimpleNamespace(tree=snapshots.append), **kwargs)
+                    # The former single-timeout wrapper takes 380/570 ms here,
+                    # even though its final check correctly rejects the reply.
+                    self.assertLessEqual(now, seconds)
+                    self.assertTrue(starts)
+                    self.assertTrue(all(start + requests * milliseconds / 1000 <= seconds + 1e-9
+                                        for start, milliseconds in starts[::requests]))
+                    receipt = snapshots[-1]
+                    self.assertLessEqual(receipt["elapsed_ms"], seconds * 1000)
+                    if latency == 0.19:
+                        self.assertIsNone(found)
+                        self.assertEqual(activated, [])
+                        self.assertTrue(any("nested native request timed out" in q.get("error", "")
+                                            for q in receipt["queries"]))
+                    else:
+                        self.assertIs(found, expected)
+                        self.assertEqual(receipt["nodes"][-1]["validation"], "live")
+                        self.assertTrue(found.queryAction().doAction(0))
+                        self.assertEqual(activated, [(expected, 0)])
+
     def gio_setup(self, connection):
         cancelled = threading.Event()
         cancellable = SimpleNamespace(cancel=cancelled.set)
@@ -316,6 +719,53 @@ class Driver(unittest.TestCase):
                         with access.budget(0.2):
                             self.assertEqual(access.cache_items(app), [])
                         self.assertIs(access._connection, fresh)
+
+    def test_abandoned_gio_setup_cannot_start_another_stage_with_time_remaining(self):
+        # A timed wait can finish before the worker's next rounded clock check
+        # expires. Abandonment, not just milliseconds(), must stop the next
+        # stage. Force that ordering without relying on scheduler latency.
+        app, add, items = self.bulk_tree()
+        caller, native_wait = threading.current_thread(), threading.Event.wait
+        for reconnect in [False, True]:
+            for stage in ["session", "address", "connect"]:
+                with self.subTest(reconnect=reconnect, stage=stage):
+                    closed, entered, release = [], threading.Event(), threading.Event()
+                    connection = SimpleNamespace(close=lambda *args: closed.append(connection))
+                    gio, glib, session, calls, cancelled = self.gio_setup(connection)
+                    owner, method = {"session": (gio, "bus_get_sync"), "address": (session, "call_sync"),
+                                     "connect": (gio.DBusConnection, "new_for_address_sync")}[stage]
+                    original = getattr(owner, method)
+                    def stalled(*args):
+                        entered.set()
+                        if not native_wait(release, 1):
+                            raise RuntimeError("test did not release GIO setup")
+                        return original(*args)
+                    def early_wait(event, timeout=None):
+                        if threading.current_thread() is caller and timeout is not None:
+                            self.assertTrue(native_wait(entered, 0.5))
+                            return False  # caller abandons while its clock still has budget
+                        return native_wait(event, timeout)
+                    previous = SimpleNamespace(is_closed=lambda: True) if reconnect else None
+                    with patch.object(access, "Gio", gio), patch.object(access, "GLib", glib), \
+                         patch.object(access, "_connection", previous), patch.object(access, "_connection_setup", None), \
+                         patch.object(access.time, "monotonic", return_value=10), \
+                         patch.object(threading.Event, "wait", new=early_wait), \
+                         patch.object(owner, method, side_effect=stalled):
+                        try:
+                            with access.budget(0.05), self.assertRaisesRegex(RuntimeError, "setup timed out"):
+                                access.cache_items(app)
+                            self.assertTrue(cancelled.is_set())
+                            self.assertIsNone(access._connection)
+                        finally:
+                            release.set()
+                            if access._connection_setup is not None: access._connection_setup.join(0.5)
+                        self.assertFalse(access._connection_setup.is_alive())
+                        expected = {"session": ["session"], "address": ["session", "GetAddress"],
+                                    "connect": ["session", "GetAddress", "connect"]}[stage]
+                        self.assertEqual([operation for operation, args in calls], expected,
+                                         "no new stage may start after the caller abandons setup")
+                        self.assertEqual(closed, [connection] if stage == "connect" else [])
+                        self.assertIsNone(access._connection, "a late result must never be published")
 
     def test_successful_first_gio_connection_and_reconnection_reuse_bounded_calls(self):
         app, add, items = self.bulk_tree()
@@ -498,7 +948,7 @@ class Driver(unittest.TestCase):
                                      trace=SimpleNamespace(tree=snapshots.append)),
                         description="entry under stalled GTK", seconds=1.1, errors=errors)
         self.assertLessEqual(now, 1.1)
-        self.assertEqual(len(starts), 2)
+        self.assertGreaterEqual(len(starts), 2)
         self.assertLessEqual(starts[-1][1], 300)
         self.assertEqual(snapshots[-1]["status"], "deadline-exhausted")
         self.assertEqual(snapshots[-1]["nodes"][2]["error"], "native Name timed out")

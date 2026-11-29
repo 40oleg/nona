@@ -18,6 +18,9 @@ except ImportError:  # display-free driver regressions also run on Windows
 ACCESS_ERRORS = (RuntimeError, LookupError) + ((GLib.Error,) if GLib else ())
 _atspi = None
 _deadline = ContextVar("desktop_observation_deadline", default=None)
+_cache_retries = ContextVar("desktop_cache_retries", default=None)
+_query_trace = ContextVar("desktop_query_trace", default=None)
+_CHECKPOINT = object()
 _connection = None
 _connection_setup = None
 
@@ -26,9 +29,9 @@ class _Deadline(Exception):
     pass
 
 
-def remaining_ms():
+def remaining_ms(requests=1):
     until = _deadline.get()
-    return 800 if until is None else min(800, int((until - time.monotonic()) * 1000))
+    return 800 if until is None else min(800, int((until - time.monotonic()) * 1000) // requests)
 
 
 def check_deadline():
@@ -36,9 +39,9 @@ def check_deadline():
         raise _Deadline()
 
 
-def native_timeout():
+def native_timeout(milliseconds=None):
+    milliseconds = max(1, remaining_ms() if milliseconds is None else milliseconds)
     if _atspi is not None:
-        milliseconds = max(1, remaining_ms())
         _atspi.setTimeout(milliseconds, milliseconds)
 
 
@@ -47,19 +50,62 @@ def budget(seconds):
     until = time.monotonic() + seconds
     outer = _deadline.get()
     token = _deadline.set(min(until, outer) if outer is not None else until)
+    # Share cooldowns across quick/empty find() attempts in one wait, but never
+    # reuse snapshot data or suppress the first query of the next observation.
+    retries_token = _cache_retries.set({}) if outer is None else None
     try:
         yield _deadline.get()
     finally:
         _deadline.reset(token)
+        if retries_token is not None: _cache_retries.reset(retries_token)
         native_timeout()  # restore the enclosing wait, or the normal RPC limit
 
 
-def query(call, *args):
+@contextmanager
+def recording_queries(observation):
+    observation.update(query_count=0, queries=[])
+    token = _query_trace.set(observation)
+    try:
+        yield
+    finally:
+        _query_trace.reset(token)
+
+
+def query(call, *args, operation=None, requests=1):
     check_deadline()
-    native_timeout()
-    value = call(*args)
-    check_deadline()  # a late reply cannot satisfy an acceptance observation
-    return value
+    observation = _query_trace.get()
+    started = time.monotonic()
+    # libatspi 2.52's cache test may refresh an uncached state object even
+    # after clear_cache_single(). Name/ChildCount/GetState can make two RPCs;
+    # extended GetRoleName and GetChildAtIndex (two cache tests) can make three.
+    # Reserve for the whole accessor, retaining the normal per-RPC cap while
+    # time permits. A final late-reply check alone cannot bound that sequence.
+    milliseconds = remaining_ms(requests)
+    record = {"operation": operation or getattr(call, "__name__", type(call).__name__),
+              "started_monotonic_ms": round(started * 1000), "timeout_ms": milliseconds,
+              "request_limit": requests, "status": "ok"}
+    try:
+        if milliseconds <= 0:
+            raise _Deadline("insufficient budget for native request sequence")
+        native_timeout(milliseconds)
+        value = call(*args)
+        check_deadline()  # a late reply cannot satisfy an acceptance observation
+        return value
+    except _Deadline:
+        record["status"] = "deadline-exhausted"
+        raise
+    except Exception as error:
+        record.update(status="error", error=str(error)[:400])
+        if remaining_ms() <= 0:
+            record["status"] = "deadline-exhausted"
+            raise _Deadline(str(error)) from error
+        raise
+    finally:
+        if observation is not None:
+            record["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+            observation["query_count"] += 1
+            observation["queries"].append(record)
+            del observation["queries"][:-32]
 
 
 def remember(errors, operation, error):
@@ -193,12 +239,13 @@ def wait(check, *, description, seconds=8, process=None, errors=None):
     raise TimeoutError("observation deadline awaiting " + description + "; recent accessibility errors: " + str(errors or []))
 
 
-def children(node, errors=None, count=None):
+def children(node, errors=None, count=None, *, checkpoints=False):
     # A disappearing child must not abort traversal of the remaining siblings.
     # pyatspi's sequence iterator stops at the first invalid child index.
     try:
         if count is None:
-            count = query(lambda: node.childCount)
+            if checkpoints: yield _CHECKPOINT
+            count = query(lambda: node.childCount, operation="ChildCount", requests=2)
     except ACCESS_ERRORS as error:
         remember(errors, "ChildCount", error)
         return
@@ -206,8 +253,9 @@ def children(node, errors=None, count=None):
         remember(errors, "ChildCount", RuntimeError("transient negative child count: " + str(count)))
         return
     for index in range(count):
+        if checkpoints: yield _CHECKPOINT
         try:
-            child = query(node.getChildAtIndex, index)
+            child = query(node.getChildAtIndex, index, operation="GetChildAtIndex " + str(index), requests=3)
         except ACCESS_ERRORS as error:
             remember(errors, "GetChildAtIndex " + str(index), error)
             continue
@@ -258,11 +306,20 @@ def connect_bus():
     cancellable = Gio.Cancellable.new()
     result = {"abandoned": False, "value": None, "error": None, "stage": "session bus connection"}
 
-    def milliseconds():
-        value = int((until - time.monotonic()) * 1000)
-        if value <= 0:
-            raise RuntimeError("GIO connection setup deadline exhausted during " + result["stage"])
-        return value
+    def begin(stage):
+        # Serialize stage admission with caller abandonment. A returning GIO
+        # call can outlive cancellation, and a timed wait can finish while the
+        # clock still reports budget. Neither permits starting another stage.
+        # Release the lock before GIO so an uncancellable call cannot hold up
+        # the caller; an admitted constructor owns any late-result cleanup.
+        with lock:
+            if result["abandoned"]:
+                raise RuntimeError("GIO connection setup abandoned before " + stage)
+            value = int((until - time.monotonic()) * 1000)
+            if value <= 0:
+                raise RuntimeError("GIO connection setup deadline exhausted before " + stage)
+            result["stage"] = stage
+            return value
 
     def close_late(connection):
         if connection is not None:
@@ -271,14 +328,13 @@ def connect_bus():
     def connect():
         connection, error = None, None
         try:
-            milliseconds()
+            begin("session bus connection")
             session = Gio.bus_get_sync(Gio.BusType.SESSION, cancellable)
-            result["stage"] = "accessibility bus address"
+            address_timeout = begin("accessibility bus address")
             address = session.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress",
                                         None, GLib.VariantType.new("(s)"), Gio.DBusCallFlags.NONE,
-                                        milliseconds(), cancellable).unpack()[0]
-            milliseconds()
-            result["stage"] = "accessibility bus connection"
+                                        address_timeout, cancellable).unpack()[0]
+            begin("accessibility bus connection")
             connection = Gio.DBusConnection.new_for_address_sync(address,
                 Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
                 None, cancellable)
@@ -320,7 +376,8 @@ def bus_call(service, path, interface, method, parameters, signature):
         _connection = None
         _connection = connect_bus()
     return query(_connection.call_sync, service, path, interface, method, parameters,
-                 GLib.VariantType.new(signature), Gio.DBusCallFlags.NONE, max(1, remaining_ms()), None).unpack()[0]
+                 GLib.VariantType.new(signature), Gio.DBusCallFlags.NONE, max(1, remaining_ms()), None,
+                 operation=interface + "." + method).unpack()[0]
 
 
 def cache_items(application):
@@ -335,21 +392,57 @@ def child_references(node):
     return bus_call(service, path, "org.a11y.atspi.Accessible", "GetChildren", None, "(a(so))")
 
 
+def process_id(node):
+    # libatspi 2.52's get_process_id() uses libdbus timeout -1, ignoring
+    # setTimeout. Ask the same accessibility bus daemon with an explicit bound;
+    # never fall back to that unbounded call, including for retained modals.
+    service = getattr(getattr(node, "app", None), "bus_name", None)
+    if not service:
+        raise RuntimeError("accessible application has no bus name for ownership lookup")
+    if GLib is None:
+        raise RuntimeError("GIO D-Bus unavailable")
+    return bus_call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                    "GetConnectionUnixProcessID", GLib.Variant("(s)", (service,)), "(u)")
+
+
 class BulkLookup:
     """One attempt's metadata hints; never an authority for absence or actions."""
     def __init__(self, application, tree, errors, receipt):
         self.application = reference(application)
+        self.source = application
         self.tree = tree
         self.errors = errors
         self.items = {}
         self.receipt = receipt
-        receipt.update(status="unavailable", resolved_edges=0, get_children=0, indexed_children=0, metadata_reads=0)
+        retries = _cache_retries.get()
+        schedule = {"at": 0, "delay": 0.25}
+        self.retry = retries.setdefault(self.application, schedule) if retries is not None else schedule
+        self.attempted = set()
+        receipt.update(status="unavailable", items=0, resolved_edges=0, get_children=0, indexed_children=0, metadata_reads=0,
+                       cache_attempts=0, cache_queries=[])
         self.enabled = self.application is not None
         self.get_children = self.enabled
-        if not self.enabled: return
+        self.refresh()
+
+    def refresh(self):
+        # GTK can export/populate its cache while the live walk is in progress.
+        # Do not restart that walk, or let fast errors/partial snapshots turn it
+        # into a cache-only poll. Cool down after each completed request.
+        if not self.enabled: return False
+        if time.monotonic() < self.retry["at"]:
+            if not self.receipt["cache_attempts"]: self.receipt["status"] = "cache-cooldown"
+            return False
+        check_deadline()
+        receipt = self.receipt
+        started = time.monotonic()
+        attempt = {**timestamp(), "status": "querying-cache"}
+        receipt["cache_queries"].append(attempt)
+        del receipt["cache_queries"][:-16]
+        receipt["cache_attempts"] += 1
         try:
             receipt.update(status="querying-cache", phase="Cache.GetItems")
-            rows = query(cache_items, application)
+            rows = query(cache_items, self.source, operation="Cache.GetItems")
+            items = {}
             for row in rows:
                 check_deadline()
                 if (not isinstance(row, (tuple, list)) or len(row) != 10 or
@@ -361,15 +454,25 @@ class BulkLookup:
                 # name, numeric role, description, states. Children can be lazy.
                 ref, owner = tuple(row[0]), tuple(row[1])
                 if owner == self.application and ref[0] == self.application[0]:
-                    self.items[ref] = row
+                    items[ref] = row
+            self.items = items
             receipt.update(status="snapshot", items=len(self.items))
+            attempt.update(status="snapshot", items=len(self.items))
         except _Deadline as error:
             receipt.update(status="deadline-exhausted", error=str(error)[:400] or "deadline during Cache.GetItems")
+            attempt.update(status="deadline-exhausted", error=receipt["error"])
             raise
         except ACCESS_ERRORS as error:
             self.items.clear()
-            receipt.update(status="live-fallback", error=str(error)[:400])
-            remember(errors, "Cache.GetItems; using live tree", error)
+            receipt.update(status="live-fallback", items=0, error=str(error)[:400])
+            attempt.update(status="live-fallback", error=receipt["error"])
+            remember(self.errors, "Cache.GetItems; using live tree", error)
+        finally:
+            attempt["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+            self.retry["at"] = time.monotonic() + self.retry["delay"]
+            self.retry["delay"] = min(1, self.retry["delay"] * 2)
+            receipt["cache_retry_monotonic_ms"] = round(self.retry["at"] * 1000)
+        return True
 
     def metadata(self, node):
         row = self.items.get(reference(node))
@@ -389,12 +492,15 @@ class BulkLookup:
                 chain.append((current, item[3]))
                 current = tuple(item[2])
             if current != scope: continue  # foreign window, missing ancestry or cycle
+            hint = (tuple(chain), row[6], row[7])
+            if hint in self.attempted: continue
+            self.attempted.add(hint)  # unchanged stale hints must not starve the live walk
             node = self.tree
             try:
                 self.receipt["phase"] = "resolve-candidate"
                 for expected, index in reversed(chain):
                     if index < 0: raise RuntimeError("transient cached index")
-                    node = query(node.getChildAtIndex, index)
+                    node = query(node.getChildAtIndex, index, operation="candidate GetChildAtIndex " + str(index), requests=3)
                     self.receipt["resolved_edges"] += 1
                     if node is None or reference(node) != expected:
                         raise RuntimeError("cached index reference mismatch")
@@ -406,10 +512,11 @@ class BulkLookup:
     def children(self, node, count=None):
         refs = None
         if self.get_children and reference(node) is not None:
+            yield _CHECKPOINT
             try:
                 self.receipt["phase"] = "GetChildren"
                 self.receipt["get_children"] += 1
-                refs = [tuple(ref) for ref in query(child_references, node)]
+                refs = [tuple(ref) for ref in query(child_references, node, operation="GetChildren")]
                 count = len(refs)
             except ACCESS_ERRORS as error:
                 # UnknownMethod/UnknownObject and timeouts are observable and
@@ -417,7 +524,10 @@ class BulkLookup:
                 self.get_children = False
                 self.receipt["children_error"] = str(error)[:400]
                 remember(self.errors, "GetChildren; using indexed live tree", error)
-        for child in children(node, self.errors, count):
+        for child in children(node, self.errors, count, checkpoints=True):
+            if child is _CHECKPOINT:
+                yield child
+                continue
             self.receipt["indexed_children"] += 1
             if self.enabled and (reference(child) is None or reference(child)[0] != self.application[0]):
                 remember(self.errors, "live child", RuntimeError("foreign application reference mismatch"))
@@ -435,13 +545,15 @@ def role_number(role):
 
 def live(node, name, role, record):
     node.clear_cache_single()
-    record["live_name"] = query(lambda: node.name)
-    record["live_role"] = query(node.getRoleName)
+    record["live_name"] = query(lambda: node.name, operation="live Name", requests=2)
+    record["live_role"] = query(node.getRoleName, requests=3)
     if record["live_name"] != name or (role is not None and record["live_role"] != role):
         record["validation"] = "stale"
         return False
-    state = query(node.getState)
-    if _atspi is not None and state.contains(_atspi.STATE_DEFUNCT):
+    state = query(node.getState, operation="GetState", requests=2)
+    # STATES is deliberately uncached. contains() may do another GetState;
+    # reset its timeout and record it independently of the preceding call.
+    if _atspi is not None and query(state.contains, _atspi.STATE_DEFUNCT, operation="State.contains DEFUNCT"):
         record["validation"] = "defunct-or-unavailable"
         return False
     record["validation"] = "live"
@@ -451,7 +563,7 @@ def live(node, name, role, record):
 def modal_scope(application, within, pid, errors, record):
     tree, name, role = within
     try:
-        if pid is None or query(tree.get_process_id) != pid:
+        if pid is None or query(process_id, tree, operation="modal process identity") != pid:
             record["validation"] = "unowned"
             return False
         state = live(tree, name, role, record)
@@ -460,7 +572,7 @@ def modal_scope(application, within, pid, errors, record):
         if owner is not None and (ref is None or ref[0] != owner[0]):
             record["validation"] = "foreign-application"
             return False
-        if not state.contains(_atspi.STATE_MODAL):
+        if not query(state.contains, _atspi.STATE_MODAL, operation="State.contains MODAL"):
             record["validation"] = "not-modal"
             return False
         # A retained proxy may still answer while its window is being removed.
@@ -489,6 +601,7 @@ def search(tree, bulk, count, modal_action):
     # Queue child iterators, not materialized siblings: validate child zero
     # before spending any serialized RPCs on the rest of a wide partial tree.
     queue, deferred = deque([(iter((tree,)), 0)]), deque()
+    seen = set()
     file_roles = ["tree table", "table", "list", "list box", "directory pane"]
     file_roles += [role_number(r) for r in file_roles if role_number(r) is not None]
     while queue or deferred:
@@ -503,17 +616,25 @@ def search(tree, bulk, count, modal_action):
         except StopIteration:
             queue.popleft()
             continue
+        if node is _CHECKPOINT:
+            yield _CHECKPOINT, None
+            continue
+        key = reference(node) or id(node)
+        if key in seen: continue
+        seen.add(key)
         record = {}
         try:
-            metadata = bulk.metadata(node)
-            if metadata is not None:
-                record.update(metadata)
-            else:
-                bulk.receipt["phase"] = "live-metadata"
-                bulk.receipt["metadata_reads"] += 1
-                record["name"] = query(lambda: node.name)
-                bulk.receipt["metadata_reads"] += 1
-                record["role"] = query(node.getRoleName)
+            # Snapshot absence/old metadata cannot hide a live control. Legacy
+            # clients without references retain their libatspi metadata cache.
+            if bulk.enabled: node.clear_cache_single()
+            yield _CHECKPOINT, None
+            bulk.receipt["phase"] = "live-metadata"
+            bulk.receipt["metadata_reads"] += 1
+            record["name"] = query(lambda: node.name, operation="Name", requests=2)
+            yield _CHECKPOINT, None
+            bulk.receipt["phase"] = "live-metadata"
+            bulk.receipt["metadata_reads"] += 1
+            record["role"] = query(node.getRoleName, requests=3)
         except ACCESS_ERRORS as error:
             record["error"] = str(error)
             remember(bulk.errors, "accessible metadata/validation", error)
@@ -525,15 +646,16 @@ def search(tree, bulk, count, modal_action):
             queue.append((bulk.children(node, count if node is tree else None), depth + 1))
 
 
-def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=None):
+def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=None, required_state=None):
     started = time.monotonic()
     roots = [(root, None)]
     query_errors = []
     observation = {"owned_pid": pid, "target": name, "required_role": role, "applications": [], "nodes": [], "bulk": []}
+    if required_state is not None: observation["required_state"] = int(required_state)
     found = None
     visited = []
     exhausted = False
-    with budget(8) as until:
+    with budget(8) as until, recording_queries(observation):
         observation.update(started_unix_ms=round(time.time() * 1000), started_monotonic_ms=round(started * 1000),
                            deadline_monotonic_ms=round(until * 1000))
         try:
@@ -546,7 +668,7 @@ def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=Non
                         # Cache metadata only. GTK 4.14.5's root cache can say
                         # zero children while its live tree already has a frame.
                         application.setCacheMask(_atspi.cache.NAME | _atspi.cache.ROLE if _atspi else 0)
-                        identity["pid"] = query(application.get_process_id)
+                        identity["pid"] = query(process_id, application, operation="application process identity")
                         if identity["pid"] == pid:
                             roots.append((application, identity))
                     except ACCESS_ERRORS as error:
@@ -565,17 +687,17 @@ def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=Non
                 # Test doubles / older clients without public object references
                 # retain the original libatspi-only live fallback.
                 if not bulk.enabled and identity is not None and within is None:
-                    count = identity["child_count"] = query(lambda: application.childCount)
+                    count = identity["child_count"] = query(lambda: application.childCount, operation="ChildCount", requests=2)
                 def nodes():
                     for node in bulk.candidates(name, role):
                         yield node, bulk.metadata(node)
                     receipt["fallback"] = "live-tree"  # snapshots never prove absence
-                    yield from search(tree, bulk, count, within is not None and role == "push button")
-                seen = set()
+                    for node, record in search(tree, bulk, count, within is not None and role == "push button"):
+                        if bulk.refresh():
+                            for candidate in bulk.candidates(name, role):
+                                yield candidate, bulk.metadata(candidate)
+                        if node is not _CHECKPOINT: yield node, record
                 for node, record in nodes():
-                    key = reference(node) or id(node)
-                    if key in seen: continue
-                    seen.add(key)
                     visited.append(node)
                     observation["nodes"].append(record)
                     try:
@@ -584,7 +706,11 @@ def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=Non
                             # Metadata selects a candidate, never an action proxy.
                             # Re-read on this exact interface before returning it.
                             receipt["phase"] = "live-validation"
-                            if live(node, name, role, record):
+                            state = live(node, name, role, record)
+                            if state:
+                                if required_state is not None and not query(state.contains, required_state, operation="State.contains FOCUSED"):
+                                    record["validation"] = "not-focused"
+                                    continue
                                 found = node
                                 break
                     except ACCESS_ERRORS as error:
@@ -611,7 +737,7 @@ def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=Non
                              "owned-pid-missing" if not roots else
                              "scope-unavailable" if within is not None and observation.get("scope", {}).get("validation") != "live" else
                              "owned-tree-empty" if pid is not None and len(observation["nodes"]) <= len(roots) else
-                             "candidate-unavailable" if any(n.get("validation") in ["stale", "defunct-or-unavailable"] for n in observation["nodes"]) else
+                             "candidate-unavailable" if any(n.get("validation") in ["stale", "defunct-or-unavailable", "not-focused"] for n in observation["nodes"]) else
                              "name-found-role-filtered" if any(n.get("name") == name for n in observation["nodes"]) else
                              "target-absent")
     if trace is not None:
@@ -620,8 +746,8 @@ def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=Non
 
 
 def focused(root, name, role, state, **kwargs):
-    node = find(root, name, role, **kwargs)
-    return node if node is not None and query(node.getState).contains(state) else None
+    # Keep focus membership in the same lookup budget and timing receipt.
+    return find(root, name, role, required_state=state, **kwargs)
 
 
 def describe(node, coordinates):
