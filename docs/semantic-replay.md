@@ -140,25 +140,20 @@ and [original raw archive](https://api.github.com/repos/40oleg/nona/actions/arti
 retain the `parameter-module-proxy-6` full-mode `EBUSY` after expected stdout,
 empty stderr and exit zero.
 
-For [repair #678](https://github.com/40oleg/nona/issues/678), the normal
-`semantic-replay.yml` workflow was dispatched with `lane: pr` on repair commit
-`91cbdfeb53f657bfe7f22612075f1240d6ae1fc6`:
-[hosted run](https://github.com/40oleg/nona/actions/runs/46240250395) and
-[bounded Windows job](https://github.com/40oleg/nona/actions/runs/46240250395/job/141275204281).
-At the 2026-11-29 08:12 UTC recheck, GitHub still reported the Windows job as
-queued, with `runner_id: 0`, no steps or logs, and zero uploaded artifacts for
-the run. The repository had five active jobs and 33 queued runs. The repair SHA
-had no other workflow runs. This is an unresolved hosted startup blocker;
-#678 must remain open until the normal job completes and its retained artifact
-is inspected.
+The [Windows cleanup repair](https://github.com/40oleg/nona/issues/678) passed the
+normal hosted Windows PR replay on 2026-11-29. The report identifies
+tested source and compiler commit `64bb0b5b44d09ae47f0408064eaab76eca167a38`.
+This is the GitHub test merge for PR #679. Its repository tree matches the
+reviewed PR revision `cf3b69370099fb846cb9e1e60fc1a2b46c943841`.
 
-Acceptance requires the Windows `summary.json` to identify the repair
-`sourceSha`, `platform: "win32"`, `lane: "pr"`, `complete: true`, 163 completed
-case records and no failures. Verify all 376 native receipts and successful
-worker exits in the case/mode reports (163 default, 163 full, 50 explicit),
-including `parameter-module-proxy-6` in full mode. Inventory counts alone do not
-prove execution. Record the successful job and raw artifact links here after
-inspection; preserve the original failed run above.
+All 163 cases completed. The 376 native execution reports cover 163 default,
+163 full and 50 explicit selections. Every worker exited successfully and
+every comparison met its declared contract. The full-mode
+`parameter-module-proxy-6` process printed `function` with a trailing newline,
+emitted no stderr, exited zero and completed image cleanup.
+[Windows job](https://github.com/40oleg/nona/actions/runs/46241764558/job/141279924329) and
+[raw archive metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15304791911).
+Archive SHA-256: `4b8da5edd506ca5a414225251c136602081dd4904d409f53b7a265522f256974`.
 
 The review follow-up reran the local Windows checks: all 43 replay tests passed
 with zero skips, including every filesystem-backed receipt test. Replay type
