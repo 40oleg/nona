@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Retry transient Windows sharing violations when semantic replay removes its
+  own executable, with bounded waits and compilation/execution receipts saved
+  before cleanup. Permanent cleanup errors still fail the worker.
+  ([#678](https://github.com/40oleg/nona/issues/678))
+
 - Service GTK/D-Bus between elapsed managed I/O/timer phases without taking
   ready events; bound native dispatch by elapsed work and reuse poller scratch.
   Bound complete live desktop snapshots, retain incomplete/error evidence and
