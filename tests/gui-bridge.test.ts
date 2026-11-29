@@ -366,6 +366,23 @@ test("GUI poll recomputes the absolute timer deadline after earlier pollers cons
     w.dispose();
 });
 
+test("GUI service preserves a taken event and stops native calls after disposal", () => {
+    const m = managed(),
+        events: string[] = [];
+    const w = new m.Window({ onEvent: (e: any) => events.push(e.type) }).open();
+    m.events.push([0, 1, 2, 640, 480]);
+    assert.equal(m.poller.poll(0), 1);
+    m.poller.service();
+    assert.equal(m.calls.at(-1)![0], 12);
+    assert.deepEqual(events, []);
+    m.poller.run();
+    assert.deepEqual(events, ["resize"]);
+    w.dispose();
+    const calls = m.calls.length;
+    m.poller.service();
+    assert.equal(m.calls.length, calls);
+});
+
 test("GUI import rejects unsupported targets and worker programs without adding public FFI callbacks", () => {
     for (const target of supportedNativeTargets.filter(
         (t) => t !== "linux-x64",
@@ -694,19 +711,31 @@ send(2);
         },
     );
     test(
+        `GUI native service yields by elapsed time and leaves close ready for dispatch (GC stress ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            expectProbe(
+                `${raw}open();console.log(send(12));stats(1,3,4);console.log(send(3),cmd[6]);stats(1);`,
+                "0\n0 2 0\n1 1\n1\n",
+                gcStress,
+                { busy: true, dispatchMicros: 1000, closeOnIteration: 2 },
+            );
+        },
+    );
+    test(
         `GUI native polling normalizes narrow returns and subtracts dispatch from timer deadline (GC stress ${gcStress})`,
         { skip: !canRunGuiProbe },
         () => {
             for (const [timeout, delay, busy, want] of [
                 [3, 0, false, 3000],
                 [3, 1000, false, 2000],
-                [3, 1000, true, 0],
+                [3, 1000, true, 1000],
                 [100, 0, false, 10000],
                 [0, 0, false, 0],
             ] as const)
                 expectProbe(
                     `${raw}open();send(3);send(3);cmd[5]=${timeout};console.log(send(3));stats(4,3);send(2);`,
-                    `0\n${want} ${busy ? 24 : 3}\n`,
+                    `0\n${want} ${busy ? 6 : 3}\n`,
                     gcStress,
                     { dispatchMicros: delay, busy },
                 );

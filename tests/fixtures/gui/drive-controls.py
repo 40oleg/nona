@@ -9,15 +9,18 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+from contextlib import nullcontext
 from types import SimpleNamespace
 from service_trace import capture
 
 import pyatspi
-from desktop_accessibility import desktop, walk, find as find_accessible, focused, describe, x11_point, wait as observe, assert_text, Trace, bus_diagnostics
+from desktop_accessibility import desktop, write_snapshot, validate_input, find as find_accessible, focused, x11_point, wait as observe, assert_text, Trace, bus_diagnostics
 
 desktop_root = desktop(pyatspi)
 
-binary, destination = sys.argv[1:]
+binary, destination = sys.argv[1:3]
+diagnostic = sys.argv[3:] == ["--service-diagnostic"]
+assert not sys.argv[3:] or diagnostic, "unknown driver arguments"
 destination = Path(destination)
 destination.mkdir(parents=True, exist_ok=True)
 log_path = destination / "controls.stdout.txt"
@@ -74,13 +77,15 @@ def action(name, within=None):
 
 def click(name, role):
     node = accessible(name, role)
-    wid = subprocess.check_output(["xdotool", "search", "--name", "^Nona controls probe$"], timeout=3).decode().splitlines()[-1]
+    wid = subprocess.check_output(["xdotool", "search", "--all", "--pid", str(app.pid), "--name", "^Nona controls probe$"], timeout=3).decode().splitlines()[-1]
     subprocess.run(["xdotool", "windowfocus", "--sync", wid], check=True, timeout=3)
     bounds = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
-    frame = accessible("Nona controls probe", "frame").queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+    frame_node = accessible("Nona controls probe", "frame")
+    frame = frame_node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
     geometry = dict(line.split("=", 1) for line in subprocess.check_output(
         ["xdotool", "getwindowgeometry", "--shell", wid], timeout=3).decode().splitlines())
     point = x11_point(bounds, frame, SimpleNamespace(width=int(geometry["WIDTH"]), height=int(geometry["HEIGHT"])))
+    validate_input(frame_node, node)
     subprocess.run(["xdotool", "mousemove", "--sync", "--window", wid, *map(str, point), "click", "1"], check=True, timeout=3)
     input_receipt["steps"].append({"pointer": name, "button": 1, "window_device_point": point,
                                    "window_bounds": [bounds.x, bounds.y, bounds.width, bounds.height], "x11_geometry": geometry})
@@ -111,7 +116,7 @@ def terminate(signum, frame):
 signal.signal(signal.SIGTERM, terminate)
 
 
-with capture(destination), log_path.open("w") as output, (destination / "controls.stderr.txt").open("w") as errors:
+with (capture(destination) if diagnostic else nullcontext()), log_path.open("w") as output, (destination / "controls.stderr.txt").open("w") as errors:
     app = subprocess.Popen([binary], stdout=output, stderr=errors, env=environment, start_new_session=True)
     input_receipt["owned_pid"] = app.pid
     trace.emit("launched", owned_pid=app.pid, binary=binary)
@@ -124,8 +129,8 @@ with capture(destination), log_path.open("w") as output, (destination / "control
         for name, role in [("Run service", "push button"), ("Enabled", "check box"), ("Choose folder", "push button")]:
             accessible(name, role)
         window = accessible("Nona controls probe", "frame")
-        snapshot = [describe(node, pyatspi.WINDOW_COORDS) for node in walk(window)]
-        tree_path.write_text(json.dumps({"backend": environment.get("GDK_BACKEND"), "scale": environment.get("GDK_SCALE"), "tree": snapshot}, ensure_ascii=False, indent=2))
+        write_snapshot(tree_path, window, pyatspi.WINDOW_COORDS, pid=app.pid, errors=accessibility_errors, trace=trace,
+                       metadata={"backend": environment.get("GDK_BACKEND"), "scale": environment.get("GDK_SCALE")})
         assert accessible("Service name", "text").queryEditableText().setTextContents("日本語 e\u0301 🐈")
         wait(lambda: logged("input 日本語 e\u0301 🐈"), "committed AT-SPI Japanese/combining/emoji edit")
         text("日本語 e\u0301 🐈", "AT-SPI Unicode edit")

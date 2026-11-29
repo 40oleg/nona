@@ -6,6 +6,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from itertools import product
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -34,6 +35,23 @@ def records(destination):
 
 
 class ServiceTrace(unittest.TestCase):
+    def test_service_only_opportunities_count_towards_wire_service_gaps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory)
+            (destination / "controls.service-schema.json").write_text(json.dumps(dict(phases=PHASES)))
+            (destination / "controls.discovery.jsonl").write_text(json.dumps(dict(queries=[dict(
+                operation="GetAll", started_monotonic_ms=120, elapsed_ms=801, status="error")])) + "\n")
+            with capture(destination):
+                with (destination / "controls.service.bin").open("r+b") as output:
+                    output.write(struct.pack("<QQ", 4, 0))
+                    output.seek(64)
+                    for ms, phase, arg in [(100, 0, 12), (100, 2, 0), (104, 3, 1), (104, 1, 0)]:
+                        output.write(struct.pack("<QQqq", int(ms * 1e6), phase, arg, 0))
+            result = json.loads((destination / "controls.service.json").read_text())
+            self.assertEqual(result["polls"][0]["operation"], 12)
+            self.assertEqual(result["polls"][0]["dispatched"], 1)
+            self.assertFalse(result["gaps"], "service-only GTK calls are real service opportunities")
+
     def test_decodes_gaps_dispatch_sleep_and_interrupted_poll_against_wire_deadline(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory)
@@ -103,8 +121,8 @@ class ServiceTrace(unittest.TestCase):
                 self.assertEqual(result["queries"][0]["polls"], 0)
 
     def test_actual_driver_decodes_after_normal_cleanup_and_forced_kill(self):
-        for failing in [False, True]:
-            with self.subTest(failing=failing), tempfile.TemporaryDirectory() as directory:
+        for diagnostic, failing in product([False, True], repeat=2):
+            with self.subTest(diagnostic=diagnostic, failing=failing), tempfile.TemporaryDirectory() as directory:
                 destination = Path(directory)
                 (destination / "controls.service-schema.json").write_text(json.dumps(dict(phases=PHASES)))
                 node = Mock()
@@ -127,7 +145,7 @@ class ServiceTrace(unittest.TestCase):
                 else:
                     app.wait.return_value = 0
                 def launch(*args, **kwargs):
-                    records(destination)
+                    if diagnostic: records(destination)
                     # The real driver still evaluates its final lifecycle checks.
                     kwargs["stdout"].write("progress true true true\nnormal exit\nparent-disposed\ndisposed-events 0\n")
                     kwargs["stdout"].flush()
@@ -141,7 +159,7 @@ class ServiceTrace(unittest.TestCase):
                         self.assertEqual(app.wait.call_count, 2)
                     return decode(path)
                 with patch.dict(sys.modules, {"pyatspi": Mock(), "desktop_accessibility": access}), \
-                     patch.object(sys, "argv", ["drive-controls.py", "probe", str(destination)]), \
+                     patch.object(sys, "argv", ["drive-controls.py", "probe", str(destination)] + (["--service-diagnostic"] if diagnostic else [])), \
                      patch.dict("os.environ", {"GDK_BACKEND": "wayland"}), \
                      patch("subprocess.Popen", side_effect=launch), \
                      patch("subprocess.check_output", side_effect=command), \
@@ -154,10 +172,14 @@ class ServiceTrace(unittest.TestCase):
                     else:
                         runpy.run_path(str(Path(__file__).with_name("drive-controls.py")))
                         app.kill.assert_not_called()
-                result = json.loads((destination / "controls.service.json").read_text())
-                self.assertEqual(result["count"], 10)
-                self.assertEqual(result["incomplete_native"]["budget_ms"], 0)
-                self.assertEqual((destination / "controls.service.bin").stat().st_size, SIZE)
+                if diagnostic:
+                    result = json.loads((destination / "controls.service.json").read_text())
+                    self.assertEqual(result["count"], 10)
+                    self.assertEqual(result["incomplete_native"]["budget_ms"], 0)
+                    self.assertEqual((destination / "controls.service.bin").stat().st_size, SIZE)
+                else:
+                    self.assertFalse((destination / "controls.service.bin").exists())
+                    self.assertFalse((destination / "controls.service.json").exists())
 
 
 if __name__ == "__main__":

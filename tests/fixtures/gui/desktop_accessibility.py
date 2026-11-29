@@ -124,13 +124,14 @@ def assert_text(node, expected, observations, stage):
     # AT-SPI exposes GtkEntry (GtkEditable), not its internal GtkText. GTK 4.14's
     # editable GetText clamps -1 to zero. CharacterCount supplies Unicode
     # character offsets, independent of UTF-8 bytes and UTF-16 code units.
-    text = node.queryText()
-    count = text.characterCount
-    result = {**timestamp(), "stage": stage, "name": node.name, "role": node.getRoleName(),
-              "character_count": count, "range": [0, count], "expected": expected,
-              "actual": text.getText(0, count)}
-    observations.append(result)  # keep the actual value even when the assertion fails
-    assert count == len(expected) and result["actual"] == expected, stage + ": " + repr(result)
+    with budget(8):
+        text = node.queryText()
+        count = text.characterCount
+        result = {**timestamp(), "stage": stage, "name": node.name, "role": node.getRoleName(),
+                  "character_count": count, "range": [0, count], "expected": expected,
+                  "actual": text.getText(0, count)}
+        observations.append(result)  # keep the actual value even when the assertion fails
+        assert count == len(expected) and result["actual"] == expected, stage + ": " + repr(result)
 
 
 class Trace:
@@ -487,7 +488,9 @@ class WireNode:
         for name, value in vars(_atspi).items():
             if name.startswith("ROLE_") and value == number:
                 return name[5:].lower().replace("_", " ")
-        return self.rpc("org.a11y.atspi.Accessible", "GetRoleName", "(s)")
+        # GTK's GetRoleName returns a GTK role string, which need not name the
+        # same AT-SPI role (for example an editable entry). Never mislabel proof.
+        raise RuntimeError("unknown AT-SPI numeric role: " + str(number))
 
     def getState(self):
         return WireState(self.rpc("org.a11y.atspi.Accessible", "GetState", "(au)"))
@@ -961,6 +964,84 @@ def describe(node, coordinates):
     except NotImplementedError:
         pass
     return result
+
+
+def write_snapshot(path, root, coordinates, *, pid, errors=None, trace=None, metadata=None):
+    """Complete, sequential live evidence in one budget; never an action cache.
+
+    Establish the owned window once, then check each current child/Parent edge,
+    state and metadata as we traverse it. Bounds here are passive evidence only:
+    public getExtents() and actions still do their full current-identity check.
+    No cached GetItems rows or best-effort walk() may certify completeness.
+    """
+    observation = {**(metadata or {}), **timestamp(), "owned_pid": pid, "complete": False,
+                   "tree": [], "errors": []}
+    started = time.monotonic()
+    try:
+        with budget(8), recording_queries(observation):
+            if not isinstance(root, WireNode):
+                raise RuntimeError("complete snapshot requires owned live wire references")
+            if process_id(root) != pid:
+                raise RuntimeError("unowned snapshot window")
+            name, role = root.identity or (None, None)
+            if not root.validate(name, role, {}):
+                raise RuntimeError("stale or defunct snapshot window")
+            parent = wire_node(reference(root.application), root.application, root.scope)
+            parent_record = {"name": parent.properties()["Name"], "role": parent.getRoleName()}
+            seen = set()
+
+            def visit(node, parent_ref, parent_record, depth):
+                check_deadline()
+                ref = reference(node)
+                if depth > 24 or ref in seen:
+                    raise RuntimeError("cyclic or over-depth snapshot tree")
+                seen.add(ref)
+                props = node.properties()
+                if tuple(props["Parent"]) != parent_ref:
+                    raise RuntimeError("detached snapshot child/Parent edge")
+                state = node.getState()
+                if state.contains(_atspi.STATE_DEFUNCT):
+                    raise RuntimeError("defunct snapshot node")
+                record = {"reference": ref, "name": props["Name"], "role": node.getRoleName(),
+                          "parent": {"reference": parent_ref, **parent_record}}
+                # GTK 4.14 implements Component.GetExtents with ((iiii)); its
+                # numeric GetRole maps to AT-SPI roles, unlike GTK role strings.
+                bounds = node.rpc("org.a11y.atspi.Component", "GetExtents", "((iiii))",
+                                  GLib.Variant("(u)", (int(coordinates),)))
+                record["window_bounds"] = list(bounds)
+                observation["tree"].append(record)
+                refs = child_references(node)
+                if len(refs) != props["ChildCount"]:
+                    raise RuntimeError("snapshot children changed during observation")
+                for child_ref in refs:
+                    child = wire_node(child_ref, root.application, root.scope)
+                    visit(child, ref, {"name": record["name"], "role": record["role"]}, depth + 1)
+
+            visit(root, reference(parent), parent_record, 0)
+            # A window removed during the observation cannot certify a full tree.
+            if not root.validate(name, role, {}) or process_id(root) != pid:
+                raise RuntimeError("snapshot window changed during observation")
+            check_deadline()
+            observation["complete"] = True
+    except Exception as error:
+        message = "snapshot deadline exhausted" if isinstance(error, _Deadline) else str(error)
+        observation["errors"].append(message)
+        remember(errors, "complete accessibility snapshot", message)
+        raise RuntimeError(message) from error
+    finally:
+        observation["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+        path.write_text(json.dumps(observation, ensure_ascii=False, indent=2), encoding="utf-8")
+        if trace is not None:
+            trace.emit("accessibility-snapshot", **observation)
+    return observation
+
+
+def validate_input(*nodes):
+    """Recheck retained coordinate subjects immediately before physical input."""
+    with budget(8):
+        for node in nodes:
+            if not isinstance(node, WireNode) or node.identity is None or not node.validate(*node.identity, {}):
+                raise RuntimeError("stale or defunct input coordinate subject")
 
 
 def x11_point(bounds, frame, geometry):

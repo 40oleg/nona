@@ -300,6 +300,29 @@ export function guiHelpers(): RuntimeBuilder {
         a.store(slot(56), "rax");
         a.jcc("ne", loop);
     });
+    // Service GLib without taking an event or entering managed code. One
+    // nonblocking dispatch cannot be preempted; stop on idle or elapsed budget,
+    // including when a source continuously makes more work ready.
+    b.fn("gui.service", 56, (a) => {
+        api(a, "g_get_monotonic_time");
+        a.add("rax", 2000);
+        a.store(slot(32), "rax");
+        const iterate = a.unique("iterate"),
+            done = a.unique("done");
+        a.label(iterate);
+        a.mov("rcx", 0);
+        a.mov("rdx", 0);
+        api(a, "g_main_context_iteration");
+        a.shl("rax", 32);
+        a.shr("rax", 32);
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        api(a, "g_get_monotonic_time");
+        a.load("r11", slot(32));
+        a.cmp("rax", "r11");
+        a.jcc("l", iterate);
+        a.label(done);
+    });
     // Builtin ABI: out Value*, argc, argv. Frame has six outgoing arguments,
     // out at 64, borrowed buffer 72, record 80, iteration count 88, deadline 96.
     b.fn("gui.code", 120, (a) => {
@@ -362,6 +385,9 @@ export function guiHelpers(): RuntimeBuilder {
         a.jcc("e", create);
         a.cmp("rax", 3);
         a.jcc("e", poll);
+        const service = a.unique("service");
+        a.cmp("rax", 12);
+        a.jcc("e", service);
         const cancel = a.unique("cancel"),
             folder = a.unique("folder"),
             focus = a.unique("focus"),
@@ -618,23 +644,7 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("r11", slot(96));
         a.add("rax", "r11");
         a.store(slot(96), "rax");
-        a.mov("rax", 8);
-        a.store(slot(88), "rax");
-        const iterate = a.unique("iterate"),
-            sampled = a.unique("sampled");
-        a.label(iterate);
-        a.mov("rcx", 0);
-        a.mov("rdx", 0);
-        api(a, "g_main_context_iteration");
-        a.shl("rax", 32);
-        a.shr("rax", 32);
-        a.test("rax", "rax");
-        a.jcc("e", sampled);
-        a.load("rax", slot(88));
-        a.sub("rax", 1);
-        a.store(slot(88), "rax");
-        a.jcc("ne", iterate);
-        a.label(sampled);
+        a.call("gui.service");
         a.call("gui.sample");
         a.mov("rax", guiSlots);
         a.store(slot(88), "rax");
@@ -755,6 +765,12 @@ export function guiHelpers(): RuntimeBuilder {
         a.cmp("rcx", 0);
         a.jcc("le", success);
         api(a, "g_usleep");
+        a.jmp(success);
+        a.label(service);
+        a.load("rax", mem("init"));
+        a.cmp("rax", 1);
+        a.jcc("ne", success);
+        a.call("gui.service");
         a.jmp(success);
         a.label(wrongThread);
         a.mov("rax", -5);

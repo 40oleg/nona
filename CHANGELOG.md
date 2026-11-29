@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Service GTK/D-Bus between elapsed managed I/O/timer phases without taking
+  ready events; bound native dispatch by elapsed work and reuse poller scratch.
+  Bound complete live desktop snapshots, retain incomplete/error evidence and
+  recheck physical-input identity. Restore production controls acceptance in
+  both GC modes with a separate optional diagnostic replay. Hosted desktop
+  verification remains pending; keep its PR draft
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Exclude Markdown-only changes from PR validation workflows while retaining
   existing domain filters, PR-close cleanup and `main` push triggers. Document
   the release-head `[skip ci]` convention, required hosted measurements and

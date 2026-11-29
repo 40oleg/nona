@@ -48,7 +48,7 @@ def decode(destination):
                 current["sleep_ms"] += at-sleep[0]
                 current["requested_sleep_us"] += sleep[1]
             sleep = None
-    gui_polls = [p for p in polls if p["operation"] == 3]
+    gui_polls = [p for p in polls if p["operation"] in [3, 12]]
     gaps = [dict(start_ms=a["end_ms"], end_ms=b["start_ms"],
                  elapsed_ms=b["start_ms"]-a["end_ms"])
             for a, b in zip(gui_polls, gui_polls[1:]) if "end_ms" in a]

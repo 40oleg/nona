@@ -397,7 +397,8 @@ export function guiProbe(
                 a.label(done);
             }
             a.load("rax", stat(5));
-            a.add("rax", options.dispatchMicros ?? 0);
+            // A continuously ready source must advance the deterministic clock.
+            a.add("rax", options.dispatchMicros ?? (options.busy ? 250 : 0));
             a.store(stat(5), "rax");
             a.mov(
                 "rax",

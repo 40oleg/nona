@@ -17,7 +17,7 @@ import time
 import traceback
 from types import SimpleNamespace
 from desktop_receipts import observed_surface, validate
-from desktop_accessibility import desktop, walk, find as find_accessible, focused, describe, x11_point, wait, assert_text, Trace, bus_diagnostics
+from desktop_accessibility import desktop, write_snapshot, validate_input, find as find_accessible, focused, x11_point, wait, assert_text, Trace, bus_diagnostics
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -214,16 +214,19 @@ def drive(args):
         if args.backend == "wayland":
             bounds = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
             weston("focus")
+            validate_input(node)
             weston("move %f %f" % (bounds.x + bounds.width / 2, bounds.y + bounds.height / 2))
             weston("button 272 1"); weston("button 272 0")
         else:
-            wid = run(["xdotool", "search", "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()[-1]
+            wid = run(["xdotool", "search", "--all", "--pid", str(app.pid), "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()[-1]
             run(["xdotool", "windowfocus", "--sync", wid])
             bounds = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
-            frame = accessible("Nona desktop acceptance", "frame").queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+            frame_node = accessible("Nona desktop acceptance", "frame")
+            frame = frame_node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
             geometry = dict(line.split("=", 1) for line in run(
                 ["xdotool", "getwindowgeometry", "--shell", wid], capture_output=True, text=True).stdout.splitlines())
             point = x11_point(bounds, frame, SimpleNamespace(width=int(geometry["WIDTH"]), height=int(geometry["HEIGHT"])))
+            validate_input(frame_node, node)
             run(["xdotool", "mousemove", "--sync", "--window", wid, *map(str, point), "click", "1"])
             inputs.append({"window_device_point": point, "x11_geometry": geometry})
         inputs.append({"pointer": name, "transport": "weston-seat" if args.backend == "wayland" else "XTest",
@@ -245,7 +248,7 @@ def drive(args):
             pictures.pop().rename(picture)
             colors = color_count()
         else:
-            wid = run(["xdotool", "search", "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()[-1]
+            wid = run(["xdotool", "search", "--all", "--pid", str(app.pid), "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()[-1]
             def capture():
                 run(["import", "-window", wid, picture])
                 colors = color_count()
@@ -282,8 +285,8 @@ def drive(args):
                     assert converted[name] == fixture["device"][str(args.scale)][name], "measured scale conversion"
                 (destination / "layout.json").write_text(json.dumps({"observed": first, "device": converted}, indent=2))
                 frame = accessible("Nona desktop acceptance", "frame")
-                (destination / "accessibility.json").write_text(json.dumps([
-                    describe(n, pyatspi.WINDOW_COORDS) for n in walk(frame)], ensure_ascii=False, indent=2))
+                write_snapshot(destination / "accessibility.json", frame, pyatspi.WINDOW_COORDS,
+                               pid=app.pid, errors=accessibility_errors, trace=trace)
                 allocations = {}
                 for name, role, logical in [("Service name", "text", "input"), ("Run service", "push button", "run")]:
                     control = accessible(name, role)
@@ -346,7 +349,7 @@ def drive(args):
                             # EWMH close would need a window manager. XTest
                             # Alt+F4 is handled by GTK's native window binding.
                             action("Cancel")
-                            wid = run(["xdotool", "search", "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()[-1]
+                            wid = run(["xdotool", "search", "--all", "--pid", str(app.pid), "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()[-1]
                             run(["xdotool", "windowfocus", "--sync", wid])
                             key("alt", "F4")
                         observe(lambda: seen("reopen"), "window reopen after chooser close")

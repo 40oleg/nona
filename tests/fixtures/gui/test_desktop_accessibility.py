@@ -1359,6 +1359,102 @@ class WireDriver(unittest.TestCase):
                 self.assertTrue(button.queryAction().doAction(0))
                 self.assertEqual(self.actions[-1], ("/button", (0,)))
 
+    def snapshot(self, **kwargs):
+        frame = self.lookup("Owned frame", "frame")
+        self.assertIsNotNone(frame)
+        self.calls.clear()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "accessibility.json"
+            result = access.write_snapshot(path, frame, 1, pid=42, **kwargs)
+            self.assertEqual(json.loads(path.read_text())["complete"], True)
+            return frame, result
+
+    def test_complete_snapshot_reads_live_edges_roles_parents_and_bounds_once_per_node(self):
+        self.delay = 0.01
+        frame, result = self.snapshot()
+        self.assertEqual([r["reference"][1] for r in result["tree"]], ["/frame", "/box", "/entry", "/button"])
+        entry = result["tree"][2]
+        self.assertEqual((entry["name"], entry["role"], entry["parent"]["role"]), ("Service name", "text", "panel"))
+        self.assertEqual(entry["window_bounds"], [12, 13, 300, 36])
+        self.assertFalse(any(method == "Get" for _, _, method, _ in self.calls), "no per-node ancestor walks")
+        self.assertEqual(sum(method == "GetExtents" for _, _, method, _ in self.calls), 4)
+        self.assertEqual(sum(path == "/box" and method == "GetAll" for path, _, method, _ in self.calls), 1)
+        self.assertEqual(sum(path == "/box" and method == "GetRole" for path, _, method, _ in self.calls), 1)
+        self.assertIsNotNone(frame.identity)
+
+    def test_unknown_wire_role_fails_instead_of_substituting_a_gtk_role_string(self):
+        self.delay = 0
+        node = access.wire_node(self.ref("/entry"), self.app, self.app)
+        self.nodes["/entry"][1] = 0xffff
+        with self.assertRaisesRegex(RuntimeError, "unknown AT-SPI numeric role"):
+            node.getRoleName()
+        self.assertFalse(any(method == "GetRoleName" for _, _, method, _ in self.calls))
+
+    def test_snapshot_failures_are_bounded_and_never_publish_a_partial_tree_as_complete(self):
+        for fault in ["timeout", "foreign", "detached", "defunct", "children", "role", "bounds", "removed"]:
+            with self.subTest(fault=fault):
+                self.delay = 0
+                frame = self.lookup("Owned frame", "frame")
+                errors, receipts = [], []
+                before = self.now
+                def reply(service, path, interface, method, *args):
+                    if path == "/entry":
+                        if fault == "timeout":
+                            self.now += args[-2] / 1000
+                            raise RuntimeError("wire timeout retained")
+                        if fault == "detached" and method == "GetAll":
+                            return SimpleNamespace(unpack=lambda: ({"Name":"Service name", "Parent":self.ref("/frame"), "ChildCount":0},))
+                        if fault == "defunct" and method == "GetState":
+                            return SimpleNamespace(unpack=lambda: ([1 << 6, 0],))
+                        if fault == "children" and method == "GetChildren":
+                            raise RuntimeError("GetChildren failed")
+                        if fault == "role" and method == "GetRole":
+                            raise RuntimeError("GetRole failed")
+                        if fault == "bounds" and method == "GetExtents":
+                            raise RuntimeError("GetExtents failed")
+                        if fault == "removed": self.nodes["/root"][3] = []
+                    if fault == "foreign" and path == "/box" and method == "GetChildren":
+                        return SimpleNamespace(unpack=lambda: ([(":1.99", "/entry")],))
+                    return self.reply(service, path, interface, method, *args)
+                with tempfile.TemporaryDirectory() as directory, patch.object(access._connection, "call_sync", side_effect=reply):
+                    path = Path(directory) / "accessibility.json"
+                    if fault == "timeout": self.delay = 0.8
+                    try:
+                        with self.assertRaises(RuntimeError):
+                            access.write_snapshot(path, frame, 1, pid=42, errors=errors,
+                                                  trace=SimpleNamespace(emit=lambda *a, **v: receipts.append(v)))
+                        result = json.loads(path.read_text())
+                        self.assertFalse(result["complete"])
+                        self.assertTrue(result["errors"])
+                        self.assertTrue(errors)
+                        self.assertFalse(receipts[-1]["complete"])
+                        self.assertLessEqual(self.now - before, 8)
+                    finally:
+                        self.nodes["/root"][3] = ["/frame"]
+
+    def test_passive_snapshot_never_licenses_later_actions_or_input_coordinates(self):
+        self.delay = 0
+        frame, _ = self.snapshot()
+        for fault in ["renamed", "role", "defunct", "detached", "foreign"]:
+            with self.subTest(fault=fault):
+                node = self.lookup("Select", "push button")
+                before = len(self.actions)
+                original = self.nodes["/button"][:]
+                if fault == "renamed": self.nodes["/button"][0] = "Other"
+                if fault == "role": self.nodes["/button"][1] = 106
+                if fault == "defunct": self.states["/button"] = 1 << 6
+                if fault == "detached": self.nodes["/root"][3] = []
+                if fault == "foreign": self.nodes["/button"][2] = "/foreign"
+                try:
+                    with self.assertRaises((RuntimeError, LookupError)): node.doAction(0)
+                    with self.assertRaises((RuntimeError, LookupError)): node.getExtents(1)
+                    with self.assertRaises((RuntimeError, LookupError)): access.validate_input(frame, node)
+                    self.assertEqual(len(self.actions), before)
+                finally:
+                    self.nodes["/button"] = original
+                    self.nodes["/root"][3] = ["/frame"]
+                    self.states.clear()
+
     def test_stale_foreign_detached_and_defunct_wire_candidates_cannot_be_used(self):
         for fault in ["renamed", "role", "defunct", "foreign", "cycle", "detached", "replacement"]:
             with self.subTest(fault=fault):

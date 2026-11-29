@@ -113,6 +113,20 @@ Globals: `setTimeout(callback, delay, ...args)`, `setInterval`, `clearTimeout`,
   with the nearest timer deadline as the limit, and runs the ready sockets'
   callbacks, draining the job queue after each. The process exits when no
   timers and no referenced sockets or servers remain.
+- Native protocol service is distinct from ready-event delivery. The timer loop
+  permits a poller's optional `service()` hook at elapsed-time checkpoints after
+  polling and between callbacks and their job drains (including due timers and
+  immediates). A hook must neither enter JavaScript nor consume/replace a ready
+  enumeration. GTK uses it for nonblocking D-Bus/display dispatch on the owning
+  thread; queued application events still run in the normal poller order.
+  Checkpoints are throttled to 10 ms of elapsed time after a service pass; they
+  do not add a timer, keep the process alive or shorten an idle blocking wait.
+  A callback, job drain or individual native dispatch is not preemptible, so
+  this is no wall-clock response guarantee. Poller snapshots are reused and
+  released on success/throw; a nested poll receives separate scratch storage.
+  [GUI/child loop regressions](../tests/gui-poll-bookkeeping.test.ts) check
+  enumeration, callback/job order, handled exceptions, nested registration,
+  overdue timer fairness, idle waits and disposal.
 - `performance.now()` uses the monotonic clock (`QueryPerformanceCounter`,
   `clock_gettime(CLOCK_MONOTONIC)`) and counts milliseconds from program start.
   `performance.timeOrigin` is the wall-clock time of program start in

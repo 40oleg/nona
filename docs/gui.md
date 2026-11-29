@@ -232,7 +232,10 @@ Window commands supply 2048 elements; scene commands supply a larger packet. Wor
 Bytes 64..575 hold a NUL-terminated UTF-8 title (512 bytes). Operations are
 1 create/present, 2 destroy/discard, 3 poll/take, 4 present, 5 resize, 6 replace scene,
 7 focus control, 8 choose folder, 9 cancel request, 10 replace shortcuts,
-11 inspect the mapped native surface.
+11 inspect the mapped native surface, 12 service the native context only.
+Operation 12 never takes a queued event, samples/removes a window, requests
+sleep or invokes a managed callback. Its caller must retain the ordinary
+poll/take/run path for event delivery and resource cleanup.
 Create writes slot/generation; poll writes event fields. Return is 0 (success
 or no event), 1 (one event), -1 (initialization), -2 (capacity/generation),
 -3 (stale/invalid command), -4 (partial creation), -5 (wrong thread),
@@ -322,9 +325,11 @@ perform no managed allocation; future helpers retaining Values across allocating
 calls must use [rootedFn](../src/runtime/root-scope.ts) and follow
 [runtime memory rules](runtime-memory.md).
 
-`__nonaIoLoop` registers one GUI poller. One native poll performs at most eight
-nonblocking default-context iterations, samples live windows, then extracts at
-most one event. When idle it sleeps via GLib for at most 10 ms, reduced by the
+`__nonaIoLoop` registers one GUI poller. Poll and service-only commands dispatch
+nonblocking default-context iterations until idle or a two-millisecond elapsed
+service budget expires. An individual GLib iteration cannot be preempted.
+Poll then samples live windows and extracts at most one event. When idle it
+sleeps via GLib for at most 10 ms, reduced by the
 relative timeout and the absolute timer deadline supplied by
 [the timer loop](../src/lib/runtime/timers.js). The wrapper recomputes the
 remaining deadline in `performance.now()` units after preceding pollers; the
@@ -332,7 +337,12 @@ native helper converts milliseconds to microseconds and subtracts time spent
 dispatching and sampling before requesting sleep. An expired deadline or a
 nonblocking poll requests no sleep. These are bounds on requested waits, not
 real-time guarantees about OS scheduling or time spent in GTK callbacks.
-Other pollers and timers retain their existing scheduling and exception policy. This uses bounded
+The [timer/event-loop contract](host-apis.md#timers-and-the-event-loop) provides
+elapsed service checkpoints between managed phases. Service queues native
+input, close and chooser notifications without taking them or replacing the
+managed event already awaiting delivery. The GUI hook does nothing after the
+last window and pending chooser have been released. Callback/job order and
+exception routing remain on the ordinary dispatch path. This uses bounded
 [GLib iteration](https://docs.gtk.org/glib/main-loop.html), not a nested
 `g_main_loop_run`; [GTK thread affinity](https://docs.gtk.org/gtk4/section-threading.html)
 is maintained. A GLib source's own unbounded callback can still block the thread.
@@ -767,7 +777,7 @@ frequently timed out. The stressed input receipt contains zero steps and zero
 text observations; none is counted as acceptance. The child/window cases passed
 in both modes according to the owner-provided report.
 
-The application-side source trace is `pollNetwork`/`runReady` in
+At the diagnostic head, the application-side source trace was `pollNetwork`/`runReady` in
 `src/lib/runtime/timers.js`, the child poller in
 `src/lib/modules/child-process-common.js`, the GUI poller in
 `src/lib/modules/gui.js` and the native poll command in
@@ -780,8 +790,7 @@ subsequent synchronous request/reply round can therefore await another managed
 turn that includes allocation, child handlers and the measured redraw. These
 records do not measure the actual gaps between native service calls, identify a
 specific unfair scheduler branch or justify changing its dispatch policy.
-This repair changes the driver, leaving thread ownership, poll counts, sleeps,
-timer/child/native event fairness and production scheduling intact.
+Those earlier driver-only repairs left production scheduling intact.
 
 Hosted proof still requires the exact candidate commit's native entry discovery
 and complete action/outcome receipts in all eight display/scale/GC configurations,
@@ -793,14 +802,14 @@ quantify poll entry/exit timestamps, iteration counts and gaps in native fixture
 diagnostics before changing scheduling; no application callbacks or readiness
 movement may be used to obtain those measurements.
 
-The next controls run uses the fixture-only native service recorder described
+The diagnostic controls run used the fixture-only native service recorder described
 in the [fixture guide](../tests/fixtures/gui/README.md). It retains a decoded
 monotonic trace after the existing driver's cleanup, including an app killed
 during an unfinished poll. It measures requested budgets, each GLib iteration,
 sleep intervals/readiness and managed GUI/child/timer/background phases; it
-does not alter production scheduling. Local checks cross-link both GC modes
+does not alter production scheduling. Earlier local checks cross-linked both GC modes
 and exercise synthetic decoding and the actual driver's teardown with replaced
-processes. The recorder has not executed against native GTK here.
+processes. The frozen native receipts below now supply the missing evidence.
 
 Both raw modes from owner-provided run `46245642158`, job `141292048314`, at
 `5a904232` were correlated. Ordinary entry discovery took 367 ms and 21 nodes;
@@ -813,14 +822,86 @@ uses the driver's paired wall/monotonic timestamps. Redraws overlap portions of
 timeouts, but the old receipts cannot measure native service in the remaining
 intervals. These data do not establish the cause of the timeouts.
 
-A single display-free mixed turn through the current timer/child poll bodies
+A single display-free mixed turn through the diagnostic head's timer/child poll bodies
 used three watched child targets, one ready child callback and one GUI poll.
 It counted one live-poller list with two appends and one mapped child readiness
 snapshot. This controlled bookkeeping observation establishes work to inspect;
 it measures neither forced-GC latency nor a before/after product improvement.
-Timer callbacks, absolute deadlines, nonblocking zero budgets and native thread
-ownership remain unchanged. The next hosted trace must decide whether the
-timeouts coincide with managed service gaps, an idle pump or native dispatch.
+It motivated inspecting the managed phases, rather than assuming native sleep
+overshoot.
+
+The frozen `cf421d09` receipts in `work/hosted-gui-cf421d09` were read before
+this correction. Bridge run `46251744868`, job `141311298923`, retained 38,972
+ordinary records and 283 stressed records, both with zero drops. Ordinary
+controls passed and first entry discovery took 408 ms. Stress had ten native
+operation-3 polls, 44 GLib iterations across all operations and no native sleep.
+For example, native poll entries at monotonic 266264.141 and 267037.537 ms
+were 773.396 ms apart. Their managed phases included child polling at
+266274.851–266338.194, child dispatch at 266341.099–266499.686, a drain through
+266657.284 and the next background callback at 266734.467–266964.607 ms.
+An 801 ms GetAll timeout had no poll/iteration; subsequent successful wire calls
+spent almost all of their 771–785 ms outside native polls. Each native service
+opportunity during discovery was about 2–6 ms. These pairs contradict native
+sleep overshoot as this trace's cause. Capture overhead is unmeasured in both
+modes; the earlier uninstrumented timeouts still require production verification.
+
+The correction adds service-only elapsed checkpoints after polls, callbacks
+and job drains, rather than waiting for the entire GUI/child/timer turn. It
+reuses the multi-poller list with separate nested scratch and preserves the
+one-chunk child dispatch, ready enumeration and normal event delivery. Native
+dispatch ends on idle or elapsed budget instead of a fixed iteration count.
+This permits native service between those phases; no latency or throughput
+improvement has been measured, and it cannot preempt a long callback.
+
+Native CLI desktop run `46251744876`, job `141313044632`, at the same source
+reached genuine ready in 1.66 s and retained layout, drawn pixels and the owned
+frame. Its 229 events included 58 timers, 58 Promise jobs and 60 stdout events.
+It failed before input inside full snapshot bounds collection, repeatedly
+validating ancestors through Properties.Get. The replacement passive snapshot
+uses one eight-second budget, verifies the live owned frame and each current
+child/Parent edge, reads each node's state/name/numeric role/bounds and checks
+the frame again at the end. Parent descriptions reuse only that observation's
+live metadata. An error writes `complete: false` with observed nodes and the
+original error, then fails acceptance; it never calls a partial tree complete.
+Snapshot data cannot authorize an action or input: checked actions/bounds and
+the final physical-input identity check retain fresh ancestry/window validation.
+X11 window discovery also intersects title and owned PID. GTK 4.14's supported
+[Accessible calls](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicontext.c)
+and [Component.GetExtents](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicomponent.c)
+are used; role evidence maps GetRole's AT-SPI number, not GTK's role-name string.
+
+Controls acceptance again uses the authoritative production compiler in both
+GC modes. `NONA_GUI_SERVICE_DIAGNOSTIC=1` explicitly requests a separate bounded
+instrumented replay; its `*-service-diagnostic` directory and build identity
+cannot replace the production receipts or repair their exit status. The PR
+stays draft during hosted verification. No new hosted success is claimed.
+
+Local verification for this correction was serial, inheriting two CPUs and
+BelowNormal priority:
+
+- `node --test --test-concurrency=1 tests/gui-poll-bookkeeping.test.ts tests/gui-controls-receipt.test.ts`
+  passed seven display-free scheduling, production-result and workflow-filter tests.
+- Python 3.11.9 from the existing vpython environment ran
+  `-B -m unittest discover -s tests/fixtures/gui -p 'test_desktop*.py'`:
+  73 tests passed, including complete snapshot/error receipts, stale actions/input,
+  bounded wire calls and production/diagnostic driver teardown.
+- `node --test --test-concurrency=1 work/gui-review-managed.mjs` passed the
+  selected source callbacks `GUI poll clamps waits to the outer timer budget
+and does no work after last disposal`, `GUI poll recomputes the absolute timer
+deadline after earlier pollers consumed time`, `GUI service preserves a taken
+event and stops native calls after disposal` and `child stdout yields to other
+pollers while a producer stays readable`. This private runner stripped imports
+  and types and supplied their ordinary dependencies; it did not load or run the
+  compiler/native helpers. Direct source imports could not run under Node's
+  strip-only support for existing TypeScript parameter properties.
+- Focused Prettier validation and `npm run check:doc-links` passed.
+
+No full compiler build/check, native machine-code probe, desktop campaign,
+comparison campaign or hosted workflow was run locally. The new native elapsed
+budget/close probe and both production GC-mode acceptance rows await hosted
+execution, as do the eight desktop rows and their existing IME, physical input,
+chooser, live-allocation and complete lifecycle requirements. No Windows semantic
+replay change is included. The frozen receipts were not modified.
 
 Both GC cases retain source, executable, raw output and result metadata under
 `work/gui-evidence/window-*-gc-*` and `work/gui-evidence/controls-*-gc-*`, before

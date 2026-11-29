@@ -46,7 +46,11 @@ export function guiServiceProbe(gcStress: boolean, traceFile: string) {
             targets.push({ target, name, kind });
         }
         for (const [script, source, names] of [
-            ["nona:gui", guiModuleSource("linux-x64"), ["poll", "run"]],
+            [
+                "nona:gui",
+                guiModuleSource("linux-x64"),
+                ["service", "poll", "run"],
+            ],
             [
                 "node:child_process",
                 childProcessModuleSource("linux-x64"),

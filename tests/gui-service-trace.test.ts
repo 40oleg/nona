@@ -36,6 +36,7 @@ for (const stress of [false, true]) {
         assert.ok(redirected.some((f) => f.section === ".rdata"));
         assert.ok(wrappers.some((f) => f.name.endsWith(".direct")));
         for (const phase of [
+            "nona:gui.service",
             "nona:gui.poll",
             "node:child_process.poll",
             "node:child_process.run",

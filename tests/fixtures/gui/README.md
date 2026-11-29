@@ -34,9 +34,17 @@ Controls stdout timestamps initialization, native events/mapping and real redraw
 duration. These diagnostics supplement the unchanged input/chooser/disposal
 acceptance; the GC-on registration cause remains pending hosted evidence.
 
-The controls test now links a **diagnostic-only** native recorder through
-`tests/helpers/gui-service-trace.ts`; normal compiler/CLI builds do not contain
-it. The existing driver preallocates `controls.service.bin` (8 MiB plus a 64-byte
+The controls acceptance test compiles the real production fixture in both GC
+modes. Only explicit `NONA_GUI_SERVICE_DIAGNOSTIC=1` requests an additional
+**diagnostic-only** native recorder through `tests/helpers/gui-service-trace.ts`.
+The bridge workflow exposes this as the manual `service_diagnostic` input;
+ordinary PR runs always use production acceptance without the replay.
+The replay writes a separate `controls-*-service-diagnostic` evidence directory,
+uses the driver flag `--service-diagnostic`, and retains its own source, image,
+output and result identity. It has the same 180-second driver watchdog and
+8/60/80-second lookup/ready/application bounds. Its success cannot change the
+production result or assertions. Normal compiler/CLI builds do not contain
+the recorder. Only the diagnostic driver preallocates `controls.service.bin` (8 MiB plus a 64-byte
 header), and decodes it to `controls.service.json` after its normal process-group
 cleanup, on success and failure. `controls.service-schema.json` maps numeric
 phase IDs. MAP_SHARED stores survive killing the app; no application exit hook
@@ -52,7 +60,7 @@ function bodies.
 
 Records contain CLOCK_MONOTONIC nanoseconds, phase ID and two numeric scalars:
 native GUI operation/requested idle milliseconds, GLib iteration result or
-requested sleep microseconds. Managed GUI poll/run, child poll/run, timer
+requested sleep microseconds. Managed GUI service/poll/run, child poll/run, timer
 poll/dispatch and fixture background entry/exit delimit the allocation/callback
 work between native polls. There is no observer callback, per-event managed
 allocation/formatting, input/environment capture, extra thread or GTK thread
@@ -69,7 +77,8 @@ managed child/timer/background work. A long unfinished iteration differs from
 an idle pump (completed iterations returning false). Timely nonempty dispatch
 during a timeout narrows the investigation to GTK/GDBus handling; it does not
 identify an individual GLib source or prove that a reply was sent. This is
-diagnosis, with no scheduler/timeout changes or acceptance claim.
+diagnosis, with no acceptance claim. Operation-12 service-only opportunities
+are included in gap/request correlation alongside operation-3 polls.
 `unfinished_iteration_ms`/`unfinished_sleep_ms` are censored observation
 intervals through the driver's last live cleanup observation, not completed
 service durations. Overflow limits all correlation to the last retained event;

@@ -990,21 +990,16 @@ w.dispose();`;
                     gcStress,
             );
             try {
-                const result = guiServiceProbe(
+                const fileName = resolve("tests/fixtures/gui/controls.mjs");
+                const result = compile(readFileSync(fileName, "utf8"), {
+                    fileName,
+                    target: "linux-x64",
                     gcStress,
-                    join(evidence, "controls.service.bin"),
-                );
+                });
+                assert.ok(result.ok, JSON.stringify(result));
                 writeFileSync(binary, result.image);
                 chmodSync(binary, 0o755);
                 mkdirSync(evidence, { recursive: true });
-                writeFileSync(
-                    join(evidence, "controls.service-schema.json"),
-                    JSON.stringify({
-                        phases: result.phases,
-                        bytes: result.bytes,
-                        capacity: result.capacity,
-                    }),
-                );
                 writeFileSync(
                     join(evidence, "fixture.mjs"),
                     readFileSync("tests/fixtures/gui/controls.mjs"),
@@ -1030,12 +1025,77 @@ w.dispose();`;
                 writeFileSync(
                     join(evidence, "result.json"),
                     executionFailure({
+                        build: "production",
                         gcStress,
                         status: run.status,
                         signal: run.signal,
                         error: run.error,
                     }) + "\n",
                 );
+                // Explicit, separately identified replay only. Never replace the
+                // production image, receipts or outcome with an instrumented run.
+                if (process.env.NONA_GUI_SERVICE_DIAGNOSTIC === "1") {
+                    const diagnostic = evidence + "-service-diagnostic";
+                    mkdirSync(diagnostic, { recursive: true });
+                    try {
+                        const probe = guiServiceProbe(
+                            gcStress,
+                            join(diagnostic, "controls.service.bin"),
+                        );
+                        const instrumented = join(directory, "service-probe");
+                        writeFileSync(instrumented, probe.image);
+                        chmodSync(instrumented, 0o755);
+                        writeFileSync(
+                            join(diagnostic, "image.bin"),
+                            probe.image,
+                        );
+                        writeFileSync(
+                            join(diagnostic, "fixture.mjs"),
+                            readFileSync(fileName),
+                        );
+                        writeFileSync(
+                            join(diagnostic, "controls.service-schema.json"),
+                            JSON.stringify({
+                                phases: probe.phases,
+                                bytes: probe.bytes,
+                                capacity: probe.capacity,
+                            }),
+                        );
+                        const replay = spawnSync(
+                            "python3",
+                            [
+                                resolve("tests/fixtures/gui/drive-controls.py"),
+                                instrumented,
+                                diagnostic,
+                                "--service-diagnostic",
+                            ],
+                            { encoding: "utf8", timeout: 180000 },
+                        );
+                        writeFileSync(
+                            join(diagnostic, "driver.stdout.txt"),
+                            replay.stdout || "",
+                        );
+                        writeFileSync(
+                            join(diagnostic, "driver.stderr.txt"),
+                            replay.stderr || "",
+                        );
+                        writeFileSync(
+                            join(diagnostic, "result.json"),
+                            executionFailure({
+                                build: "service-diagnostic",
+                                gcStress,
+                                status: replay.status,
+                                signal: replay.signal,
+                                error: replay.error,
+                            }) + "\n",
+                        );
+                    } catch (error) {
+                        writeFileSync(
+                            join(diagnostic, "diagnostic-error.txt"),
+                            String(error),
+                        );
+                    }
+                }
                 assert.equal(run.error, undefined);
                 assert.equal(run.status, 0, run.stderr + run.stdout);
             } finally {

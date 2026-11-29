@@ -59,6 +59,14 @@ const poller = {
     total() {
         return count + choosers.size;
     },
+    service() {
+        if (count === 0 && choosers.size === 0) return;
+        // Unlike poll(), this never takes a native event or replaces `ready`.
+        // GTK queues input/close/chooser events for the normal dispatch phase.
+        command(12);
+        scratch[5] = 0;
+        call();
+    },
     poll(timeout, deadline) {
         ready = null;
         if (count === 0 && choosers.size === 0) return 0;
