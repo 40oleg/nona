@@ -32,14 +32,23 @@ The independent Node oracle runs the full unchanged `load.cjs`, including
 `require("dns")`, and checks `dns.lookup`, `pg.Client` and `pg-copy-streams.from`.
 No database connection or DNS lookup is made. Both historical compilers compile
 that same entry; successfully built fresh ELF outputs are always executed. A
-missing-`dns` error from v0.36.0 is a possible historical compatibility result,
+missing-`dns` error from v0.36.0 is a historical compatibility result,
 not a passing Node equivalence check. Exact status/stdout/stderr agreement between
 the two outputs is reported separately from Node divergence and compiler timings.
 Different errors or bytes remain unexpected; failures are never normalized.
 
 This fixture is not the unavailable original VI Toolkit checkout or its lockfile.
-The new hosted observation is **pending**, and has no claimed pg timing, stderr,
-ELF compatibility or port verdict yet. The completed synthetic baseline and all
-older receipts remain separate. See the
+The [2026-11-29 observation](../../baselines/2026-11-29-public-pg.md) records all
+48 attempts in the [hosted run](https://github.com/40oleg/nona/actions/runs/46204679101),
+with [public artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15291444705).
+There were 12 native compiler timeouts at 90 s and 36 completed builds. All 36
+fresh ELF programs exited 1, stdout empty, with `Error: Cannot find module 'dns'`
+and the unchanged entry's require stack. Node exited 0 with the expected PASS
+line and empty stderr. Completed native/source pairs agreed exactly with each
+other and diverged from Node; timed-out builds have no output comparison.
+The report separates compiler elapsed/RSS, cache provenance, exclusive phases and
+actual diagnostic overhead from compatibility. The completed synthetic baseline
+and all older receipts remain separate; the original port verdict is outstanding.
+See the
 [compiler protocol](../../../../docs/compiler-performance.md#separate-public-pg-load-observation)
 for the bounded plan, acceptance distinctions and targeted local validation record.

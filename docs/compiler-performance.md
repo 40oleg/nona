@@ -59,9 +59,18 @@ The historical failed dispatch and pre-run review state remain in the unchanged
 intake receipt; the completed synthetic run supersedes their lack of hosted
 evidence. The VI Toolkit checkout and probe sources are still unavailable.
 Its revision, lockfile, dependency inventory, entry paths and full flags remain
-unverified. A separate public pg load comparison is prepared below; its new
-hosted measurements and actual stderr/exit receipts are **pending**. Neither
-public packages nor the synthetic graph substitute for the original inputs.
+unverified. The separate
+[2026-11-29 public pg observation](../bench/compiler/baselines/2026-11-29-public-pg.md)
+now records **48/48 attempts**: 12 native compiler timeouts at 90 s and 36
+completed builds. All 36 fresh ELF programs exited 1 with identical missing-`dns`
+stderr and empty stdout. All 12 completed native/source pairs agreed with each
+other and diverged from Node's exit-0 PASS output. The
+[hosted run](https://github.com/40oleg/nona/actions/runs/46204679101),
+[compiler job](https://github.com/40oleg/nona/actions/runs/46204679101/job/141164788143)
+and [public artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15291444705)
+identify the retained evidence. This completes the public observation, not the
+original reproduction or a compatibility pass. Neither public packages nor the
+synthetic graph substitute for the original inputs.
 
 ## Acceptance evidence checklist
 
@@ -76,9 +85,10 @@ not complete #670:
   same hosted Linux x64 machine, including machine identity, elapsed times,
   peak RSS, timeout budgets, exit statuses and successful-output comparisons
   for every reported entry.
-- The synthetic baseline now supplies diagnostic traces, measured overhead and
-  supported exclusive phase attribution for that graph. Obtain corresponding
-  evidence for the original inputs; keep incomplete phases unattributed.
+- The synthetic baseline and separate public pg observation now supply diagnostic
+  traces, measured overhead and supported exclusive phase attribution for their
+  respective graphs. Obtain corresponding evidence for the original inputs;
+  keep incomplete phases unattributed.
 - Establish the redistributable graph's representativeness from those inputs
   and publish a dated measured baseline with exact run and raw artifact links.
 
@@ -182,8 +192,8 @@ For this pinned historical pg plan only, `observation.json` and
   remain invalid.
 - A normally exited ELF with status 1, empty stdout and the specific missing-`dns`
   error can be classified as historical v0.36.0 incompatibility. This matches the
-  historical runtime's missing-module behavior; it does not predict the actual
-  hosted result. Full raw stderr, status and hashes are retained.
+  historical runtime's missing-module behavior and was observed in every completed
+  ELF in the dated public run. Full raw stderr, status and hashes are retained.
 - If both compiler-produced outputs show that error, native/source agreement
   requires identical exit status and exact stdout/stderr bytes and hashes.
   No path rewriting or failure normalization is allowed. The report states both
@@ -199,8 +209,41 @@ pairs may use exact agreement on the documented old error, explicitly distinguis
 from Node-equivalent pairs. Existing exclusive phase accounting, open-span handling
 and diagnostic identity controls remain unchanged. Partial reports, Node oracle
 output, every ELF execution result and unexpected outcomes appear in the artifact
-and the workflow summary. New pg run/artifact links and measured conclusions are
-pending the authorized hosted run.
+and the workflow summary.
+
+The [dated public pg report](../bench/compiler/baselines/2026-11-29-public-pg.md)
+records the completed observation at tooling
+`dc8258ebc13346aa343307eee53a664fd54bbcb8`, measured release revision
+`1eaeb279fdd7305f6dff21299be4e395a6a970ac`. Its installed input digest is
+`d1fee49cfa19a06a63d31d92b97134b42337ed0d8e69a8f4d5107d68dbb37233`.
+The job ran on Ubuntu 24.04.5 x86-64, Intel Xeon 6975P-C, four logical CPUs and
+15 GiB RAM, with Node 26.9.0. Archive 15291444705 is 399,787,789 bytes, SHA-256
+`36ad390b513b21abc467cb8a7b6ead88667f6937fea9f6fc1c66faff8958b2bb`;
+use its public metadata endpoint linked above, rather than an artifact download
+UI URL that Pages cannot validate anonymously.
+
+All four untouched native 90 s attempts timed out; their retained attempts still
+had empty caches. The eight diagnostic native 90 s attempts also timed out.
+All 24 source attempts and all 12 native 300 s attempts completed. At 300 s,
+untouched native empty/retained times were 162.98–163.18 s / 55.90–58.95 s,
+versus source 9.25–9.32 s / 4.96–5.04 s. The report groups peak RSS and actual
+timeout counts by budget and state. Every completed ELF stopped at
+`require("dns")`, exit 1, empty stdout, exact missing-module stderr; Node instead
+printed `PASS load dns pg.Client pg-copy-streams.from`, exit 0, stderr empty.
+`completion.complete=true` and `evidenceOk=true` coexist with `ok=false` and
+`nodeEquivalent=false`; all 48 attempts remain unsuccessful under strict
+equivalence, including censored timeouts.
+
+The four complete public pg native traces (300 s) attribute 77.12–79.56% of elapsed
+to lowering plus exclusive code generation, with empty-cache lexing taking
+30.971–31.214 s. The eight source traces are also complete. The four interrupted
+native traces (90 s) leave CLI, compile, codegen and the second lowering call
+open; their completed spans cannot supply whole-build phase shares. Native
+trace-enabled/disabled elapsed ratios were 1.004–1.039 at 300 s; source ratios
+were 0.904–1.093 across both budgets. The dated report retains call counts,
+exclusive phase ranges and individual overhead pairs. These observations are
+specific to public pg on this runner; the older synthetic graph's attribution
+and unavailable private VI Toolkit cause remain separate.
 
 After preparing the two release compilers, run:
 
@@ -393,7 +436,9 @@ Under the same local budget, a read-only check confirmed the `tests/suites.json`
 path match, both `full-ci` routes and the existing final Markdown exclusion.
 Prettier, `npm run check:doc-links` (1,719 links in 314 documents) and
 `git diff --check` passed. This documentation correction ran no benchmark and
-triggered no hosted run; the hosted validation listed below remains pending.
+triggered no hosted run. The subsequent hosted receipt is recorded below;
+these earlier local passes and the initial link-check failure remain historical
+evidence for their recorded scope.
 
 The source checks can be repeated without a compiler build:
 
@@ -409,16 +454,29 @@ npm run check:doc-links
 git diff --check
 ```
 
-**Still pending on GitHub-hosted Ubuntu x64:** the 16 untouched native/source pg
-builds (90/300 s, two repetitions, empty/retained cache), plus 32 pg diagnostic
-builds with enabled/disabled controls when the long plan is selected. The
-independent full-entry Node oracle, every completed ELF's raw status/stdout/stderr,
-exact native/source output comparisons, elapsed/RSS pairs, diagnostic overheads
-and phase traces all need actual hosted receipts and run/artifact links. No pg
-timing or compatibility result is claimed from source/unit checks.
+## Hosted validation receipt: 2026-11-29
 
-The hosted workflow must also rerun its full focused suite, Linux supervisor and
-descendant cleanup checks, exact-release build/bootstrap and unchanged synthetic
-validation for this tooling revision. The supplied **96/96** synthetic baseline
-remains completed evidence for its recorded revision. The original VI Toolkit
-inputs and timing attribution remain outstanding independently of these checks.
+The [compiler job](https://github.com/40oleg/nona/actions/runs/46204679101/job/141164788143)
+completed successfully at `dc8258ebc13346aa343307eee53a664fd54bbcb8`.
+Its logs record **15/15** focused tests passed, including the Linux supervisor,
+descendant cleanup, stale-output isolation and interrupted-validation checks.
+The exact release archive verification, untouched source build, separate
+diagnostic bootstrap and strict synthetic completeness/output check passed.
+The supplied **96/96** original synthetic baseline remains unchanged evidence
+for its own recorded revision and machine.
+
+The 16 untouched native/source pg attempts and 32 diagnostic attempts are all
+recorded in the [dated report](../bench/compiler/baselines/2026-11-29-public-pg.md)
+and [raw artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15291444705).
+The full-entry Node oracle, all 36 completed ELF execution results, native/source
+comparisons, elapsed/RSS measurements, diagnostic overheads and complete/incomplete
+phase traces now have hosted receipts. Observation completeness passed; Node
+equivalence failed as described above. These measurements come from the hosted
+job, not the local source/unit checks.
+
+This report update inspected evidence and edited Markdown only while the TLS
+worker held the local targeted-check slot. It ran no installation, build,
+performance measurement, native output, whole-site build or local validation;
+the coordinator owns subsequent formatting and link validation. It made no
+GitHub edits, commits or pushes. The original VI Toolkit inputs, binary placement
+and timing attribution remain outstanding independently of the public results.

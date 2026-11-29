@@ -1,6 +1,6 @@
 # Performance: Nona vs Node.js, Deno and Bun
 
-## Compiler performance investigation — 2026-11-28 synthetic baseline
+## Compiler performance investigation — 2026-11-29 public pg observation
 
 The [#670 port report](https://github.com/40oleg/nona/issues/670) says the v0.36.0
 native Linux x64 CLI exceeded a 90-second deadline on `pg`, `submodules` and
@@ -22,13 +22,22 @@ produced the expected output. Lowering and code generation accounted for
 ratios ranged from 0.96 to 1.01. The dated report retains exact hashes, machine
 details, measured ranges and provenance supplied by the coordinator.
 
-The [compiler protocol](docs/compiler-performance.md) and
-[hosted workflow](.github/workflows/compiler-benchmark.yml) also prepare a
-separate, bounded full-load observation of public `pg@8.16.3` and
-`pg-copy-streams@7.0.0`, preserving the exact #672 fixture bytes and source
-revision. New hosted pg results are pending. Compiler elapsed/RSS evidence,
-native/source output agreement and historical ELF divergence from the independent
-Node oracle are separate results; no database connection is needed.
+The separate [2026-11-29 public pg observation](bench/compiler/baselines/2026-11-29-public-pg.md)
+records **48/48 attempts** on the unchanged #672 `pg@8.16.3` /
+`pg-copy-streams@7.0.0` fixture in the
+[hosted run](https://github.com/40oleg/nona/actions/runs/46204679101), with
+[public artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15291444705).
+All 12 native attempts at 90 s timed out, including retained caches left empty
+by timed-out seeds. All 36 other builds completed. Untouched release-native
+300 s builds took 162.98–163.18 s empty and 55.90–58.95 s retained, versus
+9.25–9.32 s and 4.96–5.04 s for Node-hosted. All 36 fresh ELF programs exited 1
+with identical missing-`dns` stderr and empty stdout; Node exited 0 with the
+expected PASS line. All 12 completed native/source pairs agreed with each other
+and diverged from Node. Complete public pg native traces attribute 77.12–79.56%
+of elapsed to lowering plus exclusive code generation; four interrupted traces
+remain separate. The report retains RSS by budget/state, exact hashes, cache
+provenance and observed diagnostic overhead. See the
+[compiler protocol](docs/compiler-performance.md) for the acceptance distinctions.
 
 The VI Toolkit checkout, revision, lockfile, probe sources, full flags and original
 raw artifacts remain unavailable. Synthetic phase attribution and the public pg
