@@ -7,12 +7,12 @@ import {
     writeFileSync,
     mkdirSync,
     existsSync,
-    unlinkSync,
 } from "node:fs";
 import { resolve, join, relative } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { root, loadInventory, summarizeInventory } from "./inventory.mjs";
+import { removeOwnedImage } from "./cleanup.mjs";
 import {
     sha256,
     compileEvidence,
@@ -112,6 +112,23 @@ function provenance(compilerRoot) {
 async function runCompiledOnHost(jobPath) {
     hosted();
     const job = JSON.parse(readFileSync(jobPath, "utf8"));
+    return runCompiledJob(job, {
+        loadCompiler: (compilerRoot) =>
+            import(
+                pathToFileURL(resolve(compilerRoot, "dist/src/compiler.js"))
+                    .href
+            ),
+        runNative: recordProcess,
+        removeImage: removeOwnedImage,
+    });
+}
+
+// Explicit operations let unit tests exercise receipts and worker failures
+// without loading the compiler or executing a native image. CLI startup stays hosted-only.
+export async function runCompiledJob(
+    job,
+    { loadCompiler, runNative, removeImage },
+) {
     const {
         fixture,
         mode,
@@ -144,9 +161,7 @@ async function runCompiledOnHost(jobPath) {
     };
     saveReport(reportPath, report);
     try {
-        const compiler = await import(
-            pathToFileURL(resolve(compilerRoot, "dist/src/compiler.js")).href
-        );
+        const compiler = await loadCompiler(compilerRoot);
         // Functions are deliberately not serialized. Their complete contract,
         // files and actual resolution calls are retained beside effective options.
         const { host: moduleHost, description } = moduleGraphHost(
@@ -169,15 +184,12 @@ async function runCompiledOnHost(jobPath) {
             );
             writeFileSync(executable, result.image);
             chmodSync(executable, 0o755);
-            report.native = recordProcess(
-                executable,
-                [],
-                directory,
-                runTimeoutMs,
-            );
+            report.native = runNative(executable, [], directory, runTimeoutMs);
+            report.stage = "executed";
+            saveReport(reportPath, report);
             // Images are represented by exact hashes/lengths, keeping corpus
             // artifacts bounded. Exact graph sources and all outcomes remain.
-            unlinkSync(executable);
+            await removeImage(executable);
         }
         report.stage = "finished";
     } catch (error) {
@@ -508,9 +520,11 @@ async function main() {
     );
     return summary.failures.length ? 1 : 0;
 }
-try {
-    process.exitCode = await main();
-} catch (error) {
-    console.error(error);
-    process.exitCode = 2;
+if (process.argv[1] && resolve(process.argv[1]) === script) {
+    try {
+        process.exitCode = await main();
+    } catch (error) {
+        console.error(error);
+        process.exitCode = 2;
+    }
 }

@@ -120,6 +120,29 @@ may leave `complete: false`; it never becomes passing acceptance. Images are
 hashed then removed to bound artifact size. Exact inputs and outcomes remain.
 Artifact upload uses `always()` on both platforms, including failed runs.
 
+The replay worker saves compilation and native execution receipts before removing
+its exact owned image. [Image cleanup](../scripts/semantic-replay/cleanup.mjs)
+retries only Windows `EBUSY` and `EPERM`: one initial unlink plus at most ten
+retries, each after a 100 ms wait. Every attempt targets the same executable;
+cleanup never removes directories or retries compilation or execution. Other
+errors, including lock errors on non-Windows hosts, propagate immediately.
+Exhausted retries rethrow the actual final error with its diagnostic properties.
+The worker records it as an operational failure (exit **2**), retaining compilation,
+image hash/length and raw native outcomes, including genuine failures. Report
+consumers must not treat successful compilation/execution as replay acceptance
+when cleanup failed. [Deterministic unit tests](../tests/semantic-replay.test.ts)
+inject unlink and delay operations; they do not establish hosted native acceptance.
+
+The original Windows cleanup failure remains evidence for commit
+`5a9aaa6493428d6551bab07c0c5e5ad133678c9a`: the
+[failed job](https://github.com/40oleg/nona/actions/runs/46228256647/job/141238065542)
+and [original raw archive](https://api.github.com/repos/40oleg/nona/actions/artifacts/15301096084/zip)
+retain the `parameter-module-proxy-6` full-mode `EBUSY` after expected stdout,
+empty stderr and exit zero. [Repair #678](https://github.com/40oleg/nona/issues/678)
+still requires the normal hosted bounded Windows replay on the repair commit:
+all 163 fixtures must complete without failures, with its run URL and artifacts
+retained. Unit checks or older runs cannot satisfy that requirement.
+
 ## Genuine omission control
 
 Each platform checks out and builds the exact audited bad compiler in a separate
