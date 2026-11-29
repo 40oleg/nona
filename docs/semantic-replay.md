@@ -120,6 +120,47 @@ may leave `complete: false`; it never becomes passing acceptance. Images are
 hashed then removed to bound artifact size. Exact inputs and outcomes remain.
 Artifact upload uses `always()` on both platforms, including failed runs.
 
+The replay worker saves compilation and native execution receipts before removing
+its exact owned image. [Image cleanup](../scripts/semantic-replay/cleanup.mjs)
+retries only Windows `EBUSY` and `EPERM`: one initial unlink plus at most ten
+retries, each after a 100 ms wait. Every attempt targets the same executable;
+cleanup never removes directories or retries compilation or execution. Other
+errors, including lock errors on non-Windows hosts, propagate immediately.
+Exhausted retries rethrow the actual final error with its diagnostic properties.
+The worker records it as an operational failure (exit **2**), retaining compilation,
+image hash/length and raw native outcomes, including genuine failures. Report
+consumers must not treat successful compilation/execution as replay acceptance
+when cleanup failed. [Deterministic unit tests](../tests/semantic-replay.test.ts)
+inject unlink and delay operations; they do not establish hosted native acceptance.
+
+The original Windows cleanup failure remains evidence for commit
+`5a9aaa6493428d6551bab07c0c5e5ad133678c9a`: the
+[failed job](https://github.com/40oleg/nona/actions/runs/46228256647/job/141238065542)
+and [original raw archive](https://api.github.com/repos/40oleg/nona/actions/artifacts/15301096084/zip)
+retain the `parameter-module-proxy-6` full-mode `EBUSY` after expected stdout,
+empty stderr and exit zero.
+
+The [Windows cleanup repair](https://github.com/40oleg/nona/issues/678) passed the
+normal hosted Windows PR replay on 2026-11-29. The report identifies
+tested source and compiler commit `64bb0b5b44d09ae47f0408064eaab76eca167a38`.
+This is the GitHub test merge for PR #679. Its repository tree matches the
+reviewed PR revision `cf3b69370099fb846cb9e1e60fc1a2b46c943841`.
+
+All 163 cases completed. The 376 native execution reports cover 163 default,
+163 full and 50 explicit selections. Every worker exited successfully and
+every comparison met its declared contract. The full-mode
+`parameter-module-proxy-6` process printed `function` with a trailing newline,
+emitted no stderr, exited zero and completed image cleanup.
+[Windows job](https://github.com/40oleg/nona/actions/runs/46241764558/job/141279924329) and
+[raw archive metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15304791911).
+Archive SHA-256: `4b8da5edd506ca5a414225251c136602081dd4904d409f53b7a265522f256974`.
+
+The review follow-up reran the local Windows checks: all 43 replay tests passed
+with zero skips, including every filesystem-backed receipt test. Replay type
+checking, document formatting, inventory validation and documentation links also
+passed. The replay implementation and tests are unchanged from the dispatched
+repair SHA. These local checks and older runs cannot satisfy hosted acceptance.
+
 ## Genuine omission control
 
 Each platform checks out and builds the exact audited bad compiler in a separate

@@ -1,4 +1,4 @@
-// Pure reporter/inventory tests only. Native replay lives outside *.test.*.
+// Reporter/inventory and injected worker tests only. No native execution.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, rmSync, mkdirSync } from "node:fs";
@@ -11,6 +11,12 @@ const reporter = await import(
 const inventory = await import(
     pathToFileURL(resolve("scripts/semantic-replay/inventory.mjs")).href
 );
+const cleanup = await import(
+    pathToFileURL(resolve("scripts/semantic-replay/cleanup.mjs")).href
+);
+const worker = await import(
+    pathToFileURL(resolve("scripts/semantic-replay/run.mjs")).href
+);
 const good = {
     stdout: "function\n",
     stderr: "",
@@ -18,6 +24,348 @@ const good = {
     signal: null,
     error: null,
 };
+
+for (const code of ["EBUSY", "EPERM"]) {
+    test(`owned image cleanup retries a transient Windows ${code} on the same path`, async () => {
+        const image = resolve("work/owned/image-full.exe");
+        const attempts: string[] = [];
+        const delays: number[] = [];
+        await cleanup.removeOwnedImage(image, {
+            platform: "win32",
+            unlink(path: string) {
+                attempts.push(path);
+                if (attempts.length <= 2)
+                    throw Object.assign(new Error("image locked"), { code });
+            },
+            async delay(ms: number) {
+                // A wait belongs between attempts, never before the first or after the last.
+                assert.equal(attempts.length, delays.length + 1);
+                delays.push(ms);
+            },
+        });
+        assert.deepEqual(attempts, [image, image, image]);
+        assert.deepEqual(delays, [100, 100]);
+    });
+
+    test(`owned image cleanup rethrows the actual final Windows ${code} after ten retries`, async () => {
+        const image = resolve("work/owned/image-full.exe");
+        const attempts: string[] = [];
+        const delays: number[] = [];
+        const errors = Array.from({ length: 11 }, (_, i) =>
+            Object.assign(new Error(`lock attempt ${i + 1}`), {
+                code,
+                errno: -4082,
+                syscall: "unlink",
+                path: image,
+            }),
+        );
+        await assert.rejects(
+            cleanup.removeOwnedImage(image, {
+                platform: "win32",
+                unlink(path: string) {
+                    attempts.push(path);
+                    throw errors[attempts.length - 1];
+                },
+                async delay(ms: number) {
+                    assert.equal(attempts.length, delays.length + 1);
+                    delays.push(ms);
+                },
+            }),
+            (error: unknown) => error === errors[10],
+        );
+        assert.deepEqual(attempts, Array(11).fill(image));
+        assert.deepEqual(delays, Array(10).fill(100));
+    });
+}
+
+test("owned image cleanup succeeds on the last allowed retry", async () => {
+    const image = resolve("work/owned/image-full.exe");
+    const attempts: string[] = [];
+    const delays: number[] = [];
+    await cleanup.removeOwnedImage(image, {
+        platform: "win32",
+        unlink(path: string) {
+            attempts.push(path);
+            if (attempts.length <= 10)
+                throw Object.assign(new Error("locked"), { code: "EBUSY" });
+        },
+        async delay(ms: number) {
+            delays.push(ms);
+        },
+    });
+    assert.deepEqual(attempts, Array(11).fill(image));
+    assert.deepEqual(delays, Array(10).fill(100));
+});
+
+test("owned image cleanup never retries unrelated or non-Windows errors", async () => {
+    const image = resolve("work/owned/image-full.exe");
+    for (const [platform, codes] of [
+        ["win32", ["EACCES", "ENOENT", "ENOTEMPTY", "EIO"]],
+        ["linux", ["EBUSY", "EPERM"]],
+        ["darwin", ["EBUSY", "EPERM"]],
+    ] as const) {
+        for (const code of codes) {
+            const attempts: string[] = [];
+            const error = Object.assign(new Error("unlink failed"), { code });
+            await assert.rejects(
+                cleanup.removeOwnedImage(image, {
+                    platform,
+                    unlink(path: string) {
+                        attempts.push(path);
+                        throw error;
+                    },
+                    async delay() {
+                        assert.fail("an unrelated error must not delay");
+                    },
+                }),
+                (actual: unknown) => actual === error,
+            );
+            assert.deepEqual(attempts, [image]);
+        }
+    }
+});
+
+for (const scenario of [
+    { name: "no lock", locks: 0, code: "EBUSY", outcome: good, exitCode: 0 },
+    {
+        name: "transient lock",
+        locks: 2,
+        code: "EBUSY",
+        outcome: good,
+        exitCode: 0,
+    },
+    {
+        name: "persistent lock",
+        locks: Infinity,
+        code: "EPERM",
+        outcome: good,
+        exitCode: 2,
+    },
+    {
+        name: "unrelated cleanup error",
+        locks: Infinity,
+        code: "EIO",
+        outcome: good,
+        exitCode: 2,
+    },
+    {
+        name: "persistent lock after native failure",
+        locks: Infinity,
+        code: "EBUSY",
+        outcome: { ...good, stderr: "genuine failure\n", status: 3 },
+        exitCode: 2,
+    },
+    {
+        name: "transient lock after comparison failure",
+        locks: 1,
+        code: "EPERM",
+        outcome: { ...good, stdout: "undefined\n" },
+        exitCode: 1,
+    },
+    {
+        name: "transient lock after execution timeout",
+        locks: 1,
+        code: "EBUSY",
+        outcome: {
+            ...good,
+            status: null,
+            signal: "SIGTERM",
+            error: { code: "ETIMEDOUT" },
+        },
+        exitCode: 2,
+    },
+]) {
+    test(`worker retains receipts with ${scenario.name}`, async () => {
+        mkdirSync("work", { recursive: true });
+        const directory = mkdtempSync(resolve("work/nona-replay-cleanup-"));
+        const reportPath = join(directory, "full.json");
+        const image = join(
+            directory,
+            `image-full${process.platform === "win32" ? ".exe" : ".bin"}`,
+        );
+        const result = {
+            ok: true,
+            image: Uint8Array.from([0, 255, 13, 10]),
+            imports: ["KERNEL32.dll!ExitProcess"],
+            linked: [{ part: "proxy", reason: "fixture" }],
+        };
+        const native = {
+            ...scenario.outcome,
+            stdoutBase64: Buffer.from(scenario.outcome.stdout).toString(
+                "base64",
+            ),
+            stderrBase64: Buffer.from(scenario.outcome.stderr).toString(
+                "base64",
+            ),
+            elapsedMs: 7,
+            command: image,
+            args: [],
+            cwd: directory,
+            timeoutMs: 15_000,
+        };
+        let compilations = 0;
+        let executions = 0;
+        const attempts: string[] = [];
+        const delays: number[] = [];
+        let lastError: Error | undefined;
+        const receipt = () => JSON.parse(readFileSync(reportPath, "utf8"));
+        try {
+            const exitCode = await worker.runCompiledJob(
+                {
+                    fixture: {
+                        id: "cleanup-unit",
+                        entry: "main.js",
+                        goal: "script",
+                        files: { "main.js": "console.log(typeof Proxy);" },
+                    },
+                    mode: "full",
+                    compilerRoot: directory,
+                    directory,
+                    reportPath,
+                    oracle: good,
+                    provenancePath: "unit-provenance.json",
+                },
+                {
+                    async loadCompiler() {
+                        return {
+                            modulePath: (path: string) => path,
+                            compile() {
+                                compilations++;
+                                return result;
+                            },
+                        };
+                    },
+                    runNative(
+                        path: string,
+                        args: string[],
+                        cwd: string,
+                        timeout: number,
+                    ) {
+                        executions++;
+                        assert.equal(path, image);
+                        assert.deepEqual(args, []);
+                        assert.equal(cwd, directory);
+                        assert.equal(timeout, 15_000);
+                        assert.equal(receipt().stage, "compiled");
+                        assert.deepEqual(
+                            readFileSync(path),
+                            Buffer.from(result.image),
+                        );
+                        return native;
+                    },
+                    removeImage(path: string) {
+                        return cleanup.removeOwnedImage(path, {
+                            platform: "win32",
+                            unlink(attemptPath: string) {
+                                attempts.push(attemptPath);
+                                const saved = receipt();
+                                assert.equal(saved.stage, "executed");
+                                assert.deepEqual(saved.native, native);
+                                assert.deepEqual(
+                                    saved.compile,
+                                    reporter.compileEvidence(
+                                        result,
+                                        saved.compile.elapsedMs,
+                                    ),
+                                );
+                                if (attempts.length <= scenario.locks) {
+                                    lastError = Object.assign(
+                                        new Error(
+                                            `unlink attempt ${attempts.length}`,
+                                        ),
+                                        {
+                                            code: scenario.code,
+                                            syscall: "unlink",
+                                            path: attemptPath,
+                                            errno: -4082,
+                                        },
+                                    );
+                                    throw lastError;
+                                }
+                            },
+                            async delay(ms: number) {
+                                delays.push(ms);
+                            },
+                        });
+                    },
+                },
+            );
+            const saved = receipt();
+            const failedCleanup = scenario.locks === Infinity;
+            assert.equal(exitCode, failedCleanup ? 2 : 0);
+            assert.equal(saved.stage, failedCleanup ? "failed" : "finished");
+            assert.deepEqual(
+                saved.error,
+                failedCleanup ? reporter.errorDetails(lastError) : null,
+            );
+            assert.deepEqual(
+                saved.compile,
+                reporter.compileEvidence(result, saved.compile.elapsedMs),
+            );
+            assert.deepEqual(saved.native, native);
+            assert.equal(
+                reporter.assessMode(saved).exitCode,
+                scenario.exitCode,
+            );
+            if (scenario.outcome !== good)
+                assert.ok(reporter.assessMode(saved).differences.length > 0);
+            assert.equal(compilations, 1);
+            assert.equal(executions, 1);
+            const retryable = scenario.code !== "EIO";
+            const retries = retryable ? Math.min(scenario.locks, 10) : 0;
+            assert.deepEqual(attempts, Array(retries + 1).fill(image));
+            assert.deepEqual(delays, Array(retries).fill(100));
+        } finally {
+            rmSync(directory, { recursive: true, force: true });
+        }
+    });
+}
+
+test("worker retains genuine compilation diagnostics without execution or cleanup", async () => {
+    mkdirSync("work", { recursive: true });
+    const directory = mkdtempSync(resolve("work/nona-replay-compile-failure-"));
+    const reportPath = join(directory, "full.json");
+    const diagnostics = [{ code: "E_BIND", message: "unbound name" }];
+    try {
+        const exitCode = await worker.runCompiledJob(
+            {
+                fixture: {
+                    id: "compile-failure-unit",
+                    entry: "main.js",
+                    goal: "script",
+                    files: { "main.js": "missing();" },
+                },
+                mode: "full",
+                compilerRoot: directory,
+                directory,
+                reportPath,
+                oracle: good,
+            },
+            {
+                async loadCompiler() {
+                    return {
+                        modulePath: (path: string) => path,
+                        compile: () => ({ ok: false, diagnostics }),
+                    };
+                },
+                runNative() {
+                    assert.fail("failed compilation must not execute");
+                },
+                removeImage() {
+                    assert.fail("failed compilation has no owned image");
+                },
+            },
+        );
+        const saved = JSON.parse(readFileSync(reportPath, "utf8"));
+        assert.equal(exitCode, 2);
+        assert.deepEqual(saved.compile.diagnostics, diagnostics);
+        assert.equal(saved.native, null);
+        assert.equal(saved.error, null);
+        assert.equal(reporter.assessMode(saved).exitCode, 2);
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
 
 test("replay comparator detects a successful omission and preserves meaningful differences", () => {
     assert.deepEqual(reporter.compareOutcomes(good, good), []);

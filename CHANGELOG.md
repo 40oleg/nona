@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Retry transient Windows sharing violations when semantic replay removes its
+  own executable, with bounded waits and compilation/execution receipts saved
+  before cleanup. Permanent cleanup errors still fail the worker.
+  ([#678](https://github.com/40oleg/nona/issues/678))
+
 - Exclude Markdown-only changes from PR validation workflows while retaining
   existing domain filters, PR-close cleanup and `main` push triggers. Document
   the release-head `[skip ci]` convention, required hosted measurements and
