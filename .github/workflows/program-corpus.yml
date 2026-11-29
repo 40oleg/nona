@@ -7,6 +7,8 @@ on:
     push:
         branches: [main]
     pull_request:
+        # Skip Markdown-only PR validation; keep main checks after the merge.
+        paths-ignore: ["**/*.md"]
 
 permissions:
     contents: read

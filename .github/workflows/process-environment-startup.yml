@@ -8,7 +8,6 @@ on:
             - "tests/process-environment-source.test.ts"
             - "tests/suites.json"
             - "scripts/process-environment-startup*.mjs"
-            - "docs/issue-638-startup-comparison.md"
             - ".github/workflows/process-environment-startup.yml"
             - "package.json"
             - "package-lock.json"
