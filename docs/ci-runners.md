@@ -41,6 +41,58 @@ the coordinator must inspect the repository's current check requirements before
 treating absent runs as expected. These YAML filters do not change protection
 settings or the existing fail-open Test262 selector.
 
+## Pages external-link recovery
+
+The [Pages workflow](../.github/workflows/pages.yml) establishes the link verdict
+used by artifact publication and deployment. Both scans use
+`lycheeverse/lychee-action@v2`, explicitly pinned to Lychee **v0.24.2**, the full
+`site/.vitepress/dist/**/*.html` input and identical verification arguments.
+The six URL exclusions, base URL, accepted `200..=299,429` statuses,
+`--max-retries 5`, `--retry-wait-time 10` and `--host-concurrency 2` are retained.
+No 5xx status is accepted and authentication remains the action's default
+job token with `contents: read`; no privileged credential is added.
+
+[`scripts/pages-link-check.mjs`](../scripts/pages-link-check.mjs) rejects an
+inherited `.lycheecache`, creates a fresh report directory and records the built
+HTML filenames and content hashes. Lychee's native `--cache` is private to this
+job: never restore, upload or share it, including between rerun attempts.
+The pinned [cache implementation](https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee-bin/src/cache.rs)
+discards failures when storing and loading disk entries. Thus replay rechecks
+failed URLs with real HTTP requests while reusing only this job's successes.
+
+The first checker exit code and JSON report must agree, use the
+[v0.24.2 response schema](https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee-bin/src/formatters/stats/response.rs)
+and contain a positive, consistent link total. Only a valid link-failure result
+(exit 2) containing HTTP **502, 503 or 504** permits **one** full-input replay
+after a fixed **30-second** wait. The workflow shares static arguments through
+a YAML alias; reported URLs are data and never become shell arguments or code.
+The built input must remain unchanged, and the replay must retain the original
+total, unique, excluded, unknown and unsupported counts. Recovery requires exit 0
+and a valid complete report with no errors or timeouts. Ordinary broken links
+remain in the complete verdict, including when a transient failure recovers.
+Initial success requires no replay. Missing, malformed, empty or inconsistent
+reports, missing action outputs, setup/process errors, unexpected exit codes
+and unsuccessful replay all fail the job before Pages publication.
+
+The always-run `pages-link-check-<run>-<attempt>` artifact retains `first.json`,
+`retry.json` when replayed, the input manifest, decision and final result. The
+job summary distinguishes initial success, recovered failure and unresolved
+failure. Action logs retain checker diagnostics. These are link-verification
+guarantees for this built input within one job, not evidence for another commit
+or a promise that an upstream site will remain available.
+
+[`tests/pages-link-check.test.ts`](../tests/pages-link-check.test.ts) covers gate
+failures with deterministic fixtures. Ordinary compiler tests need no Lychee.
+Pages additionally sets `PAGES_LINK_CHECK_LYCHEE=lychee` to run the small real
+v0.24.2 loopback witness: each 502/503/504 recovers, persistent failures and a
+mixed 404 remain failures, failed URLs receive another request, and healthy
+cached URLs do not. The witness substitutes a checked delay callback for the
+30-second wait. Run targeted checks with concurrency 1; full site evidence
+stays hosted. Before merging, the coordinator must obtain independent review,
+inspect required CI and these retained reports for the exact current PR head,
+and add `full-ci` before its CI-triggering push. `gc-stress` is needed only if
+the change expands into runtime/GC scope.
+
 ## Release PR heads and integration
 
 The [release rules](../AGENTS.md#releases) prescribe `[skip ci]` at the end of
