@@ -279,6 +279,20 @@ Bytes 64..575 hold a NUL-terminated UTF-8 title (512 bytes). Operations are
 Operation 12 never takes a queued event, samples/removes a window, requests
 sleep or invokes a managed callback. Its caller must retain the ordinary
 poll/take/run path for event delivery and resource cleanup.
+During synchronous managed layout and scene-packet construction, the private
+renderer also checks elapsed time between extent/command/encoding/copy units.
+After 10 ms it invokes operation 12 on the GTK-owning thread using a dedicated
+640-byte packet. The native context sees the previous committed recording and
+controls; candidate bounds, controls and packet bytes remain private. The clock
+is captured at module initialization, preventing a subsequently replaced public
+clock from reentering construction. There are no checkpoints during native
+buffer borrowing, control staging/commit or bounds
+publication, and no scheduler drain or managed event dispatch. This is a service
+opportunity budget, not a preemption or wall-clock latency guarantee: a single
+GC, encoder/copy operation, native recording or GLib dispatch can exceed it.
+The native service operation retains its existing two-ms nonblocking dispatch
+budget, including its inability to preempt one dispatch. See the
+[growing desktop log regression and receipts](../tests/fixtures/gui/desktop-render-8b5d.md).
 Operation 14 uses operation 3's priority (terminal/allocation, chooser, input
 FIFO, overflow), copying text and releasing event-payload ownership exactly once.
 At a terminal record it stops without consuming or destroying the window and

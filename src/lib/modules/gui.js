@@ -7,7 +7,11 @@ import {
     deliverElementEvent,
 } from "nona:internal/gui-elements";
 import { scene, publishBounds } from "nona:internal/gui-layout";
-import { scenePacket, textScenePacket } from "nona:internal/gui-scene";
+import {
+    scenePacket,
+    textScenePacket,
+    serviceScene,
+} from "nona:internal/gui-scene";
 export { Element };
 // Private, synchronous buffer borrowing. No managed pointers escape to GTK.
 const native = __nonaGui;
@@ -400,10 +404,12 @@ export class Window {
         if (!this._session) return;
         // Empty windows need no drawing widget until their first root.
         if (!this._root && !this._hasScene) return;
+        serviceScene();
         const result = scene(this._root, this._width, this._height);
         const attached = new Map();
         result.controls = [];
         for (const bounds of result.bounds) {
+            serviceScene();
             const element = bounds.element,
                 s = state(element),
                 p = s.props;
@@ -455,6 +461,7 @@ export class Window {
             });
         }
         const packet = scenePacket(result, this._session);
+        serviceScene();
         const status = native(packet);
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
@@ -491,6 +498,7 @@ export class Window {
             this._render();
             return;
         }
+        serviceScene();
         const status = native(packet);
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");

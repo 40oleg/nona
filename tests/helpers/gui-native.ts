@@ -49,6 +49,10 @@ export const guiManagedSource = [
     .join("\n");
 export const guiWrapper = guiManagedSource
     .replace(
+        "const sceneNative = __nonaGui;",
+        "const sceneNative = globalThis.guiNative;",
+    )
+    .replace(
         "const native = __nonaGui;",
         "const native = globalThis.guiNative;",
     )

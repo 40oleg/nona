@@ -1,17 +1,34 @@
 // This packet is borrowed only while the runtime builds a Cairo recording.
 // Cairo owns all paths, glyphs and image references after the synchronous call.
 const sceneEncoder = new TextEncoder();
+const sceneNative = __nonaGui;
+const sceneNow = performance.now.bind(performance);
+const sceneServicePacket = new Uint32Array(160);
+sceneServicePacket[0] = 12;
+let sceneServiceAt = sceneNow() + 10;
+// Private construction checkpoints only: GTK sees the committed recording and
+// controls, queues native events, and never takes ready work or calls JS. Use a
+// separate packet; the wrapper's scratch may still hold a taken event. Never
+// call this while native borrows a scene or while publishing/staging controls.
+export function serviceScene() {
+    if (sceneNow() < sceneServiceAt) return;
+    if (sceneNative(sceneServicePacket) < 0)
+        throw new Error("GUI native service failed");
+    sceneServiceAt = sceneNow() + 10;
+}
 function assetPath(value) {
     if (!value || value[0] === "/") return value;
     const executable = process.execPath;
     return executable.slice(0, executable.lastIndexOf("/") + 1) + value;
 }
 export function scenePacket(result, session) {
+    serviceScene();
     for (const c of result.controls || []) result.commands.push(c);
     const recordsEnd = 640 + result.commands.length * 128;
     let bytes = recordsEnd;
     const strings = [];
     for (const c of result.commands) {
+        serviceScene();
         const values = [
             c.op === 7 ? assetPath(c.text) : c.text,
             c.family,
@@ -49,6 +66,7 @@ export function scenePacket(result, session) {
             result.commands.length * 16,
         );
     for (let i = 0; i < result.commands.length; i++) {
+        serviceScene();
         const c = result.commands[i],
             start = 640 + i * 128;
         view.setUint32(start, c.op, true);
@@ -57,7 +75,10 @@ export function scenePacket(result, session) {
         view.setUint32(start + 124, c.offsets[2], true);
         scalars.set(c.args, i * 16 + 1);
     }
-    for (const s of strings) raw.set(s.encoded, s.offset);
+    for (const s of strings) {
+        serviceScene();
+        raw.set(s.encoded, s.offset);
+    }
     return packet;
 }
 
@@ -65,6 +86,7 @@ export function scenePacket(result, session) {
 // intrinsic height. Reuse geometry only while that count and UTF-8 storage fit.
 // The copy remains a candidate until native recording succeeds (rollback).
 export function textScenePacket(result, previous, element, text) {
+    serviceScene();
     const records = result.textRecords.get(element);
     if (!records) return null;
     // The common label redraw needs neither a line array nor a map callback.
@@ -86,19 +108,25 @@ export function textScenePacket(result, previous, element, text) {
     }
     const lines = text.split("\n");
     if (records.length !== lines.length) return null;
-    const encoded = lines.map((line) => sceneEncoder.encode(line));
-    for (let i = 0; i < records.length; i++)
+    const encoded = lines.map((line) => {
+        serviceScene();
+        return sceneEncoder.encode(line);
+    });
+    for (let i = 0; i < records.length; i++) {
+        serviceScene();
         if (
             !records[i].textCapacity ||
             encoded[i].length + 1 > records[i].textCapacity
         )
             return null;
+    }
     const packet = new Uint32Array(previous.length),
         raw = new Uint8Array(packet.buffer);
     // Construction from an iterable walks every scalar; set copies in native
     // code, keeping forced-collection work independent of the packet length.
     packet.set(previous);
     for (let i = 0; i < records.length; i++) {
+        serviceScene();
         const offset = records[i].offsets[0];
         raw.set(encoded[i], offset);
         raw[offset + encoded[i].length] = 0;

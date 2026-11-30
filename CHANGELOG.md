@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Service the existing native GTK context at elapsed checkpoints during private
+  synchronous layout and scene-packet construction, including growing desktop
+  logs. Preserve scene bytes, controls, rollback and normal JS event order;
+  deterministic work bounds pass, while hosted native deadline acceptance remains
+  pending ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Correct the private X11 desktop fixture's reparented-client click origin with
   native coordinate translation and client-local pointer verification. Wait for
   Xvfb's standard readiness notification before the live protocol check, retaining

@@ -1,7 +1,9 @@
 import { state } from "nona:internal/gui-elements";
+import { serviceScene } from "nona:internal/gui-scene";
 
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 function extent(element, axis, available) {
+    serviceScene();
     const s = state(element),
         p = s.props,
         name = axis === 0 ? "width" : "height";
@@ -58,6 +60,7 @@ export function scene(root, width, height) {
     const clips = new Map(),
         textRecords = new Map();
     const push = (op, args = [], text = "", family = "", font = "") => {
+        serviceScene();
         if (commands.length >= 16384)
             throw new RangeError("GUI scene command capacity exceeded");
         const command = { op, args, text, family, font };
