@@ -430,6 +430,22 @@ The helper's failure traceback retains expected/observed screen and device point
 expected XID, raw root/child XIDs, mapped path and exact stage. Native receipts
 preserve the attempt even if the GTK event assertion fails. The hosted jobs
 install test-only `python3-xlib`; this adds no application dependency.
+
+Those four hosted installers share `install_ubuntu_deps.py`. It copies the
+runner's APT sources into a temporary configuration, retaining suites,
+components, architectures and signing options. Only Ubuntu archive URIs become
+APT `mirror+file` lists: the original URI has priority 1, followed by
+`https://ftp.osuosl.org/pub/ubuntu/` at priority 2. Ubuntu
+[lists this mirror](https://packages.ubuntu.com/da/noble/all/python3-xlib/download);
+APT's [native mirror transport](https://manpages.ubuntu.com/manpages/noble/man1/apt-transport-mirror.1.html)
+fails over per file, with one retry and 15-second HTTP/HTTPS timeouts. APT still
+authenticates the archive metadata and checks each selected package's filename,
+size and digest. Update or install failure fails setup. System source files,
+requested dependencies and the separate headless/Ubuntu 20.04 route are unchanged.
+`test_desktop_apt.py` checks source preservation and failure propagation; its
+hosted Linux transport fixture checks the healthy primary, a missing primary
+payload and rejection of a corrupt fallback using an independent expected hash.
+
 Xvfb startup waits for its `-displayfd` notification before a genuine `xdpyinfo`
 check within the same eight-second budget. See the concise
 [faa2ae93 failure analysis](x11-openbox-faa2.md); hosted validation is pending.

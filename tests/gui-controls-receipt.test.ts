@@ -172,6 +172,46 @@ test("GUI PR filters end with the Markdown exclusion and retain regression and m
     }
 });
 
+test("hosted GUI installers share authenticated Ubuntu archive failover without reducing validation", () => {
+    const installers = {
+        "gui-bridge.yml": [
+            "libgtk-4-1 libpangoft2-1.0-0 xvfb xauth dbus-x11 python3-pyatspi python3-xlib at-spi2-core xdotool",
+        ],
+        "gui-desktop.yml": [
+            "libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config",
+            "libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-xlib xvfb xdotool openbox wmctrl dbus-x11",
+            "libgtk-4-1 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core imagemagick weston",
+        ],
+    };
+    for (const [file, packages] of Object.entries(installers)) {
+        const source = readFileSync(".github/workflows/" + file, "utf8");
+        const commands = [
+            ...source.matchAll(
+                /test '\$\{\{ runner.environment \}\}' = github-hosted\r?\n\s+sudo python3 tests\/fixtures\/gui\/install_ubuntu_deps.py (.*)/g,
+            ),
+        ].map((match) => match[1]);
+        assert.deepEqual(commands, packages, file);
+        assert.doesNotMatch(source, /sudo apt-get install[^\n]*python3-xlib/);
+    }
+    const desktop = readFileSync(".github/workflows/gui-desktop.yml", "utf8");
+    assert.match(
+        desktop,
+        /sudo apt-get update -qq\r?\n\s+sudo apt-get install -y libgtk-4-1 libpangoft2-1.0-0\r?\n/,
+    );
+    assert.match(
+        desktop,
+        /ubuntu:20\.04 bash \/repo\/scripts\/gui-ubuntu20.sh/,
+    );
+    for (const command of [
+        "npm run format:check",
+        "npm run check:doc-links",
+        "npm --prefix site run check:samples",
+        "npm run compare -- --linux",
+        "bash scripts/gui-baseline.sh",
+    ])
+        assert.ok(desktop.includes(command), command);
+});
+
 test("owned controls PR keeps the full bridge suite and separate replay; only explicit manual requests reduce coverage", () => {
     const workflow = readFileSync(".github/workflows/gui-bridge.yml", "utf8");
     const flag = (name: string, github: any, inputs = {}) => {

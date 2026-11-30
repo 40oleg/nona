@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add bounded native APT mirror failover to the hosted Ubuntu GUI dependency
+  setup, preserving package lists, signed archive verification and native test
+  coverage ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce cold desktop stdout framing with one bounded builtin split when the
   combined decoded input proves every line meets the 4096-unit limit. Keep the
   validating large-chunk fallback and exact 28-record history/counts. Repaint the

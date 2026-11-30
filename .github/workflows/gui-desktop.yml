@@ -72,8 +72,7 @@ jobs:
             - name: Install native desktop and test-only automation
               run: |
                   test '${{ runner.environment }}' = github-hosted
-                  sudo apt-get update -qq
-                  sudo apt-get install -y libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config
+                  sudo python3 tests/fixtures/gui/install_ubuntu_deps.py libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config
             - run: npm ci
             - run: npm run build
             - name: Build compositor-seat driver and application
@@ -105,8 +104,7 @@ jobs:
             - name: Install real GTK and XTest regression dependencies
               run: |
                   test '${{ runner.environment }}' = github-hosted
-                  sudo apt-get update -qq
-                  sudo apt-get install -y libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-xlib xvfb xdotool openbox wmctrl dbus-x11
+                  sudo python3 tests/fixtures/gui/install_ubuntu_deps.py libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-xlib xvfb xdotool openbox wmctrl dbus-x11
             - name: Stationary, moving, identity and focus delivery at both scales
               run: |
                   mkdir -p work/gui-evidence/xtest-input
@@ -133,8 +131,7 @@ jobs:
             - name: Install X11 desktop dependencies
               run: |
                   test '${{ runner.environment }}' = github-hosted
-                  sudo apt-get update -qq
-                  sudo apt-get install -y libgtk-4-1 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core imagemagick weston
+                  sudo python3 tests/fixtures/gui/install_ubuntu_deps.py libgtk-4-1 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core imagemagick weston
             - run: npm ci
             - run: npm run build
             - name: Trace desktop service under forced GC
