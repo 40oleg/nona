@@ -433,18 +433,32 @@ install test-only `python3-xlib`; this adds no application dependency.
 
 Those four hosted installers share `install_ubuntu_deps.py`. It copies the
 runner's APT sources into a temporary configuration, retaining suites,
-components, architectures and signing options. Only Ubuntu archive URIs become
+components, architectures and signing options. Direct Ubuntu archive URIs become
 APT `mirror+file` lists: the original URI has priority 1, followed by
-`https://ftp.osuosl.org/pub/ubuntu/` at priority 2. Ubuntu
+`https://ftp.osuosl.org/pub/ubuntu/` at priority 2. For the runner image's
+`mirror+file:/etc/apt/apt-mirrors.txt` URI, the installer instead stages a readable
+job-private copy of that list. It preserves the original bytes, entries, metadata
+and priorities (cloud archive 1, archive 2, security 3), then appends the independent
+mirror once at a strictly lower priority (4 for that list). An existing unrestricted
+fallback at a lower priority is retained without duplication. Only the private
+source copy points to the staged list; other mirrorlist URIs are left alone. Ubuntu
 [lists this mirror](https://packages.ubuntu.com/da/noble/all/python3-xlib/download);
 APT's [native mirror transport](https://manpages.ubuntu.com/manpages/noble/man1/apt-transport-mirror.1.html)
 fails over per file, with one retry and 15-second HTTP/HTTPS timeouts. APT still
 authenticates the archive metadata and checks each selected package's filename,
-size and digest. Update or install failure fails setup. System source files,
+size and digest. Missing or unsupported runner lists, unusable fallback priorities,
+absence of active supported Ubuntu sources, and update or install failure fail
+setup. System source files and mirrorlists,
 requested dependencies and the separate headless/Ubuntu 20.04 route are unchanged.
-`test_desktop_apt.py` checks source preservation and failure propagation; its
-hosted Linux transport fixture checks the healthy primary, a missing primary
-payload and rejection of a corrupt fallback using an independent expected hash.
+`test_desktop_apt.py` checks the exact Noble runner layout for both AWS and Azure,
+metadata preservation, readable private copies, unchanged originals, direct-URI
+compatibility and failure propagation. Its hosted Linux transport fixture starts
+with that same deb822 URI and three-entry list, then maps the staged URI locations
+to loopback while retaining their priorities. Real APT checks the healthy primary,
+failover after all three original mirrors lack the payload, and rejection of a
+corrupt fallback using an independent expected hash. This small fixture tests the
+transport and digest checks; signed index authentication remains with production
+`apt-get`. Native APT integration runs only on hosted Linux.
 
 Xvfb startup waits for its `-displayfd` notification before a genuine `xdpyinfo`
 check within the same eight-second budget. See the concise
