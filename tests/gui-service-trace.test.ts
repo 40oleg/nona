@@ -7,6 +7,30 @@ import {
 } from "./helpers/gui-service-trace.js";
 
 for (const stress of [false, true]) {
+    test(`GUI actual desktop diagnostic retains stdout/layout/native phases (GC stress ${stress})`, () => {
+        const result = guiServiceProbe(
+            stress,
+            "/tmp/desktop.service.bin",
+            "desktop",
+        );
+        const phases = Object.values(result.phases);
+        for (const phase of [
+            "fixture.appendLog",
+            "fixture.stdout",
+            "managed.render",
+            "managed.scene",
+            "managed.scenePacket",
+            "managed.textScenePacket",
+            "managed.decode",
+            "native.scene",
+            "native.drawText",
+            "nona:gui.service",
+            "node:child_process.run",
+            "timers.pollNetwork",
+        ])
+            assert.ok(phases.includes(phase + ".enter"), phase);
+        assert.equal(result.image[0], 0x7f);
+    });
     test(`GUI service diagnostic cross-links real fixture (GC stress ${stress})`, () => {
         const result = guiServiceProbe(stress, "/tmp/controls.service.bin");
         assert.equal(result.bytes, serviceTraceBytes);

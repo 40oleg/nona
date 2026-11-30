@@ -72,7 +72,7 @@ w.dispose();`,
 
 // This double tests only the JS wrapper. Native ownership and GTK dispatch
 // have separate executable tests below; a fake display establishes neither.
-function managed() {
+function managed(batch = false) {
     let poller: any,
         failure = 0,
         next = 0;
@@ -104,7 +104,14 @@ function managed() {
             } else if (buffer[0] === 2) {
                 assert.equal(live.get(buffer[1]!), buffer[2]);
                 live.delete(buffer[1]!);
-            } else if (buffer[0] === 3) {
+                for (let i = events.length - 1; i >= 0; i--)
+                    if (
+                        events[i]![0] === buffer[1] &&
+                        events[i]![1] === buffer[2]
+                    )
+                        events.splice(i, 1);
+            } else if (buffer[0] === 3 || (batch && buffer[0] === 14)) {
+                if (buffer[0] === 14 && events[0]?.[2] === 1) return 0;
                 const event = events.shift();
                 if (!event) return 0;
                 const [
@@ -328,6 +335,77 @@ test("GUI detaches terminal sessions before handlers, reopen and listener except
     );
     assert.equal(handled, 1);
     w.dispose();
+});
+
+test("GUI earlier resize callback cannot reuse another window's pending terminal slot", () => {
+    const m = managed(true);
+    let third: any,
+        closed = 0;
+    const first = new m.Window({
+        onEvent() {
+            third = new m.Window().open();
+        },
+    }).open();
+    const second = new m.Window({
+        onEvent(e: any) {
+            if (e.type === "close") closed++;
+        },
+    }).open();
+    m.events.push([0, 1, 2, 800, 600], [1, 1, 1]);
+    for (let turn = 0; turn < 3; turn++) {
+        const n = m.poller.poll(0);
+        for (let i = 0; i < n; i++) m.poller.run(i);
+    }
+    assert.equal(closed, 1);
+    assert.equal(second.isOpen, false);
+    assert.equal(third.isOpen, true);
+    assert.equal(m.poller.active(), 2);
+    second.close();
+    second.open();
+    assert.equal(second.inspectSurface().slot, 1);
+    assert.equal(second.inspectSurface().session, 2);
+    second.dispose();
+    first.dispose();
+    third.dispose();
+    assert.equal(m.poller.active(), 0);
+});
+
+test("GUI exclusive terminal callback can dispose another closing session without discarding other windows", () => {
+    const m = managed(true),
+        seen: string[] = [];
+    let second: any;
+    const first = new m.Window({
+        onEvent() {
+            seen.push("first");
+            second.dispose();
+        },
+    }).open();
+    second = new m.Window({
+        onEvent() {
+            assert.fail("disposed terminal callback");
+        },
+    }).open();
+    const third = new m.Window({
+        onEvent(e: any) {
+            seen.push(e.type);
+        },
+    }).open();
+    m.events.push([0, 1, 1], [1, 1, 1], [2, 1, 2, 800, 600]);
+    assert.equal(m.poller.poll(0), 1);
+    const before = m.calls.length;
+    m.poller.run(0);
+    assert.equal(m.poller.poll(0), 1);
+    m.poller.run(0);
+    assert.deepEqual(seen, ["first", "resize"]);
+    assert.equal(
+        m.calls.slice(before).filter((packet: number[]) => packet[0] === 2)
+            .length,
+        1,
+        "the other closing native slot stays owned until explicit disposal",
+    );
+    assert.equal(m.poller.active(), 1);
+    first.dispose();
+    third.dispose();
 });
 
 test("GUI poll clamps waits to the outer timer budget and does no work after last disposal", () => {
@@ -663,6 +741,30 @@ stats(0,1,2);console.log('reuse',open(),cmd[1],cmd[2]);send(2);
 `,
                 "full -2\n32 32 32\nreuse 0 0 2\n",
                 gcStress,
+            );
+        },
+    );
+    test(
+        `GUI buffered terminal retains another window until earlier callbacks finish (GC stress ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            expectProbe(
+                `${guiWrapper}
+let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
+let third=null,closed=0;
+const first=new Window({onEvent(e){if(e.type==='resize'&&!third){
+    console.log('owned',second.inspectSurface().mapped);
+    third=new Window().open();console.log('third',third.inspectSurface().slot);
+}}}).open();
+const second=new Window({onEvent(e){if(e.type==='close')closed++;}}).open();
+for(let turn=0;turn<8;turn++){const n=loop.poll(0);for(let i=0;i<n;i++)loop.run(i);}
+console.log('close',closed,first.isOpen,second.isOpen,third.isOpen,loop.active());
+second.close();const reused=new Window().open();
+console.log('reused',reused.inspectSurface().slot,reused.inspectSurface().session);
+first.dispose();third.dispose();reused.dispose();console.log('active',loop.active());`,
+                "owned true\nthird 2\nclose 1 true false true 2\nreused 1 2\nactive 0\n",
+                gcStress,
+                { closeOnIteration: 1, closeSlot: 1, surface: true },
             );
         },
     );

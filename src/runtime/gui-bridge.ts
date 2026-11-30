@@ -385,6 +385,12 @@ export function guiHelpers(): RuntimeBuilder {
         a.jcc("e", create);
         a.cmp("rax", 3);
         a.jcc("e", poll);
+        // Buffered take shares event priority/ownership with poll, but never
+        // pumps GLib, samples allocations or sleeps. Managed poll snapshots a
+        // bounded batch before callbacks can mutate native state.
+        const take = a.unique("take");
+        a.cmp("rax", 14);
+        a.jcc("e", take);
         const service = a.unique("service");
         a.cmp("rax", 12);
         a.jcc("e", service);
@@ -653,6 +659,10 @@ export function guiHelpers(): RuntimeBuilder {
         a.store(slot(96), "rax");
         a.call("gui.service");
         a.call("gui.sample");
+        a.label(take);
+        a.load("rax", mem("init"));
+        a.cmp("rax", 1);
+        a.jcc("ne", success);
         a.mov("rax", guiSlots);
         a.store(slot(88), "rax");
         const scan = a.unique("scan"),
@@ -708,6 +718,18 @@ export function guiHelpers(): RuntimeBuilder {
         a.mov("rax", 3);
         a.jmp(emit);
         a.label(terminal);
+        // A terminal take releases its native slot. Never prefetch it ahead
+        // of earlier managed callbacks: one may open a different window or
+        // inspect this still-owned session. Leave it first for ordinary poll.
+        a.load("rdx", slot(72));
+        a.load("rax", { base: "rdx" }, 32);
+        a.cmp("rax", 14);
+        const terminalPoll = a.unique("terminalPoll");
+        a.jcc("ne", terminalPoll);
+        a.load("rax", { base: "rdx", disp: 4 }, 32);
+        a.store(mem("cursor"), "rax");
+        a.jmp(success);
+        a.label(terminalPoll);
         a.mov("rcx", "r10");
         a.call("gui.destroy");
         a.mov("rax", 1);
@@ -766,6 +788,10 @@ export function guiHelpers(): RuntimeBuilder {
         a.add("r11", 1);
         a.cmp("r11", guiSlots);
         a.jcc("b", overLoop);
+        a.load("r10", slot(72));
+        a.load("rax", { base: "r10" }, 32);
+        a.cmp("rax", 14);
+        a.jcc("e", success);
         api(a, "g_get_monotonic_time");
         a.load("rcx", slot(96));
         a.sub("rcx", "rax");

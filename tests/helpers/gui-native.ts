@@ -110,6 +110,7 @@ type Options = {
     busy?: boolean;
     dispatchMicros?: number;
     closeOnIteration?: number;
+    closeSlot?: number;
     widthFromIterations?: boolean;
     iterationWait?: number;
     render?: boolean;
@@ -390,7 +391,10 @@ export function guiProbe(
                 const done = a.unique("noClose");
                 a.cmp("rax", options.closeOnIteration);
                 a.jcc("ne", done);
-                a.lea("rsi", { rip: "gui.records" });
+                a.lea("rsi", {
+                    rip: "gui.records",
+                    addend: (options.closeSlot ?? 0) * R.size,
+                });
                 a.load("rdi", { base: "rsi", disp: R.window });
                 a.call("gui.closeCallback");
                 a.cmp("rax", 1);

@@ -15,6 +15,11 @@ on:
             - ".github/workflows/gui-desktop.yml"
             - "!**/*.md"
     workflow_dispatch:
+        inputs:
+            service_diagnostic:
+                description: "Separate X11 scale-2 GC desktop service replay (canonical rows remain authoritative)"
+                type: boolean
+                default: false
 permissions:
     contents: read
     pull-requests: read
@@ -88,6 +93,56 @@ jobs:
               with:
                   name: gui-desktop-${{ matrix.backend }}-${{ matrix.scale }}-${{ matrix.gc }}
                   path: work/gui-evidence
+    xtest-input:
+        needs: metadata
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        steps:
+            - uses: actions/checkout@v4
+            - name: Install real GTK and XTest regression dependencies
+              run: |
+                  test '${{ runner.environment }}' = github-hosted
+                  sudo apt-get update -qq
+                  sudo apt-get install -y libgtk-4-1 gir1.2-gtk-4.0 python3-gi xvfb xdotool dbus-x11
+            - name: Stationary, moving, identity and focus delivery at both scales
+              run: |
+                  mkdir -p work/gui-evidence/xtest-input
+                  dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1200x24 -screen 1 1600x1200x24 -ac' python3 -B tests/fixtures/gui/xtest_click.py work/gui-evidence/xtest-input/receipts.json
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: gui-xtest-input
+                  path: work/gui-evidence/xtest-input
+    desktop-service-diagnostic:
+        if: >-
+            (github.event_name == 'workflow_dispatch' && inputs.service_diagnostic) ||
+            (github.event_name == 'pull_request' && github.event.pull_request.number == 671 &&
+            github.head_ref == 'nona/issue-664' && github.event.pull_request.head.repo.full_name == github.repository)
+        needs: metadata
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - name: Install X11 desktop dependencies
+              run: |
+                  test '${{ runner.environment }}' = github-hosted
+                  sudo apt-get update -qq
+                  sudo apt-get install -y libgtk-4-1 libpangoft2-1.0-0 xvfb x11-utils xdotool dbus-x11 python3-pyatspi at-spi2-core imagemagick weston
+            - run: npm ci
+            - run: npm run build
+            - name: Trace desktop service under forced GC
+              run: |
+                  node tests/fixtures/gui/build-service-diagnostic.mjs work/gui-evidence/desktop-service-diagnostic on
+                  python3 tests/fixtures/gui/desktop.py launch --backend x11 --scale 2 --binary work/gui-evidence/desktop-service-diagnostic/desktop --output work/gui-evidence/desktop-service-diagnostic --service-diagnostic
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: gui-desktop-x11-2-on-service-diagnostic
+                  path: work/gui-evidence/desktop-service-diagnostic
     validation:
         needs: metadata
         runs-on: ubuntu-24.04

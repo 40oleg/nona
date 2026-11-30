@@ -328,6 +328,32 @@ intervals through the driver's last live cleanup observation, not completed
 service durations. Overflow limits all correlation to the last retained event;
 `capture_status: empty` means no native service evidence was captured.
 
+The GUI desktop workflow runs a separate job on PR #671 or when its
+manual `service_diagnostic` input is enabled. This job runs one
+X11/scale-2/GC-on replay in an independent job. It builds
+the unchanged `site/samples/gui.linux.mjs` via `build-service-diagnostic.mjs` and
+writes `desktop.service.bin`, its schema and decoded JSON beside the separate
+image, source, discovery and stdout receipts. Phases include the actual stdout
+callback, StringDecoder, appendLog, layout/packet writers and native text drawing.
+The 33-node snapshot, 800 ms per-call cap, eight-second observation budget and
+real child/rendering workloads remain authoritative. The replay writes
+`DIAGNOSTIC.json` only if its own full assertions succeed; it cannot write a
+canonical `PASS.json` or overwrite canonical evidence. Overflow and unfinished
+phases retain their existing censored/unfinished meaning. No hosted replay has
+yet established that batching fixes the pre-input scale-2 accessibility gap.
+
+The separate `xtest-input` hosted job runs `xtest_click.py` with real GTK windows
+under two-screen Xvfb. Both scales exercise stationary and moving pointers,
+nonzero origins, wrong coordinates/screen, focus theft, overlapping foreign
+windows, distinct XIDs and destroy/reopen. It records actual gesture/button
+delivery and application focus, including absence of delivery after rejection,
+in `gui-xtest-input/receipts.json`. It does not replace canonical Nona input or
+focus receipts, or any of the eight desktop rows. The shared click helper uses
+one three-second deadline for motion, verification and physical click; subprocess
+timeouts use only the remaining budget. It never uses xdotool's departure wait
+or a window-directed synthetic click. These real-display cases have not run on
+the Windows host; their hosted outcome remains pending.
+
 - `layout.json`: independently specified logical bounds at 200×120 and 240×160.
 - `pixels.json`: analytically specified interior ARGB pixels for clipping,
   drawing and the image, replayed by real Cairo at device scales 1 and 2.

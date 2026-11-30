@@ -1564,3 +1564,57 @@ def x11_point(bounds, frame, geometry):
     y = bounds.y - frame.y + bounds.height / 2
     assert 0 <= x < frame.width and 0 <= y < frame.height, "control outside GTK frame"
     return [round(x * scale), round(y * scale)]
+
+
+def x11_click(wid, point, geometry, run, *, pid, title):
+    """One bounded XTest transaction; observations never authorize XSendEvent.
+
+    Older xdotool --sync always waits for departure; newer versions guard it
+    by comparing old ROOT coordinates/screen with unconverted inputs. Window-
+    relative stationary targets can therefore hang. Use root device coordinates
+    without that wait, and require current ownership, geometry and focus.
+    """
+    until = time.monotonic() + 3
+
+    def remaining():
+        left = until - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("X11 move/verification/click deadline exhausted")
+        return left
+
+    def invoke(*args, output=True):
+        result = run(["xdotool", *map(str, args)], timeout=remaining(),
+                     **({"capture_output": True, "text": True} if output else {}))
+        remaining()  # A late successful return cannot authorize another step.
+        return result.stdout.strip() if output else None
+
+    def shell(*args):
+        return dict(line.split("=", 1) for line in invoke(*args).splitlines())
+
+    def identity():
+        current = shell("getwindowgeometry", "--shell", wid)
+        for field in ["WINDOW", "X", "Y", "WIDTH", "HEIGHT", "SCREEN"]:
+            assert int(current[field]) == int(geometry[field]), "X11 window geometry changed"
+        assert int(current["WINDOW"]) == int(wid), "X11 window identity changed"
+        assert int(invoke("getwindowpid", wid)) == pid, "X11 window PID changed"
+        assert invoke("getwindowname", wid) == title, "X11 window title changed"
+        assert int(invoke("getwindowfocus", "-f")) == int(wid), "X11 window lost focus"
+        return current
+
+    identity()
+    assert len(point) == 2 and all(isinstance(v, int) for v in point), "invalid X11 device target"
+    assert 0 <= point[0] < int(geometry["WIDTH"]) and 0 <= point[1] < int(geometry["HEIGHT"]), "X11 target outside window"
+    expected = [int(geometry[axis]) + point[i] for i, axis in enumerate(["X", "Y"])]
+    screen = int(geometry["SCREEN"])
+    before = shell("getmouselocation", "--shell")
+    moved = [int(before[axis]) for axis in ["X", "Y", "SCREEN"]] != [*expected, screen]
+    if moved:
+        invoke("mousemove", "--screen", screen, *expected, output=False)
+    current = identity()
+    position = shell("getmouselocation", "--shell")
+    assert [int(position[axis]) for axis in ["X", "Y", "SCREEN"]] == [*expected, screen], "X11 pointer did not reach requested device position"
+    assert int(position["WINDOW"]) == int(wid), "X11 pointer is over another window"
+    assert int(invoke("getwindowfocus", "-f")) == int(wid), "X11 window lost focus"
+    invoke("click", "1", output=False)
+    return {**position, "before": before, "moved": moved, "verified_geometry": current,
+            "verified_pid": pid, "verified_title": title, "verified_focus": str(wid)}

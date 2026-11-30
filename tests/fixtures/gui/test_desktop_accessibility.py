@@ -1319,6 +1319,134 @@ class Driver(unittest.TestCase):
                 x11_point(bounds, frame, geometry)
 
 
+class X11ClickDriver(unittest.TestCase):
+    """Deadline/fault injection only; xtest_click.py checks actual X11 delivery."""
+    def setUp(self):
+        self.now, self.delay, self.commands = 0.0, 0.01, []
+        self.geometry = dict(WINDOW="42", X="80", Y="60", WIDTH="400", HEIGHT="340", SCREEN="0")
+        self.position = dict(X="251", Y="91", SCREEN="0", WINDOW="42")
+        self.pid, self.title, self.focus = "1234", "Nona controls probe", "42"
+        self.after_motion = lambda: None
+        self.after_position = lambda: None
+
+    def command(self, command, **kwargs):
+        self.commands.append(command)
+        left = kwargs["timeout"]
+        if left < self.delay:
+            self.now += left
+            raise TimeoutError("remaining click budget")
+        self.now += self.delay
+        operation = command[1]
+        value = ""
+        if operation == "getwindowgeometry": value = self.geometry
+        elif operation == "getwindowpid": value = self.pid
+        elif operation == "getwindowname": value = self.title
+        elif operation == "getwindowfocus": value = self.focus
+        elif operation == "getmouselocation":
+            value = dict(self.position)
+            self.after_position()
+        elif operation == "mousemove":
+            self.assertEqual(command[2:4], ["--screen", "0"])
+            self.position.update(X=command[4], Y=command[5], SCREEN="0", WINDOW="42")
+            self.after_motion()
+        if isinstance(value, dict): value = "\n".join(k + "=" + v for k, v in value.items())
+        return SimpleNamespace(stdout=value)
+
+    def click(self, run=None):
+        with patch.object(access.time, "monotonic", lambda: self.now):
+            return access.x11_click("42", [171, 31], dict(self.geometry), run or self.command,
+                                    pid=1234, title="Nona controls probe")
+
+    def assert_no_click(self):
+        self.assertFalse(any(command[1] == "click" for command in self.commands))
+
+    def test_stationary_and_moving_clicks_use_root_device_position_and_one_button(self):
+        for start in [dict(self.position), dict(X="1", Y="2", SCREEN="1", WINDOW="9")]:
+            self.position, self.commands = start, []
+            result = self.click()
+            self.assertEqual([result[k] for k in ["X", "Y", "SCREEN", "WINDOW"]], ["251", "91", "0", "42"])
+            self.assertEqual([c for c in self.commands if c[1] == "click"], [["xdotool", "click", "1"]])
+            self.assertEqual(len([c for c in self.commands if c[1] == "mousemove"]), int(result["moved"]))
+
+    def test_one_absolute_three_second_budget(self):
+        self.delay = 2.9
+        with self.assertRaises(TimeoutError): self.click()
+        self.assertLessEqual(self.now, 3)
+        self.assert_no_click()
+
+    def test_motion_and_position_verification_share_the_remaining_budget(self):
+        self.position["X"] = "1"
+        def expensive(command, **kwargs):
+            self.delay = 2.9 if command[1] in ["mousemove", "getmouselocation"] else 0
+            # The initial pointer read is cheap; motion and final verification
+            # reproduce the old 2.9 + 2.9 + 2.9-second authorization bug.
+            if command[1] == "getmouselocation" and not any(c[1] == "mousemove" for c in self.commands):
+                self.delay = 0
+            return self.command(command, **kwargs)
+        with self.assertRaises(TimeoutError): self.click(expensive)
+        self.assertLessEqual(self.now, 3)
+        self.assert_no_click()
+
+    def test_stationary_foreign_window_is_rejected_without_motion_or_button(self):
+        self.position["WINDOW"] = "99"
+        with self.assertRaisesRegex(AssertionError, "another window"): self.click()
+        self.assert_no_click()
+        self.assertFalse(any(c[1] == "mousemove" for c in self.commands))
+
+    def test_late_success_and_deadline_after_move_do_not_authorize_click(self):
+        for at in [1, 5, 6, 10, 11, 12]:
+            self.setUp()
+            self.position["X"] = "1"
+            def late(command, **kwargs):
+                result = self.command(command, **kwargs)
+                if len(self.commands) == at: self.now = 3.01
+                return result
+            with self.subTest(at=at), self.assertRaises(TimeoutError): self.click(late)
+            self.assert_no_click()
+
+    def test_wrong_position_screen_and_foreign_window_are_rejected(self):
+        for field, value in [("X", "250"), ("SCREEN", "1"), ("WINDOW", "99")]:
+            self.setUp()
+            self.position["X"] = "1"
+            self.after_motion = lambda: self.position.update({field: value})
+            with self.subTest(field=field), self.assertRaisesRegex(AssertionError, "X11 pointer"):
+                self.click()
+            self.assert_no_click()
+
+    def test_geometry_identity_and_focus_are_checked_again_after_motion(self):
+        for field in ["origin", "size", "window", "pid", "title", "focus"]:
+            self.setUp()
+            self.position["X"] = "1"
+            def steal():
+                if field == "origin": self.geometry["X"] = "81"
+                elif field == "size": self.geometry["WIDTH"] = "401"
+                elif field == "window": self.geometry["WINDOW"] = "99"
+                elif field == "pid": self.pid = "9999"
+                elif field == "title": self.title = "replacement"
+                else: self.focus = "99"
+            self.after_motion = steal
+            with self.subTest(field=field), self.assertRaisesRegex(AssertionError, "X11 window"):
+                self.click()
+            self.assert_no_click()
+
+    def test_focus_theft_after_final_position_is_rejected(self):
+        queries = [0]
+        def steal():
+            queries[0] += 1
+            if queries[0] == 2: self.focus = "99"
+        self.after_position = steal
+        with self.assertRaisesRegex(AssertionError, "focus"): self.click()
+        self.assert_no_click()
+
+    def test_command_failure_never_retries_or_clicks(self):
+        def fail(command, **kwargs):
+            result = self.command(command, **kwargs)
+            if command[1] == "getwindowname": raise RuntimeError("BadWindow")
+            return result
+        with self.assertRaisesRegex(RuntimeError, "BadWindow"): self.click(fail)
+        self.assert_no_click()
+
+
 class WireDriver(unittest.TestCase):
     """GTK-shaped lazy exports; libatspi never resolves an owned child."""
     def setUp(self):

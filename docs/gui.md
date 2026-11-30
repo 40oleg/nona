@@ -252,10 +252,19 @@ Window commands supply 2048 elements; scene commands supply a larger packet. Wor
 Bytes 64..575 hold a NUL-terminated UTF-8 title (512 bytes). Operations are
 1 create/present, 2 destroy/discard, 3 poll/take, 4 present, 5 resize, 6 replace scene,
 7 focus control, 8 choose folder, 9 cancel request, 10 replace shortcuts,
-11 inspect the mapped native surface, 12 service the native context only.
+11 inspect the mapped native surface, 12 service the native context only,
+13 inspect a control's native allocation, 14 take an already-buffered event.
 Operation 12 never takes a queued event, samples/removes a window, requests
 sleep or invokes a managed callback. Its caller must retain the ordinary
 poll/take/run path for event delivery and resource cleanup.
+Operation 14 uses operation 3's priority (terminal/allocation, chooser, input
+FIFO, overflow), copying text and releasing event-payload ownership exactly once.
+At a terminal record it stops without consuming or destroying the window and
+retains that cursor for the next ordinary poll. Operation 3 alone extracts and
+destroys a terminal window; its managed close record is dispatched exclusively.
+Thus an earlier callback cannot open another window into a still-managed
+terminal session's slot. Operation 14 never dispatches GLib, samples windows or
+sleeps, including when empty or stopped at a terminal record.
 Create writes slot/generation; poll writes event fields. Return is 0 (success
 or no event), 1 (one event), -1 (initialization), -2 (capacity/generation),
 -3 (stale/invalid command), -4 (partial creation), -5 (wrong thread),
@@ -348,7 +357,7 @@ calls must use [rootedFn](../src/runtime/root-scope.ts) and follow
 `__nonaIoLoop` registers one GUI poller. Poll and service-only commands dispatch
 nonblocking default-context iterations until idle or a two-millisecond elapsed
 service budget expires. An individual GLib iteration cannot be preempted.
-Poll then samples live windows and extracts at most one event. When idle it
+The native poll then samples live windows and extracts at most one event. When idle it
 sleeps via GLib for at most 10 ms, reduced by the
 relative timeout and the absolute timer deadline supplied by
 [the timer loop](../src/lib/runtime/timers.js). The wrapper recomputes the
@@ -360,12 +369,32 @@ real-time guarantees about OS scheduling or time spent in GTK callbacks.
 The [timer/event-loop contract](host-apis.md#timers-and-the-event-loop) provides
 elapsed service checkpoints between managed phases. Service queues native
 input, close and chooser notifications without taking them or replacing the
-managed event already awaiting delivery. The GUI hook does nothing after the
+managed batch already awaiting delivery. The GUI hook does nothing after the
 last window and pending chooser have been released. Callback/job order and
 exception routing remain on the ordinary dispatch path. This uses bounded
 [GLib iteration](https://docs.gtk.org/glib/main-loop.html), not a nested
 `g_main_loop_run`; [GTK thread affinity](https://docs.gtk.org/gtk4/section-threading.html)
 is maintained. A GLib source's own unbounded callback can still block the thread.
+
+The managed GUI poller snapshots at most eight events: one native poll followed
+by buffered takes, before application callbacks run. Every entry owns its text
+and scalar data independently of the shared command packet. The scheduler uses
+its existing `run(i)` loop and Promise/nextTick checkpoint for each callback,
+then gives other ready pollers and due timers a turn. This is a record bound,
+not a wall-clock callback limit. Reentrant polling cannot replace an unfinished
+batch; the last entry releases its batch before calling application code.
+Each dispatch revalidates session identity, control epoch/disposal and state
+revision; chooser cancellation is checked when its entry runs. Callback changes
+and native service may queue later work, which waits for another snapshot.
+Terminal records end extraction and run alone; pending terminal windows retain
+native ownership through all preceding callbacks. The
+[cross-window regression](../tests/gui-bridge.test.ts) checks inspecting B and
+opening C from A's resize callback before B's close, eventual slot reuse and
+balanced active counts, in managed checks and native CPU probes in both GC modes.
+The [backlog and lifetime regressions](../tests/gui-controls.test.ts) exercise
+the production native FIFO and scheduler with a READY second poller, nine
+records, per-callback jobs and a counter of full mixed turns. Buffered-take
+probes also check that extra entries never pump GTK or request GDK sleeps.
 
 ## Validation and acceptance receipts
 
@@ -1429,6 +1458,79 @@ existing first/second modal and after-folder progress, before another key or
 close/reopen. These natural workload barriers keep a delayed GTK default
 activation from satisfying the next key. The final total is checked again
 after lifecycle completion; no timer or idle wait is added.
+
+### Buffered FIFO and stationary pointer failures at 5b0dc435 (#664)
+
+The [bridge job](https://github.com/40oleg/nona/actions/runs/46328738497/job/141553520787)
+and [REST artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15337939960)
+retain the authoritative and separately instrumented failures. Saved excerpts
+remain in `work/gtk-input-fifo-5b0dc435`; no historical outcome is replaced.
+The ordinary X11 driver reached the first chooser and its progress checks, then
+timed out in `xdotool mousemove --sync --window 2097156 171 31 click 1` while
+revisiting the entry. Its previous entry click requested the same coordinates.
+The saved successful clicks report a 400×340 XID at root origin (0, 0), screen 0;
+they do not record the pointer at the failed command. A stationary pointer is
+therefore an inference, not a measured cause of that canonical timeout.
+[Older xdotool](https://github.com/jordansissel/xdotool/blob/v3.20160805.1/cmd_mousemove.c#L203-L209)
+always waits for departure; the
+[newer guard](https://github.com/jordansissel/xdotool/blob/master/cmd_mousemove.c#L177-L216)
+compares previous root coordinates/screen against unconverted window-relative
+inputs. A stationary target at nonzero origin or a screen mismatch can enter a
+wait for movement that the request will not produce.
+
+Both drivers now use one absolute three-second deadline for the entire shared
+move/verify/click helper, passing only its remaining budget to each subprocess.
+They recheck XID geometry, PID, title and input focus before and after motion,
+read the actual root position and screen, and move with explicit root device
+coordinates only when necessary. The final pointer must be over that exact XID
+with the expected position/screen and current focus before one physical XTest
+click. No departure wait, target retry or synthetic window-directed click is
+used. Their existing live accessibility validation and application input/focus
+receipts remain required, and Weston uses its independent compositor-seat path.
+Display-free regressions exercise deadlines, late replies, focus/ownership and
+command failures. The separate [real GTK/XTest cases](../tests/fixtures/gui/xtest_click.py)
+use actual xdotool commands, two X screens, nonzero origins, scales 1 and 2,
+moving/stationary pointers, displaced targets, focus theft, overlapping foreign
+windows, distinct windows and reopening; GtkGestureClick/button/focus observations
+verify delivery or its absence. Their separately retained `gui-xtest-input`
+artifact and all canonical results still require hosted execution.
+
+The stressed authoritative run instead missed delivery of the genuine empty
+AT-SPI edit before composition. Its separate service replay reached Return but
+failed that activation observation at monotonic 485005–493005 ms. Native FIFO
+takes during that interval produced codes `13,9,8,7,10,9,10`, approximately
+1.1 seconds apart. The button keydown/up and delayed activation were already
+reserved; activation remained behind the older records at cleanup. The replay
+retained 4003 records with zero drops, 35 dispatched GLib iterations totalling
+23.4 ms and 7976.3 ms outside native polling during the witness. These are replay
+measurements, not instrumentation of the canonical process. Like the earlier
+fd822ec9 record, they establish a ready-event throughput problem that the
+previous allocation reduction alone did not solve.
+
+The bounded snapshot described above addresses the actual shared queue, across
+all event types. A native CPU regression reserves nine real callback records
+and registers a second poller that is always READY. Before the repair, the ninth
+record followed eight full mixed turns; afterward it follows one, after the
+first eight GUI callbacks. Both GC modes verify independent event objects,
+unchanged FIFO, a real Promise and nextTick checkpoint per callback, child
+progress after the batch and timer progress. This is deterministic work evidence;
+it does not establish native desktop latency or a canonical bridge pass.
+
+The independent [scale-2/GC desktop job](https://github.com/40oleg/nona/actions/runs/46328738407/job/141559278145)
+and [REST artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15338782266)
+retain a different failure: ready at about 54.4 seconds of process time and a
+mapped native surface, then the first root GetAll exceeded its 800 ms cap after
+a successful PID reply (802 ms total). No input or completed child stdout
+callback had yet been observed. Batching ready input does not explain that gap.
+PR #671 and the manual `service_diagnostic` workflow input run a separate
+X11/scale-2/GC-on replay of the identical desktop source, with stdout callback,
+StringDecoder, log append, layout/packet, native rendering and scheduler phases.
+It retains the full 33-node snapshot, original query/observation caps, child load,
+pixels and four chooser actions. Its separate `desktop-service-diagnostic`
+directory contains source/image/schema/raw/decoded traces and can write only
+`DIAGNOSTIC.json`, never a canonical `PASS.json`. All eight canonical rows and
+the uninstrumented bridge remain required. No new hosted result is claimed;
+remote dispatch/push was excluded from this local repair.
 
 | Acceptance evidence                                                           | Current result                           |
 | ----------------------------------------------------------------------------- | ---------------------------------------- |

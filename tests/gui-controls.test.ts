@@ -37,6 +37,8 @@ function managed() {
         revision?: number;
         width?: number;
         height?: number;
+        x?: number;
+        y?: number;
     }[] = [];
     const calls: Uint32Array[] = [];
     const context: any = {
@@ -58,7 +60,7 @@ function managed() {
                 p[1] = 0;
                 p[2] = ++generation;
             }
-            if (p[0] !== 3 || !events.length) return 0;
+            if ((p[0] !== 3 && p[0] !== 14) || !events.length) return 0;
             const e = events.shift()!;
             p[1] = 0;
             p[2] = generation;
@@ -73,6 +75,11 @@ function managed() {
             const bytes = new TextEncoder().encode(e.text || "");
             p[14] = bytes.length;
             new Uint8Array(p.buffer).set(bytes, 64);
+            if (e.x !== undefined) {
+                const view = new DataView(p.buffer);
+                view.setFloat32(28, e.x, true);
+                view.setFloat32(32, e.y!, true);
+            }
             return 1;
         },
     };
@@ -99,10 +106,147 @@ function managed() {
             return poller;
         },
         drain() {
-            if (poller.poll(0)) poller.run();
+            const n = poller.poll(0);
+            for (let i = 0; i < n; i++) poller.run(i);
         },
     };
 }
+
+test("GUI batch owns text, excludes new work and rejects reentrant replacement", () => {
+    const m = managed(),
+        entry = new m.Element("entry"),
+        w = new m.Window().setRoot(entry).open();
+    const seen: string[] = [];
+    entry.on("input", (e: any) => {
+        seen.push(e.text);
+        m.events.push({ code: 5, id: entry.id, text: "later" });
+        if (seen.length < 3) {
+            const before = m.calls.length;
+            assert.equal(m.poller.poll(10), 0);
+            assert.equal(
+                m.calls.length,
+                before,
+                "nested poll cannot take or service ready work",
+            );
+        }
+        m.poller.service();
+        w.show(); // overwrite the shared packet between owned entries
+    });
+    for (const text of ["日本語", "", "é 🐈"])
+        m.events.push({ code: 5, id: entry.id, text });
+    assert.equal(m.poller.poll(0), 3);
+    m.poller.run(1); // an out-of-order/duplicate index cannot take another record
+    m.poller.run(0);
+    m.poller.run(0);
+    m.poller.run(1);
+    m.poller.run(2);
+    assert.deepEqual(seen, ["日本語", "", "é 🐈"]);
+    assert.equal(
+        m.events.length,
+        3,
+        "newly arriving records wait for the next batch",
+    );
+    w.dispose();
+});
+
+test("GUI batch revalidates revisions, detached controls and reopened sessions per callback", () => {
+    for (const action of ["revision", "detach", "dispose", "reopen"]) {
+        const m = managed(),
+            entry = new m.Element("entry"),
+            button = new m.Element("button"),
+            root = new m.Element("column", {}, [button, entry]),
+            w = new m.Window().setRoot(root).open();
+        let inputs = 0;
+        entry.on("input", () => inputs++);
+        button.on("activate", () => {
+            if (action === "revision") entry.update({ text: "application" });
+            if (action === "detach") root.setChildren([button]);
+            if (action === "dispose") entry.dispose();
+            if (action === "reopen") {
+                w.close();
+                w.open();
+            }
+        });
+        m.events.push(
+            { code: 4, id: button.id },
+            { code: 5, id: entry.id, text: "stale" },
+        );
+        assert.equal(m.poller.poll(0), 2);
+        m.poller.run(0);
+        m.poller.run(1);
+        assert.equal(inputs, 0, action);
+        w.dispose();
+        assert.equal(m.poller.active(), 0);
+    }
+});
+
+test("GUI batch copies pointer coordinates before callbacks overwrite the shared packet", () => {
+    const m = managed(),
+        button = new m.Element("button"),
+        w = new m.Window().setRoot(button).open();
+    const seen: number[][] = [];
+    for (const type of ["pointerdown", "pointerup"])
+        button.on(type, (event: any) => {
+            seen.push([event.x, event.y]);
+            w.inspectSurface();
+        });
+    m.events.push(
+        { code: 11, id: button.id, x: 1.25, y: -7.5 },
+        { code: 13, id: button.id, x: 82.5, y: 31.25 },
+    );
+    assert.equal(m.poller.poll(0), 2);
+    m.poller.run(0);
+    m.poller.run(1);
+    assert.deepEqual(seen, [
+        [1.25, -7.5],
+        [82.5, 31.25],
+    ]);
+    w.dispose();
+});
+
+test("GUI batch releases consumed entries before throwing callbacks and last-entry reentry", () => {
+    const m = managed(),
+        button = new m.Element("button"),
+        w = new m.Window().setRoot(button).open();
+    let callbacks = 0;
+    button.on("activate", () => {
+        if (++callbacks === 1) throw new Error("expected callback failure");
+        if (callbacks === 2) {
+            m.events.push({ code: 4, id: button.id });
+            assert.equal(
+                m.poller.poll(0),
+                1,
+                "last entry no longer owns the ready list",
+            );
+            m.poller.run(0);
+        }
+    });
+    m.events.push({ code: 4, id: button.id }, { code: 4, id: button.id });
+    assert.equal(m.poller.poll(0), 2);
+    assert.throws(() => m.poller.run(0), /expected callback failure/);
+    m.poller.run(1);
+    assert.equal(callbacks, 3);
+    assert.equal(m.poller.poll(0), 0);
+    w.dispose();
+});
+
+test("GUI batch rechecks chooser cancellation after an earlier callback", async () => {
+    const m = managed(),
+        button = new m.Element("button"),
+        w = new m.Window().setRoot(button).open();
+    const chooser = w.chooseFolder();
+    button.on("activate", () => w.cancelFolder());
+    m.events.push(
+        { code: 4, id: button.id },
+        { code: 20, request: 1, text: "/selected" },
+    );
+    assert.equal(m.poller.poll(0), 2);
+    m.poller.run(0);
+    m.poller.run(1);
+    assert.equal(await chooser, null);
+    assert.equal(m.poller.total(), 1);
+    w.dispose();
+});
 
 test("GUI text-only redraw reuses layout and preserves controls transactionally", () => {
     const m = managed(),
@@ -581,6 +725,64 @@ test("GUI control viewport follows retained scroll/clip bounds without replacing
 
 for (const gcStress of [false, true]) {
     test(
+        `GUI buffered takes never repump GTK or sleep (GC stress ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const source = `${guiWrapper}
+let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
+const emit=globalThis.guiEmit,stat=globalThis.guiStat;
+const button=new Element('button',{text:'Run'}),w=new Window().setRoot(button).open();
+for(let n;(n=loop.poll(0));)for(let i=0;i<n;i++)loop.run(i);
+for(let i=0;i<3;i++){emit(5);emit(11);}
+const iterations=stat(3),n=loop.poll(0);
+console.log('snapshot',n,stat(3)-iterations);
+for(let i=0;i<n;i++)loop.run(i);
+const before=stat(3),sleep=stat(4);command(14);scratch[5]=10;
+console.log('take',native(scratch),stat(3)-before,stat(4)===sleep);
+command(14);scratch[5]=10;console.log('empty',native(scratch),stat(3)-before,stat(4)===sleep);
+w.dispose();`;
+            const result = runGuiProbe(guiControlProbe(source, gcStress));
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            assert.equal(
+                result.stdout,
+                "snapshot 8 1\ntake 1 0 true\nempty 0 0 true\n",
+            );
+        },
+    );
+    test(
+        `GUI buffered native backlog shares mixed turns and yields after eight records (GC stress ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        (t) => {
+            const source = `import {nextTick} from 'node:process';\n${guiWrapper}
+const register=globalThis.__nonaIoLoop;let loop;globalThis.__nonaIoLoop=p=>{loop=p;register(p);};
+const emit=globalThis.guiEmit;
+const button=new Element('button',{text:'Run'}),w=new Window().setRoot(button).open();
+function dispatch(){const n=loop.poll(0);for(let i=0;i<n;i++)loop.run(i);return n;}
+while(dispatch()){}
+let open=true,turns=0,children=0,jobs=0,ticks=0,timers=0;
+// This poller is READY in every full mixed enumeration, not just watched.
+register({active:()=>+open,total:()=>+open,poll:()=>{turns++;return 1;},run:()=>{children++;}});
+const seen=[],childAt=[],timerAt=[],objects=[];
+function record(e){
+ if(jobs!==seen.length||ticks!==seen.length)throw new Error('missing per-callback Promise/nextTick checkpoint');
+ seen.push(e.type);objects.push(e);childAt.push(children);timerAt.push(timers);
+ Promise.resolve().then(()=>jobs++);nextTick(()=>ticks++);
+ if(seen.length===1)setTimeout(()=>{timers++;console.log('timer jobs',jobs);},0);
+ if(seen.length===9){console.log(seen.join(','));console.log('fair',turns,children,childAt.join(','),timerAt[8],objects[0]!==objects[3],objects[0].keyval===65293);open=false;w.dispose();}
+}
+button.on('keydown',record);button.on('activate',record);button.on('keyup',record);
+for(let i=0;i<3;i++){emit(5);emit(11);}`;
+            const result = runGuiProbe(guiControlProbe(source, gcStress));
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            t.diagnostic(result.stdout.trim());
+            assert.match(
+                result.stdout,
+                /keydown,activate,keyup,keydown,activate,keyup,keydown,activate,keyup\nfair 1 1 0,0,0,0,0,0,0,0,1 [01] true true\n/,
+            );
+            assert.match(result.stdout, /timer jobs [89]\n/);
+        },
+    );
+    test(
         `GUI queued key activation bounds managed dispatch work (GC stress ${gcStress})`,
         { skip: !canRunGuiProbe },
         (t) => {
@@ -588,7 +790,7 @@ for (const gcStress of [false, true]) {
 const register=globalThis.__nonaIoLoop;let loop;globalThis.__nonaIoLoop=p=>{loop=p;register(p);};
 const emit=globalThis.guiEmit,stat=globalThis.guiControlStat;
 const button=new Element('button',{text:'Run'}),w=new Window().setRoot(button).open();
-while(loop.poll(0))loop.run();
+for(let n;(n=loop.poll(0));)for(let i=0;i<n;i++)loop.run(i);
 let open=true,children=0;register({active:()=>+open,total:()=>+open,poll:()=>1,run:()=>{children++;}});
 let jobs=0;
 const seen=[];button.on('keydown',e=>{seen.push(e);queueMicrotask(()=>jobs++);});button.on('activate',e=>{if(jobs!==1)throw new Error('missing callback checkpoint');seen.push(e);});button.on('keyup',e=>{
@@ -604,7 +806,7 @@ const before=stat(96);`;
             assert.equal(result.status, 0, result.stderr + result.stdout);
             t.diagnostic(result.stdout.trim());
             const match = result.stdout.match(
-                /^work (\d+)\nkeydown,activate,keyup true true true true 2\n$/,
+                /^work (\d+)\nkeydown,activate,keyup true true true true 0\n$/,
             );
             assert.ok(match, result.stdout);
             if (gcStress)
@@ -665,7 +867,7 @@ const entry=new Element('entry',{text:'before',accessibleName:'Service name'});
 const button=new Element('button',{text:'Run'}),toggle=new Element('toggle',{text:'Enabled'});
 const root=new Element('column',{},[entry,button,toggle]);
 const w=new Window({onEvent(e){if(e.type==='overflow')console.log('overflow',e.dropped);}}).setRoot(root).open();
-function drain(){for(let i=0;i<320;i++){if(!loop.poll(0))break;loop.run();}}
+function drain(){for(let i=0;i<320;i++){const n=loop.poll(0);if(!n)break;for(let j=0;j<n;j++)loop.run(j);}}
 drain();let inputs=0;
 entry.on('input',e=>{inputs++;if(inputs===1)console.log('input',e.text,entry.properties.text===e.text);});
 button.on('activate',()=>console.log('activate'));
@@ -756,7 +958,7 @@ let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
 const emit=globalThis.guiEmit,stat=globalThis.guiControlStat;
 const toggle=new Element('toggle',{text:'Enabled',checked:false});
 const w=new Window().setRoot(toggle).open();
-function drain(){for(let i=0;i<10;i++){if(!loop.poll(0))break;loop.run();}}
+function drain(){for(let i=0;i<10;i++){const n=loop.poll(0);if(!n)break;for(let j=0;j<n;j++)loop.run(j);}}
 drain();let changes=0;toggle.on('change',()=>changes++);
 const sets=stat(16);emit(3);toggle.update({text:'New caption'});
 console.log('caption preserves native state',stat(16)===sets);drain();
@@ -809,7 +1011,7 @@ console.log('checked strings',globalThis.guiControlStat(80));`;
         () => {
             const source = `${guiWrapper}
 let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
-function drain(){for(let i=0;i<10;i++)if(loop.poll(0))loop.run();}
+function drain(){for(let i=0;i<10;i++){const n=loop.poll(0);for(let j=0;j<n;j++)loop.run(j);}}
 const w=new Window().open();drain();
 const entry=new Element('entry'),root=new Element('column',{},[entry]);w.setRoot(root);
 entry.on('input',e=>console.log('usable',e.text));
@@ -859,7 +1061,7 @@ let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
 const emit=globalThis.guiEmit,a=new Window().open(),b=new Window().open();
 a.addShortcut(115,4,()=>console.log('first'));
 b.addShortcut(115,4,()=>console.log('second'));
-function drain(){for(let i=0;i<20;i++)if(loop.poll(0))loop.run();}
+function drain(){for(let i=0;i<20;i++){const n=loop.poll(0);for(let j=0;j<n;j++)loop.run(j);}}
 drain();emit(9,a._session.slot);emit(9,b._session.slot);a.close();drain();
 a.open();emit(9,a._session.slot);emit(9,b._session.slot);drain();
 a.dispose();emit(9,b._session.slot);drain();b.dispose();console.log('empty',loop.total());`;
@@ -881,7 +1083,7 @@ let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
 const emit=globalThis.guiEmit,stat=globalThis.guiControlStat;
 const entry=new Element('entry'),button=new Element('button',{text:'Run'});
 const w=new Window({onEvent(e){if(e.type==='close')console.log('closed');}}).setRoot(new Element('column',{},[entry,button])).open();
-function drain(){for(let i=0;i<270;i++){if(!loop.poll(0))break;loop.run();}}
+function drain(){for(let i=0;i<270;i++){const n=loop.poll(0);if(!n)break;for(let j=0;j<n;j++)loop.run(j);}}
 drain();let inputs=0;
 entry.on('input',()=>inputs++);
 button.on('keyup',e=>console.log('keyup',e.keyval));

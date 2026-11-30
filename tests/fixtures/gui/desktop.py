@@ -16,8 +16,9 @@ import struct
 import time
 import traceback
 from types import SimpleNamespace
+from service_trace import capture as service_capture
 from desktop_receipts import observed_surface, validate, validate_control_allocations, validate_allocation_negative
-from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, wait, assert_edit_state, reference, Trace, bus_diagnostics
+from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -197,6 +198,7 @@ def launch(args):
                           "--output", str(evidence)]
                 if fault: driver += ["--expect-allocation-failure", fault]
                 elif args.live_scale: driver.append("--live-scale")
+                if getattr(args, "service_diagnostic", False): driver.append("--service-diagnostic")
                 with (evidence / "driver.stdout.txt").open("w") as driver_out, (evidence / "driver.stderr.txt").open("w") as driver_err:
                     try:
                         with owned(driver, env=environment, stdout=driver_out, stderr=driver_err) as driver_process:
@@ -293,8 +295,8 @@ def drive(args):
                 ["xdotool", "getwindowgeometry", "--shell", wid], capture_output=True, text=True).stdout.splitlines())
             point = x11_point(bounds, frame, SimpleNamespace(width=int(geometry["WIDTH"]), height=int(geometry["HEIGHT"])))
             validate_input(frame_node, node)
-            run(["xdotool", "mousemove", "--sync", "--window", wid, *map(str, point), "click", "1"])
-            inputs.append({"window_device_point": point, "x11_geometry": geometry})
+            position = x11_click(wid, point, geometry, run, pid=app.pid, title="Nona desktop acceptance")
+            inputs.append({"window_device_point": point, "x11_geometry": geometry, "observed_root_device_position": position})
         inputs.append({"pointer": name, "transport": "weston-seat" if args.backend == "wayland" else "XTest",
                        "bounds": [bounds.x, bounds.y, bounds.width, bounds.height]})
     def action(name):
@@ -329,8 +331,10 @@ def drive(args):
     def failure(process, error):
         trace.emit("driver-failed", owned_pid=process.pid, process_status=process.poll(), error=repr(error))
         if process.poll() is None: bus_diagnostics(trace, process.pid)
+        trace.emit("cleanup", owned_pid=process.pid, process_status=process.poll())
     try:
-        with trace_path.open("w") as output, (destination / "application.stderr.txt").open("w") as errors:
+        with (service_capture(destination, stem="desktop", discovery="discovery.jsonl") if getattr(args, "service_diagnostic", False) else contextlib.nullcontext()), \
+             trace_path.open("w") as output, (destination / "application.stderr.txt").open("w") as errors:
             with owned([Path(args.binary).resolve()], stdout=output, stderr=errors, on_failure=failure) as process:
                 app = process
                 observation["owned_pid"] = app.pid
@@ -340,6 +344,7 @@ def drive(args):
                     "binary": str(Path(args.binary).resolve()),
                     "sha256": hashlib.sha256(Path(args.binary).read_bytes()).hexdigest(),
                     "allocation_fault": args.expect_allocation_failure,
+                    "build": "service-diagnostic" if getattr(args, "service_diagnostic", False) else "production",
                 }, indent=2))
                 # Forced collections during synchronous module/scene setup can
                 # take tens of seconds before the first ready trace exists.
@@ -487,7 +492,7 @@ def drive(args):
                 assert len(list(destination.glob("*.png"))) >= 2
                 assert any(i.get("transport") == ("weston-seat" if args.backend == "wayland" else "XTest")
                            and "pointer" in i for i in inputs)
-                (destination / "PASS.json").write_text(json.dumps(result, indent=2))
+                (destination / ("DIAGNOSTIC.json" if getattr(args, "service_diagnostic", False) else "PASS.json")).write_text(json.dumps(result, indent=2))
     finally:
         observation["accessibility_errors"] = accessibility_errors
         (destination / "observations.json").write_text(json.dumps(observation, ensure_ascii=False, indent=2))
@@ -505,8 +510,10 @@ def main():
     parser.add_argument("--module", default="work/gui-evidence/weston-input.so")
     parser.add_argument("--live-scale", action="store_true")
     parser.add_argument("--allocation-negatives", action="store_true")
+    parser.add_argument("--service-diagnostic", action="store_true")
     parser.add_argument("--expect-allocation-failure", choices=["input-move", "input-shrink", "run-move", "run-shrink"])
     args = parser.parse_args()
+    assert not args.service_diagnostic or not (args.allocation_negatives or args.expect_allocation_failure), "diagnostics and allocation negatives need separate runs"
     os.umask(0o077)
     # Adopt and reap descendants if an app/driver dies before waiting its child.
     # This affects only this disposable Linux test process and its descendants.

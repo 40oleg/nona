@@ -21,13 +21,13 @@ PHASES = {str(i): name for i, name in enumerate([
 ])}
 
 
-def records(destination):
+def records(destination, stem="controls"):
     # ms: GUI work 100..104; sleep 104..110; managed gap 110..950;
     # second poll killed in a GLib dispatch. Numeric values only.
     events = [(100, 0, 3, 10), (100, 2, 0, 0), (104, 3, 1, 0),
               (104, 4, 6000, 1), (110, 5, 0, 0), (110, 1, 0, 0),
               (120, 6, 0, 0), (940, 7, 0, 0), (950, 0, 3, 0), (950, 2, 0, 0)]
-    with (destination / "controls.service.bin").open("r+b") as output:
+    with (destination / (stem + ".service.bin")).open("r+b") as output:
         output.write(struct.pack("<QQ", len(events), 0))
         output.seek(64)
         for ms, phase, arg, detail in events:
@@ -35,6 +35,19 @@ def records(destination):
 
 
 class ServiceTrace(unittest.TestCase):
+    def test_actual_desktop_trace_uses_its_discovery_and_retains_first_query_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory)
+            (destination / "desktop.service-schema.json").write_text(json.dumps(dict(phases=PHASES)))
+            (destination / "discovery.jsonl").write_text(json.dumps(dict(queries=[dict(
+                operation="GetAll", started_monotonic_ms=110, elapsed_ms=802, status="error")])) + "\n")
+            with capture(destination, stem="desktop", discovery="discovery.jsonl"):
+                records(destination, "desktop")
+            result = json.loads((destination / "desktop.service.json").read_text())
+            self.assertEqual(result["queries"][0]["outside_poll_ms"], 802)
+            self.assertEqual(result["queries"][0]["status"], "error")
+            self.assertFalse((destination / "controls.service.json").exists())
+
     def test_decodes_utf8_discovery_without_the_os_codepage(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory)
@@ -95,6 +108,7 @@ class ServiceTrace(unittest.TestCase):
                     return node
                 access.wait.side_effect = observe
                 access.x11_point.return_value = (1, 1)
+                access.x11_click = real_access.x11_click
                 app = Mock(pid=42)
                 app.poll.return_value = None
                 app.wait.return_value = -15
@@ -103,12 +117,17 @@ class ServiceTrace(unittest.TestCase):
                     kwargs["stdout"].flush()
                     return app
                 def command(args, **kwargs):
-                    return b"WIDTH=400\nHEIGHT=340\n" if "getwindowgeometry" in args else b"1\n"
+                    if "getwindowgeometry" in args: value = "WINDOW=1\nX=0\nY=0\nSCREEN=0\nWIDTH=400\nHEIGHT=340\n"
+                    elif "getwindowpid" in args: value = "42\n"
+                    elif "getwindowname" in args: value = "Nona controls probe\n"
+                    elif "getmouselocation" in args: value = "X=1\nY=1\nSCREEN=0\nWINDOW=1\n"
+                    else: value = "1\n"
+                    return value.encode()
                 with patch.dict(sys.modules, {"pyatspi": Mock(), "desktop_accessibility": access}), \
                      patch.object(sys, "argv", ["drive-controls.py", "probe", str(destination)] + (["--service-diagnostic"] if diagnostic else [])), \
                      patch.dict("os.environ", {"GDK_BACKEND": "x11"}), \
                      patch("subprocess.Popen", side_effect=launch), patch("subprocess.check_output", side_effect=command), \
-                     patch("subprocess.run"), patch("signal.signal"), patch("os.killpg", create=True):
+                     patch("subprocess.run", side_effect=lambda args, **kwargs: SimpleNamespace(stdout=command(args).decode())), patch("signal.signal"), patch("os.killpg", create=True):
                     with self.assertRaisesRegex(AssertionError, "empty committed entry"):
                         runpy.run_path(str(Path(__file__).with_name("drive-controls.py")))
                 receipts = [json.loads(line) for line in (destination / "controls.discovery.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -239,6 +258,8 @@ class ServiceTrace(unittest.TestCase):
                 access.wait.side_effect = TimeoutError("forced lookup failure") if failing else lambda *a, **k: node
                 access.walk.return_value = []
                 access.x11_point.return_value = (1, 1)
+                import desktop_accessibility as real_access
+                access.x11_click = real_access.x11_click
                 app = Mock(pid=42)
                 status = [None if failing else 0]
                 app.poll.side_effect = lambda: status[0]
@@ -256,19 +277,24 @@ class ServiceTrace(unittest.TestCase):
                     kwargs["stdout"].flush()
                     return app
                 def command(args, **kwargs):
-                    return b"WIDTH=400\nHEIGHT=340\n" if "getwindowgeometry" in args else b"1\n"
-                def decode_after_cleanup(path):
+                    if "getwindowgeometry" in args: value = "WINDOW=1\nX=0\nY=0\nSCREEN=0\nWIDTH=400\nHEIGHT=340\n"
+                    elif "getwindowpid" in args: value = "42\n"
+                    elif "getwindowname" in args: value = "Nona controls probe\n"
+                    elif "getmouselocation" in args: value = "X=1\nY=1\nSCREEN=0\nWINDOW=1\n"
+                    else: value = "1\n"
+                    return value.encode()
+                def decode_after_cleanup(path, *args):
                     self.assertTrue(app.wait.called)
                     if failing:
                         self.assertEqual(status[0], -9)
                         self.assertEqual(app.wait.call_count, 2)
-                    return decode(path)
+                    return decode(path, *args)
                 with patch.dict(sys.modules, {"pyatspi": Mock(), "desktop_accessibility": access}), \
                      patch.object(sys, "argv", ["drive-controls.py", "probe", str(destination)] + (["--service-diagnostic"] if diagnostic else [])), \
                      patch.dict("os.environ", {"GDK_BACKEND": "wayland"}), \
                      patch("subprocess.Popen", side_effect=launch), \
                      patch("subprocess.check_output", side_effect=command), \
-                     patch("subprocess.run"), patch("signal.signal"), patch("os.killpg", create=True), \
+                     patch("subprocess.run", side_effect=lambda args, **kwargs: SimpleNamespace(stdout=command(args).decode())), patch("signal.signal"), patch("os.killpg", create=True), \
                      patch("service_trace.decode", side_effect=decode_after_cleanup):
                     if failing:
                         with self.assertRaisesRegex(AssertionError, "forced lookup failure"):
@@ -279,6 +305,7 @@ class ServiceTrace(unittest.TestCase):
                         app.kill.assert_not_called()
                 if diagnostic:
                     result = json.loads((destination / "controls.service.json").read_text(encoding="utf-8"))
+                    self.assertNotIn("decode_error", result, result)
                     self.assertEqual(result["count"], 10)
                     self.assertEqual(result["incomplete_native"]["budget_ms"], 0)
                     self.assertEqual((destination / "controls.service.bin").stat().st_size, SIZE)

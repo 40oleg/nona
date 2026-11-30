@@ -33,6 +33,7 @@ const sessions = [];
 for (let i = 0; i < 32; i++) sessions[i] = null;
 let registered = false,
     ready = null,
+    readyIndex = 0,
     count = 0;
 function size(value) {
     if (!Number.isInteger(value) || value < 1 || value > 16384)
@@ -78,7 +79,9 @@ const poller = {
         call();
     },
     poll(timeout, deadline) {
-        ready = null;
+        // An outer runReady owns this enumeration until its last entry. A
+        // callback/job may reenter polling; it must not steal or replace it.
+        if (ready !== null) return 0;
         if (count === 0 && choosers.size === 0) return 0;
         command(3);
         // Earlier nonblocking pollers may have consumed the original timeout.
@@ -93,155 +96,168 @@ const poller = {
             );
         scratch[5] = budget;
         if (call() === 0) return 0;
-        if (scratch[6] === 20) {
-            ready = {
-                code: 20,
-                request: scratch[15],
-                value: scratch[12],
-                text: decoder.decode(
-                    new Uint8Array(scratch.buffer, 64, scratch[14]),
-                ),
-            };
-            return 1;
+        const batch = [];
+        // Only the first operation services GTK/samples allocations/waits.
+        // Buffered takes cannot create work: copy at most eight owned records
+        // before any callback, including text borrowed from native storage.
+        for (let i = 0; i < 8; i++) {
+            const event = captureEvent();
+            if (event) batch.push(event);
+            // Ordinary poll alone may release a terminal slot. Dispatch it
+            // exclusively, so no earlier callback can reuse that ownership.
+            if (i === 7 || (event && event.code === 1)) break;
+            command(14);
+            if (call() === 0) break;
         }
-        const session = sessions[scratch[1]];
-        if (!session || session.generation !== scratch[2]) return 0;
-        ready = {
-            session,
-            code: scratch[6],
-            width: scratch[7],
-            height: scratch[8],
-            scaleFactor: scratch[9],
-            id: scratch[10],
-            epoch: scratch[11],
-            value: scratch[12],
-            modifiers: scratch[13],
-            revision: scratch[9],
-            text:
-                scratch[6] === 5
-                    ? decoder.decode(
-                          new Uint8Array(scratch.buffer, 64, scratch[14]),
-                      )
-                    : "",
-            x: scratchView.getFloat32(28, true),
-            y: scratchView.getFloat32(32, true),
-        };
-        return 1;
+        if (batch.length === 0) return 0;
+        ready = batch;
+        readyIndex = 0;
+        return batch.length;
     },
-    run() {
-        const event = ready;
-        ready = null;
-        if (!event) return;
-        if (event.code === 20) {
-            const work = choosers.get(event.request);
-            if (!work) return;
-            choosers.delete(event.request);
-            const valid =
-                work.window._session === work.session && !work.cancelled;
-            if (valid && event.value)
-                work.reject(
-                    new Error(
-                        "GUI folder selection failed (" + event.value + ")",
-                    ),
-                );
-            else work.resolve(valid && event.text ? event.text : null);
+    run(i = 0) {
+        if (ready === null || i !== readyIndex) return;
+        const event = ready[i];
+        ready[i] = null;
+        readyIndex++;
+        if (readyIndex === ready.length) {
+            ready = null;
+            readyIndex = 0;
+        }
+        deliverEvent(event);
+    },
+};
+function captureEvent() {
+    if (scratch[6] === 20) {
+        return {
+            code: 20,
+            request: scratch[15],
+            value: scratch[12],
+            text: decoder.decode(
+                new Uint8Array(scratch.buffer, 64, scratch[14]),
+            ),
+        };
+    }
+    const session = sessions[scratch[1]];
+    if (!session || session.generation !== scratch[2]) return null;
+    return {
+        session,
+        code: scratch[6],
+        width: scratch[7],
+        height: scratch[8],
+        scaleFactor: scratch[9],
+        id: scratch[10],
+        epoch: scratch[11],
+        value: scratch[12],
+        modifiers: scratch[13],
+        revision: scratch[9],
+        text:
+            scratch[6] === 5
+                ? decoder.decode(
+                      new Uint8Array(scratch.buffer, 64, scratch[14]),
+                  )
+                : "",
+        x: scratchView.getFloat32(28, true),
+        y: scratchView.getFloat32(32, true),
+    };
+}
+function deliverEvent(event) {
+    if (event.code === 20) {
+        const work = choosers.get(event.request);
+        if (!work) return;
+        choosers.delete(event.request);
+        const valid = work.window._session === work.session && !work.cancelled;
+        if (valid && event.value)
+            work.reject(
+                new Error("GUI folder selection failed (" + event.value + ")"),
+            );
+        else work.resolve(valid && event.text ? event.text : null);
+        return;
+    }
+    const session = event.session,
+        window = session.window;
+    if (sessions[session.slot] !== session || window._session !== session)
+        return;
+    if (event.code === 1) {
+        sessions[session.slot] = null;
+        window._session = null;
+        window._hasScene = false;
+        window._scene = null;
+        window._scenePacket = null;
+        window._syncedShortcuts = false;
+        count--;
+        window._attached.clear();
+    }
+    if (event.code >= 4 && event.code <= 12) {
+        if (event.code === 12) {
+            const shortcut = window._shortcuts.get(event.value);
+            if (shortcut)
+                shortcut.listener.call(window, {
+                    type: "shortcut",
+                    keyval: shortcut.keyval,
+                    modifiers: shortcut.modifiers,
+                });
             return;
         }
-        const session = event.session,
-            window = session.window;
-        if (sessions[session.slot] !== session || window._session !== session)
+        const target = window._attached.get(event.id);
+        if (!target || target.epoch !== event.epoch || target.element.disposed)
             return;
-        if (event.code === 1) {
-            sessions[session.slot] = null;
-            window._session = null;
-            window._hasScene = false;
-            window._scene = null;
-            window._scenePacket = null;
-            window._syncedShortcuts = false;
-            count--;
-            window._attached.clear();
-        }
-        if (event.code >= 4 && event.code <= 12) {
-            if (event.code === 12) {
-                const shortcut = window._shortcuts.get(event.value);
-                if (shortcut)
-                    shortcut.listener.call(window, {
-                        type: "shortcut",
-                        keyval: shortcut.keyval,
-                        modifiers: shortcut.modifiers,
-                    });
-                return;
-            }
-            const target = window._attached.get(event.id);
-            if (
-                !target ||
-                target.epoch !== event.epoch ||
-                target.element.disposed
-            )
-                return;
-            const element = target.element,
-                s = state(element),
-                stateEvent = event.code === 5 || event.code === 6;
-            if (stateEvent && event.revision && event.revision !== s.revision)
-                return;
-            if (stateEvent) acceptControlState(element, event);
-            const type = inputTypes[event.code - 4];
-            deliverElementEvent(element, {
-                type,
-                target: element,
-                text: event.text,
-                checked: !!event.value,
-                keyval: event.value,
+        const element = target.element,
+            s = state(element),
+            stateEvent = event.code === 5 || event.code === 6;
+        if (stateEvent && event.revision && event.revision !== s.revision)
+            return;
+        if (stateEvent) acceptControlState(element, event);
+        const type = inputTypes[event.code - 4];
+        deliverElementEvent(element, {
+            type,
+            target: element,
+            text: event.text,
+            checked: !!event.value,
+            keyval: event.value,
+            button: event.value,
+            modifiers: event.modifiers,
+            x: event.x,
+            y: event.y,
+        });
+        return;
+    }
+    if (event.code === 13) {
+        const target = window._attached.get(event.id);
+        if (target && target.epoch === event.epoch && !target.element.disposed)
+            deliverElementEvent(target.element, {
+                type: "pointerup",
+                target: target.element,
                 button: event.value,
                 modifiers: event.modifiers,
                 x: event.x,
                 y: event.y,
             });
-            return;
-        }
-        if (event.code === 13) {
-            const target = window._attached.get(event.id);
-            if (
-                target &&
-                target.epoch === event.epoch &&
-                !target.element.disposed
-            )
-                deliverElementEvent(target.element, {
-                    type: "pointerup",
-                    target: target.element,
-                    button: event.value,
-                    modifiers: event.modifiers,
-                    x: event.x,
-                    y: event.y,
-                });
-            return;
-        }
-        if (event.code === 14) {
-            window._onEvent({ type: "overflow", dropped: event.value });
-            return;
-        }
-        const detail =
-            event.code === 1
-                ? { type: "close" }
-                : event.code === 2
-                  ? { type: "resize", width: event.width, height: event.height }
-                  : { type: "scale", scaleFactor: event.scaleFactor };
-        if (event.code === 2) {
-            const changed =
-                window._width !== event.width ||
-                window._height !== event.height;
-            window._width = event.width;
-            window._height = event.height;
-            // GTK reports its first allocation after open() already committed
-            // the requested-size scene. Leave that identical scene intact so
-            // mapping/AT-SPI initialization need not wait for another layout
-            // and packet build (especially under collect-before-every-op GC).
-            if (changed) window._render();
-        }
-        // runReady owns exception handling and the microtask checkpoint.
-        window._onEvent(detail);
-    },
-};
+        return;
+    }
+    if (event.code === 14) {
+        window._onEvent({ type: "overflow", dropped: event.value });
+        return;
+    }
+    const detail =
+        event.code === 1
+            ? { type: "close" }
+            : event.code === 2
+              ? { type: "resize", width: event.width, height: event.height }
+              : { type: "scale", scaleFactor: event.scaleFactor };
+    if (event.code === 2) {
+        const changed =
+            window._width !== event.width || window._height !== event.height;
+        window._width = event.width;
+        window._height = event.height;
+        // GTK reports its first allocation after open() already committed
+        // the requested-size scene. Leave that identical scene intact so
+        // mapping/AT-SPI initialization need not wait for another layout
+        // and packet build (especially under collect-before-every-op GC).
+        if (changed) window._render();
+    }
+    // runReady owns exception handling and the microtask checkpoint.
+    window._onEvent(detail);
+}
 export class Window {
     constructor(options = {}) {
         if (!options || typeof options !== "object")
@@ -589,9 +605,13 @@ export class Window {
         const session = this._session;
         if (session === null) return;
         this.cancelFolder();
-        // A taken native close event has already released its slot. Avoid a
-        // stale destroy command, while still invalidating the managed event.
-        if (!ready || ready.session !== session || ready.code !== 1) {
+        // The exclusive terminal from ordinary poll already released its slot.
+        const takenClose =
+            ready !== null &&
+            ready.length === 1 &&
+            ready[0].session === session &&
+            ready[0].code === 1;
+        if (!takenClose) {
             command(2, session);
             call();
         }
@@ -603,7 +623,8 @@ export class Window {
         this._syncedShortcuts = false;
         this._attached.clear();
         count--;
-        if (ready && ready.session === session) ready = null;
+        // Keep the enumeration intact for other windows. Identity checks at
+        // dispatch reject this session's remaining records after close/reopen.
     }
     dispose() {
         this.close();

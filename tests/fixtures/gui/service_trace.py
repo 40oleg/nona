@@ -7,9 +7,9 @@ CAPACITY = 262144
 SIZE = 64 + CAPACITY * 32
 
 
-def decode(destination):
-    manifest = json.loads((destination / "controls.service-schema.json").read_text(encoding="utf-8"))
-    raw = (destination / "controls.service.bin").read_bytes()
+def decode(destination, stem="controls", discovery="controls.discovery.jsonl"):
+    manifest = json.loads((destination / (stem + ".service-schema.json")).read_text(encoding="utf-8"))
+    raw = (destination / (stem + ".service.bin")).read_bytes()
     count, dropped = struct.unpack_from("<QQ", raw)
     if len(raw) != SIZE or count > CAPACITY:
         raise ValueError("Invalid native service trace")
@@ -56,7 +56,7 @@ def decode(destination):
         start, end = events[0]["monotonic_ms"], gui_polls[0]["start_ms"]
         gaps.insert(0, dict(start_ms=start, end_ms=end, elapsed_ms=end-start, initial=True))
     queries, receipts = [], []
-    discovery = destination / "controls.discovery.jsonl"
+    discovery = destination / discovery
     for line in discovery.read_text(encoding="utf-8").splitlines() if discovery.exists() else []:
         receipt = json.loads(line)
         receipts.append(receipt)
@@ -116,15 +116,15 @@ def decode(destination):
 
 
 @contextmanager
-def capture(destination):
+def capture(destination, stem="controls", discovery="controls.discovery.jsonl"):
     # Preallocate once, before launch. MAP_SHARED retains records even on SIGKILL.
-    with (destination / "controls.service.bin").open("wb") as output:
+    with (destination / (stem + ".service.bin")).open("wb") as output:
         output.truncate(SIZE)
     try:
         yield
     finally:
         try:
-            result = decode(destination)
+            result = decode(destination, stem, discovery)
         except Exception as error:
             result = dict(version=1, decode_error=str(error))
-        (destination / "controls.service.json").write_text(json.dumps(result, separators=(",", ":")), encoding="utf-8")
+        (destination / (stem + ".service.json")).write_text(json.dumps(result, separators=(",", ":")), encoding="utf-8")

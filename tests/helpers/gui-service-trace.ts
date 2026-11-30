@@ -14,6 +14,7 @@ import { RuntimeBuilder, slot } from "../../src/runtime/abi.js";
 import { linkLinux } from "../../src/backend/linux/index.js";
 import { guiModuleSource } from "../../src/frontend/gui-module.js";
 import { childProcessModuleSource } from "../../src/frontend/child-process-module.js";
+import { modulesStringDecoder } from "../../src/lib/sources.generated.js";
 import { TypedArrayLayout as T } from "../../src/runtime/typed-array.js";
 import { ArrayBufferLayout as AB } from "../../src/runtime/array-buffer.js";
 import { guiSystemCall } from "../../src/runtime/gui-abi.js";
@@ -22,17 +23,20 @@ import { traceInput } from "./gui-input-trace.js";
 export const serviceTraceCapacity = 262144;
 export const serviceTraceBytes = 64 + serviceTraceCapacity * 32;
 
-export function guiServiceProbe(gcStress: boolean, traceFile: string) {
+export function guiServiceProbe(
+    gcStress: boolean,
+    traceFile: string,
+    fixture: "controls" | "desktop" = "controls",
+) {
     return withNativeTarget("linux-x64", () => {
-        const file = resolve("tests/fixtures/gui/controls.mjs");
+        const file = resolve(
+            fixture === "controls"
+                ? "tests/fixtures/gui/controls.mjs"
+                : "site/samples/gui.linux.mjs",
+        );
+        const fixtureSource = readFileSync(file, "utf8");
         const { result: ir, usage } = collectSourceUsage(() =>
-            compileModuleToIR(
-                readFileSync(file, "utf8"),
-                file,
-                undefined,
-                "",
-                "linux-x64",
-            ),
+            compileModuleToIR(fixtureSource, file, undefined, "", "linux-x64"),
         );
         const link = withSyntaxParts(usage, ir),
             linked = linkedPreludes(link);
@@ -104,10 +108,58 @@ export function guiServiceProbe(gcStress: boolean, traceFile: string) {
         if (timerRun.name !== "run")
             throw new Error("Timer phase layout changed");
         select(timerRun.id.replace(/^js\./, "js.regexpVm."), "timers.callback");
-        const background = ir.functions.filter((f) => f.name === "background");
-        if (background.length !== 1)
-            throw new Error("Missing fixture background phase");
-        select(background[0]!.id, "fixture.background");
+        if (fixture === "controls") {
+            const background = ir.functions.filter(
+                (f) => f.name === "background",
+            );
+            if (background.length !== 1)
+                throw new Error("Missing fixture background phase");
+            select(background[0]!.id, "fixture.background");
+        } else {
+            for (const [script, source, start, name] of [
+                [
+                    file,
+                    fixtureSource,
+                    "function appendLog(",
+                    "fixture.appendLog",
+                ],
+                [file, fixtureSource, "(chunk) =>", "fixture.stdout"],
+                [
+                    "nona:gui",
+                    guiModuleSource("linux-x64"),
+                    "_render(",
+                    "managed.render",
+                ],
+                [
+                    "node:string_decoder",
+                    modulesStringDecoder,
+                    "write(",
+                    "managed.decode",
+                ],
+            ]) {
+                const matches = ir.functions.filter(
+                    (f) =>
+                        f.origin &&
+                        (f.origin.script === script ||
+                            (script === file &&
+                                f.origin.script.endsWith(
+                                    "/site/samples/gui.linux.mjs",
+                                ))) &&
+                        source!.slice(f.origin.start).startsWith(start!),
+                );
+                if (matches.length !== 1)
+                    throw new Error("Ambiguous desktop phase " + name);
+                select(matches[0]!.id, name!);
+            }
+            for (const name of ["scene", "scenePacket", "textScenePacket"]) {
+                const matches = ir.functions.filter((f) => f.name === name);
+                if (matches.length !== 1)
+                    throw new Error("Ambiguous desktop phase " + name);
+                select(matches[0]!.id, "managed." + name);
+            }
+            select("gui.scene", "native.scene");
+            select("gui.drawText", "native.drawText");
+        }
         select("gui.code", "native.gui", "gui");
         select(
             "gui.abi.g_main_context_iteration",

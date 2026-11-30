@@ -16,7 +16,7 @@ from service_trace import capture
 
 import pyatspi
 from desktop_accessibility import desktop, write_snapshot, validate_input, find as find_accessible, focused, x11_point, wait as observe, assert_text, Trace, bus_diagnostics
-from desktop_accessibility import budget, query, recording_queries, reference
+from desktop_accessibility import budget, query, recording_queries, reference, x11_click
 
 desktop_root = desktop(pyatspi)
 
@@ -121,9 +121,11 @@ def click(name, role):
         ["xdotool", "getwindowgeometry", "--shell", wid], timeout=3).decode().splitlines())
     point = x11_point(bounds, frame, SimpleNamespace(width=int(geometry["WIDTH"]), height=int(geometry["HEIGHT"])))
     validate_input(frame_node, node)
-    subprocess.run(["xdotool", "mousemove", "--sync", "--window", wid, *map(str, point), "click", "1"], check=True, timeout=3)
+    position = x11_click(wid, point, geometry, lambda args, **kwargs: subprocess.run(args, check=True, **kwargs),
+                         pid=app.pid, title="Nona controls probe")
     input_receipt["steps"].append({"pointer": name, "button": 1, "window_device_point": point,
-                                   "window_bounds": [bounds.x, bounds.y, bounds.width, bounds.height], "x11_geometry": geometry})
+                                   "window_bounds": [bounds.x, bounds.y, bounds.width, bounds.height], "x11_geometry": geometry,
+                                   "observed_root_device_position": position})
 
 
 def logged(text):

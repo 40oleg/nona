@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Dispatch up to eight buffered native GUI events per scheduler enumeration,
+  preserving FIFO, per-callback Promise/nextTick checkpoints and lifetime checks.
+  Retain terminal window ownership until preceding callbacks finish. Verify X11
+  pointer position, window identity and focus within one physical-click deadline,
+  and add real GTK/XTest regressions plus a separate
+  opt-in replay for the desktop service gap. Targeted checks pass; canonical
+  Linux bridge and all eight desktop outcomes still require hosted validation
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Establish desktop suffix replacement with physical Left then Shift+Right and
   exact live Unicode caret/selection receipts for GtkEntry's public AT-SPI
   contract. Retain per-key delivery/non-mutation checks and the original X11
