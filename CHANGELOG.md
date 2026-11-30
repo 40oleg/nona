@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Recover transient Pages link-check HTTP 502/503/504 failures with one delayed
+  full-site Lychee replay using only fresh same-job cache successes. Retain both
+  reports and require a complete successful pass before publication.
+  ([#682](https://github.com/40oleg/nona/issues/682))
+
 - Limit Pages external-link checks to two concurrent requests per host to reduce
   transient failures. ([#680](https://github.com/40oleg/nona/issues/680))
 

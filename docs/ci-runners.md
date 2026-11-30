@@ -41,6 +41,37 @@ the coordinator must inspect the repository's current check requirements before
 treating absent runs as expected. These YAML filters do not change protection
 settings or the existing fail-open Test262 selector.
 
+## Pages external-link recovery
+
+The [Pages workflow](../.github/workflows/pages.yml) checks the actual built
+`site/.vitepress/dist/**/*.html` with `lycheeverse/lychee-action@v2`, pinned to
+Lychee **v0.24.2**. Both passes use identical flags: the existing six exclusions,
+base URL, accepted `200..=299,429` statuses, five retries, ten-second retry wait
+and two requests per host. Checkout and token permissions stay unchanged.
+
+The [helper](../scripts/pages-link-check.mjs) rejects a pre-existing
+`.lycheecache` and creates a job-private report directory under `RUNNER_TEMP`.
+Never restore or share the cache, including between rerun attempts. The pinned
+[Lychee cache](https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee-bin/src/cache.rs)
+discards failures, so replay makes real HTTP requests for failed URLs and reuses
+only this job's successful checks. The workflow does not change the built site
+between passes or use reported URLs in shell code.
+
+The helper sanity-checks the exit code, outcome counters and failure maps.
+Only HTTP **502/503/504** failures without hard failures permit one **30-second**
+wait and a full-site replay. Success requires exit 0 and a valid nonempty report
+from the first pass or replay. Hard/mixed failures, persistent 5xx, invalid or
+missing required output and checker errors fail before publication; cancellation
+stops subsequent checks. Normal workflow step failure propagation enforces this.
+
+The always-run `pages-link-check-<run>-<attempt>` artifact keeps `first.json` and,
+when replayed, `retry.json`; action logs and helper summaries explain the result.
+The [focused tests](../tests/pages-link-check.test.ts) include a real pinned-binary
+loopback check with production flags, fresh/cache hits, recovered/persistent 5xx
+and hard/mixed 404s. Pages enables it with `PAGES_LINK_CHECK_LYCHEE=lychee`.
+Local checks use concurrency 1; full Pages/CI and independent review of the exact
+current head remain mandatory before merge (`full-ci` must precede the push).
+
 ## Release PR heads and integration
 
 The [release rules](../AGENTS.md#releases) prescribe `[skip ci]` at the end of
