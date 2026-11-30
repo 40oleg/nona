@@ -7,7 +7,7 @@ import { guiManagedSource } from "./helpers/gui-native.js";
 // Managed work counts, not native latency: execute the real controls fixture's
 // background callback and update/render/encoder path, replacing only OS edges
 // and scheduling. The hosted fixture, real child and acceptance clocks stay intact.
-function controls() {
+function controls(textOnly = true) {
     let count = false,
         failure = false,
         onRecord: (() => void) | undefined;
@@ -51,7 +51,8 @@ function controls() {
             }
             if (count && packet[0] === 6) {
                 work.recordings++;
-                assert.equal(packet[12], 1, "recording-only native turn");
+                if (textOnly)
+                    assert.equal(packet[12], 1, "recording-only native turn");
                 onRecord?.();
                 if (failure) return -6;
             }
@@ -199,6 +200,100 @@ test("GUI text getter publication preserves every old snapshot on success and na
         assert.equal(app.label.properties.text, "retry");
         app.stop(0);
     }
+});
+
+test("GUI repeated text edits publish complete plain snapshots and preserve getter transactions", () => {
+    const app = controls(false),
+        original = app.label.properties,
+        keys = Reflect.ownKeys(original),
+        prototype = Object.getPrototypeOf(original),
+        reads: string[] = [];
+    app.measure();
+    // No public snapshot between these private revisions.
+    for (let i = 0; i < 80; i++) app.label.update({ text: "private " + i });
+    const latest = app.label.properties;
+    assert.equal(latest, app.label.properties);
+    assert.equal(Object.getPrototypeOf(latest), prototype);
+    assert.equal(Object.getPrototypeOf(prototype), null);
+    assert.deepEqual(Reflect.ownKeys(latest), keys);
+    for (const key of keys) {
+        const descriptor = Object.getOwnPropertyDescriptor(latest, key)!;
+        assert.equal(descriptor.enumerable, true);
+        assert.equal(descriptor.writable, false);
+        assert.equal(descriptor.configurable, false);
+        assert.equal(descriptor.get, undefined);
+        if (key !== "text") assert.equal(latest[key], original[key]);
+    }
+    assert.equal(latest.text, "private 79");
+    assert.equal(original.text, "Background progress");
+    const fault = new Error("getter fault");
+    assert.throws(
+        () =>
+            app.label.update({
+                get text() {
+                    reads.push("text");
+                    return "candidate";
+                },
+                get color() {
+                    reads.push("color");
+                    throw fault;
+                },
+                get height() {
+                    reads.push("height");
+                    return 28;
+                },
+            }),
+        (error) => error === fault,
+    );
+    assert.deepEqual(reads, ["text", "color"]);
+    assert.equal(app.label.properties, latest);
+    app.label.update({
+        get text() {
+            reads.push("text2");
+            return "styled";
+        },
+        get color() {
+            reads.push("color2");
+            return "#abcdef";
+        },
+    });
+    assert.deepEqual(reads, ["text", "color", "text2", "color2"]);
+    const styled = app.label.properties;
+    app.fail(true);
+    let published: any;
+    assert.throws(
+        () =>
+            app.label.update({
+                get text() {
+                    published = app.label.properties;
+                    app.label.update({
+                        get text() {
+                            throw fault;
+                        },
+                    });
+                    return "unreachable";
+                },
+            }),
+        (error) => error === fault,
+    );
+    assert.equal(app.label.properties, styled);
+    assert.equal(published, styled);
+    assert.throws(
+        () => app.label.update({ text: "failed", height: 48 }),
+        /scene update failed/,
+    );
+    assert.equal(app.label.properties, styled);
+    assert.equal(styled.height, 24);
+    assert.equal(latest.text, "private 79");
+    app.fail(false);
+    app.label.update({ height: 32 });
+    assert.equal(
+        app.label.properties.text,
+        "styled",
+        "full layout uses the current private text",
+    );
+    assert.deepEqual(packetTexts(app.window._scenePacket), ["styled"]);
+    app.stop(0);
 });
 
 function packetTexts(packet: Uint32Array) {

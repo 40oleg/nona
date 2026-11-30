@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Reduce recurring GUI service, poll and event preparation work. Service uses an
+  independent native packet; capture reads fields by event kind and delivery
+  reuses already validated state. A bounded compiled small-controls replay uses
+  about 16% fewer forced collections while preserving service cadence, FIFO,
+  snapshots and per-callback jobs. Real GTK deadline acceptance remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce cold multiline GUI text packet preparation by merging contiguous
   copies, using direct private buffer views and bounded native template
   replication. Service GTK at allocation/view/copy boundaries and the finite

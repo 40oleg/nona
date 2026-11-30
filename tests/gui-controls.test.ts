@@ -42,6 +42,7 @@ function managed() {
         y?: number;
     }[] = [];
     const calls: Uint32Array[] = [];
+    const borrowed: Uint32Array[] = [];
     const context: any = {
         TextEncoder,
         TextDecoder,
@@ -52,6 +53,7 @@ function managed() {
         },
         __nonaGui(p: Uint32Array) {
             calls.push(p.slice());
+            borrowed.push(p);
             if (failure) {
                 const code = failure;
                 failure = 0;
@@ -96,6 +98,7 @@ function managed() {
     return {
         ...context.api,
         calls,
+        borrowed,
         events,
         get layouts() {
             return layouts;
@@ -149,6 +152,87 @@ test("GUI batch owns text, excludes new work and rejects reentrant replacement",
     );
     w.dispose();
 });
+
+test("GUI service borrows a clean independent packet without changing taken event bytes", () => {
+    const m = managed(),
+        entry = new m.Element("entry"),
+        w = new m.Window().setRoot(entry).open(),
+        seen: string[] = [];
+    entry.on("input", (e: any) => seen.push(e.text));
+    m.events.push({ code: 5, id: entry.id, text: "日本語 é 🐈" });
+    assert.equal(m.poller.poll(0), 1);
+    const packet = m.borrowed.at(-1)!,
+        bytes = packet.slice(),
+        calls = m.calls.length;
+    m.poller.service();
+    m.poller.service(); // The managed clock stays at zero: no cadence throttle.
+    assert.equal(m.calls.length, calls + 2);
+    assert.ok(
+        m.calls.slice(calls).every((value: Uint32Array) => value[0] === 12),
+    );
+    const service = m.calls.at(-1)!;
+    assert.notEqual(m.borrowed.at(-1), packet);
+    assert.deepEqual(packet, bytes);
+    assert.equal(service[0], 12);
+    assert.ok(service.subarray(1).every((value: number) => value === 0));
+    assert.deepEqual(seen, []);
+    m.poller.run(0);
+    assert.deepEqual(seen, ["日本語 é 🐈"]);
+    assert.equal(packet[0], 14);
+    w.dispose();
+});
+
+test(
+    "GUI small controls managed boundaries have bounded compiled forced-GC work",
+    { skip: !canRunGuiProbe },
+    (t) => {
+        // Reuse the real small controls tree. No native driver, producer, assertion
+        // or acceptance clock is substituted in the independent hosted scenario.
+        const setup = readFileSync("tests/fixtures/gui/controls.mjs", "utf8")
+            .replace(/^import .*;\r?\n/gm, "")
+            .split('stage("listeners-start");')[0];
+        const source = `${guiWrapper}
+let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
+const stat=globalThis.guiControlStat;
+${setup}
+for(let n;(n=loop.poll(0));)for(let i=0;i<n;i++)loop.run(i);
+function measure(name,fn){const before=stat(96),at=performance.now();fn();const elapsed=performance.now()-at,collections=stat(96)-before;console.log('controls-cost',name,collections,elapsed);}
+measure('updates',()=>{for(let i=1;i<=4;i++)label.update({text:'Background '+i});});
+measure('services',()=>{for(let i=0;i<4;i++)loop.service();});
+measure('polls',()=>{for(let i=0;i<4;i++)loop.poll(0);});
+scratch[1]=window._session.slot;scratch[2]=window._session.generation;scratch[6]=7;
+measure('focus-capture',()=>{for(let i=0;i<4;i++)captureEvent();});
+let deliveries=0;for(const control of [run,choose,finish])for(const type of ['keydown','activate','keyup'])control.on(type,()=>{deliveries++;});
+measure('mixed',()=>{for(let i=0;i<4;i++){
+ label.update({text:'Background '+(i+5)});
+ for(let j=0;j<10;j++)loop.service();
+ globalThis.guiEmit(5);globalThis.guiEmit(11);
+ const n=loop.poll(0);for(let j=0;j<n;j++)loop.run(j);
+}});
+console.log('controls-deliveries',deliveries);
+console.log('controls-result',label.properties.text,Object.isFrozen(label.properties));
+window.dispose();`;
+        const result = runGuiProbe(guiControlProbe(source, true));
+        assert.equal(result.error, undefined, result.stdout);
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        const costs = [
+            ...result.stdout.matchAll(/^controls-cost (\S+) (\d+) (\S+)$/gm),
+        ];
+        t.diagnostic(costs.map((row) => row[0]).join("\n"));
+        assert.deepEqual(
+            costs.map((row) => row[1]),
+            ["updates", "services", "polls", "focus-capture", "mixed"],
+        );
+        // ae81d50c: 2865 / 221 / 309 / 433 / 9553 collections on this composition.
+        assert.ok(Number(costs[0]![2]) < 3000, result.stdout);
+        assert.ok(Number(costs[1]![2]) < 160, result.stdout);
+        assert.ok(Number(costs[2]![2]) < 280, result.stdout);
+        assert.ok(Number(costs[3]![2]) < 400, result.stdout);
+        assert.ok(Number(costs[4]![2]) < 8600, result.stdout);
+        assert.match(result.stdout, /controls-result Background 8 true/);
+        assert.match(result.stdout, /controls-deliveries 12/);
+    },
+);
 
 test("GUI batch revalidates revisions, detached controls and reopened sessions per callback", () => {
     for (const action of ["revision", "detach", "dispose", "reopen"]) {

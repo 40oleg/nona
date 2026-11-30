@@ -17,6 +17,8 @@ export { Element };
 const native = __nonaGui;
 delete globalThis.__nonaGui;
 const scratch = new Uint32Array(2048);
+const servicePacket = new Uint32Array(160);
+servicePacket[0] = 12;
 const scratchView = new DataView(scratch.buffer);
 const titleBytes = new Uint8Array(scratch.buffer, 64, 512);
 const encoder = new TextEncoder();
@@ -78,16 +80,21 @@ const poller = {
         if (count === 0 && choosers.size === 0) return;
         // Unlike poll(), this never takes a native event or replaces the ready list.
         // GTK queues input/close/chooser events for the normal dispatch phase.
-        command(12);
-        scratch[5] = 0;
-        call();
+        const result = native(servicePacket);
+        if (result < 0) {
+            if (result === -1)
+                throw new Error("GTK initialization failed: no usable display");
+            throw new Error("GUI operation failed (" + result + ")");
+        }
     },
     poll(timeout, deadline) {
         // An outer runReady owns this enumeration until its last entry. A
         // callback/job may reenter polling; it must not steal or replace it.
         if (ready !== null) return 0;
         if (count === 0 && choosers.size === 0) return 0;
-        command(3);
+        // Poll/take select their own native slot and ignore the input session
+        // header. Keep the scratch's output fields until the next native take.
+        scratch[0] = 3;
         // Earlier nonblocking pollers may have consumed the original timeout.
         // The outer loop also supplies its earliest absolute timer deadline,
         // in performance.now() units. Recompute what remains before native
@@ -110,7 +117,7 @@ const poller = {
             // Ordinary poll alone may release a terminal slot. Dispatch it
             // exclusively, so no earlier callback can reuse that ownership.
             if (i === 7 || (event && event.code === 1)) break;
-            command(14);
+            scratch[0] = 14;
             if (call() === 0) break;
         }
         if (batch.length === 0) return 0;
@@ -131,7 +138,8 @@ const poller = {
     },
 };
 function captureEvent() {
-    if (scratch[6] === 20) {
+    const code = scratch[6];
+    if (code === 20) {
         return {
             code: 20,
             request: scratch[15],
@@ -143,29 +151,36 @@ function captureEvent() {
     }
     const session = sessions[scratch[1]];
     if (!session || session.generation !== scratch[2]) return null;
+    // Own only the fields consumed by this event kind. Native text is copied
+    // before the next take; every record still gets a fresh owned object.
+    if (code === 1) return { session, code };
+    if (code === 2)
+        return { session, code, width: scratch[7], height: scratch[8] };
+    if (code === 3) return { session, code, scaleFactor: scratch[9] };
+    if (code === 12 || code === 14)
+        return { session, code, value: scratch[12] };
     return {
         session,
-        code: scratch[6],
-        width: scratch[7],
-        height: scratch[8],
-        scaleFactor: scratch[9],
+        code,
         id: scratch[10],
         epoch: scratch[11],
         value: scratch[12],
         modifiers: scratch[13],
         revision: scratch[9],
         text:
-            scratch[6] === 5
+            code === 5
                 ? decoder.decode(
                       new Uint8Array(scratch.buffer, 64, scratch[14]),
                   )
                 : "",
-        x: scratchView.getFloat32(28, true),
-        y: scratchView.getFloat32(32, true),
+        // reserve() zeros coordinates; only pointer callbacks write them.
+        x: code === 11 || code === 13 ? scratchView.getFloat32(28, true) : 0,
+        y: code === 11 || code === 13 ? scratchView.getFloat32(32, true) : 0,
     };
 }
 function deliverEvent(event) {
-    if (event.code === 20) {
+    const code = event.code;
+    if (code === 20) {
         const work = choosers.get(event.request);
         if (!work) return;
         choosers.delete(event.request);
@@ -181,7 +196,7 @@ function deliverEvent(event) {
         window = session.window;
     if (sessions[session.slot] !== session || window._session !== session)
         return;
-    if (event.code === 1) {
+    if (code === 1) {
         sessions[session.slot] = null;
         window._session = null;
         window._hasScene = false;
@@ -191,8 +206,8 @@ function deliverEvent(event) {
         count--;
         window._attached.clear();
     }
-    if (event.code >= 4 && event.code <= 12) {
-        if (event.code === 12) {
+    if (code >= 4 && code <= 12) {
+        if (code === 12) {
             const shortcut = window._shortcuts.get(event.value);
             if (shortcut)
                 shortcut.listener.call(window, {
@@ -207,25 +222,29 @@ function deliverEvent(event) {
             return;
         const element = target.element,
             s = state(element),
-            stateEvent = event.code === 5 || event.code === 6;
+            stateEvent = code === 5 || code === 6;
         if (stateEvent && event.revision && event.revision !== s.revision)
             return;
-        if (stateEvent) acceptControlState(element, event);
-        const type = inputTypes[event.code - 4];
-        deliverElementEvent(element, {
-            type,
-            target: element,
-            text: event.text,
-            checked: !!event.value,
-            keyval: event.value,
-            button: event.value,
-            modifiers: event.modifiers,
-            x: event.x,
-            y: event.y,
-        });
+        if (stateEvent) acceptControlState(element, event, s);
+        const type = inputTypes[code - 4];
+        deliverElementEvent(
+            element,
+            {
+                type,
+                target: element,
+                text: event.text,
+                checked: !!event.value,
+                keyval: event.value,
+                button: event.value,
+                modifiers: event.modifiers,
+                x: event.x,
+                y: event.y,
+            },
+            s,
+        );
         return;
     }
-    if (event.code === 13) {
+    if (code === 13) {
         const target = window._attached.get(event.id);
         if (target && target.epoch === event.epoch && !target.element.disposed)
             deliverElementEvent(target.element, {
@@ -238,17 +257,17 @@ function deliverEvent(event) {
             });
         return;
     }
-    if (event.code === 14) {
+    if (code === 14) {
         window._onEvent({ type: "overflow", dropped: event.value });
         return;
     }
     const detail =
-        event.code === 1
+        code === 1
             ? { type: "close" }
-            : event.code === 2
+            : code === 2
               ? { type: "resize", width: event.width, height: event.height }
               : { type: "scale", scaleFactor: event.scaleFactor };
-    if (event.code === 2) {
+    if (code === 2) {
         const changed =
             window._width !== event.width || window._height !== event.height;
         window._width = event.width;
@@ -259,7 +278,7 @@ function deliverEvent(event) {
         // and packet build (especially under collect-before-every-op GC).
         if (changed) window._render();
     }
-    if (event.code === 3) {
+    if (code === 3) {
         // The initial notification establishes the scale of the logical scene;
         // Cairo applies device scaling during replay. Only later changes can
         // make a previously observed scale stale for a text-only transaction.

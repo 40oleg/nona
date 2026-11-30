@@ -279,8 +279,7 @@ function properties(kind, input, previous, keys) {
     // Padding and copied drawing commands are already frozen independently.
     return !previous || kind === "text" ? out : Object.freeze(out);
 }
-export function acceptControlState(element, event) {
-    const s = state(element);
+export function acceptControlState(element, event, s = state(element)) {
     if (event.code === 5) s.props = { ...s.props, text: event.text };
     if (event.code === 6) s.props = { ...s.props, checked: !!event.value };
     // Native state is private until properties publishes an immutable snapshot,
@@ -288,9 +287,8 @@ export function acceptControlState(element, event) {
     // snapshots must retain their original committed text/checked value.
     s.propsFrozen = false;
 }
-export function deliverElementEvent(element, detail) {
-    const s = state(element),
-        listeners = s.listeners.get(detail.type);
+export function deliverElementEvent(element, detail, s = state(element)) {
+    const listeners = s.listeners.get(detail.type);
     if (!listeners) return;
     // Snapshot additions, but honor removal/disposal during delivery.
     for (const listener of Array.from(listeners)) {

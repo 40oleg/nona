@@ -421,7 +421,11 @@ real-time guarantees about OS scheduling or time spent in GTK callbacks.
 The [timer/event-loop contract](host-apis.md#timers-and-the-event-loop) provides
 elapsed service checkpoints between managed phases. Service queues native
 input, close and chooser notifications without taking them or replacing the
-managed batch already awaiting delivery. The GUI hook does nothing after the
+managed batch already awaiting delivery. The GUI poller borrows a separate,
+zero-initialized service packet, leaving command/event scratch bytes intact;
+every requested service turn still reaches the native service operation. Poll
+and buffered take select their own native slots and ignore input session headers.
+The GUI hook does nothing after the
 last window and pending chooser have been released. Callback/job order and
 exception routing remain on the ordinary dispatch path. This uses bounded
 [GLib iteration](https://docs.gtk.org/glib/main-loop.html), not a nested
@@ -438,6 +442,15 @@ batch; the last entry releases its batch before calling application code.
 Each dispatch revalidates session identity, control epoch/disposal and state
 revision; chooser cancellation is checked when its entry runs. Callback changes
 and native service may queue later work, which waits for another snapshot.
+Capture reads only the fields used by each event kind. Native input reservation
+zeros coordinates; only pointer callbacks write them, so non-pointer event
+details retain zero coordinates without float reads. After dispatch validates
+an element, state acceptance and listener enumeration share that state object
+until the first user callback; session/epoch/revision checks still run separately
+for every queued entry. The [focused controls checks](../tests/gui-controls.test.ts)
+cover independent service packets, field ownership and compiled managed work;
+they do not establish real GTK deadline acceptance.
+
 Terminal records end extraction and run alone; pending terminal windows retain
 native ownership through all preceding callbacks. The
 [cross-window regression](../tests/gui-bridge.test.ts) checks inspecting B and
