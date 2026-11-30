@@ -43,55 +43,34 @@ settings or the existing fail-open Test262 selector.
 
 ## Pages external-link recovery
 
-The [Pages workflow](../.github/workflows/pages.yml) establishes the link verdict
-used by artifact publication and deployment. Both scans use
-`lycheeverse/lychee-action@v2`, explicitly pinned to Lychee **v0.24.2**, the full
-`site/.vitepress/dist/**/*.html` input and identical verification arguments.
-The six URL exclusions, base URL, accepted `200..=299,429` statuses,
-`--max-retries 5`, `--retry-wait-time 10` and `--host-concurrency 2` are retained.
-No 5xx status is accepted and authentication remains the action's default
-job token with `contents: read`; no privileged credential is added.
+The [Pages workflow](../.github/workflows/pages.yml) checks the actual built
+`site/.vitepress/dist/**/*.html` with `lycheeverse/lychee-action@v2`, pinned to
+Lychee **v0.24.2**. Both passes use identical flags: the existing six exclusions,
+base URL, accepted `200..=299,429` statuses, five retries, ten-second retry wait
+and two requests per host. Checkout and token permissions stay unchanged.
 
-[`scripts/pages-link-check.mjs`](../scripts/pages-link-check.mjs) rejects an
-inherited `.lycheecache`, creates a fresh report directory and records the built
-HTML filenames and content hashes. Lychee's native `--cache` is private to this
-job: never restore, upload or share it, including between rerun attempts.
-The pinned [cache implementation](https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee-bin/src/cache.rs)
-discards failures when storing and loading disk entries. Thus replay rechecks
-failed URLs with real HTTP requests while reusing only this job's successes.
+The [helper](../scripts/pages-link-check.mjs) rejects a pre-existing
+`.lycheecache` and creates a job-private report directory under `RUNNER_TEMP`.
+Never restore or share the cache, including between rerun attempts. The pinned
+[Lychee cache](https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee-bin/src/cache.rs)
+discards failures, so replay makes real HTTP requests for failed URLs and reuses
+only this job's successful checks. The workflow does not change the built site
+between passes or use reported URLs in shell code.
 
-The first checker exit code and JSON report must agree, use the
-[v0.24.2 response schema](https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee-bin/src/formatters/stats/response.rs)
-and contain a positive, consistent link total. Only a valid link-failure result
-(exit 2) containing HTTP **502, 503 or 504** permits **one** full-input replay
-after a fixed **30-second** wait. The workflow shares static arguments through
-a YAML alias; reported URLs are data and never become shell arguments or code.
-The built input must remain unchanged, and the replay must retain the original
-total, unique, excluded, unknown and unsupported counts. Recovery requires exit 0
-and a valid complete report with no errors or timeouts. Ordinary broken links
-remain in the complete verdict, including when a transient failure recovers.
-Initial success requires no replay. Missing, malformed, empty or inconsistent
-reports, missing action outputs, setup/process errors, unexpected exit codes
-and unsuccessful replay all fail the job before Pages publication.
+The helper sanity-checks the exit code, outcome counters and failure maps.
+Only HTTP **502/503/504** failures without hard failures permit one **30-second**
+wait and a full-site replay. Success requires exit 0 and a valid nonempty report
+from the first pass or replay. Hard/mixed failures, persistent 5xx, invalid or
+missing required output and checker errors fail before publication; cancellation
+stops subsequent checks. Normal workflow step failure propagation enforces this.
 
-The always-run `pages-link-check-<run>-<attempt>` artifact retains `first.json`,
-`retry.json` when replayed, the input manifest, decision and final result. The
-job summary distinguishes initial success, recovered failure and unresolved
-failure. Action logs retain checker diagnostics. These are link-verification
-guarantees for this built input within one job, not evidence for another commit
-or a promise that an upstream site will remain available.
-
-[`tests/pages-link-check.test.ts`](../tests/pages-link-check.test.ts) covers gate
-failures with deterministic fixtures. Ordinary compiler tests need no Lychee.
-Pages additionally sets `PAGES_LINK_CHECK_LYCHEE=lychee` to run the small real
-v0.24.2 loopback witness: each 502/503/504 recovers, persistent failures and a
-mixed 404 remain failures, failed URLs receive another request, and healthy
-cached URLs do not. The witness substitutes a checked delay callback for the
-30-second wait. Run targeted checks with concurrency 1; full site evidence
-stays hosted. Before merging, the coordinator must obtain independent review,
-inspect required CI and these retained reports for the exact current PR head,
-and add `full-ci` before its CI-triggering push. `gc-stress` is needed only if
-the change expands into runtime/GC scope.
+The always-run `pages-link-check-<run>-<attempt>` artifact keeps `first.json` and,
+when replayed, `retry.json`; action logs and helper summaries explain the result.
+The [focused tests](../tests/pages-link-check.test.ts) include a real pinned-binary
+loopback check with production flags, fresh/cache hits, recovered/persistent 5xx
+and hard/mixed 404s. Pages enables it with `PAGES_LINK_CHECK_LYCHEE=lychee`.
+Local checks use concurrency 1; full Pages/CI and independent review of the exact
+current head remain mandatory before merge (`full-ci` must precede the push).
 
 ## Release PR heads and integration
 

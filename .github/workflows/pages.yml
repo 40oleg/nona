@@ -62,7 +62,7 @@ jobs:
               working-directory: site
             - run: npm run check:links
               working-directory: site
-            - name: Initialize private link-check evidence and absent cache
+            - name: Require a fresh cache and private report directory
               id: links-init
               run: node scripts/pages-link-check.mjs init
             - name: Check external links
@@ -73,8 +73,7 @@ jobs:
                   format: json
                   output: ${{ steps.links-init.outputs.directory }}/first.json
                   jobSummary: false
-                  # Defer only the link verdict; setup/process/report errors
-                  # still fail the explicit final gate. No continue-on-error.
+                  # The next step permits only a valid temporary HTTP failure.
                   fail: false
                   # The final exclusion is a valid Deno article that
                   # intermittently returns HTTP 500 to link checkers.
@@ -90,14 +89,15 @@ jobs:
                       --exclude '^https://blog\.platformatic\.dev/'
                       --exclude '^https://deno\.com/blog/aws-lambda-coldstart-benchmarks$'
                       'site/.vitepress/dist/**/*.html'
-            - name: Validate first report and wait once for upstream recovery
+            - name: Require a valid first pass or temporary upstream failure
               id: links-retry
-              if: ${{ !cancelled() && steps.links-init.outcome == 'success' }}
-              run: node scripts/pages-link-check.mjs retry
+              run: node scripts/pages-link-check.mjs first
               env:
                   LINK_REPORT_DIR: ${{ steps.links-init.outputs.directory }}
-                  FIRST_OUTCOME: ${{ steps.links-first.outcome }}
-                  FIRST_EXIT_CODE: ${{ steps.links-first.outputs.exit_code }}
+                  LYCHEE_EXIT_CODE: ${{ steps.links-first.outputs.exit_code }}
+            - name: Wait once for upstream recovery
+              if: steps.links-retry.outputs.retry == 'true'
+              run: sleep 30
             - name: Replay complete external-link check with job-private successes
               id: links-replay
               if: steps.links-retry.outputs.retry == 'true'
@@ -107,28 +107,22 @@ jobs:
                   format: json
                   output: ${{ steps.links-init.outputs.directory }}/retry.json
                   jobSummary: false
-                  fail: false
                   args: *pages-link-args
+            - name: Require a valid complete replay report
+              if: steps.links-retry.outputs.retry == 'true'
+              run: node scripts/pages-link-check.mjs retry
+              env:
+                  LINK_REPORT_DIR: ${{ steps.links-init.outputs.directory }}
+                  LYCHEE_EXIT_CODE: ${{ steps.links-replay.outputs.exit_code }}
             - name: Test link gate and real pinned Lychee cache replay
-              if: ${{ !cancelled() && steps.links-first.outcome == 'success' }}
               run: node --test --test-concurrency=1 tests/pages-link-check.test.ts
               env:
                   PAGES_LINK_CHECK_LYCHEE: lychee
-            - name: Require complete external-link verdict before publication
-              if: ${{ !cancelled() && steps.links-init.outcome == 'success' }}
-              run: node scripts/pages-link-check.mjs final
-              env:
-                  LINK_REPORT_DIR: ${{ steps.links-init.outputs.directory }}
-                  FIRST_OUTCOME: ${{ steps.links-first.outcome }}
-                  FIRST_EXIT_CODE: ${{ steps.links-first.outputs.exit_code }}
-                  DECISION_OUTCOME: ${{ steps.links-retry.outcome }}
-                  RETRY_OUTCOME: ${{ steps.links-replay.outcome }}
-                  RETRY_EXIT_CODE: ${{ steps.links-replay.outputs.exit_code }}
             - uses: actions/upload-artifact@v4
               if: always()
               with:
                   name: pages-link-check-${{ github.run_id }}-${{ github.run_attempt }}
-                  path: work/pages-link-check-*/
+                  path: ${{ runner.temp }}/pages-link-check-*/
                   if-no-files-found: warn
             - uses: actions/configure-pages@v5
               if: github.event_name != 'pull_request'
