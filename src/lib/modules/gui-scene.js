@@ -80,6 +80,7 @@ export function scenePacket(result, session) {
     packet[11] = packet.byteLength;
     const view = new DataView(packet.buffer),
         raw = new Uint8Array(packet.buffer),
+        stringRanges = [],
         // The private backend is little-endian x64. Bulk native copying avoids
         // a JS loop/forced collection for every scalar in every redraw.
         scalars = new Float64Array(
@@ -96,6 +97,11 @@ export function scenePacket(result, session) {
         view.setUint32(start + 120, c.offsets[1], true);
         view.setUint32(start + 124, c.offsets[2], true);
         scalars.set(c.args, i * 16 + 1);
+        if (c.offsets !== noSceneStrings) {
+            const last = stringRanges[stringRanges.length - 1];
+            if (last && last.index + last.count === i) last.count++;
+            else stringRanges.push({ index: i, count: 1 });
+        }
     }
     for (const s of strings) {
         serviceScene();
@@ -128,7 +134,12 @@ export function scenePacket(result, session) {
     // not a second command tree which would become stale after a transaction.
     return {
         packet,
-        scene: { textRecords, scrollRecords: result.scrollRecords, bytes },
+        scene: {
+            textRecords,
+            scrollRecords: result.scrollRecords,
+            stringRanges,
+            bytes,
+        },
     };
 }
 
@@ -282,6 +293,38 @@ export function textScenePacket(result, previous, element, props) {
         });
         return { packet, scene: { ...result, textRecords, bytes: end } };
     }
+    if (
+        record.packed &&
+        encoded.length + 1 <= record.capacity &&
+        record.capacity - encoded.length - 1 <= 4096
+    ) {
+        const packet = new Uint32Array(previous.length),
+            raw = new Uint8Array(packet.buffer);
+        packet.set(previous);
+        raw.set(encoded, record.start);
+        raw[record.start + encoded.length] = 0;
+        let end = encoded.indexOf(10),
+            count = 1;
+        // Scan the original encoding while converting only the private copy.
+        // Fuse offset packing into this pass; stable byte widths retain their
+        // existing pointers. Verify every LF, including the last/empty line:
+        // equal total byte lengths do not prove equal separator positions.
+        while (end >= 0 && count < record.count) {
+            serviceScene();
+            const word = 161 + (record.index + count++) * 32,
+                offset = record.start + end + 1;
+            raw[record.start + end] = 0;
+            if (packet[word] !== offset) packet[word] = offset;
+            end = encoded.indexOf(10, end + 1);
+        }
+        if (end < 0 && count === record.count) {
+            packet[12] = 1;
+            return { packet, scene: result };
+        }
+        // Count changes use normal relocation below. Neither the encoding nor
+        // the committed packet/metadata was modified by the attempted reuse.
+        serviceScene();
+    }
     // UTF-8 encodes LF as one byte, never inside another code point. Replacing
     // those separators with NUL yields exactly the separately encoded lines,
     // including empty/trailing lines and replacement of unpaired surrogates.
@@ -300,37 +343,18 @@ export function textScenePacket(result, previous, element, props) {
         props.height !== "fill"
     )
         return null;
-    if (
-        record.packed &&
-        lines.length === record.count &&
-        encoded.length + 1 <= record.capacity &&
-        record.capacity - encoded.length - 1 <= 4096
-    ) {
-        const packet = new Uint32Array(previous.length),
-            raw = new Uint8Array(packet.buffer);
-        packet.set(previous);
-        raw.set(encoded, record.start);
-        raw[record.start + encoded.length] = 0;
-        for (let i = 0; i < lines.length; i++) {
-            serviceScene();
-            packet[161 + (record.index + i) * 32] = record.start + lines[i];
-        }
-        packet[12] = 1;
-        return { packet, scene: result };
-    }
     const count = previous[10] + lines.length - record.count;
     if (count > 16384)
         throw new RangeError("GUI scene command capacity exceeded");
     const old = new Uint8Array(previous.buffer);
     serviceScene();
-    const oldView = new DataView(previous.buffer),
-        at = 640 + record.index * 128,
-        y = oldView.getFloat64(at + 16, true),
+    const at = 640 + record.index * 128,
+        y = new Float64Array(previous.buffer, at, 16)[2],
         after = at + record.count * 128,
         recordDelta = (lines.length - record.count) * 128;
     serviceScene();
-    const family = oldView.getUint32(at + 120, true),
-        font = oldView.getUint32(at + 124, true),
+    const family = previous[160 + record.index * 32 + 30],
+        font = previous[160 + record.index * 32 + 31],
         familyLength = family ? old.indexOf(0, family) + 1 - family : 0,
         fontLength = font ? old.indexOf(0, font) + 1 - font : 0,
         start = record.start + recordDelta,
@@ -352,7 +376,9 @@ export function textScenePacket(result, previous, element, props) {
     const packet = new Uint32Array(Math.ceil(bytes / 4));
     serviceScene();
     const raw = new Uint8Array(packet.buffer),
-        view = new DataView(packet.buffer);
+        // The private x64 packet owns an aligned, fixed command range. These
+        // views represent its existing little-endian scalar/offset fields.
+        scalars = new Float64Array(packet.buffer, at, lines.length * 16);
     serviceScene();
     // Header/prefix and kept records have zero shift. Remaining records and
     // earlier strings share recordDelta, so each pair is one contiguous copy.
@@ -366,9 +392,19 @@ export function textScenePacket(result, previous, element, props) {
         after + recordDelta,
     );
     copySceneRange(raw, previous.buffer, record.end, result.bytes, finish);
+    // Normalize kept font pointers before seeding the added records. A fresh
+    // full scene can have distinct per-line strings; a packed scene shares
+    // them. Replication carries the normalized pair to every new line.
+    for (let i = 0; i < kept; i++) {
+        serviceScene();
+        const word = 160 + (record.index + i) * 32;
+        packet[word + 30] = family ? familyAt : 0;
+        packet[word + 31] = font ? fontAt : 0;
+    }
     if (lines.length > kept) {
         const first = at + kept * 128;
-        copySceneRange(raw, previous.buffer, at, at + 128, first);
+        serviceScene();
+        raw.copyWithin(first, at, at + 128);
         repeatSceneRecords(raw, first, lines.length - kept);
     }
     // Full serialization gives each text element an owned contiguous string
@@ -378,21 +414,30 @@ export function textScenePacket(result, previous, element, props) {
         offset
             ? offset + recordDelta + (offset >= record.end ? stringDelta : 0)
             : 0;
-    for (let i = 0; i < count; i++) {
+    const stringRanges = [];
+    for (const range of result.stringRanges) {
         serviceScene();
-        if (i >= record.index && i < record.index + lines.length) continue;
-        const word = 160 + i * 32;
-        packet[word + 1] = relocate(packet[word + 1]);
-        packet[word + 30] = relocate(packet[word + 30]);
-        packet[word + 31] = relocate(packet[word + 31]);
+        if (range.index === record.index) {
+            stringRanges.push({ index: range.index, count: lines.length });
+            continue;
+        }
+        const index =
+            range.index +
+            (range.index > record.index ? lines.length - record.count : 0);
+        stringRanges.push({ index, count: range.count });
+        for (let i = 0; i < range.count; i++) {
+            serviceScene();
+            const word = 160 + (index + i) * 32;
+            packet[word + 1] = relocate(packet[word + 1]);
+            packet[word + 30] = relocate(packet[word + 30]);
+            packet[word + 31] = relocate(packet[word + 31]);
+        }
     }
     for (let i = 0; i < lines.length; i++) {
         serviceScene();
-        const target = at + i * 128;
-        view.setFloat64(target + 16, y + i * props.lineHeight, true);
-        view.setUint32(target + 4, start + lines[i], true);
-        view.setUint32(target + 120, family ? familyAt : 0, true);
-        view.setUint32(target + 124, font ? fontAt : 0, true);
+        const word = 160 + (record.index + i) * 32;
+        scalars[i * 16 + 2] = y + i * props.lineHeight;
+        packet[word + 1] = start + lines[i];
     }
     serviceScene();
     raw.set(encoded, start);
@@ -446,5 +491,5 @@ export function textScenePacket(result, previous, element, props) {
     // Private scene ABI: recording only; retain all committed GTK controls.
     packet[12] = 1;
     serviceScene();
-    return { packet, scene: { ...result, textRecords, bytes } };
+    return { packet, scene: { ...result, textRecords, stringRanges, bytes } };
 }

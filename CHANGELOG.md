@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Reduce cold GUI text relocation with string-bearing command ranges and
+  aligned packet writes; fuse packed-text LF conversion and offset repair.
+  Preserve private ownership, rollback, fonts, scrolling and input order.
+  Native latency and full desktop acceptance remain hosted gates
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reuse committed GUI paint packets for pure scroll updates of clipped
   containers containing text leaves. Preserve native controls and publish all
   affected bounds/clips transactionally; use full layout for unproven shapes,

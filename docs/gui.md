@@ -2103,6 +2103,50 @@ child/GTK controls bridge, full X11/Wayland matrix, GC/platform rows and indepen
 desktop trace must run hosted with original workloads, deadlines and assertions.
 No new native acceptance result is claimed.
 
+#### Cold growth and repeated packed text after the scroll repair (#664)
+
+Two independent forced-GC failures remain after successful snapshots: `4628c876`
+X11 1× completed 177 queries in 1.911 s before missing the U+1F408 commit;
+the pointer trace delivered Run service activation but missed its state receipt.
+Its first multiline packet crossed the action from −2100 to +2947 ms.
+The `ae81d50c` diagnostic recorded growing packets at 3367/3575 ms and warm
+packets at 824–852 ms. During the failed composition window, completed stdout
+callbacks took 1359/1358 ms, append calls 937/934 ms and packets 844/841 ms;
+these inclusive costs overlap. GTK service remained active, but queued JS
+callbacks cannot run inside a private synchronous text update. No incorrect
+codepoint was observed; X11 2× committed the same Unicode and selected text.
+
+Full serialization now indexes contiguous string-bearing command ranges.
+Relocation skips structural commands and the edited range while preserving
+offscreen text, image and control pointers. Cold growth normalizes kept font
+pointers before template replication and writes existing little-endian x64
+fields through owned, fixed, aligned typed views. Packed reuse fuses LF-to-NUL
+conversion and offset repair, avoiding unchanged offset stores. Every LF is
+still checked; equal byte length alone cannot establish a line layout. Count
+changes fall back using the original encoding. Candidates remain private, with
+unchanged guards, rollback, per-line drawing, fonts, FIFO and scroll semantics.
+
+The [focused source tests](../tests/gui-render-service.test.ts) compare drawable
+operands and geometry with fresh full rendering across the 900-line stdout
+distribution, digit-width transitions, Unicode/surrogates, NUL rejection,
+blank/trailing lines, moved separators, font variants and failed updates.
+One-off complete-byte comparisons against post-scroll-fix `53791256` passed;
+the historical source and baseline receipts remain on the public branch.
+Executed source work (including selected typed-setter preparation) changed from
+1285 to 753 for the first 19-line callback, 1451 to 965 for the next growth to
+28 lines, and 421 to 330–358 for steady callbacks. These are **source work units,
+not native latency or GC counts**; full serialization's extra indexing also has
+a cost.
+
+Verify source behavior with `node --test --test-concurrency=1 tests/gui-render-service.test.ts`.
+Use the existing [desktop diagnostic](../tests/helpers/gui-service-trace.ts) for
+actual compiled packet durations, callback spans and native service intervals;
+it also records scalar-view construction. Hosted native latency measurements
+and the original X11/Wayland × 1×/2× × ordinary/forced-GC matrix remain required,
+including independent traces, the real 900-line child, timer/Promise progress,
+physical input/IME, eight-second receipts and the preceding scroll repair.
+The sample, driver, original CI caps and all native/hosted gates remain unchanged.
+
 #### Genuine post-stdout scroll work (#664)
 
 The owner-supplied verified failures recur after the original real Scroll log

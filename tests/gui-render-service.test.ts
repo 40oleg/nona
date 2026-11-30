@@ -1077,6 +1077,146 @@ for (const first of [19, 24, 28])
         );
     });
 
+test("GUI cold growth and steady real stdout preserve drawables, ownership and scrolling", (t) => {
+    const app = application(1 / 20, false, true),
+        reference = application(0, true);
+    const costs: { name: string; work: number }[] = [];
+    function burst(first: number, count: number, name: string) {
+        app.turn();
+        const before = app.receipt(),
+            work = before.ticks + before.copies.runtimeStatements,
+            packet = app.window._scenePacket,
+            saved = packet.slice(),
+            scene = app.window._scene,
+            metadata = JSON.stringify([...scene.textRecords]);
+        const chunk =
+            Array.from(
+                { length: count },
+                (_, i) => "service stdout " + (first + i),
+            ).join("\n") + "\n";
+        app.data(chunk);
+        reference.data(chunk);
+        const after = app.receipt();
+        costs.push({
+            name,
+            work: after.ticks + after.copies.runtimeStatements - work,
+        });
+        assert.deepEqual(
+            effectiveScene(app.window._scenePacket),
+            effectiveScene(reference.window._scenePacket),
+        );
+        assert.deepEqual(packet, saved);
+        assert.equal(JSON.stringify([...scene.textRecords]), metadata);
+        assert.equal(after.layouts, 0);
+        assert.equal(app.window._scenePacket[12], 1);
+    }
+    // Both original cold growth packets, then the complete real 900-line
+    // distribution. Cross 9/10 and 99/100; neither width nor LF positions may
+    // be inferred from the byte length or the previous packet alone.
+    burst(0, 19, "cold-19");
+    burst(19, 24, "grow-28");
+    for (let first = 43; first < 900; first += 19)
+        burst(first, Math.min(19, 900 - first), "steady");
+    app.stop();
+    // Source work is diagnostic; compiled latency uses the desktop trace.
+    t.diagnostic(JSON.stringify(costs));
+    assert.ok(
+        app.receipt().maxWorkGap <= 260,
+        "retain bounded private service gaps",
+    );
+    for (const a of [app, reference]) a.scroll();
+    assert.equal(app.log.properties.scrollY, reference.log.properties.scrollY);
+    assert.deepEqual(
+        effectiveScene(app.window._scenePacket),
+        effectiveScene(reference.window._scenePacket),
+    );
+    sameGeometry(app, reference);
+});
+
+test("GUI packed LF fusion preserves arbitrary equal-size layouts, font spans and rollback", () => {
+    for (const fonts of [
+        { fontFamily: "" },
+        { fontFamily: "Abel", font: "/app/assets/Abel-Regular.ttf" },
+    ]) {
+        const app = application(),
+            full = application(0, true);
+        function tree(a: typeof app) {
+            const label = new a.Element("text", {
+                text: "seed",
+                height: 780,
+                lineHeight: 17.3,
+                ...fonts,
+            });
+            a.window.setRoot(
+                new a.Element("column", {}, [
+                    new a.Element("image", { src: "picture.png", height: 20 }),
+                    label,
+                    new a.Element("text", { text: "after 🐈" }),
+                    new a.Element("entry", { text: "native control" }),
+                ]),
+            );
+            return label;
+        }
+        const labels = [tree(app), tree(full)];
+        const values = [
+            "aa\nb\n",
+            "a\nbb\n", // Equal bytes/count, different LF positions.
+            "a\nb\nc",
+            "ab\n\nc", // Blank interior line; same total byte length.
+            "a\nb\nc",
+            "a\nb\n\n", // More lines in the same capacity.
+            "ab\nc",
+            "abcd", // Fewer lines must abandon private reuse.
+            "a\0hidden\né 🐈",
+            "é 🐈 é\n\ud800\n\udc00",
+            "\n\n\n",
+            "",
+            "x".repeat(300),
+            "\nlast\n",
+            "一\n二\n三",
+        ];
+        for (const text of values) {
+            const packet = app.window._scenePacket,
+                saved = packet.slice(),
+                scene = app.window._scene,
+                metadata = JSON.stringify([...scene.textRecords]),
+                ranges = JSON.stringify(scene.stringRanges),
+                props = labels[0].properties;
+            if (text.includes("\0")) {
+                for (const [i, a] of [app, full].entries())
+                    assert.throws(
+                        () => a.edit(labels[i], { text }),
+                        /without NUL/,
+                    );
+                assert.equal(app.window._scenePacket, packet);
+                assert.equal(labels[0].properties, props);
+                assert.deepEqual(packet, saved);
+                continue;
+            }
+            app.fail(true);
+            assert.throws(
+                () => app.edit(labels[0], { text }),
+                /scene update failed/,
+            );
+            assert.equal(app.window._scenePacket, packet);
+            assert.equal(app.window._scene, scene);
+            assert.equal(labels[0].properties, props);
+            assert.deepEqual(packet, saved);
+            assert.equal(JSON.stringify([...scene.textRecords]), metadata);
+            assert.equal(JSON.stringify(scene.stringRanges), ranges);
+            app.fail(false);
+            for (const [i, a] of [app, full].entries())
+                a.edit(labels[i], { text });
+            assert.deepEqual(
+                effectiveScene(app.window._scenePacket),
+                effectiveScene(full.window._scenePacket),
+            );
+            assert.deepEqual(packet, saved);
+            assert.equal(JSON.stringify(scene.stringRanges), ranges);
+        }
+    }
+});
+
 for (const first of [19, 24])
     test(`GUI cold first ${first}-line stdout burst and first application status avoid redundant framing and relocation`, (t) => {
         const app = application(),
@@ -1818,13 +1958,15 @@ test("GUI service failure after cold bulk copies rolls back the finite private t
     app.check(() => {
         assert.equal(app.window._scenePacket, packet);
         assert.equal(app.window._scene, scene);
-        if (app.receipt().copies.sets === 7) app.fail("service");
+        // The template seed now uses a native move of the normalized record;
+        // the final payload/family/font copies are the sixth setter, not seventh.
+        if (app.receipt().copies.sets === 6) app.fail("service");
     });
     const text = Array.from({ length: 28 }, (_, i) => "line " + i).join("\n");
     assert.throws(() => app.update(text), /native service failed/);
     assert.equal(
         app.receipt().copies.sets,
-        7,
+        6,
         "reach payload and both font copies",
     );
     assert.equal(app.receipt().recordings, 0);

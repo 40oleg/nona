@@ -25,6 +25,7 @@ for (const stress of [false, true]) {
             "managed.repeatSceneRecords",
             "native.packet-allocate",
             "native.byte-view",
+            "native.scalar-view",
             "native.data-view",
             "native.template-move",
             "native.range-copy",

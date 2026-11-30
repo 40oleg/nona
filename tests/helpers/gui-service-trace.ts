@@ -169,6 +169,7 @@ export function guiServiceProbe(
             for (const [target, name] of [
                 ["rt.Uint32Array.construct", "packet-allocate"],
                 ["rt.Uint8Array.construct", "byte-view"],
+                ["rt.Float64Array.construct", "scalar-view"],
                 ["rt.DataView.construct", "data-view"],
                 ["rt.typedArrayCopyWithin.fn.code", "template-move"],
                 ["rt.arrayBufferCopy.fn.code", "range-copy"],
