@@ -81,8 +81,21 @@ const pinnedSet = instrument(
     binaryData.slice(setNode.start, setNode.end),
     "typed-set",
 );
+const binaryTree = (parsers.babel.parse(binaryData, {} as any) as any).program
+    .body;
+const pinnedViews = binaryTree
+    .filter(
+        (node: any) =>
+            ["typedArraySpeciesCreateView", "typedArrayRelativeIndex"].includes(
+                node.expression?.left?.property?.name,
+            ) || node.expression?.arguments?.[1]?.value === "subarray",
+    )
+    .map((node: any) =>
+        instrument(binaryData.slice(node.start, node.end), "typed-view"),
+    )
+    .join("\n");
 
-function application(stepMs = 1 / 20, forceFull = false) {
+function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
     let measuring = false,
         ticks = 0,
         lastService = 0,
@@ -99,7 +112,20 @@ function application(stepMs = 1 / 20, forceFull = false) {
         initialEncodes = 0,
         initialTicks = 0,
         layouts = 0;
-    const copies = { sets: 0, views: 0, bytes: 0, runtimeStatements: 0 };
+    const copies = {
+        sets: 0,
+        views: 0,
+        bytes: 0,
+        runtimeStatements: 0,
+        directViews: 0,
+        moves: 0,
+        moveBytes: 0,
+        maxMove: 0,
+        sameBufferSets: 0,
+    };
+    let renderWorkSince: number | null = null,
+        maxWorkGap = 0;
+    const workNow = () => ticks + copies.runtimeStatements;
     const stringWork = { searches: 0, splits: 0, splitParts: 0 };
     const serviceWork: { ticks: number; builtin: number; phase: string }[] = [];
     const paintEntries: { ticks: number; builtin: number }[] = [];
@@ -133,7 +159,11 @@ function application(stepMs = 1 / 20, forceFull = false) {
         TextEncoder: Encoder,
         TextDecoder,
         Buffer,
-        performance: { now: () => ticks * stepMs },
+        performance: {
+            now: () =>
+                (ticks + (builtinClock ? copies.runtimeStatements : 0)) *
+                stepMs,
+        },
         process: { pid: 42, env: {}, execPath: "/app/desktop" },
         console: {
             log(value: string) {
@@ -155,7 +185,7 @@ function application(stepMs = 1 / 20, forceFull = false) {
         step(name: string) {
             // Keep the original renderer clock/bounds comparable. Builtin work
             // is measured separately, including any selected per-word loops.
-            if (name === "typed-set") {
+            if (name === "typed-set" || name === "typed-view") {
                 if (measuring) copies.runtimeStatements++;
                 return;
             }
@@ -165,6 +195,7 @@ function application(stepMs = 1 / 20, forceFull = false) {
             }
             if (name === "gui" && renderSince === null) {
                 renderSince = ticks;
+                renderWorkSince = workNow();
                 paintEntries.push({ ticks, builtin: copies.runtimeStatements });
             }
             if (name !== "checkpoint") phase = name;
@@ -176,6 +207,19 @@ function application(stepMs = 1 / 20, forceFull = false) {
                 copies[kind]++;
                 if (kind === "sets") copies.bytes += bytes;
             }
+        },
+        directView() {
+            if (measuring) copies.directViews++;
+        },
+        moveWork(bytes: number) {
+            if (measuring) {
+                copies.moves++;
+                copies.moveBytes += bytes;
+                copies.maxMove = Math.max(copies.maxMove, bytes);
+            }
+        },
+        sameBufferSet() {
+            if (measuring) copies.sameBufferSets++;
         },
         stringWork(kind: "searches" | "splits" | "splitParts", count: number) {
             if (measuring && phase === "framing") stringWork[kind] += count;
@@ -204,6 +248,13 @@ function application(stepMs = 1 / 20, forceFull = false) {
                         renderSince = ticks;
                     }
                     services++;
+                    if (renderWorkSince !== null) {
+                        maxWorkGap = Math.max(
+                            maxWorkGap,
+                            workNow() - renderWorkSince,
+                        );
+                        renderWorkSince = workNow();
+                    }
                     serviceWork.push({
                         ticks,
                         builtin: copies.runtimeStatements,
@@ -220,6 +271,12 @@ function application(stepMs = 1 / 20, forceFull = false) {
                     if (fail === "service") return -5;
                 }
                 if (p[0] === 6 && measuring) {
+                    if (renderWorkSince !== null)
+                        maxWorkGap = Math.max(
+                            maxWorkGap,
+                            workNow() - renderWorkSince,
+                        );
+                    renderWorkSince = null;
                     if (renderSince !== null)
                         maxRenderGap = Math.max(
                             maxRenderGap,
@@ -281,7 +338,7 @@ String.prototype.indexOf = function(...args) { stringWork('searches',1); return 
 String.prototype.lastIndexOf = function(...args) { stringWork('searches',1); return stringLastIndex.apply(this,args); };
 String.prototype.split = function(...args) { const result=stringSplit.apply(this,args); stringWork('splits',1); stringWork('splitParts',result.length); return result; };
 const typedPrototype = Object.getPrototypeOf(Uint8Array.prototype),
-    nativeTypedSet = typedPrototype.set, typedSubarray = typedPrototype.subarray,
+    nativeTypedSet = typedPrototype.set, nativeMove = typedPrototype.copyWithin,
     tagGetter = Object.getOwnPropertyDescriptor(typedPrototype, Symbol.toStringTag).get;
 const __nonaRegexpVm = {
     safeCall: (fn, receiver, ...args) => Reflect.apply(fn, receiver, args),
@@ -289,22 +346,35 @@ const __nonaRegexpVm = {
     typedArrayLength: Object.getOwnPropertyDescriptor(typedPrototype, 'length').get,
     typedArrayBuffer: Object.getOwnPropertyDescriptor(typedPrototype, 'buffer').get,
     typedArrayRawByteOffset: value => value.byteOffset,
+    typedArrayRawLength: (value, tracking) => tracking ? false : value.length,
     typedArrayDefaultConstructor: value => globalThis[Reflect.apply(tagGetter, value, [])],
     isTypedArray: value => ArrayBuffer.isView(value) && !(value instanceof DataView),
-    arrayBufferTrunc: Math.trunc, bufferRangeError: RangeError, bufferTypeError: TypeError,
+    arrayBufferTrunc: Math.trunc, arrayBufferMin: Math.min, arrayBufferMax: Math.max,
+    bufferRangeError: RangeError, bufferTypeError: TypeError,
     arrayBufferCopy: (source, target, start, length, offset = 0) =>
-        nativeTypedSet.call(new Uint8Array(target), new Uint8Array(source, start, length), offset)
+        nativeTypedSet.call(new NativeBytes(target), new NativeBytes(source, start, length), offset)
 };\n` +
             pinnedSet +
-            `\nconst typedSet = typedPrototype.set;
+            pinnedViews +
+            `\nconst typedSet = typedPrototype.set, typedSubarray = typedPrototype.subarray;
 typedPrototype.set = function(source, offset) {
     copyWork('sets', source.byteLength || 0);
+    if (source.buffer === this.buffer) sameBufferSet();
     return typedSet.call(this, source, offset);
 };
 typedPrototype.subarray = function(start, end) {
     copyWork('views', 0);
     return typedSubarray.call(this, start, end);
-};\n` +
+};
+typedPrototype.copyWithin = function(target, start, end) {
+    moveWork(Math.min(end-start,this.length-target)*this.BYTES_PER_ELEMENT);
+    return nativeMove.call(this,target,start,end);
+};
+const NativeBytes = Uint8Array;
+globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
+    if(args.length === 3) directView();
+    return Reflect.construct(target,args);
+}});\n` +
             managed +
             "\nconst originalScene = scene; scene = (...args) => { if (isMeasuring()) layoutCall(); return originalScene(...args); };\n" +
             "\n" +
@@ -392,6 +462,7 @@ typedPrototype.subarray = function(start, end) {
                 ticks,
                 maxGap,
                 maxRenderGap,
+                maxWorkGap,
                 services,
                 recordings,
                 full,
@@ -457,6 +528,61 @@ function textRecords(p: Uint32Array) {
     }
     return records;
 }
+
+for (const first of [19, 24, 28])
+    test(`GUI cold ${first}-line packet bounds bulk preparation and its finite service tail`, (t) => {
+        const app = application(1 / 20, false, true),
+            reference = application(0, true);
+        const packet = app.window._scenePacket,
+            saved = packet.slice();
+        const scene = app.window._scene,
+            metadata = JSON.stringify([...scene.textRecords]);
+        app.check(() => {
+            assert.equal(app.window._scenePacket, packet);
+            assert.equal(app.window._scene, scene);
+            assert.deepEqual(packet, saved);
+            assert.equal(JSON.stringify([...scene.textRecords]), metadata);
+        });
+        const chunk =
+            Array.from({ length: first }, (_, i) => "service stdout " + i).join(
+                "\n",
+            ) + "\n";
+        app.data(chunk);
+        reference.data(chunk);
+        app.stop();
+        const receipt = app.receipt();
+        t.diagnostic(JSON.stringify({ first, ...receipt }));
+        assert.deepEqual(
+            effectiveScene(app.window._scenePacket),
+            effectiveScene(reference.window._scenePacket),
+        );
+        assert.equal(
+            receipt.copies.views,
+            0,
+            "private fixed buffers do not need species preparation",
+        );
+        assert.ok(
+            receipt.copies.sets <= 8,
+            "bounded template preparation independent of burst line count",
+        );
+        assert.ok(
+            receipt.ticks + receipt.copies.runtimeStatements < 1600,
+            "reduce total cold work, including selected builtin preparation and service checks",
+        );
+        assert.equal(
+            receipt.copies.sameBufferSets,
+            0,
+            "avoid the selected managed same-buffer element loops",
+        );
+        assert.ok(
+            receipt.copies.maxMove <= 4096,
+            "bounded native replication between checkpoints",
+        );
+        assert.ok(
+            receipt.maxWorkGap <= 260,
+            "include selected builtin work and the finite recording tail",
+        );
+    });
 
 for (const first of [19, 24])
     test(`GUI cold first ${first}-line stdout burst and first application status avoid redundant framing and relocation`, (t) => {
@@ -595,6 +721,69 @@ for (const first of [19, 24])
             "improve the cold first status, not only warmed reuse",
         );
     });
+
+test("GUI replicated text templates preserve divergent kept records, fonts and line operands", () => {
+    for (const fonts of [
+        { fontFamily: "" },
+        { fontFamily: "sans" },
+        { fontFamily: "", font: "/app/assets/Abel-Regular.ttf" },
+        { fontFamily: "Abel", font: "/app/assets/Abel-Regular.ttf" },
+    ]) {
+        const app = application(),
+            reference = application(0, true);
+        function tree(a: typeof app) {
+            const label = new a.Element("text", {
+                text: "x",
+                height: 160,
+                lineHeight: 17.5,
+                ...fonts,
+            });
+            a.window.setRoot(
+                new a.Element("column", {}, [
+                    new a.Element("text", { text: "before café" }),
+                    label,
+                    new a.Element("text", { text: "after 🐈" }),
+                    new a.Element("entry", { text: "control" }),
+                ]),
+            );
+            return label;
+        }
+        const actual = tree(app),
+            expected = tree(reference);
+        const previousEnd = app.window._scene.bytes;
+        app.edit(actual, { text: "appended short label" });
+        reference.edit(expected, { text: "appended short label" });
+        assert.equal(
+            app.window._scene.textRecords.get(actual).start,
+            previousEnd,
+            "grow the edited span itself from its relocated tail position",
+        );
+        assert.deepEqual(
+            effectiveScene(app.window._scenePacket),
+            effectiveScene(reference.window._scenePacket),
+        );
+        // Shrink, grow by one, grow by a non-power of two, cross the 32-record
+        // move bound, then reuse a packed span with empty/trailing UTF-8 lines.
+        for (const count of [3, 2, 19, 24, 28, 129, 130, 1, 0, 4]) {
+            const text = Array.from({ length: count }, (_, i) =>
+                i % 3 ? "é 🐈 é \ud800 " + i : "",
+            ).join("\n");
+            const before = app.window._scenePacket,
+                saved = before.slice();
+            app.edit(actual, { text });
+            reference.edit(expected, { text });
+            assert.deepEqual(
+                effectiveScene(app.window._scenePacket),
+                effectiveScene(reference.window._scenePacket),
+            );
+            assert.deepEqual(before, saved);
+            assert.equal(app.window._scenePacket[12], 1);
+        }
+        assert.equal(app.receipt().copies.sameBufferSets, 0);
+        assert.ok(app.receipt().copies.maxMove <= 4096);
+        assert.ok(app.receipt().copies.moves > 0);
+    }
+});
 
 test("GUI cold status growth rolls back appended bytes and metadata on recording failure", () => {
     const app = application(0),
@@ -1124,6 +1313,36 @@ test("GUI native service failure rolls back the private growing-log candidate", 
             .map((r) => r.text),
         ["service stdout 0", "service stdout 1"],
     );
+});
+
+test("GUI service failure after cold bulk copies rolls back the finite private tail", () => {
+    const app = application(1),
+        packet = app.window._scenePacket,
+        saved = packet.slice(),
+        scene = app.window._scene,
+        metadata = JSON.stringify([...scene.textRecords]),
+        props = app.logText.properties;
+    app.check(() => {
+        assert.equal(app.window._scenePacket, packet);
+        assert.equal(app.window._scene, scene);
+        if (app.receipt().copies.sets === 7) app.fail("service");
+    });
+    const text = Array.from({ length: 28 }, (_, i) => "line " + i).join("\n");
+    assert.throws(() => app.update(text), /native service failed/);
+    assert.equal(
+        app.receipt().copies.sets,
+        7,
+        "reach payload and both font copies",
+    );
+    assert.equal(app.receipt().recordings, 0);
+    assert.equal(app.logText.properties, props);
+    assert.equal(app.window._scenePacket, packet);
+    assert.deepEqual(packet, saved);
+    assert.equal(JSON.stringify([...scene.textRecords]), metadata);
+    app.check(() => {});
+    app.fail(false);
+    app.update(text);
+    assert.equal(app.logText.properties.text, text);
 });
 
 test("GUI render service preserves committed scene, scratch, ready order and rollback", (t) => {

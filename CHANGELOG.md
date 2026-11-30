@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Reduce cold multiline GUI text packet preparation by merging contiguous
+  copies, using direct private buffer views and bounded native template
+  replication. Service GTK at allocation/view/copy boundaries and the finite
+  tail while keeping the committed frame, rendering, ownership, rollback and
+  limits intact. Source work and gap bounds improve; actual GC-stress timing
+  and the full desktop matrix remain hosted acceptance requirements
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Isolate GUI packet-cost measurements from duplicated full-demo setup. Reuse
   real scene packet inputs, check complete copy contents and retained text updates,
   and preserve both GC modes and the 60-second subprocess cap

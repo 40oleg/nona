@@ -21,6 +21,13 @@ for (const stress of [false, true]) {
             "managed.scene",
             "managed.scenePacket",
             "managed.textScenePacket",
+            "managed.copySceneRange",
+            "managed.repeatSceneRecords",
+            "native.packet-allocate",
+            "native.byte-view",
+            "native.data-view",
+            "native.template-move",
+            "native.range-copy",
             "managed.decode",
             "native.scene",
             "native.drawText",
@@ -29,6 +36,12 @@ for (const stress of [false, true]) {
             "timers.pollNetwork",
         ])
             assert.ok(phases.includes(phase + ".enter"), phase);
+        // Confirm the linked implementation behind the private raw template's
+        // copyWithin call, rather than assuming V8's same-buffer behavior.
+        const move = result.program.fragments.find(
+            (f) => f.name === "rt.typedArrayCopyWithin.fn.code",
+        );
+        assert.ok(move?.fixups.some((f) => f.target === "rt.moveBytes"));
         assert.equal(result.image[0], 0x7f);
     });
     test(`GUI service diagnostic cross-links real fixture (GC stress ${stress})`, () => {

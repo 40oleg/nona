@@ -151,12 +151,29 @@ export function guiServiceProbe(
                     throw new Error("Ambiguous desktop phase " + name);
                 select(matches[0]!.id, name!);
             }
-            for (const name of ["scene", "scenePacket", "textScenePacket"]) {
+            for (const name of [
+                "scene",
+                "scenePacket",
+                "textScenePacket",
+                "copySceneRange",
+                "repeatSceneRecords",
+            ]) {
                 const matches = ir.functions.filter((f) => f.name === name);
                 if (matches.length !== 1)
                     throw new Error("Ambiguous desktop phase " + name);
                 select(matches[0]!.id, "managed." + name);
             }
+            // Diagnostic image only: distinguish the scan-to-copy preparation
+            // interval from native allocation/view construction and bulk moves.
+            // Wrappers timestamp native boundaries without calling managed JS.
+            for (const [target, name] of [
+                ["rt.Uint32Array.construct", "packet-allocate"],
+                ["rt.Uint8Array.construct", "byte-view"],
+                ["rt.DataView.construct", "data-view"],
+                ["rt.typedArrayCopyWithin.fn.code", "template-move"],
+                ["rt.arrayBufferCopy.fn.code", "range-copy"],
+            ])
+                select(target!, "native." + name);
             select("gui.scene", "native.scene");
             select("gui.drawText", "native.drawText");
         }

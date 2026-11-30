@@ -452,8 +452,12 @@ for (const gcStress of [false, true]) {
         assert.ok(linkHost(program).byteLength > 0);
     });
     test(`GUI cold desktop probe sources compile without execution (GC ${gcStress})`, () => {
-        for (const baseline of [false, true]) {
-            const result = compile(coldDesktopSource(24, baseline), {
+        for (const source of [
+            coldDesktopSource(24),
+            coldDesktopSource(24, true),
+            coldDesktopSource(28),
+        ]) {
+            const result = compile(source, {
                 fileName: resolve("gui-cold-probe.mjs"),
                 target: "linux-x64",
                 gcStress,
@@ -465,9 +469,9 @@ for (const gcStress of [false, true]) {
         `GUI cold desktop actual first callbacks have isolated compiled costs (GC ${gcStress})`,
         { skip: !canRunGuiProbe },
         (t) => {
-            for (const first of [19, 24]) {
+            for (const first of [19, 24, 28]) {
                 const costs: Record<string, number> = {};
-                for (const baseline of [false, true]) {
+                for (const baseline of first === 28 ? [false] : [false, true]) {
                     const result = runGuiProbe(
                         guiControlProbe(
                             coldDesktopSource(first, baseline),
@@ -533,7 +537,7 @@ for (const gcStress of [false, true]) {
                         ],
                     );
                 }
-                if (gcStress)
+                if (gcStress && first !== 28)
                     assert.ok(
                         costs["split-framing"]! < costs["search-framing"]!,
                         JSON.stringify(costs),

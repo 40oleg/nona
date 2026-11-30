@@ -2006,6 +2006,67 @@ work for the 19-line paint from 676 to 4966 statements: the pinned runtime
 selects managed element loops for same-buffer copies. Production retains the
 different-buffer copies. No compiler/runtime outside GUI changes.
 
+#### Cold multiline copy boundaries (#664)
+
+The later `19c640ee` diagnostic receipt in `work/cold-19c-service` contains
+1483 events with zero drops. It reached ready in 56.651 seconds, a mapped X11
+surface and drawn pixels. The first `managed.textScenePacket` began 90.96 ms
+after appendLog entry. Its service-only entries reached +553 ms, followed by
+the next at +1499 ms: 945.15 ms from native exit to the next entry, spanning
+the live GetAll request's 800 ms cap. Attribution to the transition from LF
+scanning to allocation/views/copy preparation is an inference from this trace,
+not a measured boundary breakdown.
+
+The writer now merges the header/prefix and kept records into one zero-shift
+copy, and the remaining records and preceding strings into one copy with the
+same relocation delta. The suffix remains separate. Direct byte-range views
+use the private fixed buffers and validated spans, avoiding general subarray
+species preparation. New records receive one raw template seed, then bounded
+`copyWithin` replication before patching every line's y, text and font operands.
+Kept records are not used as a replication block: their operands may differ.
+Nona's linked native `copyWithin` calls `rt.moveBytes`; same-buffer `.set`
+would select the managed element loops described above. Each replication move
+is at most 4096 bytes and has an elapsed service checkpoint.
+
+Checkpoints also surround candidate allocation, range-view construction, bulk
+copies and the finite tail. They use the existing captured clock, 10 ms throttle
+and service-only operation 12. GTK continues to own the old committed recording
+while candidate bytes and metadata remain private; publication, ready-event
+delivery, rollback, caps and native ownership retain their existing guarantees.
+
+The source regression now executes the pinned production subarray/species
+preparation as well as the typed setter. The following counts compare the same
+cold callbacks with the `19c640ee` writer. They include service-check statements;
+native allocation/view/copy/move internals and GC are **not** assigned costs.
+
+| First burst lines | Total source statements, before → after | Typed setter calls | Species views | Longest modeled gap, before → after |
+| ----------------: | --------------------------------------: | -----------------: | ------------: | ----------------------------------: |
+|                19 |                             1945 → 1285 |             26 → 7 |         8 → 0 |                           544 → 222 |
+|                24 |                             2182 → 1380 |             31 → 7 |         8 → 0 |                           422 → 207 |
+|                28 |                             2371 → 1457 |             35 → 7 |         8 → 0 |                           446 → 215 |
+
+The modeled gap uses a synthetic clock driven by both renderer and selected
+builtin statements, and includes entry and the finite tail to native recording.
+These are work units, **not milliseconds or measured native service intervals**.
+Every effective operand/string matches fresh full rendering. Smaller and unequal
+record counts, one-record growth, bounded replication beyond 32 records, absent
+and present family/font strings, Unicode replacement/astral/combining characters,
+empty/trailing lines, fractional line positions, old snapshots and late service
+failure rollback are covered by the same focused source suite.
+
+The existing desktop service diagnostic now timestamps `copySceneRange` and
+`repeatSceneRecords`, native packet allocation, byte/DataView construction,
+range copies and template moves without entering JS in the native recorder.
+These markers distinguish preparation before the first copy from managed copy
+preparation and native work. The existing hosted cold callback probe also covers
+28 lines, without another historical-parser run for that case. Actual cold
+GC-stress elapsed/collection costs and maximum native exit-to-entry intervals
+are pending hosted receipts; no timing improvement or boundary attribution is
+claimed from local source counts or compile/link checks. The real full desktop
+matrix, production build, small GTK bridge, four real chooser outcomes, normal
+exit, zero late events and all original snapshot/action/startup deadlines remain
+required. Application input, producer pace and fixture behavior are unchanged.
+
 Reproduce source checks with
 `node --test --test-concurrency=1 tests/gui-render-service.test.ts tests/gui-throughput.test.ts`.
 For the fail-first baseline extract the four managed GUI modules and actual
