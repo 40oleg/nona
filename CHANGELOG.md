@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Reduce GTK modal action discovery roundtrips by reusing the actual dialog's
+  owner reference and batching independent live checks. Revalidate modal
+  identity/state and its full attachment chain after button ancestry, including
+  in-flight state loss and nested-dialog detachment. Avoid repeated bulk requests
+  while a snapshot covers the visited path; retain live fallback and fresh native
+  action checks. Focused replay reduces Select/Cancel launches from 50/48 to 39/37;
+  hosted native timing and complete acceptance remain required
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Defer public GUI input details until delivery finds listeners, and deliver
   single-listener events without materializing a listener array. Preserve owned
   keydown/keyup records, late registration, state updates and callback ordering.

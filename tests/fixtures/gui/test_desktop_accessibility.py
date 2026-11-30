@@ -1557,7 +1557,8 @@ class WireDriver(unittest.TestCase):
         self.states, self.text = {}, "initial"
         self.caret, self.selections = 7, []
         api = SimpleNamespace(cache=SimpleNamespace(NAME=8, ROLE=16), STATE_DEFUNCT=6,
-                              STATE_FOCUSED=12, STATE_MODAL=16, setTimeout=lambda *args: None)
+                              STATE_FOCUSED=12, STATE_MODAL=16, STATE_ACTIVE=1, STATE_SHOWING=25,
+                              setTimeout=lambda *args: None)
         for number, role in enumerate(["application", "panel", "frame", "dialog", "push button", "text", "label"]):
             setattr(api, "ROLE_" + role.upper().replace(" ", "_"), number + 100)
         glib = SimpleNamespace(Variant=lambda signature, value: SimpleNamespace(value=value, signature=signature),
@@ -1902,7 +1903,7 @@ class WireDriver(unittest.TestCase):
         self.nodes["/root"][3].append("/dialog")
         self.nodes["/dialog"] = ["Owned chooser", 103, "/root", ["/select"]]
         self.nodes["/select"] = ["Select", 104, "/dialog", []]
-        self.states["/dialog"] = 1 << 16
+        self.states["/dialog"] = (1 << 16) | (1 << 25)
         dialog = lookup("Owned chooser", "dialog")
         self.assertNotIn(("Owned chooser", "dialog"), context["lookup_hints"])
         self.assertIsNotNone(lookup("Select", "push button", (dialog, "Owned chooser", "dialog")))
@@ -2587,6 +2588,55 @@ class WireDriver(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "stale"):
             access.component_receipt(node, 1, pid=42)
 
+    def test_snapshot_25_request_wave_services_ready_sources_without_accepting_late_replies(self):
+        # Separate ee1b diagnostic: 25 launches within ~2 ms, first live GetAll
+        # failed at 929 ms, then 24 cancelled siblings. A busy client source must
+        # neither starve a serviceable reply nor turn that failure into a pass.
+        for late in [False, True]:
+            with self.subTest(late=late):
+                tree, frame = self.captured_tree()
+                self.delay = 0
+                self.bus.latency = lambda path, method: 0.929 if late else 0.720
+                self.bus.ignore_limits = late
+                launched, finished, before = len(self.bus.started), self.bus.finished, self.now
+                noise = []
+                def ready():
+                    self.now += 0.001
+                    noise.append(self.bus.context.schedule(0, ready))
+                noise.append(self.bus.context.schedule(0, ready))
+                accessible = "org.a11y.atspi.Accessible"
+                requests = []
+                for row in tree[:5]:
+                    node = access.wire_node(row["reference"], self.app, self.app)
+                    for field, interface, method, params, signature in [
+                        ("props", "org.freedesktop.DBus.Properties", "GetAll", access.GLib.Variant("(s)", (accessible,)), "(a{sv})"),
+                        ("role", accessible, "GetRole", None, "(u)"),
+                        ("state", accessible, "GetState", None, "(au)"),
+                        ("children", accessible, "GetChildren", None, "(a(so))"),
+                        ("bounds", "org.a11y.atspi.Component", "GetExtents", access.GLib.Variant("(u)", (1,)), "((iiii))"),
+                    ]:
+                        requests.append(((node.path, field), node, interface, method, params, signature))
+                observation = {}
+                with access.budget(8), access.recording_queries(observation):
+                    if late:
+                        with self.assertRaisesRegex(RuntimeError, "snapshot RPC timed out"):
+                            access.snapshot_calls(requests)
+                    else:
+                        result = access.snapshot_calls(requests)
+                        self.assertEqual(len(result), 25)
+                        self.assertEqual(result[(frame.path, "props")]["Name"], "Nona controls probe")
+                self.assertEqual(len(self.bus.started) - launched, 25)
+                self.assertLessEqual(self.now - before, 0.902001)  # request + teardown + two 1 ms source callbacks
+                for source in noise: source.destroy()
+                frozen = json.dumps(observation)
+                while any(not source.destroyed for _, _, source, _ in self.bus.context.events):
+                    self.bus.context.iteration(True)
+                self.assertEqual(json.dumps(observation), frozen)
+                self.assertEqual(self.bus.finished - finished, 25)
+                self.assertEqual(len(access._gio_outstanding), 0)
+                self.assertEqual(self.bus.context.depth, 0)
+                if late: self.assertTrue(any(q["status"] != "ok" for q in observation["queries"]))
+
     def test_snapshot_pipelines_the_full_captured_tree_under_gc_service_latency(self):
         expected, frame = self.captured_tree()
         # Shape from the failed receipt: successful requests take 1..358 ms,
@@ -2985,12 +3035,253 @@ class WireDriver(unittest.TestCase):
         self.assertEqual(access.reference(found), (":1.42", "/entry"))
         self.assertTrue(any(path == "/box" and method == "GetChildAtIndex" for path, _, method, _ in self.calls))
 
+    def modal_replay(self, fixture="snapshot-tree.json"):
+        # ee1b45f8, job 142132016301, archive 15419945448: both real
+        # chooser lookups visited these nine nodes in BFS order. Normalize only
+        # their UUID paths. The target's five live edges are 8/7 -> 5 -> 3 ->
+        # 1 -> 0 -> root. Keep the complete captured main window alongside it.
+        tree, _ = self.captured_tree(fixture)
+        self.nodes[self.app.path][3].append("/dialog")
+        self.nodes.update({
+            "/dialog": ["Nona folder selection", 103, self.app.path, ["/d1"]],
+            "/d1": ["", 101, "/dialog", ["/d2", "/d3"]],
+            "/d2": ["", 101, "/d1", ["/d4"]],
+            "/d3": ["", 101, "/d1", ["/d5"]],
+            "/d4": ["", 101, "/d2", ["/d6"]],
+            "/d5": ["", 101, "/d3", ["/cancel", "/select"]],
+            "/d6": ["", 101, "/d4", []],
+            "/cancel": ["Cancel", 104, "/d5", []],
+            "/select": ["Select", 104, "/d5", []],
+        })
+        # Same-name buttons on the other window cannot satisfy a scoped lookup.
+        main = tree[0]["reference"][1]
+        self.nodes[main][3] += ["/mainSelect", "/mainCancel"]
+        self.nodes["/mainSelect"] = ["Select", 104, main, []]
+        self.nodes["/mainCancel"] = ["Cancel", 104, main, []]
+        self.states["/dialog"] = (1 << 16) | (1 << 25)
+        self.exported.update(self.nodes)
+        self.delay = 0
+        self.actions.clear()
+        dialog = self.lookup("Nona folder selection", "dialog")
+        self.assertIsNotNone(dialog)
+        # Count LAUNCHES, including cancelled speculation, at the GIO boundary.
+        # Async replay completions use the original responder, not the metered
+        # synchronous entry point. Neither accessor wrappers nor callbacks count.
+        operations = []
+        original = self.reply
+        self.cache_reply = None
+        def reply(service, path, interface, method, *args):
+            if method == "GetItems" and self.cache_reply is not None:
+                if isinstance(self.cache_reply, Exception): raise self.cache_reply
+                return SimpleNamespace(unpack=lambda: (self.cache_reply,))
+            return original(service, path, interface, method, *args)
+        self.bus.connection = SimpleNamespace(call_sync=reply, call_finish=self.bus.call_finish)
+        def sync(service, path, interface, method, parameters, *args):
+            operations.append((path, method, parameters.value if parameters else None))
+            return reply(service, path, interface, method, parameters, *args)
+        def asynchronous(service, path, interface, method, parameters, *args):
+            operations.append((path, method, parameters.value if parameters else None))
+            return self.bus.call(service, path, interface, method, parameters, *args)
+        access._connection.call_sync, access._connection.call = sync, asynchronous
+        return dialog, operations
+
+    def test_modal_replay_reduces_wire_work_and_revalidates_the_real_action(self):
+        for fixture in ["snapshot-tree.json", "allocation-tree.json"]:
+            for name, path in [("Select", "/select"), ("Cancel", "/cancel")]:
+                with self.subTest(fixture=fixture, name=name):
+                    dialog, operations = self.modal_replay(fixture)
+                    # A populated but stale cache does not name the live target.
+                    # Every object is present; repeating this snapshot adds no
+                    # discovery evidence. The complete live traversal must run.
+                    stale = self.rows()
+                    stale = [(*row[:6], "Old caption", *row[7:]) if row[0][1] == path else row for row in stale]
+                    self.cache_reply = stale
+                    # Replay demanding service turns from the genuine forced
+                    # traces, rather than adding elapsed time in assertions.
+                    self.delay = 0.060
+                    self.bus.latency = lambda endpoint, method: 0.001 if method == "GetConnectionUnixProcessID" else 0.125
+                    observations = []
+                    before = self.now
+                    button = self.lookup(name, "push button", within=(dialog, "Nona folder selection", "dialog"),
+                                         trace=SimpleNamespace(tree=observations.append))
+                    self.assertIsNotNone(button)
+                    self.assertEqual(access.reference(button), self.ref(path))
+                    calls = [(p, m) for p, m, _ in operations]
+                    print("Modal replay", fixture, name, "lookup RPCs", len(calls), "ms", round((self.now - before) * 1000))
+                    # Same boundary replay before the repair: 50/48 launches.
+                    self.assertEqual(len(calls), 39 if name == "Select" else 37)
+                    self.assertEqual([n["name"] for n in observations[-1]["nodes"]],
+                                     ["Nona folder selection", "", "", "", "", "", "", "Cancel"] + (["Select"] if name == "Select" else []))
+                    self.assertEqual(calls.count(("/dialog", "GetAll")), 2)  # traversal + late scope validation
+                    self.assertEqual(sum(m == "GetConnectionUnixProcessID" for _, m in calls), 1)
+                    self.assertEqual(sum(m == "GetItems" for _, m in calls), 1)
+                    self.assertEqual(observations[-1]["bulk"][0]["cache_attempts"], 1)
+                    scope = observations[-1]["scope"]
+                    self.assertEqual((scope["live_name"], scope["live_role"], scope["modal"], scope["showing"], scope["active"]),
+                                     ("Nona folder selection", "dialog", True, True, False))
+                    queries = observations[-1]["queries"]
+                    identity = [q for q in queries if q.get("endpoint", {}).get("path") in [path, "/dialog"] and
+                                q["operation"].endswith("GetAll")]
+                    parents = [q for q in queries if q["operation"].endswith("Properties.Get")]
+                    self.assertGreaterEqual(identity[-1]["started_monotonic_ms"], max(q["started_monotonic_ms"] + q["elapsed_ms"] for q in parents))
+                    attachment = next(q for q in queries if q.get("endpoint", {}).get("path") == self.app.path and
+                                      q["operation"].endswith("GetChildren"))
+                    self.assertGreaterEqual(attachment["started_monotonic_ms"], max(q["started_monotonic_ms"] + q["elapsed_ms"] for q in parents))
+                    self.assertFalse(any(p in ["/mainSelect", "/mainCancel"] for p, _ in calls))
+                    operations.clear()
+                    self.assertTrue(button.doAction(0))
+                    calls = [(p, m) for p, m, _ in operations]
+                    self.assertEqual(len(calls), 13)
+                    self.assertEqual(calls[-1], (path, "DoAction"))
+                    self.assertEqual(operations[-1][2], (0,))
+                    self.assertEqual(self.actions[-1], (path, (0,)))
+                    self.assertEqual(calls.count(("/dialog", "GetAll")), 1)
+                    self.assertEqual(calls.count((self.app.path, "GetChildren")), 1)
+                    self.assertEqual(sum(m == "GetConnectionUnixProcessID" for _, m in calls), 1)
+                    self.assertLessEqual(self.bus.peak, 32)
+                    self.assertEqual(len(access._gio_outstanding), 0)
+
+    def test_modal_validation_uses_only_the_four_reserved_discovery_slots_when_busy(self):
+        dialog, operations = self.modal_replay()
+        button = self.lookup("Select", "push button", within=(dialog, "Nona folder selection", "dialog"))
+        self.assertIsNotNone(button)
+        self.bus.latency = lambda path, method: 0.05
+        self.bus.peak = 0
+        operations.clear()
+        occupied = {object() for _ in range(28)}
+        access._gio_outstanding.update(occupied)
+        try:
+            with access.budget(0.35): self.assertTrue(button.doAction(0))
+            self.assertLessEqual(self.bus.peak, 4)
+            self.assertEqual(self.actions, [("/select", (0,))])
+            self.assertEqual(len(operations), 13)
+            self.assertEqual(access._gio_outstanding, occupied)
+        finally:
+            access._gio_outstanding.difference_update(occupied)
+
+    def test_modal_replay_keeps_live_fallback_for_missing_malformed_and_partial_cache(self):
+        for cache in [RuntimeError("UnknownObject"), [["unsupported"]], []]:
+            with self.subTest(cache=str(cache)):
+                dialog, operations = self.modal_replay()
+                self.cache_reply = cache
+                self.bus.latency = lambda path, method: 0.02
+                button = self.lookup("Cancel", "push button", within=(dialog, "Nona folder selection", "dialog"))
+                self.assertEqual(access.reference(button), self.ref("/cancel"))
+                self.assertTrue(button.doAction(0))
+                self.assertEqual(self.actions, [("/cancel", (0,))])
+                self.assertFalse(any(p in ["/mainSelect", "/mainCancel"] for p, _, _ in operations))
+                self.assertEqual(len(access._gio_outstanding), 0)
+
+    def test_nested_modal_replay_requires_the_exact_scope_and_final_top_level_attachment(self):
+        dialog, operations = self.modal_replay()
+        self.nodes[self.app.path][3].remove("/dialog")
+        self.nodes[self.app.path][3].append("/outer")
+        self.nodes["/outer"] = ["Outer chooser", 103, self.app.path, ["/dialog"]]
+        self.nodes["/dialog"][2] = "/outer"
+        self.exported.add("/outer")
+        button = self.lookup("Select", "push button", within=(dialog, "Nona folder selection", "dialog"))
+        self.assertIsNotNone(button)
+        self.assertTrue(button.doAction(0))
+        self.assertEqual(self.actions, [("/select", (0,))])
+        self.assertIn(("/outer", "Get", ("org.a11y.atspi.Accessible", "Parent")), operations)
+        # The inner window still answers with all states while its top-level
+        # ancestor disappears during the live Parent queries.
+        original = self.bus.connection.call_sync
+        def removed(service, path, interface, method, *args):
+            if path == "/outer" and method == "Get" and "/outer" in self.nodes[self.app.path][3]:
+                self.nodes[self.app.path][3].remove("/outer")
+            return original(service, path, interface, method, *args)
+        operations.clear()
+        with patch.object(self.bus.connection, "call_sync", side_effect=removed):
+            with self.assertRaisesRegex(RuntimeError, "detached accessible window"): button.doAction(0)
+        self.assertFalse(any(m == "DoAction" for _, m, _ in operations))
+        self.assertEqual(self.actions, [("/select", (0,))])
+
+    def test_modal_replay_foreign_scope_and_other_window_buttons_never_authorize_action(self):
+        for fault in ["foreign-scope", "other-dialog", "stale-cache"]:
+            with self.subTest(fault=fault):
+                dialog, operations = self.modal_replay()
+                snapshot = self.rows()
+                if fault == "foreign-scope": dialog.app = SimpleNamespace(bus_name=":1.99")
+                if fault == "other-dialog":
+                    self.nodes["/other"] = ["Nona folder selection", 103, self.app.path, ["/select"]]
+                    self.nodes[self.app.path][3].append("/other")
+                    self.nodes["/select"][2] = "/other"
+                if fault == "stale-cache": self.nodes["/select"][0] = "Replaced"
+                self.cache_reply = snapshot
+                self.assertIsNone(self.lookup("Select", "push button", within=(dialog, "Nona folder selection", "dialog")))
+                self.assertEqual(self.actions, [])
+                self.assertFalse(any(service == ":1.99" for service, _, _, _ in self.bus.started))
+
+    def test_modal_action_rejects_modal_state_lost_during_live_button_ancestry(self):
+        dialog, operations = self.modal_replay()
+        button = self.lookup("Select", "push button", within=(dialog, "Nona folder selection", "dialog"))
+        self.assertIsNotNone(button)
+        original = self.bus.connection.call_sync
+        def changed(service, path, interface, method, *args):
+            if path == "/d5" and method == "Get": self.states["/dialog"] &= ~(1 << 16)
+            return original(service, path, interface, method, *args)
+        operations.clear()
+        with patch.object(self.bus.connection, "call_sync", side_effect=changed):
+            with self.assertRaisesRegex(RuntimeError, "modal scope"): button.doAction(0)
+        self.assertFalse(any(m == "DoAction" for _, m, _ in operations))
+        self.assertEqual(self.actions, [])
+        self.assertEqual(len(access._gio_outstanding), 0)
+
+    def test_modal_action_rejects_inner_scope_detached_during_live_button_ancestry(self):
+        dialog, operations = self.modal_replay()
+        self.nodes[self.app.path][3].remove("/dialog")
+        self.nodes[self.app.path][3].append("/outer")
+        self.nodes["/outer"] = ["Outer chooser", 103, self.app.path, ["/dialog"]]
+        self.nodes["/dialog"][2] = "/outer"
+        self.exported.add("/outer")
+        button = self.lookup("Select", "push button", within=(dialog, "Nona folder selection", "dialog"))
+        self.assertIsNotNone(button)
+        original = self.bus.connection.call_sync
+        def detached(service, path, interface, method, *args):
+            if path == "/d5" and method == "Get":
+                self.nodes["/outer"][3].remove("/dialog")
+                self.nodes["/dialog"][2] = None
+            return original(service, path, interface, method, *args)
+        operations.clear()
+        with patch.object(self.bus.connection, "call_sync", side_effect=detached):
+            with self.assertRaisesRegex(RuntimeError, "ancestry|scope|reference"): button.doAction(0)
+        self.assertEqual(self.nodes[self.app.path][3][-1], "/outer")
+        self.assertFalse(any(m == "DoAction" for _, m, _ in operations))
+        self.assertEqual(self.actions, [])
+        self.assertEqual(len(access._gio_outstanding), 0)
+
+    def test_modal_replay_rejects_changes_between_discovery_and_native_action(self):
+        for fault in ["name", "role", "modal", "showing", "defunct", "pid", "detached",
+                      "reparented", "foreign-parent", "replaced-button", "renamed-button", "role-button", "defunct-button"]:
+            with self.subTest(fault=fault):
+                dialog, operations = self.modal_replay()
+                button = self.lookup("Select", "push button", within=(dialog, "Nona folder selection", "dialog"))
+                self.assertIsNotNone(button)
+                if fault == "name": self.nodes["/dialog"][0] = "Replacement"
+                if fault == "role": self.nodes["/dialog"][1] = 102
+                if fault in ["modal", "showing", "defunct"]:
+                    self.states["/dialog"] ^= 1 << {"modal": 16, "showing": 25, "defunct": 6}[fault]
+                if fault == "pid": self.pid = 99  # action retains the originally proven PID
+                if fault == "detached": self.nodes[self.app.path][3].remove("/dialog")
+                if fault == "reparented": self.nodes["/d5"][2] = self.nodes["/mainSelect"][2]
+                if fault == "foreign-parent": self.nodes["/d3"][2] = "/missing"
+                if fault == "replaced-button": self.nodes["/replacement"] = self.nodes.pop("/select")
+                if fault == "renamed-button": self.nodes["/select"][0] = "Other"
+                if fault == "role-button": self.nodes["/select"][1] = 106
+                if fault == "defunct-button": self.states["/select"] = 1 << 6
+                operations.clear()
+                with self.assertRaises((RuntimeError, LookupError)): button.doAction(0)
+                self.assertFalse(any(m == "DoAction" for _, m, _ in operations))
+                self.assertEqual(self.actions, [])
+                self.pid, self.states = 42, {}
+
     def test_wire_modal_scope_uses_the_current_owned_dialog_and_rejects_its_replacement(self):
         self.nodes["/root"][3].append("/dialog")
         self.nodes["/dialog"] = ["Owned chooser", 103, "/root", ["/select"]]
         self.nodes["/select"] = ["Select", 104, "/dialog", []]
         self.exported.update(self.nodes)
-        self.states["/dialog"] = 1 << 16
+        self.states["/dialog"] = (1 << 16) | (1 << 25)
         dialog = self.lookup("Owned chooser", "dialog")
         self.assertIsNotNone(dialog)
         scope = (dialog, "Owned chooser", "dialog")
@@ -3019,7 +3310,7 @@ class WireDriver(unittest.TestCase):
                     path = "/file" + str(i)
                     self.nodes[path] = ["Select", 104, "/listing" if deferred else "/dialog", []]
                     if not deferred: self.nodes["/dialog"][3].append(path)
-                self.states["/dialog"] = 1 << 16
+                self.states["/dialog"] = (1 << 16) | (1 << 25)
                 # Keep all target metadata out of the cache.
                 self.exported = {"/root"}
                 with patch.object(access, "cache_items", return_value=self.rows()):
@@ -3046,7 +3337,7 @@ class WireDriver(unittest.TestCase):
         self.nodes["/dialog"] = ["Owned chooser", 103, "/root", ["/select"]]
         self.nodes["/select"] = ["Select", 104, "/dialog", []]
         self.exported.update(self.nodes)
-        self.states["/dialog"] = 1 << 16
+        self.states["/dialog"] = (1 << 16) | (1 << 25)
         dialog = self.lookup("Owned chooser", "dialog")
         button = self.lookup("Select", "push button", within=(dialog, "Owned chooser", "dialog"))
         self.assertIsNotNone(button)
@@ -3065,7 +3356,7 @@ class WireDriver(unittest.TestCase):
                     with self.assertRaises(RuntimeError): button.doAction(0)
                 self.assertEqual(self.actions, [])
                 self.nodes["/dialog"][:2] = ["Owned chooser", 103]
-                self.states["/dialog"] = 1 << 16
+                self.states["/dialog"] = (1 << 16) | (1 << 25)
     def test_false_action_results_and_incorrect_text_are_preserved(self):
         original = self.reply
         def negative(service, path, interface, method, *args):
@@ -3270,7 +3561,7 @@ class WireDriver(unittest.TestCase):
         self.nodes["/dialog"] = ["Owned chooser", 103, "/root", bad + ["/select"]]
         self.nodes["/select"] = ["Select", 104, "/dialog", []]
         for path in bad: self.nodes[path] = ["", 101, "/dialog", []]
-        self.states["/dialog"] = 1 << 16
+        self.states["/dialog"] = (1 << 16) | (1 << 25)
         self.exported = {"/root"}
         original = self.reply
         def reply(service, path, interface, method, *args):

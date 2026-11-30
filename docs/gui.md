@@ -559,7 +559,7 @@ an indexed AT-SPI action; their role and resulting checked state remain required
 The polling drivers keep libatspi's names/roles cache, but explicitly request a
 fresh application-owned
 [Cache.GetItems snapshot](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Cache.html)
-on each owned lookup. Enabling a cache mask does not reload a failed initial snapshot;
+when discovering owned controls. Enabling a cache mask does not reload a failed initial snapshot;
 [libatspi's GetItems error handler](https://github.com/GNOME/at-spi2-core/blob/AT_SPI2_CORE_2_52_0/atspi/atspi-misc.c)
 returns without populating it or scheduling another request.
 GTK 4.14.5 registers the cache only after the asynchronous registry Embed reply;
@@ -579,10 +579,26 @@ application, changed name/role, detached window, cycle or defunct endpoint canno
 satisfy it. Mutating actions and bounds reads repeat this validation inside an
 eight-second absolute budget. The adapter implements only the fixture's existing
 text, state, bounds and action operations; each uses the real GTK wire endpoint.
-Chooser actions additionally require the named dialog's live modal state, PID
-and membership in the application's current top levels. A retained dialog proxy
-is revalidated on each scoped attempt. Actions search within that dialog, so an
-equally named main-window control cannot satisfy the action.
+Chooser actions additionally require the exact named dialog's live dialog role,
+modal/showing state and owned unique D-Bus connection. The actual ACTIVE bit is
+recorded too: [GTK 4.14's state collection](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicontext.c#L139-L143)
+sets it only for its APPLICATION role, so a dialog's absent bit does not prove
+window inactivity and cannot be required as focus evidence. A previously found
+dialog supplies its actual application reference, avoiding desktop/PID enumeration.
+It supplies no saved live evidence: button validation batches current button
+metadata and live parent reads with one daemon PID check. After all button
+ancestry replies, a separate batch checks the exact modal's current name, role
+and state. Its late GetAll supplies a fresh Parent; the modal's chain is checked
+again, including every ancestor of a nested dialog, before the final application
+GetChildren confirms top-level attachment. Losing MODAL or detaching an inner
+dialog during button ancestry cannot reuse the earlier scope evidence. Independent
+reads overlap within each phase and stay within discovery's four reserved slots
+when busy. The later native action repeats the whole validation with fresh replies.
+An equally named control on another window cannot satisfy the action.
+The action still calls GTK's real [Action.DoAction](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspiaction.c#L144-L187)
+at index zero (GtkButton's click action). GTK rejects hidden or insensitive
+widgets and performs native widget activation. Its boolean reply is retained;
+the application's four independent folder outcomes remain the completion proof.
 
 Missing, partial, unsupported or failed snapshots fall back to a live tree.
 GTK 4.14.5 implements
@@ -615,6 +631,10 @@ only once per lookup. After each completed cache request, successful or failed,
 the per-application cooldown grows from 250 ms to 500 ms, then caps at 1000 ms.
 Repeated lookup attempts within one wait share that cooldown; the next independent
 observation starts with a fresh cache request and retains no snapshot data.
+Wire traversal suppresses further bulk requests while the snapshot contains every
+visited reference; discovery of an uncovered reference permits rechecks again.
+This coverage test does not prove absence or validate cached names, states or
+parent links: live traversal and candidate/action validation remain required.
 
 [libatspi 2.52](https://github.com/GNOME/at-spi2-core/blob/AT_SPI2_CORE_2_52_0/atspi/atspi-accessible.c)
 provides selective cache masks and derives standard role names from the numeric
@@ -640,6 +660,14 @@ GetChildren with a slow/null indexed accessor, bounded requests, protocol
 arguments/results, stale hints, foreign refs, destroyed/replaced objects,
 detached windows and retained modal scopes. Display-free tests exercise these
 cases with concurrency one; native timing and delivery require hosted evidence.
+The ee1b45f8 modal replay uses the observed nine-node discovery prefix and
+five-edge action ancestry alongside the existing complete controls and desktop
+trees. It counts protocol launches, including cancelled speculation, rather than
+accessor wrappers or completed callbacks. On the same demanding traversal, Select
+falls from 50 to 39 launches and Cancel from 48 to 37; the subsequent action uses
+13 fresh requests including DoAction (previously 15). These are replay counts, not native timing
+or acceptance results. The separate 25-request initial-snapshot diagnostic still
+fails on late live replies; a busy-source replay does not justify a queue change.
 These helpers serve both X11 and Wayland drivers; neither input
 transport changes. Accessibility receipts include live parentage and raw
 window-relative input extents. Actual control borders and clipping viewports
