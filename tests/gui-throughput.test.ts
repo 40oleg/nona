@@ -314,6 +314,37 @@ test("GUI stdout validates the cap in history that would be discarded", () => {
     );
 });
 
+test("GUI stdout small-chunk proof includes pending input and switches to validating bounded fallback", () => {
+    // At 4096 total units the builtin split has at most 4097 entries. At
+    // 4097+ the fallback must still reject invalid discarded/partial records.
+    for (const count of [4095, 4096, 4097, 65536]) {
+        const app = application();
+        app.data(Buffer.from("\n".repeat(count)));
+        assert.equal(app.sample.lines, count);
+        assert.deepEqual(Array.from(app.sample.logs), Array(28).fill(""));
+        assert.equal(app.sample.pending, "");
+    }
+    for (const length of [4095, 4096]) {
+        const app = application();
+        app.data(Buffer.from("A".repeat(length)));
+        app.data(Buffer.from("\nend\r"));
+        app.end();
+        assert.deepEqual(Array.from(app.sample.logs), [
+            "A".repeat(length),
+            "end\r",
+        ]);
+        assert.equal(app.sample.lines, 2);
+    }
+    const invalid = application();
+    invalid.data(Buffer.from("A".repeat(4096)));
+    assert.throws(
+        () => invalid.data(Buffer.from("\r\n\n".repeat(30))),
+        /stdout line/,
+    );
+    assert.equal(invalid.sample.lines, 0);
+    assert.equal(invalid.sample.pending.length, 4096);
+});
+
 test("GUI stdout merges retained history with partial and final deliveries in order", () => {
     const app = application();
     app.data(

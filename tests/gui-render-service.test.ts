@@ -10,14 +10,25 @@ import { parsers } from "prettier/plugins/babel";
 function instrument(source: string, phase: string) {
     const tree = parsers.babel.parse(source, {} as any) as any;
     const edits: { at: number; text: string }[] = [];
-    function visit(node: any, parent?: any, key?: string, checkpoint = false) {
+    function visit(
+        node: any,
+        parent?: any,
+        key?: string,
+        checkpoint = false,
+        workPhase = phase,
+    ) {
         if (!node || typeof node !== "object") return;
+        if (
+            node.type === "FunctionDeclaration" &&
+            node.id?.name === "appendLog"
+        )
+            workPhase = "framing";
         checkpoint ||=
             (node.type === "FunctionDeclaration" &&
                 node.id?.name === "serviceScene") ||
             (node.type === "ExpressionStatement" &&
                 node.expression?.callee?.name === "serviceScene");
-        const step = `step(${JSON.stringify(checkpoint ? "checkpoint" : phase)});`;
+        const step = `step(${JSON.stringify(checkpoint ? "checkpoint" : workPhase)});`;
         if (
             node.type &&
             (node.type.endsWith("Statement") ||
@@ -40,9 +51,10 @@ function instrument(source: string, phase: string) {
         for (const [k, value] of Object.entries(node)) {
             if (k === "loc" || k === "comments" || k === "tokens") continue;
             if (Array.isArray(value))
-                for (const child of value) visit(child, node, k, checkpoint);
+                for (const child of value)
+                    visit(child, node, k, checkpoint, workPhase);
             else if (value && typeof value === "object")
-                visit(value, node, k, checkpoint);
+                visit(value, node, k, checkpoint, workPhase);
         }
     }
     visit(tree);
@@ -88,6 +100,10 @@ function application(stepMs = 1 / 20, forceFull = false) {
         initialTicks = 0,
         layouts = 0;
     const copies = { sets: 0, views: 0, bytes: 0, runtimeStatements: 0 };
+    const stringWork = { searches: 0, splits: 0, splitParts: 0 };
+    const serviceWork: { ticks: number; builtin: number; phase: string }[] = [];
+    const paintEntries: { ticks: number; builtin: number }[] = [];
+    const events: any[] = [];
     const phases: Record<string, number> = {},
         servicePhases: Record<string, number> = {};
     let phase = "",
@@ -119,7 +135,11 @@ function application(stepMs = 1 / 20, forceFull = false) {
         Buffer,
         performance: { now: () => ticks * stepMs },
         process: { pid: 42, env: {}, execPath: "/app/desktop" },
-        console: { log() {} },
+        console: {
+            log(value: string) {
+                events.push(JSON.parse(value));
+            },
+        },
         setTimeout() {},
         clearTimeout() {},
         setInterval() {},
@@ -143,7 +163,10 @@ function application(stepMs = 1 / 20, forceFull = false) {
                 if (constructing) initialTicks++;
                 return;
             }
-            if (name === "gui" && renderSince === null) renderSince = ticks;
+            if (name === "gui" && renderSince === null) {
+                renderSince = ticks;
+                paintEntries.push({ ticks, builtin: copies.runtimeStatements });
+            }
             if (name !== "checkpoint") phase = name;
             phases[name] = (phases[name] || 0) + 1;
             ticks++;
@@ -153,6 +176,9 @@ function application(stepMs = 1 / 20, forceFull = false) {
                 copies[kind]++;
                 if (kind === "sets") copies.bytes += bytes;
             }
+        },
+        stringWork(kind: "searches" | "splits" | "splitParts", count: number) {
+            if (measuring && phase === "framing") stringWork[kind] += count;
         },
         __nonaGui(p: Uint32Array) {
             assert.equal(borrowed, false, "no nested native borrowing");
@@ -178,6 +204,11 @@ function application(stepMs = 1 / 20, forceFull = false) {
                         renderSince = ticks;
                     }
                     services++;
+                    serviceWork.push({
+                        ticks,
+                        builtin: copies.runtimeStatements,
+                        phase,
+                    });
                     servicePhases[phase] = (servicePhases[phase] || 0) + 1;
                     // Observer assertions aren't application work.
                     measuring = false;
@@ -239,12 +270,17 @@ function application(stepMs = 1 / 20, forceFull = false) {
         .replace(/^import .*;\r?\n/gm, "")
         .replace("export class", "class")
         .replace("export default { StringDecoder };", "");
-    const sample = readFileSync("site/samples/gui.linux.mjs", "utf8").replace(
-        /^import .*;\r?\n/gm,
-        "",
-    );
+    const sample = readFileSync(
+        process.env.NONA_GUI_SAMPLE_SOURCE || "site/samples/gui.linux.mjs",
+        "utf8",
+    ).replace(/^import .*;\r?\n/gm, "");
     runInNewContext(
-        `const typedPrototype = Object.getPrototypeOf(Uint8Array.prototype),
+        `const stringIndex = String.prototype.indexOf, stringLastIndex = String.prototype.lastIndexOf,
+    stringSplit = String.prototype.split;
+String.prototype.indexOf = function(...args) { stringWork('searches',1); return stringIndex.apply(this,args); };
+String.prototype.lastIndexOf = function(...args) { stringWork('searches',1); return stringLastIndex.apply(this,args); };
+String.prototype.split = function(...args) { const result=stringSplit.apply(this,args); stringWork('splits',1); stringWork('splitParts',result.length); return result; };
+const typedPrototype = Object.getPrototypeOf(Uint8Array.prototype),
     nativeTypedSet = typedPrototype.set, typedSubarray = typedPrototype.subarray,
     tagGetter = Object.getOwnPropertyDescriptor(typedPrototype, Symbol.toStringTag).get;
 const __nonaRegexpVm = {
@@ -275,7 +311,7 @@ typedPrototype.subarray = function(start, end) {
             instrument(decoder, "decoder") +
             "\n" +
             instrument(sample, "sample") +
-            "\nglobalThis.app = {window,logText,log,run,input,status,root,scrollLog,state,Element};",
+            "\nglobalThis.app = {window,logText,log,run,input,status,root,scrollLog,state,Element,activate,get lines(){return lines;}};",
         Object.assign(context, {
             isMeasuring: () => measuring,
             layoutCall: () => layouts++,
@@ -290,6 +326,17 @@ typedPrototype.subarray = function(start, end) {
         packets,
         queue,
         encodedValues,
+        events,
+        serviceWork,
+        paintEntries,
+        activate() {
+            measuring = true;
+            try {
+                context.app.activate();
+            } finally {
+                measuring = false;
+            }
+        },
         start() {
             lastService = ticks;
         },
@@ -357,6 +404,7 @@ typedPrototype.subarray = function(start, end) {
                 phases,
                 servicePhases,
                 copies,
+                stringWork,
             };
         },
     };
@@ -409,6 +457,187 @@ function textRecords(p: Uint32Array) {
     }
     return records;
 }
+
+for (const first of [19, 24])
+    test(`GUI cold first ${first}-line stdout burst and first application status avoid redundant framing and relocation`, (t) => {
+        const app = application(),
+            reference = application(0, true);
+        const snapshots: {
+            packet: Uint32Array;
+            bytes: Uint32Array;
+            scene: any;
+            metadata: string;
+        }[] = [];
+        const profiles: any[] = [];
+        function observe(name: string, action: (a: typeof app) => void) {
+            const before = structuredClone(app.receipt()),
+                serviceAt = app.serviceWork.length,
+                paintAt = app.paintEntries.length;
+            snapshots.push({
+                packet: app.window._scenePacket,
+                bytes: app.window._scenePacket.slice(),
+                scene: app.window._scene,
+                metadata: JSON.stringify([...app.window._scene.textRecords]),
+            });
+            app.turn();
+            action(app);
+            action(reference);
+            app.stop();
+            const after = structuredClone(app.receipt());
+            const phases = Object.fromEntries(
+                Object.keys(after.phases).map((k) => [
+                    k,
+                    (after.phases[k] || 0) - (before.phases[k] || 0),
+                ]),
+            );
+            const profile = {
+                name,
+                phases,
+                statements: after.ticks - before.ticks,
+                builtin:
+                    after.copies.runtimeStatements -
+                    before.copies.runtimeStatements,
+                sets: after.copies.sets - before.copies.sets,
+                searches:
+                    after.stringWork.searches - before.stringWork.searches,
+                beforePaint: app.paintEntries
+                    .slice(paintAt, paintAt + 1)
+                    .map(
+                        (s: { ticks: number; builtin: number }) =>
+                            s.ticks -
+                            before.ticks +
+                            s.builtin -
+                            before.copies.runtimeStatements,
+                    ),
+                firstService: app.serviceWork
+                    .slice(serviceAt, serviceAt + 1)
+                    .map(
+                        (s: { ticks: number; builtin: number }) =>
+                            s.ticks -
+                            before.ticks +
+                            s.builtin -
+                            before.copies.runtimeStatements,
+                    ),
+            };
+            profiles.push(profile);
+            assert.deepEqual(
+                effectiveScene(app.window._scenePacket),
+                effectiveScene(reference.window._scenePacket),
+            );
+            assert.equal(app.window._scenePacket[12], 1);
+            assert.equal(after.layouts, 0);
+            return profile;
+        }
+        let next = 0;
+        function burst(count: number) {
+            const records = Array.from(
+                { length: count },
+                () => "service stdout " + next++,
+            );
+            return observe("stdout-" + count, (a) =>
+                a.data(records.join("\n") + "\n"),
+            );
+        }
+        const cold = burst(first);
+        assert.equal(app.events.at(-1).type, "stdout");
+        assert.equal(app.events.at(-1).lines, first);
+        const firstStatus = observe("first-status", (a) => a.activate());
+        assert.equal(app.status.properties.text, "Actions: 1 · gateway");
+        assert.equal(app.events.at(-1).type, "state");
+        assert.equal(app.events.at(-1).lines, first);
+        const later = first === 19 ? [95, 59] : [62];
+        for (const count of later) burst(count);
+        observe("later-status", (a) => a.activate());
+        assert.deepEqual(
+            app.events
+                .filter((e: any) => e.type === "stdout" || e.type === "state")
+                .map((e: any) => [e.type, e.lines]),
+            [
+                ["stdout", first],
+                ["state", first],
+                ...later.map((_, i) => [
+                    "stdout",
+                    first + later.slice(0, i + 1).reduce((a, b) => a + b, 0),
+                ]),
+                ["state", next],
+            ],
+        );
+        assert.equal(
+            app.logText.properties.text,
+            Array.from(
+                { length: 28 },
+                (_, i) => "service stdout " + (next - 28 + i),
+            ).join("\n"),
+        );
+        for (const snapshot of snapshots) {
+            assert.deepEqual(snapshot.packet, snapshot.bytes);
+            assert.equal(
+                JSON.stringify([...snapshot.scene.textRecords]),
+                snapshot.metadata,
+            );
+        }
+        t.diagnostic(JSON.stringify({ first, profiles }));
+        assert.equal(
+            cold.searches,
+            0,
+            "small first burst needs no per-line managed searches",
+        );
+        assert.ok(
+            (cold.phases.framing || 0) < 45,
+            "bounded work before the first paint service point",
+        );
+        assert.ok(
+            firstStatus.sets <= 3,
+            "first status growth must avoid unrelated relocation copies",
+        );
+        assert.ok(
+            firstStatus.statements + firstStatus.builtin < 200,
+            "improve the cold first status, not only warmed reuse",
+        );
+    });
+
+test("GUI cold status growth rolls back appended bytes and metadata on recording failure", () => {
+    const app = application(0),
+        reference = application(0, true);
+    const burst =
+        Array.from({ length: 24 }, (_, i) => "service stdout " + i).join("\n") +
+        "\n";
+    app.data(burst);
+    reference.data(burst);
+    const packet = app.window._scenePacket,
+        bytes = packet.slice(),
+        scene = app.window._scene,
+        metadata = JSON.stringify([...scene.textRecords]),
+        props = app.status.properties,
+        attached = app.window._attached;
+    app.fail(true);
+    assert.throws(() => app.activate(), /scene update failed/);
+    assert.equal(app.status.properties, props);
+    assert.equal(app.window._scenePacket, packet);
+    assert.deepEqual(packet, bytes);
+    assert.equal(app.window._scene, scene);
+    assert.equal(JSON.stringify([...scene.textRecords]), metadata);
+    assert.equal(app.window._attached, attached);
+    assert.ok(
+        !app.events.some((e: any) => e.type === "state"),
+        "state is acknowledged only after a successful recording",
+    );
+    app.fail(false);
+    // The sample's action counter advances before update; retry using the exact
+    // first status so both candidates remain comparable after the failed action.
+    app.edit(app.status, { text: "Actions: 1 · gateway" });
+    reference.activate();
+    assert.deepEqual(
+        effectiveScene(app.window._scenePacket),
+        effectiveScene(reference.window._scenePacket),
+    );
+    app.data("more\n\n最後\n");
+    reference.data("more\n\n最後\n");
+    assert.deepEqual(
+        effectiveScene(app.window._scenePacket),
+        effectiveScene(reference.window._scenePacket),
+    );
+});
 
 test("GUI production desktop interleaves growing log and UTF-8 status with bounded packet preparation", (t) => {
     const app = application(0),
@@ -768,6 +997,57 @@ test("GUI reserved text compacts on demand when a fresh scene fits the byte cap"
         effectiveScene(app.window._scenePacket),
         effectiveScene(reference.window._scenePacket),
     );
+});
+
+test("GUI cold short-label append compacts at the cap when the fresh first status fits", () => {
+    const app = application(0),
+        reference = application(0, true),
+        cap = 8388608;
+    for (const a of [app, reference]) {
+        const E = a.Element;
+        a.filler = new E("text", { text: "", height: 1 });
+        a.shortLabel = new E("text", { text: "x", height: 1 });
+        a.window.setRoot(
+            new E("stack", {}, [
+                ...Array.from(
+                    { length: 42 },
+                    () =>
+                        new E("text", {
+                            text: "\u0800".repeat(65535),
+                            height: 1,
+                        }),
+                ),
+                a.filler,
+                a.shortLabel,
+            ]),
+        );
+    }
+    const length = Math.floor((cap - reference.window._scene.bytes - 48) / 3);
+    assert.ok(length > 0 && length < 65536);
+    for (const a of [app, reference])
+        a.edit(a.filler, { text: "\u0800".repeat(length) });
+    assert.ok(
+        cap - app.window._scene.bytes >= 48 &&
+            cap - app.window._scene.bytes < 51,
+    );
+    const packet = app.window._scenePacket,
+        bytes = packet.slice(),
+        scene = app.window._scene,
+        metadata = JSON.stringify([...scene.textRecords]);
+    for (const a of [app, reference])
+        a.edit(a.shortLabel, { text: "Actions: 1 · gateway" });
+    assert.equal(
+        app.window._scenePacket[12],
+        0,
+        "compact fallback, not a rejected fitting edit",
+    );
+    assert.ok(app.window._scenePacket.byteLength <= cap);
+    assert.deepEqual(
+        effectiveScene(app.window._scenePacket),
+        effectiveScene(reference.window._scenePacket),
+    );
+    assert.deepEqual(packet, bytes);
+    assert.equal(JSON.stringify([...scene.textRecords]), metadata);
 });
 
 test("GUI render checkpoints use elapsed time and leave fast growing-log work unserviced", (t) => {

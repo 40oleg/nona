@@ -102,6 +102,17 @@ native ownership and synchronous borrowing are unchanged. The
 operands with fresh rendering, including interleaved elements, shrink, rollback
 and compaction at the byte cap.
 
+A single-line label of at most 32 UTF-8 bytes that outgrows its slot appends a
+new owned text/font span to an independent candidate. It updates only that
+command's pointers, so the first status change on a cold full scene avoids
+relocating unrelated commands. The previous span becomes unused storage charged
+to the same 8 MiB cap; compact serialization discards it when needed. Spans need
+not follow command order. Later general text edits relocate live spans by their
+byte offsets, preserving fonts, command order and immutable earlier packets.
+This path applies only to growth; large shrink still releases the old payload.
+The cold replay in the focused tests checks fresh compact equivalence after the
+first burst, the first status, later coalesced log growth and failed recording.
+
 Unowned/closed trees validate managed values without initializing GTK/loading
 assets. `open()` loads assets; a failed initial recording destroys the new
 session and keeps the tree available for correction. Close releases the scene

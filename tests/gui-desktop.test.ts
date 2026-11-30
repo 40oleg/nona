@@ -12,6 +12,7 @@ import {
     runGuiProbe,
 } from "./helpers/gui-native.js";
 import { guiControlProbe } from "./helpers/gui-controls-native.js";
+import { coldDesktopSource } from "./helpers/gui-cold-desktop.js";
 
 test("GUI window fixture starts its lifecycle deadline after synchronous initialization", () => {
     const source = readFileSync("tests/fixtures/gui-window.mjs", "utf8")
@@ -202,6 +203,96 @@ test("GUI acceptance startup failure leaves no background child or timers", () =
 });
 
 for (const gcStress of [false, true]) {
+    test(`GUI cold desktop probe sources compile without execution (GC ${gcStress})`, () => {
+        for (const baseline of [false, true]) {
+            const result = compile(coldDesktopSource(24, baseline), {
+                fileName: resolve("gui-cold-probe.mjs"),
+                target: "linux-x64",
+                gcStress,
+            });
+            assert.ok(result.ok, JSON.stringify(result));
+        }
+    });
+    test(
+        `GUI cold desktop actual first callbacks have isolated compiled costs (GC ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        (t) => {
+            for (const first of [19, 24]) {
+                const costs: Record<string, number> = {};
+                for (const baseline of [false, true]) {
+                    const result = runGuiProbe(
+                        guiControlProbe(
+                            coldDesktopSource(first, baseline),
+                            gcStress,
+                        ),
+                    );
+                    assert.equal(result.error, undefined, result.stdout);
+                    assert.equal(
+                        result.status,
+                        0,
+                        result.stderr + result.stdout,
+                    );
+                    t.diagnostic(
+                        JSON.stringify({
+                            first,
+                            baseline,
+                            stdout: result.stdout,
+                        }),
+                    );
+                    assert.match(
+                        result.stdout,
+                        new RegExp(
+                            `cold-result ${first} ${first} true true true true true`,
+                        ),
+                    );
+                    const rows = [
+                        ...result.stdout.matchAll(
+                            /^cold-cost (\S+) (\d+) (\S+)$/gm,
+                        ),
+                    ];
+                    assert.deepEqual(
+                        rows.map((r) => r[1]),
+                        [
+                            "decode",
+                            "framing",
+                            "paint",
+                            "stdout",
+                            "first-status",
+                        ],
+                    );
+                    for (const row of rows) {
+                        assert.ok(
+                            Number.isFinite(Number(row[3])) &&
+                                Number(row[3]) >= 0,
+                        );
+                        costs[(baseline ? "search-" : "split-") + row[1]] =
+                            Number(row[2]);
+                    }
+                    const traces = result.stdout
+                        .split("\n")
+                        .filter((s) => s.startsWith("{"))
+                        .map((s) => JSON.parse(s));
+                    assert.deepEqual(
+                        traces
+                            .filter(
+                                (e) =>
+                                    e.type === "stdout" || e.type === "state",
+                            )
+                            .map((e) => [e.type, e.lines]),
+                        [
+                            ["stdout", first],
+                            ["state", first],
+                        ],
+                    );
+                }
+                if (gcStress)
+                    assert.ok(
+                        costs["split-framing"]! < costs["search-framing"]!,
+                        JSON.stringify(costs),
+                    );
+            }
+        },
+    );
     test(
         `GUI desktop packet allocation and short byte copy costs are isolated (GC ${gcStress})`,
         { skip: !canRunGuiProbe },

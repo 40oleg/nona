@@ -143,6 +143,46 @@ export function textScenePacket(result, previous, element, props) {
         packet[12] = 1;
         return { packet, scene: result };
     }
+    if (
+        record.count === 1 &&
+        encoded.length <= 32 &&
+        encoded.length + 1 > record.capacity &&
+        !text.includes("\n")
+    ) {
+        // The first short status often outgrows its compact initial slot. Put
+        // its owned span at the end instead of relocating every other command.
+        // Unused old bytes remain charged to the cap; normal compaction below
+        // still falls back to a fresh scene before rejecting a fitting edit.
+        const old = new Uint8Array(previous.buffer),
+            word = 160 + record.index * 32,
+            fontStart = record.start + record.capacity,
+            start = result.bytes,
+            capacity = encoded.length + 1 + 64,
+            end = start + capacity + record.end - fontStart;
+        if (end > 8388608) return null;
+        const packet = new Uint32Array(Math.ceil(end / 4)),
+            raw = new Uint8Array(packet.buffer);
+        packet.set(previous);
+        if (record.end > fontStart)
+            raw.set(old.subarray(fontStart, record.end), start + capacity);
+        for (let i = 0; i < encoded.length; i++) raw[start + i] = encoded[i];
+        raw[start + encoded.length] = 0;
+        packet[word + 1] = start;
+        const delta = start + capacity - fontStart;
+        if (packet[word + 30]) packet[word + 30] += delta;
+        if (packet[word + 31]) packet[word + 31] += delta;
+        packet[11] = packet.byteLength;
+        packet[12] = 1;
+        const textRecords = new Map(result.textRecords);
+        textRecords.set(element, {
+            ...record,
+            start,
+            end,
+            capacity,
+            packed: true,
+        });
+        return { packet, scene: { textRecords, bytes: end } };
+    }
     // UTF-8 encodes LF as one byte, never inside another code point. Replacing
     // those separators with NUL yields exactly the separately encoded lines,
     // including empty/trailing lines and replacement of unpaired surrogates.

@@ -1910,6 +1910,101 @@ sources for identical before/after probes. Compiled costs and native deadline
 acceptance remain unmeasured locally; no native test, driver change, pacing change
 or deadline extension is part of this repair.
 
+### Cold first stdout and first status repair
+
+The small controls bridge on `f7b908fd` passed all 178 tests, zero skips,
+including ordinary/forced controls, both diagnostics, all four chooser outcomes
+and clean exit. This is distinct from the full desktop failure. Its independent
+[full desktop trace](https://github.com/40oleg/nona/actions/runs/46417248805/job/141846120360)
+contains 1286 events, zero drops, readiness at +58.456 s, a mapped X11 surface,
+pixels and frame identity. Relative to the failed 800 ms rich-snapshot `GetAll`,
+child dispatch entered at +11 ms, stdout at +231 ms, decoding ended at +349 ms
+and `appendLog` began at +481 ms. Capture ended inside append, before the
+retained-text update. This right-censored span establishes neither append's total
+duration nor the identity of the next event.
+
+The earlier independent `d758a0ea` trace committed **24 lines in its first child
+burst**, at application +46.78 s, then delivered native activation with 24 lines
+and no acknowledged first application status. Uninstrumented X11 1× likewise
+first committed 24. X11 2× first committed 19, reached its first state about 3.8 s
+later, then committed 95 and 59 new lines before subsequent actions. Wayland 2×
+first committed 24, then 62, and missed the first status. Ordinary full desktop
+acceptance had already passed on X11 and Wayland. The cold comparison therefore
+uses fresh full scenes with first bursts of 19 and 24 records, the original
+`activate()` transition to `Actions: 1 · gateway`, then respectively 95/59 and 62
+new records. It performs no warmup update. The 35 one-line deliveries and 84
+interleaved edits above remain separate workloads.
+
+For combined pending plus decoded input of at most **4096 UTF-16 code units**,
+the total length already proves the limit for every complete and partial line,
+including discarded history. The sample now uses one builtin LF split (at most
+4097 entries), removes the partial tail and retains at most 28 complete/final
+records. Without CR it skips per-line CR checks too. Larger input uses the
+existing validating search/count pass and splits only its bounded retained tail.
+The maximum pipe read remains 65536 bytes. Fragmentation, CR counted before CRLF
+removal, Unicode, consecutive/empty records, unterminated final CR, EOF and
+post-disposal counts keep their original behavior. There is still one synchronous
+text update per delivery with completed records and no changed producer/pacing.
+
+The first short status can exceed its compact initial slot. Its growth now
+appends an owned text/font span to an independent candidate and patches only
+that command's pointers. Unused old bytes stay charged to the scene cap, and a
+fresh compact render remains the fallback before rejecting a fitting edit.
+Later log edits can relocate this live span by byte offset even though it no
+longer follows command order. Large shrink, immutable earlier packets/metadata,
+failed service/recording rollback, command and memory caps remain covered by
+the [transaction tests](../tests/gui-render-service.test.ts).
+
+The same source instrumentation as above separates decoding, framing, GUI paint
+and the selected production managed typed setter. The measured source baseline
+is `ba2a38e7`; native builtin internals, allocation, GC and GTK latency are not
+represented by these statement counts. Every delivered scene, including the
+very first status, matches **all effective command operands and strings** from
+a fresh compact render. Application stdout/state order and exact line counts are
+checked independently, as are prior snapshots and failed-status rollback.
+
+| Cold sequence work (executed statements)            |      `ba2a38e7` |       Repair |
+| --------------------------------------------------- | --------------: | -----------: |
+| First 19-line framing                               |             129 |           15 |
+| First 24-line framing                               |             159 |           15 |
+| Before paint entry, 19 / 24 lines                   |       163 / 193 |      49 / 49 |
+| First status after 19 lines, GUI + selected builtin |             959 |          158 |
+| First status after 24 lines, GUI + selected builtin |             999 |          157 |
+| First status typed copies                           |               8 |            2 |
+| Later 95 / 59 / 62-line framing                     | 548 / 368 / 383 | 16 / 16 / 16 |
+| Decoder per ordinary burst                          |              14 |           14 |
+
+The whole first stdout callback falls from 1787 to 1673 combined statements for
+19 lines, and from 2053 to 1909 for 24. First multiline paint still has real
+per-line command construction; this repair does not claim to eliminate its
+cost. A discarded same-buffer block-doubling trial increased selected builtin
+work for the 19-line paint from 676 to 4966 statements: the pinned runtime
+selects managed element loops for same-buffer copies. Production retains the
+different-buffer copies. No compiler/runtime outside GUI changes.
+
+Reproduce source checks with
+`node --test --test-concurrency=1 tests/gui-render-service.test.ts tests/gui-throughput.test.ts`.
+For the fail-first baseline extract the four managed GUI modules and actual
+sample from `ba2a38e7`, then set `NONA_GUI_RENDER_SOURCE` to their directory and
+`NONA_GUI_SAMPLE_SOURCE` to the sample file. Both cold bounds fail while scene
+equivalence and order still pass. The elapsed-service model also reports the
+first service opportunity separately; removing pre-paint work may move that
+opportunity later within paint without implying a native service latency.
+
+The [small hosted compiled shim](../tests/helpers/gui-cold-desktop.ts) runs the
+actual sample's tree, decoder, parser, paint and first activation in a fresh
+process for each 19/24-line case and each GC mode. It substitutes only OS child
+and timer edges. It reports collection-epoch deltas and elapsed time separately
+for decode, framing, paint, whole stdout and the first status. A second fresh
+process runs the pinned `ba2a38e7` search parser for the builtin-split comparison;
+the production application never imports that historical fixture. These are
+actual compiled execution measurements **only when run hosted**, distinct from
+the source operation counts above. Local validation compiles/links the sources
+and diagnostic trace wrappers but executes no native binary. The existing real
+child/GTK controls bridge, full X11/Wayland matrix, GC/platform rows and independent
+desktop trace must run hosted with original workloads, deadlines and assertions.
+No new native acceptance result is claimed.
+
 | Acceptance evidence                                                           | Current result                           |
 | ----------------------------------------------------------------------------- | ---------------------------------------- |
 | Ubuntu 24.04 X11/Xvfb, scales 1 and 2, both GC modes                          | Pending hosted receipts                  |

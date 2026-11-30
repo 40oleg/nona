@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Reduce cold desktop stdout framing with one bounded builtin split when the
+  combined decoded input proves every line meets the 4096-unit limit. Keep the
+  validating large-chunk fallback and exact 28-record history/counts. Repaint the
+  first short status growth without relocating unrelated scene commands; retain
+  caps, independent candidates, rollback and synchronous application order.
+  Cold source comparisons and hosted compiled probes cover the real 19/24-line
+  first bursts; native deadline acceptance remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce retained desktop text packet preparation with bounded UTF-8 reservations
   and contiguous record copies. Preserve independent candidates and snapshots,
   rollback and fresh-render capacity through on-demand compaction. Interleaved
