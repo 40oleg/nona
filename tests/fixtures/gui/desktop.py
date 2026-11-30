@@ -17,7 +17,7 @@ import time
 import traceback
 from types import SimpleNamespace
 from service_trace import capture as service_capture
-from desktop_receipts import observed_surface, validate, validate_control_allocations, validate_allocation_negative
+from desktop_receipts import observed_surface, reopened_progress, validate, validate_control_allocations, validate_allocation_negative
 from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -153,6 +153,100 @@ def prepare_suffix_replacement(expected, text, key, events, observe, *, pid):
     return receipts
 
 
+@contextlib.contextmanager
+def x11_window_manager(environment, destination):
+    # Xvfb is only an X server. Use a standard WM on this fixture's private
+    # display so normal close requests reach GTK through WM_DELETE_WINDOW.
+    with (destination / "window-manager.stdout.txt").open("w") as output, \
+         (destination / "window-manager.stderr.txt").open("w") as errors, \
+         owned(["openbox", "--sm-disable", "--config-file", "/etc/xdg/openbox/rc.xml"],
+               env=environment, stdout=output, stderr=errors) as manager:
+        def ready():
+            try:
+                result = run(["wmctrl", "-m"], env=environment, capture_output=True, text=True)
+                (destination / "window-manager-ready.txt").write_text(result.stdout)
+                return "Name: Openbox" in result.stdout
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                return False
+        wait(ready, description="private X11 window manager readiness", process=manager)
+        yield manager
+
+
+def x11_parent(pid, run):
+    windows = run(["xdotool", "search", "--onlyvisible", "--all", "--pid", str(pid),
+                   "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()
+    assert len(windows) == 1, "expected one mapped acceptance parent"
+    wid = windows[0]
+    assert run(["xdotool", "getwindowpid", wid], capture_output=True, text=True).stdout.strip() == str(pid), "parent PID changed"
+    assert run(["xdotool", "getwindowname", wid], capture_output=True, text=True).stdout.strip() == "Nona desktop acceptance", "parent title changed"
+    return wid
+
+
+def close_pending_parent(backend, original_wid, pid, events, observe, run, weston, inputs, action):
+    def pending():
+        before = events()
+        opened = next(e for e in before if e["type"] == "chooser-open" and e["request"] == 3)
+        assert any(e["type"] == "chooser-progress" and e["request"] == 3 and e["progress"] for e in before), "missing modal progress"
+        assert not any(e["type"] in ["close", "reopen", "dispose-pending"] or
+                       (e["type"] == "chooser-result" and e["request"] == 3) for e in before), "chooser three must still be pending"
+        return before, opened
+    before, opened = pending()
+    parent = next(e for e in before if observed_surface(e, backend))
+    receipt = dict(close_parent=True, transport="wmctrl" if backend == "x11" else "weston-desktop-close",
+                   window=original_wid, parent=[parent[k] for k in ["slot", "session", "surface"]],
+                   ordering="cancel-before-close" if backend == "x11" else "close-while-pending")
+    if backend == "x11":
+        assert x11_parent(pid, run) == original_wid, "original parent changed before close"
+        # Respect the fallback dialog's GTK modal grab. Cancel the actual owned
+        # chooser, observe its completion and background progress, then request
+        # normal WM close of the still-live original parent.
+        before, opened = pending()
+        receipt["cancel_after_seq"] = before[-1]["seq"]
+        action("Cancel")
+        result = observe(lambda: next((e for e in events() if e["type"] == "chooser-result" and e["request"] == 3
+                         and e["seq"] > receipt["cancel_after_seq"]), None), "chooser three cancellation settled")
+        assert result["folder"] is None and result["session"] == opened["session"] and result["pid"] == pid, "chooser three was not cancelled on original parent"
+        settled = observe(lambda: next((e for e in events() if e["type"] == "chooser-after" and e["request"] == 3
+                          and e["seq"] > result["seq"]), None), "progress after chooser three cancellation")
+        assert settled["progress"] and settled["session"] == opened["session"] and settled["pid"] == pid \
+            and all(settled[k] > result[k] for k in ["ticks", "jobs", "lines"]), "chooser three cancellation did not settle with progress"
+        receipt.update(result_seq=result["seq"], settled_seq=settled["seq"])
+        assert x11_parent(pid, run) == original_wid, "original parent changed after cancellation"
+        protocols = run(["xprop", "-id", original_wid, "WM_PROTOCOLS"], capture_output=True, text=True).stdout
+        assert "WM_DELETE_WINDOW" in protocols, "parent does not support normal WM close"
+        before = events()
+        assert not any(e["type"] in ["close", "reopen", "dispose-pending"] for e in before), "parent closed before WM request"
+    else:
+        before, opened = pending()
+    receipt["after_seq"] = before[-1]["seq"]
+    if backend == "x11":
+        run(["wmctrl", "-i", "-c", original_wid])
+    else:
+        receipt["compositor_reply"] = weston("close")
+    inputs.append(receipt)
+    closed = observe(lambda: next((e for e in events() if e["type"] == "close"
+                     and e["seq"] > receipt["after_seq"]), None), "native parent close after desktop request")
+    assert closed["session"] == opened["session"] and closed["pid"] == pid, "closed another parent session"
+    receipt["close_seq"] = closed["seq"]
+    if backend == "wayland":
+        result = observe(lambda: next((e for e in events() if e["type"] == "chooser-result" and e["request"] == 3), None),
+                         "chooser three cancelled by compositor parent close")
+        assert result["seq"] > closed["seq"] and result["folder"] is None, "chooser three completed before parent close"
+        receipt["result_seq"] = result["seq"]
+    reopened = observe(lambda: next((e for e in events() if e["type"] == "reopen" and e["seq"] > closed["seq"]), None),
+                       "window reopen after chooser close")
+    assert reopened["session"] == closed["session"] + 1 and reopened["pid"] == pid, "parent did not enter a new session"
+    surface = observe(lambda: next((e for e in events() if observed_surface(e, backend)
+                      and e["seq"] > reopened["seq"] and (e["slot"], e["session"]) != (parent["slot"], parent["session"])), None),
+                      "reopened mapped surface")
+    receipt.update(reopen_seq=reopened["seq"], reopened=[surface[k] for k in ["slot", "session", "surface"]])
+    if backend == "x11":
+        receipt["reopened_window"] = x11_parent(pid, run)
+        assert receipt["reopened_window"] != original_wid, "original X11 parent was not replaced"
+    receipt["background"] = observe(lambda: reopened_progress(events(), closed, reopened),
+                                    "reopened background timer/Promise/stdout delivery")
+
+
 def launch(args):
     destination = Path(args.output).resolve()
     assert destination.is_relative_to(ROOT / "work"), destination
@@ -172,7 +266,8 @@ def launch(args):
                 "source": run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
                 "architecture": os.uname().machine, "os_release": Path("/etc/os-release").read_text()}
     metadata["libraries"] = run(["dpkg-query", "-W", "libgtk-4-1", "libglib2.0-0t64", "libcairo2",
-                                 "libpango-1.0-0", "libpangoft2-1.0-0", "libfontconfig1", "weston"],
+                                 "libpango-1.0-0", "libpangoft2-1.0-0", "libfontconfig1", "weston"]
+                                + (["openbox", "wmctrl"] if args.backend == "x11" else []),
                                 capture_output=True, text=True).stdout
     metadata["fixtures_sha256"] = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                                     for p in [ROOT / "tests/fixtures/gui/desktop-layout.json",
@@ -217,7 +312,8 @@ def launch(args):
                     finally:
                         pid_file = evidence / "application.pid"
                         if pid_file.exists(): stop_group(int(pid_file.read_text()))
-            drive_once(args.binary, destination, args.expect_allocation_failure)
+            with (x11_window_manager(environment, destination) if args.backend == "x11" else contextlib.nullcontext()):
+                drive_once(args.binary, destination, args.expect_allocation_failure)
     if args.allocation_negatives:
         # Production must pass completely, then release its display. In the
         # live-scale row Weston now has scale 2; a fresh compositor for EVERY
@@ -364,6 +460,7 @@ def drive(args):
                 observe(lambda: seen("ready"), "application ready", seconds=60)
                 observe(lambda: any(observed_surface(e, args.backend) for e in events()), "initial mapped " + args.backend + " surface")
                 first = next(e for e in events() if observed_surface(e, args.backend))
+                original_wid = x11_parent(app.pid, run) if args.backend == "x11" else None
                 screenshot("initial")
                 fixture = json.loads((ROOT / "tests/fixtures/gui/desktop-layout.json").read_text())
                 converted = {}
@@ -472,16 +569,8 @@ def drive(args):
                     if request < 3:
                         action("Select" if request == 1 else "Cancel")
                     elif request == 3:
-                        if args.backend == "wayland": weston("close")
-                        else:
-                            # EWMH close would need a window manager. XTest
-                            # Alt+F4 is handled by GTK's native window binding.
-                            action("Cancel")
-                            wid = run(["xdotool", "search", "--all", "--pid", str(app.pid), "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()[-1]
-                            run(["xdotool", "windowfocus", "--sync", wid])
-                            key("alt", "F4")
-                        observe(lambda: seen("reopen"), "window reopen after chooser close")
-                        observe(lambda: any(observed_surface(e, args.backend) and e["session"] != 1 for e in events()), "reopened mapped surface")
+                        if args.backend == "x11": validate_input(accessible("Nona workspace", "dialog"))
+                        close_pending_parent(args.backend, original_wid, app.pid, events, observe, run, weston, inputs, action)
                         screenshot("reopened")
                     # Request four disposes its parent with chooser/stdout/timer work pending.
                     observe(lambda: seen("chooser-result", request=request), "chooser result " + str(request))

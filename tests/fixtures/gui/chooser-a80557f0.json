@@ -1,0 +1,254 @@
+{
+    "job": "https://github.com/40oleg/nona/actions/runs/46360255417/job/141653686951",
+    "artifact": 15351002268,
+    "snapshot": {
+        "complete": true,
+        "query_count": 177,
+        "elapsed_ms": 443
+    },
+    "last_input": [
+        {
+            "accessibility_action": "Cancel"
+        },
+        {
+            "keys": ["alt", "F4"],
+            "transport": "XTest",
+            "compositor_replies": []
+        }
+    ],
+    "events": [
+        {
+            "seq": 8,
+            "type": "surface",
+            "time": 350.4806969999918,
+            "pid": 4678,
+            "session": 1,
+            "ticks": 1,
+            "jobs": 1,
+            "lines": 2,
+            "slot": 0,
+            "mapped": true,
+            "width": 760,
+            "height": 650,
+            "scaleFactor": 2,
+            "surface": "0:33ae4250",
+            "frame": 0,
+            "presentationTime": 0,
+            "complete": false,
+            "backend": "GdkX11Display",
+            "bounds": {
+                "input": {
+                    "x": 16,
+                    "y": 186,
+                    "width": 260,
+                    "height": 36
+                },
+                "run": {
+                    "x": 284,
+                    "y": 186,
+                    "width": 150,
+                    "height": 36
+                },
+                "drawing": {
+                    "x": 16,
+                    "y": 436,
+                    "width": 728,
+                    "height": 64
+                },
+                "log": {
+                    "x": 16,
+                    "y": 228,
+                    "width": 728,
+                    "height": 160
+                }
+            }
+        },
+        {
+            "seq": 312,
+            "type": "chooser-open",
+            "time": 7189.981006999966,
+            "pid": 4678,
+            "session": 1,
+            "ticks": 68,
+            "jobs": 68,
+            "lines": 70,
+            "request": 1
+        },
+        {
+            "seq": 324,
+            "type": "chooser-progress",
+            "time": 7454.6834129999625,
+            "pid": 4678,
+            "session": 1,
+            "ticks": 71,
+            "jobs": 71,
+            "lines": 73,
+            "request": 1,
+            "progress": true
+        },
+        {
+            "seq": 352,
+            "type": "chooser-result",
+            "time": 8253.28725200001,
+            "pid": 4678,
+            "session": 1,
+            "ticks": 78,
+            "jobs": 78,
+            "lines": 81,
+            "request": 1,
+            "folder": "/home/runner/work/nona/nona/work/gui-evidence/x11-2-off"
+        },
+        {
+            "seq": 363,
+            "type": "chooser-after",
+            "time": 8504.207920000015,
+            "pid": 4678,
+            "session": 1,
+            "ticks": 81,
+            "jobs": 81,
+            "lines": 83,
+            "request": 1,
+            "progress": true
+        },
+        {
+            "seq": 377,
+            "type": "chooser-open",
+            "time": 8825.43330699997,
+            "pid": 4678,
+            "session": 1,
+            "ticks": 84,
+            "jobs": 84,
+            "lines": 87,
+            "request": 2
+        },
+        {
+            "seq": 386,
+            "type": "chooser-progress",
+            "time": 9075.910891000007,
+            "pid": 4678,
+            "session": 1,
+            "ticks": 86,
+            "jobs": 86,
+            "lines": 89,
+            "request": 2,
+            "progress": true
+        },
+        {
+            "seq": 412,
+            "type": "chooser-result",
+            "time": 9762.988639999996,
+            "pid": 4678,
+            "session": 1,
+            "ticks": 93,
+            "jobs": 93,
+            "lines": 96,
+            "request": 2,
+            "folder": null
+        },
+        {
+            "seq": 423,
+            "type": "chooser-after",
+            "time": 10013.135406000016,
+            "pid": 4678,
+            "session": 1,
+            "ticks": 96,
+            "jobs": 96,
+            "lines": 98,
+            "request": 2,
+            "progress": true
+        },
+        {
+            "seq": 434,
+            "type": "chooser-open",
+            "time": 10300.762817999988,
+            "pid": 4678,
+            "session": 1,
+            "ticks": 98,
+            "jobs": 98,
+            "lines": 101,
+            "request": 3
+        },
+        {
+            "seq": 445,
+            "type": "chooser-progress",
+            "time": 10551.077180999971,
+            "pid": 4678,
+            "session": 1,
+            "ticks": 101,
+            "jobs": 101,
+            "lines": 104,
+            "request": 3,
+            "progress": true
+        },
+        {
+            "seq": 476,
+            "type": "chooser-result",
+            "time": 11387.261262000015,
+            "pid": 4678,
+            "session": 1,
+            "ticks": 109,
+            "jobs": 109,
+            "lines": 112,
+            "request": 3,
+            "folder": null
+        },
+        {
+            "seq": 486,
+            "type": "chooser-after",
+            "time": 11649.699227000005,
+            "pid": 4678,
+            "session": 1,
+            "ticks": 111,
+            "jobs": 111,
+            "lines": 115,
+            "request": 3,
+            "progress": true
+        },
+        {
+            "seq": 761,
+            "type": "surface",
+            "time": 19173.341115000017,
+            "pid": 4678,
+            "session": 1,
+            "ticks": 186,
+            "jobs": 186,
+            "lines": 190,
+            "slot": 0,
+            "mapped": true,
+            "width": 820,
+            "height": 700,
+            "scaleFactor": 2,
+            "surface": "0:33ae4250",
+            "frame": 0,
+            "presentationTime": 0,
+            "complete": false,
+            "backend": "GdkX11Display",
+            "bounds": {
+                "input": {
+                    "x": 16,
+                    "y": 186,
+                    "width": 260,
+                    "height": 36
+                },
+                "run": {
+                    "x": 284,
+                    "y": 186,
+                    "width": 150,
+                    "height": 36
+                },
+                "drawing": {
+                    "x": 16,
+                    "y": 436,
+                    "width": 788,
+                    "height": 64
+                },
+                "log": {
+                    "x": 16,
+                    "y": 228,
+                    "width": 788,
+                    "height": 160
+                }
+            }
+        }
+    ]
+}

@@ -160,6 +160,64 @@ def observed_surface(event, backend):
             and (backend == "x11" or (event["complete"] and event["presentationTime"] > 0)))
 
 
+def reopened_progress(events, closed, reopened, before_seq=float("inf")):
+    receipts = {}
+    for kind, counter in [("timer", "ticks"), ("promise", "jobs"), ("stdout", "lines")]:
+        delivered = next((e for e in events if e["type"] == kind
+                          and reopened["seq"] < e["seq"] < before_seq
+                          and e["pid"] == closed["pid"] and e["session"] == reopened["session"]
+                          and e[counter] > closed[counter]), None)
+        if delivered is None: return None
+        receipts[kind] = delivered["seq"]
+    return receipts
+
+
+def validate_chooser_lifecycle(events, backend):
+    def one(kind, request=None):
+        matches = [e for e in events if e["type"] == kind and (request is None or e.get("request") == request)]
+        assert len(matches) == 1, "expected one " + kind + " for " + str(request)
+        return matches[0]
+    closed, reopened, disposed = (one(kind) for kind in ["close", "reopen", "dispose-pending"])
+    phases = {}
+    for request in range(1, 5):
+        opened, modal, result, after = (one(kind, request) for kind in
+                                      ["chooser-open", "chooser-progress", "chooser-result", "chooser-after"])
+        assert opened["seq"] < modal["seq"] < result["seq"] < after["seq"], "chooser phase order"
+        assert (isinstance(result["folder"], str) and result["folder"].startswith("/")) if request == 1 else result["folder"] is None
+        for progress, before in [(modal, opened), (after, result)]:
+            assert progress["progress"] and all(progress[k] > before[k] for k in ["ticks", "jobs", "lines"]), "chooser progress"
+        if request > 1:
+            assert phases[request-1][3]["seq"] < opened["seq"], "overlapping chooser requests"
+        phases[request] = (opened, modal, result, after)
+    opened, modal, result, after = phases[3]
+    if backend == "x11":
+        # GTK's fallback dialog can grab modal input and suppress parent WM
+        # close. The ordinary desktop dismisses it first, unlike controls.mjs's
+        # separate application-owned close with a pending chooser.
+        assert after["seq"] < closed["seq"], "request three requires settled cancellation before X11 parent close"
+    else:
+        assert modal["seq"] < closed["seq"] < result["seq"], "request three requires a pending parent close"
+    assert opened["session"] == closed["session"] and reopened["session"] == closed["session"] + 1, "close/reopen session mismatch"
+    assert closed["seq"] < reopened["seq"] < phases[4][0]["seq"], "close/reopen order"
+    for request in range(1, 5):
+        expected_session = closed["session"] if request < 3 or (request == 3 and backend == "x11") else reopened["session"]
+        assert phases[request][2]["session"] == phases[request][3]["session"] == expected_session, "chooser completion session mismatch"
+        assert phases[request][0]["session"] == phases[request][1]["session"] == (
+            closed["session"] if request < 4 else reopened["session"]), "chooser parent session mismatch"
+    opened4, modal4, result4, _ = phases[4]
+    assert modal4["seq"] < disposed["seq"] < result4["seq"], "request four requires a pending parent disposal"
+    assert disposed["session"] == reopened["session"], "disposal session mismatch"
+    first = next(e for e in events if observed_surface(e, backend))
+    # GDK may reuse an address. The native slot/generation pair establishes a
+    # new lifetime even then; a late observation of the old session cannot pass.
+    mapped = next((e for e in events if observed_surface(e, backend)
+                   and reopened["seq"] < e["seq"] < opened4["seq"]
+                   and (e["slot"], e["session"]) != (first["slot"], first["session"])), None)
+    assert mapped, "reopened surface missing before request four"
+    assert reopened_progress(events, closed, reopened, opened4["seq"]), "missing reopened background timer/Promise/stdout delivery"
+    return first, mapped
+
+
 def validate(events, backend, scale, live_scale=False, captures=()):
     assert events and [e["seq"] for e in events] == list(range(1, len(events) + 1)), "unordered or incomplete trace"
     assert len({e["pid"] for e in events}) == 1, "mixed application processes"
@@ -173,15 +231,11 @@ def validate(events, backend, scale, live_scale=False, captures=()):
     expected = "GdkWaylandDisplay" if backend == "wayland" else "GdkX11Display"
     assert surfaces and all(e["backend"] == expected for e in surfaces), "mapped backend mismatch"
     assert surfaces[0]["scaleFactor"] == scale, "initial measured scale mismatch"
-    reopened = next(e for e in events if e["type"] == "reopen")
-    first = surfaces[0]
-    assert any(e["seq"] > reopened["seq"] and (e["slot"], e["session"]) != (first["slot"], first["session"])
-               for e in surfaces), "reopened surface missing"
+    first, reopened_surface = validate_chooser_lifecycle(events, backend)
     if backend == "x11":
         # Xvfb has no compositor to report actual GDK presentation timestamps.
         # Require server-read window pixels for both sessions instead of making
         # up presentation feedback or accepting a mapped surface alone.
-        reopened_surface = next(e for e in surfaces if e["seq"] > reopened["seq"])
         for surface in [first, reopened_surface]:
             assert any(all(c.get(k) == surface[k] for k in ["surface", "slot", "session", "scaleFactor"])
                        and c.get("bytes", 0) > 24 and len(c.get("sha256", "")) == 64
@@ -196,11 +250,6 @@ def validate(events, backend, scale, live_scale=False, captures=()):
         assert changes, "no same-surface scale transition"
         assert any(e["type"] == "scale" and e["scaleFactor"] == 2
                    and first["seq"] < e["seq"] <= changes[-1]["seq"] for e in events), "no scale callback"
-    for request in range(1, 5):
-        selected = next(e for e in events if e["type"] == "chooser-result" and e["request"] == request)
-        assert (isinstance(selected["folder"], str) and selected["folder"].startswith("/")) if request == 1 else selected["folder"] is None
-        for kind in ["chooser-progress", "chooser-after"]:
-            assert any(e["type"] == kind and e["request"] == request and e["progress"] for e in events), kind
     disposed = next(e for e in events if e["type"] == "dispose-pending")
     assert any(e["type"] == "stdout" and e.get("disposed") and e["seq"] > disposed["seq"] for e in events)
     drain = next(e for e in events if e["type"] == "drain")

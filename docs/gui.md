@@ -498,7 +498,11 @@ Tab/Shift+Tab, Enter/Space, consumed shortcuts, real GTK simple-IM preedit acros
 stdout redraws, Unicode composition commit/cancellation, resize, scrolling,
 drawing, both screens, a selected folder and dismissal. They check timers,
 Promise continuations and real child stdout during the chooser and after every
-dismissal. A native close request reopens the retained tree; final disposal with
+dismissal. For X11 chooser three, the owned dialog's Cancel must settle with
+background progress before Openbox receives a standard WM close request for the
+original parent. Wayland retains its compositor close while the chooser is pending.
+Both require a close event, a new mapped native lifetime and background delivery
+after reopening the retained tree; final disposal with
 a chooser and background work pending must produce no disposed-control callbacks.
 The application must exit normally after its remaining work drains and its child
 is reaped. This tests GTK's simple input method, not IBus/Fcitx integration.
@@ -1712,6 +1716,38 @@ focus, coordinate or input assertion is removed. The eight-second observation,
 failure is preserved; this reduction alone does not establish that its native
 deadline now passes. Production bridge and all eight desktop rows, plus the
 independent diagnostic replay, remain hosted validation requirements.
+
+### X11 parent close during chooser three (#664)
+
+The [ordinary X11 scale-2 job on a80557f0](https://github.com/40oleg/nona/actions/runs/46360255417/job/141653686951)
+completed its 177-query native snapshot in 443 ms and passed input, Unicode
+replacement, geometry, resize, scrolling, selection/cancellation and modal
+progress through request three. [Original artifact 15351002268](https://api.github.com/repos/40oleg/nona/actions/artifacts/15351002268)
+records Cancel followed by Alt+F4 on bare Xvfb: no close/reopen occurred through
+tick 186 on the original session. Xvfb supplies an X server, not a window manager;
+the driver now owns Openbox on its private display and uses `wmctrl -i -c` for
+standard WM close of the verified original live parent.
+
+GTK fallback choosers can hold a modal grab that suppresses parent WM close.
+The X11 driver therefore invokes the owned dialog's real Cancel action, observes
+its null result and subsequent timer/Promise/stdout progress in the original
+session, then requests WM close. It records these boundaries in `input.json`
+as `cancel-before-close`; it does not claim a parent close with the chooser pending.
+Wayland independently retains the Weston compositor close with the chooser
+pending and requires its null completion after the close. Both paths require
+an actual close event, a different reopened mapped native lifetime and renewed
+timer, Promise and child stdout delivery before request four. A successful close
+command or continued work on the original session cannot satisfy these checks.
+
+The separately compiled [native controls fixture](../tests/fixtures/gui/controls.mjs)
+still exercises application-owned parent close/reopen with a pending chooser
+and pending-chooser disposal. Request four in the full desktop still requires
+modal progress before pending-parent disposal and null completion afterwards.
+Focused display-free regressions cover both backend orderings and reject the
+historical stuck-session trace. Native acceptance of this repair remains pending
+for all eight hosted rows, including both GC modes; local checks do not establish
+X11 or Wayland acceptance. The eight-second observation and 80-second application
+budgets, GTK modality and native delivery are unchanged.
 
 | Acceptance evidence                                                           | Current result                           |
 | ----------------------------------------------------------------------------- | ---------------------------------------- |
