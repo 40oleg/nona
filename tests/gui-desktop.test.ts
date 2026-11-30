@@ -13,6 +13,244 @@ import {
 } from "./helpers/gui-native.js";
 import { guiControlProbe } from "./helpers/gui-controls-native.js";
 import { coldDesktopSource } from "./helpers/gui-cold-desktop.js";
+import { guiThroughput } from "./helpers/gui-throughput.js";
+import { linkHost } from "./helpers/program.js";
+
+// Reuse the full source/render fixture for opaque inputs, never for timings.
+// Pin the hosted executable directory's width so the genuine asset strings
+// retain the receipt's 9084/13132-byte shapes on every host, without padding.
+const packetApp = guiThroughput(
+    "/home/runner/work/nona/nona/work/gui-probe-source/probe",
+);
+const initialPacket = packetApp.packet;
+const history = Array.from(
+    { length: 28 },
+    (_, i) => "service stdout " + i,
+).join("\n");
+packetApp.data(Buffer.from(history + "\n"));
+const desktopPackets = [initialPacket, packetApp.packet];
+const packetInputs = desktopPackets.map((p) => new Uint8Array(p.buffer));
+
+function desktopPacketSource() {
+    // One compiled process observes both sizes and all four retained updates.
+    // Binary fixture reads and correctness receipts are outside the intervals.
+    // The retained scene has the sample's fixed-height status and 28-line log;
+    // the full application's setup/cold callbacks/desktop checks stay separate.
+    return `import {readFileSync} from 'node:fs';
+import {Buffer} from 'node:buffer';
+${guiWrapper}
+globalThis.__nonaIoLoop=()=>{};
+const stat=globalThis.guiControlStat;
+let sink;
+function measure(name,fn){const n=stat(96),at=performance.now();fn();const elapsed=performance.now()-at,collections=stat(96)-n;console.log('packet-cost',name,'collections',collections,'elapsed-ms',elapsed);}
+function hex(view){return Buffer.from(view.buffer,view.byteOffset,view.byteLength).toString('hex');}
+function checkCopy(name,copy,previous){console.log('packet-copy',name,copy.byteLength===previous.byteLength,copy.buffer!==previous.buffer,hex(copy));}
+function inspectPacket(index){
+ const input=readFileSync(process.execPath+'.input-'+index),previous=new Uint32Array(input.buffer,input.byteOffset,input.byteLength/4),copy=new Uint32Array(previous.length),raw=new Uint8Array(copy.buffer),short=new TextEncoder().encode('Actions: 12 · gateway');
+ console.log('packet-bytes',previous.byteLength);
+ measure('numeric-constructor',()=>{sink=new Uint32Array(previous.length);});
+ checkCopy('numeric',sink,previous);
+ measure('buffer-view-constructor',()=>{sink=new Uint32Array(previous.buffer,previous.byteOffset,previous.length);});
+ console.log('packet-view',sink.buffer===previous.buffer,hex(sink));
+ measure('typed-source-constructor',()=>{sink=new Uint32Array(previous);});
+ checkCopy('typed-source',sink,previous);
+ // Default-species slice alone, excluding the result view constructor.
+ // Production does not adopt species-sensitive slicing.
+ measure('buffer-slice',()=>{sink=previous.buffer.slice(previous.byteOffset,previous.byteOffset+previous.byteLength);});
+ checkCopy('buffer-slice',new Uint32Array(sink),previous);
+ measure('whole-packet-set',()=>{copy.set(previous);});
+ checkCopy('whole-packet-set',copy,previous);
+ measure('short-byte-set',()=>{raw.set(short,640);});
+ console.log('packet-short','set',hex(raw));
+ raw.fill(0,640,640+short.length);
+ measure('short-byte-stores',()=>{for(let i=0;i<short.length;i++)raw[640+i]=short[i];});
+ console.log('packet-short','stores',hex(raw));
+ console.log('packet-original',hex(previous));
+}
+inspectPacket(0);inspectPacket(1);
+const text=(value,height)=>new Element('text',{text:value,height,color:'#203047',fontFamily:'Abel',font:'gui-assets/Abel-Regular.ttf',fontSize:20,lineHeight:26});
+const status=text('Actions: 0',28),logText=text(${JSON.stringify(history)},780);
+const root=new Element('column',{width:'fill'},[status,new Element('column',{height:160,width:'fill',scroll:true,clip:true,padding:8},[logText])]);
+const window=new Window({width:760,height:650});window.setRoot(root).open();
+function update(name,element,value){
+ const previous=window._scenePacket,commands=previous[10];
+ measure(name,()=>element.update({text:value}));
+ console.log('packet-update',name,element.properties.text===value,window._scenePacket!==previous,window._scenePacket[12]===1,window._scenePacket[10]-commands,hex(window._scenePacket));
+}
+update('status-growth',status,'Actions: 9 · gateway');
+update('status-short',status,'Actions: 10 · gateway');
+update('log-same-count',logText,${JSON.stringify(history + " 🐈")});
+update('log-line-count',logText,${JSON.stringify(history + "\nlast")});
+window.dispose();`;
+}
+
+test("GUI desktop packet fixture retains real initial and 28-line scene contents", () => {
+    assert.deepEqual(
+        desktopPackets.map((p) => p.byteLength),
+        [9084, 13132],
+    );
+    assert.deepEqual(
+        desktopPackets.map((p) => p[10]),
+        [61, 88],
+    );
+    assert.notEqual(desktopPackets[0]!.buffer, desktopPackets[1]!.buffer);
+    assert.equal(packetApp.sample.lines, 28);
+    assert.deepEqual(
+        packetApp.textCommands().map((c) => c.text),
+        [
+            "Nona native service console",
+            "Actions: 0",
+            "Services: gateway / scheduler / backup",
+            ...history.split("\n"),
+        ],
+    );
+});
+
+function assertPacketResult(stdout: string) {
+    const hexPackets = packetInputs.map((p) => Buffer.from(p).toString("hex"));
+    const sizes = [...stdout.matchAll(/^packet-bytes (\d+)$/gm)].map((row) =>
+        Number(row[1]),
+    );
+    assert.deepEqual(
+        sizes,
+        desktopPackets.map((p) => p.byteLength),
+        stdout,
+    );
+    const copies = [...stdout.matchAll(/^packet-copy (\S+) (.*)$/gm)];
+    assert.deepEqual(
+        copies.map((row) => [row[1], row[2]]),
+        desktopPackets.flatMap((packet) => [
+            ["numeric", "true true " + "00".repeat(packet.byteLength)],
+            ...["typed-source", "buffer-slice", "whole-packet-set"].map(
+                (name) => [
+                    name,
+                    "true true " + Buffer.from(packet.buffer).toString("hex"),
+                ],
+            ),
+        ]),
+        stdout,
+    );
+    assert.deepEqual(
+        [...stdout.matchAll(/^packet-view (.*)$/gm)].map((r) => r[1]),
+        hexPackets.map((s) => "true " + s),
+    );
+    assert.deepEqual(
+        [...stdout.matchAll(/^packet-original (.*)$/gm)].map((r) => r[1]),
+        hexPackets,
+        "all operations must preserve every byte of the input",
+    );
+    assert.deepEqual(
+        [...stdout.matchAll(/^packet-short (\S+) (.*)$/gm)].map((r) => [
+            r[1],
+            r[2],
+        ]),
+        packetInputs.flatMap((p) => {
+            const expected = Buffer.from(p);
+            expected.set(
+                new TextEncoder().encode("Actions: 12 · gateway"),
+                640,
+            );
+            return ["set", "stores"].map((name) => [
+                name,
+                expected.toString("hex"),
+            ]);
+        }),
+    );
+    const updates = [
+        ...stdout.matchAll(
+            /^packet-update (\S+) (true true true) (\d+) (\S+)$/gm,
+        ),
+    ];
+    assert.deepEqual(
+        updates.map((r) => [r[1], Number(r[3])]),
+        [
+            ["status-growth", 0],
+            ["status-short", 0],
+            ["log-same-count", 0],
+            ["log-line-count", 1],
+        ],
+        "retained updates must commit independent packets with correct record growth",
+    );
+    for (const [i, row] of updates.entries()) {
+        const packet = Buffer.from(row[4]!, "hex"),
+            texts: string[] = [];
+        for (let n = 0; n < packet.readUInt32LE(40); n++) {
+            const at = 640 + n * 128;
+            if (packet.readUInt32LE(at) !== 6) continue;
+            const offset = packet.readUInt32LE(at + 4);
+            texts.push(
+                packet
+                    .subarray(offset, packet.indexOf(0, offset))
+                    .toString("utf8"),
+            );
+        }
+        const status =
+            i === 0 ? "Actions: 9 · gateway" : "Actions: 10 · gateway";
+        const log =
+            i === 2 ? history + " 🐈" : i === 3 ? history + "\nlast" : history;
+        assert.deepEqual(texts, [status, ...log.split("\n")], row[1]!);
+    }
+    const costs = [
+        ...stdout.matchAll(
+            /^packet-cost (\S+) collections (\d+) elapsed-ms (\S+)$/gm,
+        ),
+    ];
+    const operations = [
+        "numeric-constructor",
+        "buffer-view-constructor",
+        "typed-source-constructor",
+        "buffer-slice",
+        "whole-packet-set",
+        "short-byte-set",
+        "short-byte-stores",
+    ];
+    assert.deepEqual(
+        costs.map((row) => row[1]),
+        [
+            ...operations,
+            ...operations,
+            "status-growth",
+            "status-short",
+            "log-same-count",
+            "log-line-count",
+        ],
+        stdout,
+    );
+    for (const row of costs) {
+        assert.ok(Number.isSafeInteger(Number(row[2])), stdout);
+        assert.ok(
+            Number.isFinite(Number(row[3])) && Number(row[3]) >= 0,
+            stdout,
+        );
+    }
+}
+
+test("GUI desktop packet cost source preserves complete bytes and retained updates", () => {
+    // Semantics only: the clock and collection counter are constant. Hosted
+    // execution of this same source provides the Nona measurements in each GC mode.
+    const output: string[] = [];
+    runInNewContext(desktopPacketSource().replace(/^import .*;\r?\n/gm, ""), {
+        Buffer,
+        TextEncoder,
+        TextDecoder,
+        process: { execPath: "/fixture/probe" },
+        performance: { now: () => 0 },
+        console: { log: (...args: unknown[]) => output.push(args.join(" ")) },
+        readFileSync(path: string) {
+            const index = Number(path.match(/\.input-(\d+)$/)![1]);
+            return Buffer.from(packetInputs[index]!);
+        },
+        guiControlStat: () => 0,
+        guiNative(packet: Uint32Array) {
+            if (packet[0] === 1) {
+                packet[1] = 0;
+                packet[2] = 1;
+            }
+            return 0;
+        },
+    });
+    assertPacketResult(output.join("\n"));
+});
 
 test("GUI window fixture starts its lifecycle deadline after synchronous initialization", () => {
     const source = readFileSync("tests/fixtures/gui-window.mjs", "utf8")
@@ -203,6 +441,16 @@ test("GUI acceptance startup failure leaves no background child or timers", () =
 });
 
 for (const gcStress of [false, true]) {
+    test(`GUI desktop packet cost source compiles without execution (GC ${gcStress})`, () => {
+        // Compile/link the very same composition used for native measurements.
+        // No local executable, timing substitute or second measurement matrix.
+        const program = guiControlProbe(desktopPacketSource(), gcStress);
+        assert.ok(
+            program.fragments.some((f) => f.name === "rt.hexEncode.code"),
+            "full-byte receipts need the native encoder, avoiding managed per-byte GC work",
+        );
+        assert.ok(linkHost(program).byteLength > 0);
+    });
     test(`GUI cold desktop probe sources compile without execution (GC ${gcStress})`, () => {
         for (const baseline of [false, true]) {
             const result = compile(coldDesktopSource(24, baseline), {
@@ -297,100 +545,19 @@ for (const gcStress of [false, true]) {
         `GUI desktop packet allocation and short byte copy costs are isolated (GC ${gcStress})`,
         { skip: !canRunGuiProbe },
         (t) => {
-            const setup = readFileSync("site/samples/gui.linux.mjs", "utf8")
-                .replace(/^import .*;\r?\n/gm, "")
-                .split("// A real child")[0];
-            // Hosted compiled measurements, separate from managed source counts.
-            // Keep constructors out of the copy intervals and hold the real
-            // desktop packet/graph fixed while changing only the operation.
-            // stat(96) counts collections, not native conversion/copy work;
-            // report it alongside elapsed time without assuming an ordering.
-            const source = `import {spawn} from 'node:child_process';
-${guiWrapper}
-globalThis.__nonaIoLoop=()=>{};
-${setup}
-const stat=globalThis.guiControlStat;
-let sink;
-function measure(name,fn){const n=stat(96),at=performance.now();fn();const elapsed=performance.now()-at,collections=stat(96)-n;console.log('packet-cost',name,'collections',collections,'elapsed-ms',elapsed);}
-function checkCopy(name,copy,previous){console.log('packet-copy',name,copy.byteLength===previous.byteLength,copy.buffer!==previous.buffer,copy[0]===previous[0]&&copy[10]===previous[10]&&copy[Math.floor(previous.length/2)]===previous[Math.floor(previous.length/2)]&&copy[copy.length-1]===previous[previous.length-1]);}
-function inspectPacket(){
- const previous=window._scenePacket,copy=new Uint32Array(previous.length),raw=new Uint8Array(copy.buffer),short=new TextEncoder().encode('Actions: 12 · gateway');
- console.log('packet-bytes',previous.byteLength);
- measure('numeric-constructor',()=>{sink=new Uint32Array(previous.length);});
- measure('buffer-view-constructor',()=>{sink=new Uint32Array(previous.buffer);});
- measure('typed-source-constructor',()=>{sink=new Uint32Array(previous);});
- checkCopy('typed-source',sink,previous);
- // Measure the default-species slice alone, excluding the view constructor.
- // This comparison does not adopt species-sensitive slicing in production.
- measure('buffer-slice',()=>{sink=previous.buffer.slice(0,previous.byteLength);});
- checkCopy('buffer-slice',new Uint32Array(sink),previous);
- measure('whole-packet-set',()=>{copy.set(previous);});
- checkCopy('whole-packet-set',copy,previous);
- measure('short-byte-set',()=>{raw.set(short,640);});
- measure('short-byte-stores',()=>{for(let i=0;i<short.length;i++)raw[640+i]=short[i];});
-}
-inspectPacket();
-let history='';for(let i=0;i<28;i++)history+=(i?'\\n':'')+'service stdout '+i;
-logText.update({text:history});inspectPacket();
-measure('status-growth',()=>status.update({text:'Actions: 9 · gateway'}));
-measure('status-short',()=>status.update({text:'Actions: 10 · gateway'}));
-measure('log-same-count',()=>logText.update({text:history+' 🐈'}));
-measure('log-line-count',()=>logText.update({text:history+'\\nlast'}));
-window.dispose();`;
-            const result = runGuiProbe(guiControlProbe(source, gcStress));
+            const result = runGuiProbe(
+                guiControlProbe(desktopPacketSource(), gcStress),
+                packetInputs,
+            );
             assert.equal(result.error, undefined, result.stdout);
             assert.equal(result.status, 0, result.stderr + result.stdout);
-            t.diagnostic(result.stdout.trim());
-            const sizes = [
-                ...result.stdout.matchAll(/^packet-bytes (\d+)$/gm),
-            ].map((row) => Number(row[1]));
-            assert.equal(sizes.length, 2, result.stdout);
-            assert.ok(sizes[0]! > 640 && sizes[1]! > sizes[0]!, result.stdout);
-            const copies = [
-                ...result.stdout.matchAll(/^packet-copy (\S+) (.*)$/gm),
-            ];
-            assert.deepEqual(
-                copies.map((row) => [row[1], row[2]]),
-                Array.from({ length: 2 }, () =>
-                    ["typed-source", "buffer-slice", "whole-packet-set"].map(
-                        (name) => [name, "true true true"],
-                    ),
-                ).flat(),
-                result.stdout,
+            t.diagnostic(
+                result.stdout
+                    .split("\n")
+                    .filter((s) => /^(packet-cost|packet-bytes) /.test(s))
+                    .join("\n"),
             );
-            const costs = [
-                ...result.stdout.matchAll(
-                    /^packet-cost (\S+) collections (\d+) elapsed-ms (\S+)$/gm,
-                ),
-            ];
-            const operations = [
-                "numeric-constructor",
-                "buffer-view-constructor",
-                "typed-source-constructor",
-                "buffer-slice",
-                "whole-packet-set",
-                "short-byte-set",
-                "short-byte-stores",
-            ];
-            assert.deepEqual(
-                costs.map((row) => row[1]),
-                [
-                    ...operations,
-                    ...operations,
-                    "status-growth",
-                    "status-short",
-                    "log-same-count",
-                    "log-line-count",
-                ],
-                result.stdout,
-            );
-            for (const row of costs) {
-                assert.ok(Number.isSafeInteger(Number(row[2])), result.stdout);
-                assert.ok(
-                    Number.isFinite(Number(row[3])) && Number(row[3]) >= 0,
-                    result.stdout,
-                );
-            }
+            assertPacketResult(result.stdout);
         },
     );
     test(

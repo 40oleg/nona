@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Isolate GUI packet-cost measurements from duplicated full-demo setup. Reuse
+  real scene packet inputs, check complete copy contents and retained text updates,
+  and preserve both GC modes and the 60-second subprocess cap
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Add bounded native APT mirror failover to the hosted Ubuntu GUI dependency
   setup, preserving package lists, signed archive verification and native test
   coverage ([#664](https://github.com/40oleg/nona/issues/664)).

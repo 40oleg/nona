@@ -1897,14 +1897,38 @@ numeric, buffer-view and typed-source constructor costs, default-species
 stores on initial and 28-line production packets. It reports elapsed milliseconds
 and collection-epoch deltas separately, without asserting their relative order:
 the native `Array.from` and conversion loops do not collect per word, so fewer
-collections do not establish less synchronous work. Copy sentinels, exact length
+collections do not establish less synchronous work. Complete copy bytes, exact length
 and independent storage are checked outside the measured intervals; the managed
 differential tests above compare complete decoded renderings.
 The slice comparison excludes construction of its result view. Production keeps
 numeric allocation plus different-buffer `.set`: slice species may return oversized
 storage or reuse another retained buffer, requiring additional ownership handling
 before slicing could replace it.
-It also records status growth/short updates and log stable/count-change updates.
+The probe reuses the source/render application fixture from the stdout throughput
+tests to capture the initial and 28-line packets. A fixed executable-directory
+width preserves the hosted receipt's real asset strings and 9084/13132-byte shapes
+without padding. Binary inputs beside the probe executable supply these opaque
+arrays outside the timed intervals. The compiled process measures both sizes,
+then status growth/stable and log same/new-line updates on one minimal retained
+scene with the sample's text styling, fixed heights and scrolling log. Complete
+hex receipts check zero initialization, view aliasing, independent copies, both
+short writes, unchanged inputs and the decoded text after every retained update.
+The source check uses a constant clock/counter to verify these same receipts;
+only hosted Nona execution supplies timing and collection observations. This is
+primitive/update measurement, not full-desktop startup or acceptance evidence.
+
+On [`ba2a38e7`'s mandatory Linux job](https://github.com/40oleg/nona/actions/runs/46423283163/job/141863822838),
+the ordinary row completed both sizes and all four updates. The forced row hit
+the 60-second subprocess cap after reporting all seven first-size measurements:
+7.51/7.07/6.92/58.25/109.55/108.90/139.55 ms in operation order, with
+38/38/36/161/225/228/276 collections. No second size was printed; these receipts
+do not attribute the deadline to any constructor. The separate full-demo setup
+test took 53.38 seconds including compilation in that same job. Removing that
+duplicated setup and the unmeasured second desktop render from the primitive
+probe preserves one process and the original 60-second cap in each GC mode.
+The full setup, cold 19/24-line callbacks and functional desktop coverage remain
+separate and unchanged. Native completion of the revised probe remains pending.
+
 `NONA_GUI_RENDER_SOURCE` selects a directory containing all four managed GUI
 sources for identical before/after probes. Compiled costs and native deadline
 acceptance remain unmeasured locally; no native test, driver change, pacing change

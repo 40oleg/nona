@@ -84,7 +84,10 @@ export function probeProgram(
 }
 
 /** All executables and output stay in this checkout; no visible local windows. */
-export function runGuiProbe(program: NativeProgram) {
+export function runGuiProbe(
+    program: NativeProgram,
+    inputs: readonly Uint8Array[] = [],
+) {
     mkdirSync("work", { recursive: true });
     const directory = mkdtempSync(resolve("work/gui-probe-"));
     try {
@@ -93,6 +96,10 @@ export function runGuiProbe(program: NativeProgram) {
             process.platform === "win32" ? "probe.exe" : "probe",
         );
         writeFileSync(file, linkHost(program));
+        // Opaque fixture bytes avoid rebuilding a production scene merely to
+        // supply an isolated primitive probe. Reading is outside its intervals.
+        for (const [index, input] of inputs.entries())
+            writeFileSync(file + ".input-" + index, input);
         if (process.platform !== "win32") chmodSync(file, 0o755);
         return spawnSync(file, [], {
             // Forced collections run at every allocation in the retained UI.
