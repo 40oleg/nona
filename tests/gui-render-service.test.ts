@@ -51,6 +51,25 @@ function instrument(source: string, phase: string) {
     return source;
 }
 
+// Execute the pinned production .set body, rather than V8's implementation.
+// The bridge supplies only its native leaves. Counts include managed builtin
+// statements; native validation, allocation, byte copying and GC need hosted
+// compiled measurements and are not assigned fictional statement costs here.
+const binaryData = readFileSync("src/lib/runtime/binary-data.js", "utf8");
+const setNode = (
+    parsers.babel.parse(binaryData, {} as any) as any
+).program.body.find(
+    (node: any) =>
+        node.expression?.callee?.object?.name === "Object" &&
+        node.expression?.callee?.property?.name === "defineProperty" &&
+        node.expression?.arguments?.[1]?.value === "set",
+);
+assert.ok(setNode, "production typed setter must be inspected when it changes");
+const pinnedSet = instrument(
+    binaryData.slice(setNode.start, setNode.end),
+    "typed-set",
+);
+
 function application(stepMs = 1 / 20, forceFull = false) {
     let measuring = false,
         ticks = 0,
@@ -68,6 +87,7 @@ function application(stepMs = 1 / 20, forceFull = false) {
         initialEncodes = 0,
         initialTicks = 0,
         layouts = 0;
+    const copies = { sets: 0, views: 0, bytes: 0, runtimeStatements: 0 };
     const phases: Record<string, number> = {},
         servicePhases: Record<string, number> = {};
     let phase = "",
@@ -113,6 +133,12 @@ function application(stepMs = 1 / 20, forceFull = false) {
             poller = value;
         },
         step(name: string) {
+            // Keep the original renderer clock/bounds comparable. Builtin work
+            // is measured separately, including any selected per-word loops.
+            if (name === "typed-set") {
+                if (measuring) copies.runtimeStatements++;
+                return;
+            }
             if (!measuring) {
                 if (constructing) initialTicks++;
                 return;
@@ -121,6 +147,12 @@ function application(stepMs = 1 / 20, forceFull = false) {
             if (name !== "checkpoint") phase = name;
             phases[name] = (phases[name] || 0) + 1;
             ticks++;
+        },
+        copyWork(kind: "sets" | "views", bytes: number) {
+            if (measuring) {
+                copies[kind]++;
+                if (kind === "sets") copies.bytes += bytes;
+            }
         },
         __nonaGui(p: Uint32Array) {
             assert.equal(borrowed, false, "no nested native borrowing");
@@ -212,13 +244,38 @@ function application(stepMs = 1 / 20, forceFull = false) {
         "",
     );
     runInNewContext(
-        managed +
+        `const typedPrototype = Object.getPrototypeOf(Uint8Array.prototype),
+    nativeTypedSet = typedPrototype.set, typedSubarray = typedPrototype.subarray,
+    tagGetter = Object.getOwnPropertyDescriptor(typedPrototype, Symbol.toStringTag).get;
+const __nonaRegexpVm = {
+    safeCall: (fn, receiver, ...args) => Reflect.apply(fn, receiver, args),
+    typedArrayValues: typedPrototype.values,
+    typedArrayLength: Object.getOwnPropertyDescriptor(typedPrototype, 'length').get,
+    typedArrayBuffer: Object.getOwnPropertyDescriptor(typedPrototype, 'buffer').get,
+    typedArrayRawByteOffset: value => value.byteOffset,
+    typedArrayDefaultConstructor: value => globalThis[Reflect.apply(tagGetter, value, [])],
+    isTypedArray: value => ArrayBuffer.isView(value) && !(value instanceof DataView),
+    arrayBufferTrunc: Math.trunc, bufferRangeError: RangeError, bufferTypeError: TypeError,
+    arrayBufferCopy: (source, target, start, length, offset = 0) =>
+        nativeTypedSet.call(new Uint8Array(target), new Uint8Array(source, start, length), offset)
+};\n` +
+            pinnedSet +
+            `\nconst typedSet = typedPrototype.set;
+typedPrototype.set = function(source, offset) {
+    copyWork('sets', source.byteLength || 0);
+    return typedSet.call(this, source, offset);
+};
+typedPrototype.subarray = function(start, end) {
+    copyWork('views', 0);
+    return typedSubarray.call(this, start, end);
+};\n` +
+            managed +
             "\nconst originalScene = scene; scene = (...args) => { if (isMeasuring()) layoutCall(); return originalScene(...args); };\n" +
             "\n" +
             instrument(decoder, "decoder") +
             "\n" +
             instrument(sample, "sample") +
-            "\nglobalThis.app = {window,logText,log,run,input,root,scrollLog,state,Element};",
+            "\nglobalThis.app = {window,logText,log,run,input,status,root,scrollLog,state,Element};",
         Object.assign(context, {
             isMeasuring: () => measuring,
             layoutCall: () => layouts++,
@@ -299,6 +356,7 @@ function application(stepMs = 1 / 20, forceFull = false) {
                 initialTicks,
                 phases,
                 servicePhases,
+                copies,
             };
         },
     };
@@ -351,6 +409,98 @@ function textRecords(p: Uint32Array) {
     }
     return records;
 }
+
+test("GUI production desktop interleaves growing log and UTF-8 status with bounded packet preparation", (t) => {
+    const app = application(0),
+        reference = application(0, true);
+    const intervals: Record<
+        string,
+        { updates: number; statements: number; sets: number }
+    > = {};
+    const snapshots: {
+        packet: Uint32Array;
+        bytes: Uint32Array;
+        scene: any;
+        metadata: string;
+    }[] = [];
+    const edit = (
+        name: "status" | "logText",
+        text: string,
+        mode = name as string,
+    ) => {
+        const before = app.receipt(),
+            statements = before.ticks + before.copies.runtimeStatements,
+            sets = before.copies.sets;
+        app.edit(app[name], { text });
+        const after = app.receipt(),
+            interval = (intervals[mode] ||= {
+                updates: 0,
+                statements: 0,
+                sets: 0,
+            });
+        interval.updates++;
+        interval.statements +=
+            after.ticks + after.copies.runtimeStatements - statements;
+        interval.sets += after.copies.sets - sets;
+        reference.edit(reference[name], { text });
+        assert.deepEqual(
+            effectiveScene(app.window._scenePacket),
+            effectiveScene(reference.window._scenePacket),
+        );
+        assert.equal(app.window._scenePacket[12], 1);
+    };
+    for (let tick = 0; tick < 36; tick++) {
+        const lines = Array.from(
+            { length: Math.min(tick + 1, 28) },
+            (_, i) => "service stdout " + (tick + i) + " café 🐈",
+        );
+        edit(
+            "logText",
+            lines.join("\n"),
+            tick < 28 ? "log-line-growth" : "log-stable-count",
+        );
+        edit("status", "Actions: " + tick + " · " + "界".repeat(tick % 12));
+        // Inspect every earlier recording and metadata after later growth/shrink.
+        if (tick % 9 === 0)
+            snapshots.push({
+                packet: app.window._scenePacket,
+                bytes: app.window._scenePacket.slice(),
+                scene: app.window._scene,
+                metadata: JSON.stringify([...app.window._scene.textRecords]),
+            });
+    }
+    // Fixed-height count changes, trailing/empty lines and short regular writes
+    // on a production-sized packet, interleaved with unrelated labels.
+    for (const text of [
+        "x\n\n終わり\n",
+        "",
+        "x".repeat(300),
+        "é",
+        "\n",
+        "é 🐈",
+    ]) {
+        edit("logText", text);
+        edit("status", "Actions: 999 · 日本語");
+    }
+    for (const snapshot of snapshots) {
+        assert.deepEqual(snapshot.packet, snapshot.bytes);
+        assert.equal(
+            JSON.stringify([...snapshot.scene.textRecords]),
+            snapshot.metadata,
+        );
+    }
+    const cost = app.receipt();
+    t.diagnostic(JSON.stringify(cost));
+    t.diagnostic(JSON.stringify(intervals));
+    assert.ok(
+        cost.copies.sets < 600,
+        "avoid preparing tiny typed copies for every retained line",
+    );
+    assert.ok(
+        cost.ticks + cost.copies.runtimeStatements < 45000,
+        "reduce managed renderer plus selected builtin work on the same desktop shape",
+    );
+});
 
 test("GUI growing fixed-height desktop log repaints without full layout or unrelated encoding", (t) => {
     const app = application(),
@@ -562,6 +712,62 @@ test("GUI text span growth retains native command and memory limits with rollbac
         app.edit(target, { text: "retry\n" });
         assert.equal(app.window._scenePacket[12], 1);
     }
+});
+
+test("GUI reserved text compacts on demand when a fresh scene fits the byte cap", () => {
+    const app = application(0),
+        reference = application(0, true);
+    for (const a of [app, reference]) {
+        const E = a.Element;
+        const labels = [
+            new E("text", { text: "first", height: 1 }),
+            new E("text", { text: "small", height: 1 }),
+        ];
+        a.window.setRoot(
+            new E("stack", {}, [
+                ...Array.from(
+                    { length: 42 },
+                    () =>
+                        new E("text", {
+                            text: "\u0800".repeat(65535),
+                            height: 1,
+                        }),
+                ),
+                ...labels,
+            ]),
+        );
+        a.labels = labels;
+    }
+    const cap = 8388608;
+    const length = Math.floor(
+        (cap - reference.window._scene.bytes + 5 - 256) / 3,
+    );
+    assert.ok(length > 0 && length < 65536);
+    const oldPacket = app.window._scenePacket,
+        oldBytes = oldPacket.slice();
+    app.edit(app.labels[0], { text: "first reserved" });
+    reference.edit(reference.labels[0], { text: "first reserved" });
+    app.edit(app.labels[1], { text: "\u0800".repeat(length) });
+    reference.edit(reference.labels[1], { text: "\u0800".repeat(length) });
+    assert.equal(
+        app.window._scenePacket[12],
+        0,
+        "on-demand compact full serialization",
+    );
+    assert.ok(app.window._scenePacket.byteLength <= cap);
+    assert.deepEqual(
+        effectiveScene(app.window._scenePacket),
+        effectiveScene(reference.window._scenePacket),
+    );
+    assert.deepEqual(oldPacket, oldBytes);
+    app.edit(app.labels[1], { text: "short" });
+    app.edit(app.labels[0], { text: "after compaction 🐈" });
+    reference.edit(reference.labels[1], { text: "short" });
+    reference.edit(reference.labels[0], { text: "after compaction 🐈" });
+    assert.deepEqual(
+        effectiveScene(app.window._scenePacket),
+        effectiveScene(reference.window._scenePacket),
+    );
 });
 
 test("GUI render checkpoints use elapsed time and leave fast growing-log work unserviced", (t) => {

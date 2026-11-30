@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Reduce retained desktop text packet preparation with bounded UTF-8 reservations
+  and contiguous record copies. Preserve independent candidates and snapshots,
+  rollback and fresh-render capacity through on-demand compaction. Interleaved
+  growing-log/status source work falls about 42%, including the selected managed
+  typed setter; compiled and native deadline acceptance remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce small native controls repaint work by bounding short UTF-8 label writes
   while retaining the native whole-packet bulk copy into independent candidates.
   Use the complete live startup snapshot for initial control presence and reference

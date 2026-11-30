@@ -203,6 +203,106 @@ test("GUI acceptance startup failure leaves no background child or timers", () =
 
 for (const gcStress of [false, true]) {
     test(
+        `GUI desktop packet allocation and short byte copy costs are isolated (GC ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        (t) => {
+            const setup = readFileSync("site/samples/gui.linux.mjs", "utf8")
+                .replace(/^import .*;\r?\n/gm, "")
+                .split("// A real child")[0];
+            // Hosted compiled measurements, separate from managed source counts.
+            // Keep constructors out of the copy intervals and hold the real
+            // desktop packet/graph fixed while changing only the operation.
+            // stat(96) counts collections, not native conversion/copy work;
+            // report it alongside elapsed time without assuming an ordering.
+            const source = `import {spawn} from 'node:child_process';
+${guiWrapper}
+globalThis.__nonaIoLoop=()=>{};
+${setup}
+const stat=globalThis.guiControlStat;
+let sink;
+function measure(name,fn){const n=stat(96),at=performance.now();fn();const elapsed=performance.now()-at,collections=stat(96)-n;console.log('packet-cost',name,'collections',collections,'elapsed-ms',elapsed);}
+function checkCopy(name,copy,previous){console.log('packet-copy',name,copy.byteLength===previous.byteLength,copy.buffer!==previous.buffer,copy[0]===previous[0]&&copy[10]===previous[10]&&copy[Math.floor(previous.length/2)]===previous[Math.floor(previous.length/2)]&&copy[copy.length-1]===previous[previous.length-1]);}
+function inspectPacket(){
+ const previous=window._scenePacket,copy=new Uint32Array(previous.length),raw=new Uint8Array(copy.buffer),short=new TextEncoder().encode('Actions: 12 · gateway');
+ console.log('packet-bytes',previous.byteLength);
+ measure('numeric-constructor',()=>{sink=new Uint32Array(previous.length);});
+ measure('buffer-view-constructor',()=>{sink=new Uint32Array(previous.buffer);});
+ measure('typed-source-constructor',()=>{sink=new Uint32Array(previous);});
+ checkCopy('typed-source',sink,previous);
+ // Measure the default-species slice alone, excluding the view constructor.
+ // This comparison does not adopt species-sensitive slicing in production.
+ measure('buffer-slice',()=>{sink=previous.buffer.slice(0,previous.byteLength);});
+ checkCopy('buffer-slice',new Uint32Array(sink),previous);
+ measure('whole-packet-set',()=>{copy.set(previous);});
+ checkCopy('whole-packet-set',copy,previous);
+ measure('short-byte-set',()=>{raw.set(short,640);});
+ measure('short-byte-stores',()=>{for(let i=0;i<short.length;i++)raw[640+i]=short[i];});
+}
+inspectPacket();
+let history='';for(let i=0;i<28;i++)history+=(i?'\\n':'')+'service stdout '+i;
+logText.update({text:history});inspectPacket();
+measure('status-growth',()=>status.update({text:'Actions: 9 · gateway'}));
+measure('status-short',()=>status.update({text:'Actions: 10 · gateway'}));
+measure('log-same-count',()=>logText.update({text:history+' 🐈'}));
+measure('log-line-count',()=>logText.update({text:history+'\\nlast'}));
+window.dispose();`;
+            const result = runGuiProbe(guiControlProbe(source, gcStress));
+            assert.equal(result.error, undefined, result.stdout);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            t.diagnostic(result.stdout.trim());
+            const sizes = [
+                ...result.stdout.matchAll(/^packet-bytes (\d+)$/gm),
+            ].map((row) => Number(row[1]));
+            assert.equal(sizes.length, 2, result.stdout);
+            assert.ok(sizes[0]! > 640 && sizes[1]! > sizes[0]!, result.stdout);
+            const copies = [
+                ...result.stdout.matchAll(/^packet-copy (\S+) (.*)$/gm),
+            ];
+            assert.deepEqual(
+                copies.map((row) => [row[1], row[2]]),
+                Array.from({ length: 2 }, () =>
+                    ["typed-source", "buffer-slice", "whole-packet-set"].map(
+                        (name) => [name, "true true true"],
+                    ),
+                ).flat(),
+                result.stdout,
+            );
+            const costs = [
+                ...result.stdout.matchAll(
+                    /^packet-cost (\S+) collections (\d+) elapsed-ms (\S+)$/gm,
+                ),
+            ];
+            const operations = [
+                "numeric-constructor",
+                "buffer-view-constructor",
+                "typed-source-constructor",
+                "buffer-slice",
+                "whole-packet-set",
+                "short-byte-set",
+                "short-byte-stores",
+            ];
+            assert.deepEqual(
+                costs.map((row) => row[1]),
+                [
+                    ...operations,
+                    ...operations,
+                    "status-growth",
+                    "status-short",
+                    "log-same-count",
+                    "log-line-count",
+                ],
+                result.stdout,
+            );
+            for (const row of costs) {
+                assert.ok(Number.isSafeInteger(Number(row[2])), result.stdout);
+                assert.ok(
+                    Number.isFinite(Number(row[3])) && Number(row[3]) >= 0,
+                    result.stdout,
+                );
+            }
+        },
+    );
+    test(
         `GUI desktop synchronous setup has bounded forced-GC work (GC ${gcStress})`,
         { skip: !canRunGuiProbe },
         (t) => {

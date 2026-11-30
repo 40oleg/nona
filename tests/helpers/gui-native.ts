@@ -41,7 +41,13 @@ export const guiManagedSource = [
     "gui",
 ]
     .map((name) =>
-        readFileSync("src/lib/modules/" + name + ".js", "utf8")
+        readFileSync(
+            (process.env.NONA_GUI_RENDER_SOURCE || "src/lib/modules") +
+                "/" +
+                name +
+                ".js",
+            "utf8",
+        )
             .replace(/^import [\s\S]*?;\r?\n/gm, "")
             .replace(/^export \{ Element \};\r?\n/gm, "")
             .replace(/export (class|function) /g, "$1 "),

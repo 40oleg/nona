@@ -102,6 +102,7 @@ export function scenePacket(result, session) {
             start: first.offsets[0],
             end: last.stringsEnd,
             capacity: first.textCapacity,
+            packed: records.length === 1,
         });
     }
     // Layout commands are construction-only. Retain packet spans, not a second
@@ -117,14 +118,14 @@ export function textScenePacket(result, previous, element, props) {
     const record = result.textRecords.get(element),
         text = props.text;
     if (!record) return null;
-    // The common label redraw needs neither a line array nor a map callback.
-    // Keep native UTF-8 encoding and a fresh candidate: the committed packet
-    // must remain unchanged if recording fails.
+    // A candidate always owns its bytes; earlier recordings and their metadata
+    // remain immutable even when native recording fails.
     const encoded = sceneEncoder.encode(text);
     if (
         record.count === 1 &&
         !text.includes("\n") &&
-        encoded.length + 1 <= record.capacity
+        encoded.length + 1 <= record.capacity &&
+        record.capacity - encoded.length - 1 <= 4096
     ) {
         // Keep the whole-packet bulk copy. A typed-source constructor reaches
         // Array.from and per-word conversion on the compiled runtime.
@@ -159,6 +160,24 @@ export function textScenePacket(result, previous, element, props) {
         props.height !== "fill"
     )
         return null;
+    if (
+        record.packed &&
+        lines.length === record.count &&
+        encoded.length + 1 <= record.capacity &&
+        record.capacity - encoded.length - 1 <= 4096
+    ) {
+        const packet = new Uint32Array(previous.length),
+            raw = new Uint8Array(packet.buffer);
+        packet.set(previous);
+        raw.set(encoded, record.start);
+        raw[record.start + encoded.length] = 0;
+        for (let i = 0; i < lines.length; i++) {
+            serviceScene();
+            packet[161 + (record.index + i) * 32] = record.start + lines[i];
+        }
+        packet[12] = 1;
+        return { packet, scene: result };
+    }
     const count = previous[10] + lines.length - record.count;
     if (count > 16384)
         throw new RangeError("GUI scene command capacity exceeded");
@@ -179,16 +198,28 @@ export function textScenePacket(result, previous, element, props) {
             ? old.subarray(font, old.indexOf(0, font) + 1)
             : old.subarray(0, 0),
         start = record.start + recordDelta,
-        familyAt = start + encoded.length + 1,
+        // At most 4 KiB of spare payload per edited element. Small labels get
+        // 64 bytes; longer logs get 25%. Full serialization stays compact.
+        capacity =
+            encoded.length +
+            1 +
+            Math.min(4096, Math.max(64, Math.ceil((encoded.length + 1) / 4))),
+        familyAt = start + capacity,
         fontAt = familyAt + familyBytes.length,
         finish = fontAt + fontBytes.length,
         stringDelta = finish - start - (record.end - record.start),
         bytes = result.bytes + recordDelta + stringDelta;
-    if (bytes > 8388608) throw new RangeError("GUI scene exceeds 8 MiB");
+    // Discard all reservations through a fresh compact serialization before
+    // enforcing the cap. An update which fits fresh must also fit retained.
+    if (bytes > 8388608) return null;
     const packet = new Uint32Array(Math.ceil(bytes / 4)),
         raw = new Uint8Array(packet.buffer),
         view = new DataView(packet.buffer);
     raw.set(old.subarray(0, at));
+    // Keep existing line records in one block, then patch only their operands.
+    // Only newly added records need the template (normally one stdout line).
+    const kept = Math.min(record.count, lines.length);
+    raw.set(old.subarray(at, at + kept * 128), at);
     raw.set(old.subarray(after, recordsEnd), after + recordDelta);
     raw.set(old.subarray(recordsEnd, record.start), recordsEnd + recordDelta);
     raw.set(old.subarray(record.end, result.bytes), finish);
@@ -210,13 +241,14 @@ export function textScenePacket(result, previous, element, props) {
     for (let i = 0; i < lines.length; i++) {
         serviceScene();
         const target = at + i * 128;
-        raw.set(template, target);
+        if (i >= kept) raw.set(template, target);
         view.setFloat64(target + 16, y + i * props.lineHeight, true);
         view.setUint32(target + 4, start + lines[i], true);
         view.setUint32(target + 120, family ? familyAt : 0, true);
         view.setUint32(target + 124, font ? fontAt : 0, true);
     }
     raw.set(encoded, start);
+    raw[start + encoded.length] = 0;
     raw.set(familyBytes, familyAt);
     raw.set(fontBytes, fontAt);
     const textRecords = new Map();
@@ -230,10 +262,8 @@ export function textScenePacket(result, previous, element, props) {
                       count: lines.length,
                       start,
                       end: finish,
-                      capacity:
-                          lines[1] === undefined
-                              ? encoded.length + 1
-                              : lines[1],
+                      capacity,
+                      packed: true,
                   }
                 : {
                       ...span,

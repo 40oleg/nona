@@ -85,6 +85,23 @@ properties, child relationships, root, ownership and bounds. Removing a visible
 subtree through `dispose()` obeys this transaction too. GTK presents queued
 redraws asynchronously: success commits scene ownership, not a displayed frame.
 
+Text-only paints keep the committed layout when line count is unchanged, or
+height is numeric/`fill`. The packet writer may reserve at most 4096 spare UTF-8
+payload bytes per edited text element, including after shrink. Its contiguous
+line payload retains separate native text records, fonts, clips and y positions.
+Same-count updates within capacity leave unrelated string offsets unchanged;
+repacking copies retained line records in one block. Packets and span metadata
+belong to their candidate and are never mutated after publication. Before a
+reservation would exceed the 8 MiB limit, the wrapper retries compact full
+serialization: reservations cannot reject an update that fits a fresh render.
+The 16384-record limit remains unchanged. Intrinsic-height line-count changes,
+style/layout changes and stale resize/scale geometry require full rendering.
+These are managed writer guarantees relied on by the native recording reader;
+native ownership and synchronous borrowing are unchanged. The
+[focused text tests](../tests/gui-render-service.test.ts) compare decoded native
+operands with fresh rendering, including interleaved elements, shrink, rollback
+and compaction at the byte cap.
+
 Unowned/closed trees validate managed values without initializing GTK/loading
 assets. `open()` loads assets; a failed initial recording destroys the new
 session and keeps the tree available for correction. Close releases the scene

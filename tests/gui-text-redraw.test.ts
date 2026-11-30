@@ -274,6 +274,14 @@ test("GUI single-line redraw validates strings and uses UTF-8 capacity including
         "fixed height permits two lines to one",
     );
     assert.deepEqual(packetTexts(app.window._scenePacket), ["short"]);
+    app.label.update({ text: "x".repeat(60000) });
+    const large = app.window._scenePacket.byteLength;
+    app.label.update({ text: "short" });
+    assert.ok(
+        app.window._scenePacket.byteLength < large - 50000,
+        "large shrink releases old payload rather than retaining a high-water allocation",
+    );
+    assert.deepEqual(packetTexts(app.window._scenePacket), ["short"]);
     assert.equal(original.text, "Background progress");
     app.stop(0);
 });

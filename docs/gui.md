@@ -1839,6 +1839,77 @@ for all eight hosted rows, including both GC modes; local checks do not establis
 X11 or Wayland acceptance. The eight-second observation and 80-second application
 budgets, GTK modality and native delivery are unchanged.
 
+### Retained text packet preparation (#664)
+
+The integrated `d758a0ea` evidence in `work/d758-desktop-input` separates the
+ordinary production path from the service diagnostic. The uninstrumented forced-GC
+X11 2× row completed all 177 snapshot queries in 1771 ms, delivered the physical
+click and acknowledged application state, Return, Space, focus, End and stdout
+redraw during preedit. Its next eight-second observation ended before U+1F408
+composition commit was seen. The uninstrumented 1× row (`141808689932`) completed
+177 queries in 2482 ms, focused and activated the button, but missed the application
+state update. Neither observation establishes the Unicode failure's cause.
+
+The separate diagnostic completed its snapshot in 2490 ms and received physical
+pointer activation. Within its eight-second activation capture, a stdout repaint's
+`managed.textScenePacket` ended at +2033 ms after 4586 ms total. Handler delivery
+started at +4521 ms; the status-change packet started at +5561 ms and was still
+active at the capture's +8027 ms end. That packet's total duration is unknown.
+The public application state event remains after its label update. The actual IME
+sequence and bounded driver deadlines are unchanged.
+
+The retained writer now keeps a contiguous UTF-8 line payload with bounded spare
+space, and copies retained line records together when line count changes. This
+removes repeated tiny typed-copy preparation and avoids moving unrelated offsets
+for updates within capacity. It uses independent candidate packets and the
+[documented compaction and rollback guarantees](gui-elements.md#trees-and-transactions).
+
+The focused regression executes the real desktop tree, packet writer and pinned
+`binary-data.js` typed setter, substituting only OS edges, scheduling and native
+intrinsic leaves. It interleaves 36 growing/stable log updates with status byte-width
+changes, then six Unicode/empty/trailing-line growth/shrink cases with status
+updates. Every recording's decoded operands agree with a fresh full render.
+Against the previous `f7b908fd` writer, the identical 84-update workload gives:
+
+| Measured work                                    |   Previous | Candidate |
+| ------------------------------------------------ | ---------: | --------: |
+| Executed renderer/application statements         |      45063 |     32707 |
+| Executed statements inside selected typed setter |      27690 |      9750 |
+| Typed copy calls / subarray views                | 1065 / 371 | 375 / 272 |
+| Bytes passed to typed copies                     |     935928 |    952442 |
+| 28 log line-growth updates, combined statements  |      39396 |     30409 |
+| 8 stable-count log updates, combined statements  |      16224 |      3040 |
+| 42 status updates, combined statements           |      12942 |      4874 |
+
+Combined managed work falls from 72753 to 42457 (41.6%); copied bytes increase
+1.8%. These are executed source counters, including the actual managed setter,
+not IR instruction, allocation, GC or elapsed native measurements. Native leaves
+are not assigned synthetic per-byte costs. The setter selects its same-type,
+different-buffer `arrayBufferCopy` path; that private builtin validates bounds
+and calls `rt.copyBytes`. Same-buffer `.set` takes managed element loops and is
+not used for packet movement. Inspection of `rt.Uint32Array.construct` confirms
+that a typed-source constructor instead enters `Array.from` and per-word
+conversion, so packet cloning retains numeric allocation plus separate copying.
+
+The [hosted compiled CPU probe](../tests/gui-desktop.test.ts) independently records
+numeric, buffer-view and typed-source constructor costs, default-species
+`ArrayBuffer.slice`, whole-packet `.set`, and short UTF-8 `.set` versus scalar
+stores on initial and 28-line production packets. It reports elapsed milliseconds
+and collection-epoch deltas separately, without asserting their relative order:
+the native `Array.from` and conversion loops do not collect per word, so fewer
+collections do not establish less synchronous work. Copy sentinels, exact length
+and independent storage are checked outside the measured intervals; the managed
+differential tests above compare complete decoded renderings.
+The slice comparison excludes construction of its result view. Production keeps
+numeric allocation plus different-buffer `.set`: slice species may return oversized
+storage or reuse another retained buffer, requiring additional ownership handling
+before slicing could replace it.
+It also records status growth/short updates and log stable/count-change updates.
+`NONA_GUI_RENDER_SOURCE` selects a directory containing all four managed GUI
+sources for identical before/after probes. Compiled costs and native deadline
+acceptance remain unmeasured locally; no native test, driver change, pacing change
+or deadline extension is part of this repair.
+
 | Acceptance evidence                                                           | Current result                           |
 | ----------------------------------------------------------------------------- | ---------------------------------------- |
 | Ubuntu 24.04 X11/Xvfb, scales 1 and 2, both GC modes                          | Pending hosted receipts                  |
