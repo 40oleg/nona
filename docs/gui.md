@@ -1515,9 +1515,17 @@ Both drivers now use one absolute three-second deadline for the entire shared
 move/verify/click helper, passing only its remaining budget to each subprocess.
 They recheck XID geometry, PID, title and input focus before and after motion,
 read the actual root position and screen, and move with explicit root device
-coordinates only when necessary. The final pointer must be over that exact XID
-with the expected position/screen and current focus before one physical XTest
-click. No departure wait, target retry or synthetic window-directed click is
+coordinates only when necessary. On the isolated fixture-owned Xvfb display,
+a single Python-Xlib subprocess (at most 800 ms of that same deadline) queries
+the requested screen's root and follows the actual pointer through mapped X
+children. The target XID must occur on that live path, with the already verified
+device point, requested screen and current focus before one physical XTest
+click. `xdotool getmouselocation WINDOW` is a
+[WM_STATE-derived client lookup](https://github.com/jordansissel/xdotool/blob/v3.20160805.1/xdo.c#L806-L855),
+not the raw child returned by XQueryPointer. It is optional diagnostic information;
+it does not decide whether the target is under the pointer. Failure tracebacks
+retain the exact stage, expected window/screen/point, observed screen/point,
+raw root/child XIDs and mapped path. No departure wait, target retry or synthetic window-directed click is
 used. Their existing live accessibility validation and application input/focus
 receipts remain required, and Weston uses its independent compositor-seat path.
 Display-free regressions exercise deadlines, late replies, focus/ownership and
@@ -1527,6 +1535,15 @@ moving/stationary pointers, displaced targets, focus theft, overlapping foreign
 windows, distinct windows and reopening; GtkGestureClick/button/focus observations
 verify delivery or its absence. Their separately retained `gui-xtest-input`
 artifact and all canonical results still require hosted execution.
+
+The later c0998c82 bridge job `141595233451`, artifact `15343321421`, failed
+in both GC modes at the pre-click `WINDOW` equality, before clicking Enabled.
+The independent 7a539ba7 native XTest job `141608094903` (run `46345417897`,
+artifact `15344004889`) failed at the same equality on its first scale-1 case,
+moving from another screen. Both had passed the coordinate/screen check; neither
+logged the failing derived `WINDOW` or a raw XID. The focused receipts remain in
+`work/gtk-xtest-owner-c0998c82`. These failures establish the fixture assertion
+boundary, not which raw window was under the pointer or successful click delivery.
 
 The stressed authoritative run instead missed delivery of the genuine empty
 AT-SPI edit before composition. Its separate service replay reached Return but

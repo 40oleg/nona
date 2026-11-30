@@ -365,7 +365,19 @@ in `gui-xtest-input/receipts.json`. It does not replace canonical Nona input or
 focus receipts, or any of the eight desktop rows. The shared click helper uses
 one three-second deadline for motion, verification and physical click; subprocess
 timeouts use only the remaining budget. It never uses xdotool's departure wait
-or a window-directed synthetic click. These real-display cases have not run on
+or a window-directed synthetic click. On this private fixture display, one
+Python-Xlib subprocess queries the actual pointer on the requested screen and
+its path through mapped X windows, with an 800 ms cap inside that same deadline.
+The target must be on the path at the verified device point; the legacy
+`getmouselocation WINDOW` is a WM_STATE-derived value kept only for diagnostics.
+The helper's failure traceback retains expected/observed screen and device point,
+expected XID, raw root/child XIDs, mapped path and exact stage. Native receipts
+preserve the attempt even if the GTK event assertion fails. The hosted jobs
+install test-only `python3-xlib`; this adds no application dependency.
+The c0998c82 bridge and independent 7a539ba7 XTest failures reached the old
+pre-click equality without logging its failing XID; see the
+[existing failure discussion](../../../docs/gui.md#buffered-fifo-and-stationary-pointer-failures-at-5b0dc435-664).
+These real-display cases have not run on
 the Windows host; their hosted outcome remains pending.
 
 - `layout.json`: independently specified logical bounds at 200×120 and 240×160.

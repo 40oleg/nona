@@ -10,6 +10,7 @@ from contextlib import contextmanager, closing
 from contextvars import ContextVar
 from collections import deque
 from types import SimpleNamespace
+from pathlib import Path
 
 try:
     from gi.repository import GLib, Gio
@@ -1567,7 +1568,7 @@ def x11_point(bounds, frame, geometry):
 
 
 def x11_click(wid, point, geometry, run, *, pid, title):
-    """One bounded XTest transaction; observations never authorize XSendEvent.
+    """One bounded XTest transaction on the fixture's private Xvfb display.
 
     Older xdotool --sync always waits for departure; newer versions guard it
     by comparing old ROOT coordinates/screen with unconverted inputs. Window-
@@ -1575,6 +1576,7 @@ def x11_click(wid, point, geometry, run, *, pid, title):
     without that wait, and require current ownership, geometry and focus.
     """
     until = time.monotonic() + 3
+    receipt = {"stage": "identity"}
 
     def remaining():
         left = until - time.monotonic()
@@ -1582,14 +1584,14 @@ def x11_click(wid, point, geometry, run, *, pid, title):
             raise TimeoutError("X11 move/verification/click deadline exhausted")
         return left
 
-    def invoke(*args, output=True):
-        result = run(["xdotool", *map(str, args)], timeout=remaining(),
+    def invoke(*args, output=True, limit=3):
+        result = run(["xdotool", *map(str, args)], timeout=min(limit, remaining()),
                      **({"capture_output": True, "text": True} if output else {}))
         remaining()  # A late successful return cannot authorize another step.
         return result.stdout.strip() if output else None
 
-    def shell(*args):
-        return dict(line.split("=", 1) for line in invoke(*args).splitlines())
+    def shell(*args, limit=3):
+        return dict(line.split("=", 1) for line in invoke(*args, limit=limit).splitlines())
 
     def identity():
         current = shell("getwindowgeometry", "--shell", wid)
@@ -1601,20 +1603,40 @@ def x11_click(wid, point, geometry, run, *, pid, title):
         assert int(invoke("getwindowfocus", "-f")) == int(wid), "X11 window lost focus"
         return current
 
-    identity()
-    assert len(point) == 2 and all(isinstance(v, int) for v in point), "invalid X11 device target"
-    assert 0 <= point[0] < int(geometry["WIDTH"]) and 0 <= point[1] < int(geometry["HEIGHT"]), "X11 target outside window"
-    expected = [int(geometry[axis]) + point[i] for i, axis in enumerate(["X", "Y"])]
-    screen = int(geometry["SCREEN"])
-    before = shell("getmouselocation", "--shell")
-    moved = [int(before[axis]) for axis in ["X", "Y", "SCREEN"]] != [*expected, screen]
-    if moved:
-        invoke("mousemove", "--screen", screen, *expected, output=False)
-    current = identity()
-    position = shell("getmouselocation", "--shell")
-    assert [int(position[axis]) for axis in ["X", "Y", "SCREEN"]] == [*expected, screen], "X11 pointer did not reach requested device position"
-    assert int(position["WINDOW"]) == int(wid), "X11 pointer is over another window"
-    assert int(invoke("getwindowfocus", "-f")) == int(wid), "X11 window lost focus"
-    invoke("click", "1", output=False)
-    return {**position, "before": before, "moved": moved, "verified_geometry": current,
-            "verified_pid": pid, "verified_title": title, "verified_focus": str(wid)}
+    try:
+        identity()
+        assert len(point) == 2 and all(isinstance(v, int) for v in point), "invalid X11 device target"
+        assert 0 <= point[0] < int(geometry["WIDTH"]) and 0 <= point[1] < int(geometry["HEIGHT"]), "X11 target outside window"
+        expected = [int(geometry[axis]) + point[i] for i, axis in enumerate(["X", "Y"])]
+        screen = int(geometry["SCREEN"])
+        receipt["expected"] = dict(screen=screen, point=expected, window=int(wid), window_point=point)
+        before = receipt["before"] = shell("getmouselocation", "--shell")
+        moved = [int(before[axis]) for axis in ["X", "Y", "SCREEN"]] != [*expected, screen]
+        receipt["stage"] = "motion"
+        if moved:
+            invoke("mousemove", "--screen", screen, *expected, output=False)
+        receipt["stage"] = "identity-after-motion"
+        current = identity()
+        # WINDOW is xdotool's WM_STATE-derived value, not a raw pointer XID.
+        # Retain it only as optional diagnostic information.
+        try:
+            receipt["legacy_pointer"] = shell("getmouselocation", "--shell", limit=0.1)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            receipt["legacy_pointer_error"] = str(error)
+        receipt["stage"] = "pointer-path"
+        result = run([sys.executable, "-B", str(Path(__file__).with_name("x11_pointer.py")), str(screen)],
+                     timeout=min(0.8, remaining()), capture_output=True, text=True)
+        pointer = receipt["pointer"] = json.loads(result.stdout)
+        remaining()
+        assert "error" not in pointer, "X11 pointer observation failed"
+        assert pointer["same_screen"] and pointer["screen"] == screen and pointer["point"] == expected, "X11 pointer did not reach requested device position"
+        assert int(wid) in pointer["path"], "X11 pointer is over another window"
+        receipt["stage"] = "focus-before-click"
+        assert int(invoke("getwindowfocus", "-f")) == int(wid), "X11 window lost focus"
+        receipt["stage"] = "click"
+        invoke("click", "1", output=False)
+        return {**receipt, "moved": moved, "verified_geometry": current,
+                "verified_pid": pid, "verified_title": title, "verified_focus": str(wid)}
+    except Exception as error:
+        error.add_note("X11 click receipt: " + json.dumps(receipt))
+        raise

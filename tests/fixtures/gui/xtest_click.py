@@ -184,16 +184,19 @@ def check_scale(scale, receipts, directory):
             if focus_theft: assert before["focused"] and before["active"], before
             started = time.monotonic()
             result, error = None, None
+            receipt = dict(case=case, scale=scale, before_application=before)
+            receipts.append(receipt)
             try:
-                result = x11_click(row["wid"], p, g, run, pid=row["pid"], title=row["title"])
+                result = receipt["result"] = x11_click(row["wid"], p, g, run, pid=row["pid"], title=row["title"])
             except (AssertionError, subprocess.CalledProcessError) as failure:
+                error = receipt["error"] = "".join(traceback.format_exception_only(failure))
                 if expected is None: raise
-                error = str(failure)
                 assert expected in error, error
             assert (error is not None) == (expected is not None), "unexpected physical click authorization"
             elapsed = time.monotonic() - started
+            receipt.update(error=error, elapsed_ms=round(elapsed * 1000))
             assert elapsed < 3, elapsed
-            after = app.ask("snapshot", row["name"])
+            after = receipt["application"] = app.ask("snapshot", row["name"])
             added = after["events"][len(before["events"]):]
             if expected is None:
                 assert [event["type"] for event in added] == ["pressed", "released", "clicked"], added
@@ -202,8 +205,6 @@ def check_scale(scale, receipts, directory):
                 assert added == [], added
                 if focus_theft:
                     assert not after["focused"] and not after["active"], after
-            receipts.append(dict(case=case, scale=scale, result=result, error=error,
-                                 elapsed_ms=round(elapsed * 1000), before_application=before, application=after))
             return result
 
         focus(a)

@@ -1325,6 +1325,7 @@ class X11ClickDriver(unittest.TestCase):
         self.now, self.delay, self.commands = 0.0, 0.01, []
         self.geometry = dict(WINDOW="42", X="80", Y="60", WIDTH="400", HEIGHT="340", SCREEN="0")
         self.position = dict(X="251", Y="91", SCREEN="0", WINDOW="42")
+        self.pointer_path = [1, 42, 43]
         self.pid, self.title, self.focus = "1234", "Nona controls probe", "42"
         self.after_motion = lambda: None
         self.after_position = lambda: None
@@ -1338,6 +1339,15 @@ class X11ClickDriver(unittest.TestCase):
         self.now += self.delay
         operation = command[1]
         value = ""
+        if command[0] != "xdotool":
+            self.assertEqual(command[1], "-B")
+            self.assertEqual(Path(command[2]).name, "x11_pointer.py")
+            self.assertEqual(command[3], "0")
+            self.assertLessEqual(left, 0.8)
+            return SimpleNamespace(stdout=json.dumps(dict(
+                screen=int(self.position["SCREEN"]), point=[int(self.position[k]) for k in ["X", "Y"]],
+                root=self.pointer_path[0], child=self.pointer_path[1], path=self.pointer_path,
+                same_screen=self.position["SCREEN"] == "0")))
         if operation == "getwindowgeometry": value = self.geometry
         elif operation == "getwindowpid": value = self.pid
         elif operation == "getwindowname": value = self.title
@@ -1364,7 +1374,9 @@ class X11ClickDriver(unittest.TestCase):
         for start in [dict(self.position), dict(X="1", Y="2", SCREEN="1", WINDOW="9")]:
             self.position, self.commands = start, []
             result = self.click()
-            self.assertEqual([result[k] for k in ["X", "Y", "SCREEN", "WINDOW"]], ["251", "91", "0", "42"])
+            self.assertEqual(result["pointer"]["point"], [251, 91])
+            self.assertEqual(result["pointer"]["screen"], 0)
+            self.assertEqual(result["pointer"]["path"], [1, 42, 43])
             self.assertEqual([c for c in self.commands if c[1] == "click"], [["xdotool", "click", "1"]])
             self.assertEqual(len([c for c in self.commands if c[1] == "mousemove"]), int(result["moved"]))
 
@@ -1388,13 +1400,33 @@ class X11ClickDriver(unittest.TestCase):
         self.assert_no_click()
 
     def test_stationary_foreign_window_is_rejected_without_motion_or_button(self):
-        self.position["WINDOW"] = "99"
-        with self.assertRaisesRegex(AssertionError, "another window"): self.click()
+        self.pointer_path = [1, 99]
+        with self.assertRaisesRegex(AssertionError, "another window") as caught: self.click()
+        report = json.loads(caught.exception.__notes__[-1].split(": ", 1)[1])
+        self.assertEqual(report["expected"], dict(screen=0, point=[251, 91], window=42, window_point=[171, 31]))
+        self.assertEqual(report["pointer"], dict(screen=0, point=[251, 91], root=1, child=99,
+                                               path=[1, 99], same_screen=True))
+        self.assertEqual(report["legacy_pointer"]["WINDOW"], "42")
         self.assert_no_click()
         self.assertFalse(any(c[1] == "mousemove" for c in self.commands))
 
+    def test_target_on_pointer_path_accepts_ambiguous_legacy_window(self):
+        # The server path reaches the target and its mapped child even when
+        # xdotool's WM_STATE resolution reports a different window (or none).
+        for legacy_window in ["99", "0", None]:
+            self.commands = []
+            if legacy_window is None: self.position.pop("WINDOW")
+            else: self.position["WINDOW"] = legacy_window
+            with self.subTest(legacy_window=legacy_window):
+                result = self.click()
+                self.assertEqual(result["pointer"], dict(screen=0, point=[251, 91], root=1, child=42,
+                                                       path=[1, 42, 43], same_screen=True))
+                self.assertEqual(result["legacy_pointer"].get("WINDOW"), legacy_window)
+                self.assertEqual([c for c in self.commands if c[1] == "click"], [["xdotool", "click", "1"]])
+                self.assertEqual(len([c for c in self.commands if c[0] != "xdotool"]), 1)
+
     def test_late_success_and_deadline_after_move_do_not_authorize_click(self):
-        for at in [1, 5, 6, 10, 11, 12]:
+        for at in [1, 4, 5, 6, 10, 11, 12, 13]:
             self.setUp()
             self.position["X"] = "1"
             def late(command, **kwargs):
@@ -1404,11 +1436,22 @@ class X11ClickDriver(unittest.TestCase):
             with self.subTest(at=at), self.assertRaises(TimeoutError): self.click(late)
             self.assert_no_click()
 
+    def test_pointer_subprocess_has_a_short_timeout_within_the_click_budget(self):
+        def slow_pointer(command, **kwargs):
+            self.delay = 0.9 if command[0] != "xdotool" else 0.01
+            return self.command(command, **kwargs)
+        with self.assertRaises(TimeoutError): self.click(slow_pointer)
+        self.assertLessEqual(self.now, 3)
+        self.assert_no_click()
+
     def test_wrong_position_screen_and_foreign_window_are_rejected(self):
-        for field, value in [("X", "250"), ("SCREEN", "1"), ("WINDOW", "99")]:
+        for field, value in [("X", "250"), ("SCREEN", "1"), ("path", [1, 99])]:
             self.setUp()
             self.position["X"] = "1"
-            self.after_motion = lambda: self.position.update({field: value})
+            def disrupt():
+                if field == "path": self.pointer_path = value
+                else: self.position[field] = value
+            self.after_motion = disrupt
             with self.subTest(field=field), self.assertRaisesRegex(AssertionError, "X11 pointer"):
                 self.click()
             self.assert_no_click()

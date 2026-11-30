@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Correct the private Xvfb test driver's pre-click window check to accept the
+  target on the actual mapped pointer path at the verified screen/device point.
+  Keep the legacy WM_STATE-derived window as diagnostic information and retain
+  raw pointer failure receipts within the existing three-second click budget.
+  Native GTK event delivery remains pending hosted validation
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Compare native desktop control geometry in independently measured GTK window
   and render-canvas coordinates, preserving decorated window diagnostics, raw
   AT-SPI input and genuine shifted/shrunk control negatives. Retain compositor

@@ -117,7 +117,9 @@ class ServiceTrace(unittest.TestCase):
                     kwargs["stdout"].flush()
                     return app
                 def command(args, **kwargs):
-                    if "getwindowgeometry" in args: value = "WINDOW=1\nX=0\nY=0\nSCREEN=0\nWIDTH=400\nHEIGHT=340\n"
+                    if Path(args[2]).name == "x11_pointer.py":
+                        value = json.dumps(dict(screen=0, point=[1, 1], root=100, child=1, path=[100, 1], same_screen=True))
+                    elif "getwindowgeometry" in args: value = "WINDOW=1\nX=0\nY=0\nSCREEN=0\nWIDTH=400\nHEIGHT=340\n"
                     elif "getwindowpid" in args: value = "42\n"
                     elif "getwindowname" in args: value = "Nona controls probe\n"
                     elif "getmouselocation" in args: value = "X=1\nY=1\nSCREEN=0\nWINDOW=1\n"
@@ -277,7 +279,9 @@ class ServiceTrace(unittest.TestCase):
                     kwargs["stdout"].flush()
                     return app
                 def command(args, **kwargs):
-                    if "getwindowgeometry" in args: value = "WINDOW=1\nX=0\nY=0\nSCREEN=0\nWIDTH=400\nHEIGHT=340\n"
+                    if Path(args[2]).name == "x11_pointer.py":
+                        value = json.dumps(dict(screen=0, point=[1, 1], root=100, child=1, path=[100, 1], same_screen=True))
+                    elif "getwindowgeometry" in args: value = "WINDOW=1\nX=0\nY=0\nSCREEN=0\nWIDTH=400\nHEIGHT=340\n"
                     elif "getwindowpid" in args: value = "42\n"
                     elif "getwindowname" in args: value = "Nona controls probe\n"
                     elif "getmouselocation" in args: value = "X=1\nY=1\nSCREEN=0\nWINDOW=1\n"
