@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Reduce full GUI render/reflow work after native geometry changes. Recompute
+  layout, clips and control records while reusing proven committed draw data;
+  retain compact full rebuilding for content/navigation and unproved scenes.
+  Batch full text serialization and short writes, parse per-element text style
+  once and omit superseded intrinsic measurements. Preserve recording, bounds,
+  input ownership, immutable snapshots and rollback. Repair control string
+  relocation ranges when native input adds or removes strings. Hosted native
+  timing and complete desktop acceptance remain required
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce cold GUI text relocation with string-bearing command ranges and
   aligned packet writes; fuse packed-text LF conversion and offset repair.
   Preserve private ownership, rollback, fonts, scrolling and input order.

@@ -40,9 +40,54 @@ export function scenePacket(result, session) {
     let bytes = recordsEnd;
     const strings = [],
         encodings = new Map();
+    const encode = (value) => {
+        let encoded = encodings.get(value);
+        if (!encoded) {
+            encoded = sceneEncoder.encode(value);
+            encodings.set(value, encoded);
+        }
+        return encoded;
+    };
+    // Each text leaf owns one contiguous payload. Encode LF once and replace
+    // its one-byte separators with NUL, retaining distinct native line draws.
+    // Font strings are shared only inside this leaf's span, as in text edits.
+    for (const text of result.textRecords.values()) {
+        serviceScene();
+        const encoded = sceneEncoder.encode(text.props.text),
+            start = bytes,
+            family = text.props.fontFamily
+                ? encode(text.props.fontFamily)
+                : null,
+            font = text.props.font ? encode(assetPath(text.props.font)) : null,
+            familyAt = start + encoded.length + 1,
+            fontAt = familyAt + (family ? family.length + 1 : 0);
+        strings.push({ offset: start, encoded });
+        if (family) strings.push({ offset: familyAt, encoded: family });
+        bytes = fontAt;
+        if (font) {
+            strings.push({ offset: fontAt, encoded: font });
+            bytes += font.length + 1;
+        }
+        let offset = 0;
+        for (const c of text.records) {
+            serviceScene();
+            c.offsets = [
+                start + offset,
+                family ? familyAt : 0,
+                font ? fontAt : 0,
+            ];
+            const end = encoded.indexOf(10, offset);
+            if (end >= 0) encoded[end] = 0;
+            offset = end + 1;
+        }
+        text.records[0].textCapacity = encoded.length + 1;
+        text.records[0].lineCount = text.records.length;
+        text.records[text.records.length - 1].stringsEnd = bytes;
+    }
     for (const c of result.commands) {
         serviceScene();
-        if (c.op !== 6 && !c.text && !c.family && !c.font) {
+        if (c.op === 6) continue;
+        if (!c.text && !c.family && !c.font) {
             c.offsets = noSceneStrings;
             continue;
         }
@@ -53,23 +98,16 @@ export function scenePacket(result, session) {
         ];
         const offsets = [];
         for (const value of values) {
-            if (!value && !(c.op === 6 && offsets.length === 0)) {
+            if (!value) {
                 offsets.push(0);
                 continue;
             }
-            let encoded = encodings.get(value);
-            if (!encoded) {
-                encoded = sceneEncoder.encode(value);
-                encodings.set(value, encoded);
-            }
-            if (c.op === 6 && offsets.length === 0)
-                c.textCapacity = encoded.length + 1;
+            const encoded = encode(value);
             offsets.push(bytes);
             strings.push({ offset: bytes, encoded });
             bytes += encoded.length + 1;
         }
         c.offsets = offsets;
-        if (c.op === 6) c.stringsEnd = bytes;
     }
     if (bytes > 8388608) throw new RangeError("GUI scene exceeds 8 MiB");
     const packet = new Uint32Array(Math.ceil(bytes / 4));
@@ -81,8 +119,8 @@ export function scenePacket(result, session) {
     const view = new DataView(packet.buffer),
         raw = new Uint8Array(packet.buffer),
         stringRanges = [],
-        // The private backend is little-endian x64. Bulk native copying avoids
-        // a JS loop/forced collection for every scalar in every redraw.
+        // The private backend is little-endian x64; the record area is aligned
+        // independently of the variable-length string tail.
         scalars = new Float64Array(
             packet.buffer,
             640,
@@ -96,16 +134,36 @@ export function scenePacket(result, session) {
         view.setUint32(start + 4, c.offsets[0], true);
         view.setUint32(start + 120, c.offsets[1], true);
         view.setUint32(start + 124, c.offsets[2], true);
-        scalars.set(c.args, i * 16 + 1);
+        // At most fourteen scalars: avoid general array-source .set validation
+        // and conversion on every short command in the managed runtime.
+        for (let j = 0; j < c.args.length; j++)
+            scalars[i * 16 + 1 + j] = c.args[j];
+        const count = c.lineCount || 1;
+        if (count > 1) {
+            // All lines of this leaf have identical style, dimensions and font
+            // pointers. Seed the complete native record once, then change only
+            // each line's exact layout Y and owned text pointer.
+            repeatSceneRecords(raw, start, count);
+            for (let j = 1; j < count; j++) {
+                serviceScene();
+                const line = result.commands[i + j];
+                packet[161 + (i + j) * 32] = line.offsets[0];
+                scalars[(i + j) * 16 + 2] = line.args[1];
+            }
+        }
         if (c.offsets !== noSceneStrings) {
             const last = stringRanges[stringRanges.length - 1];
-            if (last && last.index + last.count === i) last.count++;
-            else stringRanges.push({ index: i, count: 1 });
+            if (last && last.index + last.count === i) last.count += count;
+            else stringRanges.push({ index: i, count });
         }
+        i += count - 1;
     }
     for (const s of strings) {
         serviceScene();
-        raw.set(s.encoded, s.offset);
+        if (s.encoded.length <= 32) {
+            for (let i = 0; i < s.encoded.length; i++)
+                raw[s.offset + i] = s.encoded[i];
+        } else raw.set(s.encoded, s.offset);
     }
     const textRecords = new Map();
     for (const [element, text] of result.textRecords) {
@@ -127,7 +185,7 @@ export function scenePacket(result, session) {
             start: first.offsets[0],
             end: last.stringsEnd,
             capacity: first.textCapacity,
-            packed: records.length === 1,
+            packed: true,
         });
     }
     // Layout commands are construction-only. Retain spans and leaf geometry,
@@ -137,6 +195,103 @@ export function scenePacket(result, session) {
         scene: {
             textRecords,
             scrollRecords: result.scrollRecords,
+            structure: result.structure,
+            controlCount: (result.controls || []).length,
+            stringRanges,
+            bytes,
+        },
+    };
+}
+
+// Called only for a native geometry observation, after the shared layout has
+// proved the same committed tree and command structure. Draw/style/string bytes
+// come from the actual packet, including all preceding retained text edits.
+// Controls are rebuilt from current managed/native input state and attachments.
+export function reflowScenePacket(result, retained, previous, session) {
+    const controls = result.controls;
+    if (
+        controls.length !== retained.controlCount ||
+        previous[1] !== session.slot ||
+        previous[2] !== session.generation
+    )
+        return null;
+    let bytes = retained.bytes;
+    const strings = [],
+        encodings = new Map(),
+        old = new Uint8Array(previous.buffer);
+    for (let i = 0; i < controls.length; i++) {
+        serviceScene();
+        const c = controls[i],
+            word = 160 + (result.drawCount + i) * 32;
+        if (previous[word] !== c.op) return null;
+        c.offsets = [];
+        for (const [j, value] of [c.text, c.family].entries()) {
+            if (!value) {
+                c.offsets.push(0);
+                continue;
+            }
+            let encoded = encodings.get(value);
+            if (!encoded) {
+                encoded = sceneEncoder.encode(value);
+                encodings.set(value, encoded);
+            }
+            const offset = previous[word + (j ? 30 : 1)],
+                capacity = offset ? old.indexOf(0, offset) + 1 - offset : 0,
+                at = encoded.length + 1 <= capacity ? offset : bytes;
+            if (at === bytes) bytes += encoded.length + 1;
+            c.offsets.push(at);
+            strings.push({ offset: at, encoded });
+        }
+    }
+    if (bytes > 8388608) return null;
+    const packet = new Uint32Array(Math.ceil(bytes / 4));
+    packet.set(result.packet);
+    const scalars = new Float64Array(packet.buffer, 640, previous[10] * 16),
+        raw = new Uint8Array(packet.buffer),
+        stringRanges = [];
+    // Draw pointers are unchanged, but native input can add or remove control
+    // strings. Rebuild their relocation ranges for subsequent text growth.
+    // Own the copied ranges so coalescing cannot alter a committed snapshot.
+    for (const range of retained.stringRanges) {
+        serviceScene();
+        if (range.index >= result.drawCount) break;
+        stringRanges.push({
+            index: range.index,
+            count: Math.min(range.count, result.drawCount - range.index),
+        });
+    }
+    for (let i = 0; i < controls.length; i++) {
+        serviceScene();
+        const c = controls[i],
+            word = 160 + (result.drawCount + i) * 32;
+        packet[word + 1] = c.offsets[0];
+        packet[word + 30] = c.offsets[1];
+        for (let j = 0; j < c.args.length; j++)
+            scalars[1 + (result.drawCount + i) * 16 + j] = c.args[j];
+        if (c.offsets[0] || c.offsets[1]) {
+            const index = result.drawCount + i,
+                last = stringRanges[stringRanges.length - 1];
+            if (last && last.index + last.count === index) last.count++;
+            else stringRanges.push({ index, count: 1 });
+        }
+    }
+    for (const s of strings) {
+        serviceScene();
+        if (s.encoded.length <= 32) {
+            for (let i = 0; i < s.encoded.length; i++)
+                raw[s.offset + i] = s.encoded[i];
+        } else raw.set(s.encoded, s.offset);
+        raw[s.offset + s.encoded.length] = 0;
+    }
+    packet[11] = packet.byteLength;
+    packet[12] = 0;
+    return {
+        packet,
+        scene: {
+            ...retained,
+            textRecords: result.textRecords,
+            scrollRecords: result.scrollRecords,
+            structure: result.structure,
             stringRanges,
             bytes,
         },

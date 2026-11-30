@@ -148,6 +148,44 @@ An observed resize recomputes layout before the listener. If rebuilding fails,
 the previous recording stays visible and the I/O-loop exception policy applies;
 the observed dimensions remain for a subsequent update.
 
+Native geometry observations may reuse the committed packet's draw styles and
+strings while running the same full layout at the new logical viewport. This is
+restricted to event delivery, where all earlier content/tree transactions have
+committed or rolled back; it is not used for candidate content changes or page
+navigation. The writer also proves element/child-array identity, command
+structure, control count and session generation. Retained text/scroll transactions
+preserve that tree identity and repair their packet spans. The packet itself is
+the source of current draw data, including relocated text; there is no separate
+paint or encoding cache to invalidate. Unproved structure/session or exhausted
+string storage uses the ordinary compact full rebuild.
+
+Reflow recomputes every element's allocation, exact fractional coordinates,
+inherited clips, line geometry and control viewport, including nested scrolls
+and intrinsic/fill sizes. It rebuilds control records from current properties,
+input state, revisions and attachment generations. Control strings overwrite
+their own slots when they fit, otherwise append within the same 8 MiB cap;
+unused bytes remain charged until a compact rebuild. Reflow rebuilds the control
+string relocation ranges from the new pointers, including strings introduced by
+native input into an initially empty control. Subsequent text growth or shrinkage
+therefore relocates every current control pointer with the string area. It submits
+a full native transaction (word 12 zero), so GTK reconciles controls, checks assets
+and creates a new recording even when draw strings are unchanged. Bounds, packet metadata
+and attachments publish only after success; service/recording errors preserve
+the previous scene and skip the resize listener. No old viewport geometry or
+device scale is used to calculate new geometry.
+
+Ordinary full construction parses each text element's color once, omits
+intrinsic measurements superseded by fill/stretch allocation, and serializes a
+leaf's UTF-8 text/font span once. Distinct per-line native draws retain their
+exact positions; bounded record replication copies identical line styles.
+Short scalar/string writes avoid the general typed setter while large payloads
+retain bulk copying and construction service checkpoints. The
+[focused render tests](../tests/gui-render-service.test.ts) compare full and
+reflow scenes, bounds, clips, control identities and packet spans after dynamic
+content, fonts, images, drawing, native input, resize, navigation and rollback.
+Their independent source-work counts include the selected production typed-array
+helpers; they do not establish forced-GC native latency or desktop acceptance.
+
 ## Layout and style
 
 Lengths are finite logical pixels, including fractions. `x`/`y` allow

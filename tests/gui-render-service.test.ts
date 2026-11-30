@@ -118,6 +118,7 @@ function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
         constructing = true,
         initialEncodes = 0,
         initialTicks = 0,
+        initialBuiltin = 0,
         layouts = 0;
     let colorParses = 0;
     const copies = {
@@ -147,8 +148,15 @@ function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
         checkService = () => {},
         checkRecord = () => {};
     const callbacks = new Map<string, (chunk: Buffer) => void>(),
-        queue: { code: number; id: number; text?: string; scale?: number }[] =
-            [],
+        queue: {
+            code: number;
+            id: number;
+            text?: string;
+            scale?: number;
+            width?: number;
+            height?: number;
+            value?: number;
+        }[] = [],
         packets: Uint32Array[] = [],
         encodedValues: string[] = [];
     let encodes = 0,
@@ -201,6 +209,7 @@ function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
             // is measured separately, including any selected per-word loops.
             if (name === "typed-set" || name === "typed-view") {
                 if (measuring) copies.runtimeStatements++;
+                else if (constructing) initialBuiltin++;
                 return;
             }
             if (!measuring) {
@@ -319,9 +328,12 @@ function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
                     p[1] = 0;
                     p[2] = 1;
                     p[6] = event.code;
+                    p[7] = event.width || 0;
+                    p[8] = event.height || 0;
                     p[9] = event.scale || 0;
                     p[10] = event.id;
                     p[11] = 1;
+                    p[12] = event.value || 0;
                     const encoded = new TextEncoder().encode(event.text || "");
                     new Uint8Array(p.buffer, 64).set(encoded);
                     p[14] = encoded.length;
@@ -398,7 +410,7 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
     return Reflect.construct(target,args);
 }});\n` +
             managed +
-            "\nconst originalScene = scene; scene = (...args) => { if (isMeasuring()) layoutCall(); return originalScene(...args); };\n" +
+            "\nconst originalScene = scene; scene = (...args) => { if (isMeasuring()) layoutCall(); if (forceFullLayout()) args.length = 3; return originalScene(...args); };\n" +
             "\n" +
             instrument(decoder, "decoder") +
             "\n" +
@@ -406,6 +418,7 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
             "\nglobalThis.app = {window,logText,log,run,input,status,root,scrollButton:scroll,scrollLog,state,Element,activate,get lines(){return lines;}};",
         Object.assign(context, {
             isMeasuring: () => measuring,
+            forceFullLayout: () => forceFull,
             layoutCall: () => layouts++,
         }),
     );
@@ -525,6 +538,7 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
                 colorParses,
                 initialEncodes,
                 initialTicks,
+                initialBuiltin,
                 phases,
                 scopes,
                 servicePhases,
@@ -702,6 +716,592 @@ test("GUI real sample scroll receipt follows activation and synchronous publicat
     assert.equal(app.events.at(-1).seq, app.events.at(-2).seq + 1);
     assert.notEqual(app.window._scenePacket, stable);
     sameGeometry(app, reference);
+});
+
+test("GUI real retained sample commits native resize with bounded full construction work", (t) => {
+    const app = application(0, false, true),
+        reference = application(0, false, true);
+    for (const a of [app, reference]) {
+        // Actual stdout receipts at 53791256, X11 2x forced-GC job
+        // 141993341023. Preserve its three status updates and final 28-line tail.
+        let first = 0,
+            actions = 0;
+        for (const end of [
+            23, 110, 166, 211, 251, 286, 320, 355, 392, 427, 467, 493, 522, 567,
+            594, 631,
+        ]) {
+            a.data(
+                Array.from(
+                    { length: end - first },
+                    (_, i) => "service stdout " + (first + i),
+                ).join("\n") + "\n",
+            );
+            if ([23, 166, 211].includes(end))
+                a.edit(a.status, {
+                    text: "Actions: " + ++actions + " · gateway",
+                });
+            first = end;
+        }
+        a.queue.push({ code: 5, id: a.input.id, text: "gateway🐈x" });
+        a.deliver();
+        a.scroll();
+        for (const end of [691, 717]) {
+            a.data(
+                Array.from(
+                    { length: end - first },
+                    (_, i) => "service stdout " + (first + i),
+                ).join("\n") + "\n",
+            );
+            first = end;
+        }
+    }
+    sameGeometry(app, reference);
+    assert.equal(app.log.properties.scrollY, 104);
+    assert.equal(app.logText.properties.text.split("\n").length, 28);
+    const prior = app.window._scenePacket,
+        saved = prior.slice(),
+        bounds = JSON.stringify(app.root.bounds),
+        events = app.events.length,
+        before = JSON.parse(JSON.stringify(app.receipt()));
+    app.checkRecording(() => {
+        assert.equal(app.window._scenePacket, prior);
+        assert.equal(JSON.stringify(app.root.bounds), bounds);
+        assert.equal(
+            app.events.length,
+            events,
+            "resize callback follows committed rendering",
+        );
+    });
+    app.queue.push({ code: 2, id: 0, width: 820, height: 700 });
+    app.deliver();
+    reference.window._width = 820;
+    reference.window._height = 700;
+    reference.render();
+    sameGeometry(app, reference);
+    assert.deepEqual(prior, saved);
+    assert.equal(app.root.bounds.width, 820);
+    assert.equal(app.root.bounds.height, 700);
+    assert.equal(app.log.bounds.width, 788);
+    assert.equal(app.events.at(-1).type, "resize");
+    assert.equal(app.events.at(-1).width, 820);
+    assert.equal(
+        app.window._scenePacket[12],
+        0,
+        "full native control reconciliation and re-recording",
+    );
+    const after = app.receipt(),
+        work =
+            after.ticks -
+            before.ticks +
+            after.copies.runtimeStatements -
+            before.copies.runtimeStatements;
+    t.diagnostic(
+        JSON.stringify({
+            work,
+            sets: after.copies.sets - before.copies.sets,
+            encodes: after.encodes - before.encodes,
+            colorParses: after.colorParses - before.colorParses,
+        }),
+    );
+    assert.equal(after.recordings - before.recordings, 1);
+    assert.equal(after.layouts - before.layouts, 1);
+    assert.ok(
+        work < 4000,
+        "reduce full resize construction including selected builtin work",
+    );
+    assert.equal(after.colorParses - before.colorParses, 0);
+    app.checkRecording(() => {});
+    for (const [name, budget] of [
+        ["Settings", 4800],
+        ["Services", 7000],
+    ] as const) {
+        const before = JSON.parse(JSON.stringify(app.receipt())),
+            prior = app.window._scenePacket,
+            saved = prior.slice();
+        for (const a of [app, reference]) {
+            const control = a.root.children[1].children.find(
+                (e: any) => e.properties.text === name,
+            );
+            a.queue.push({ code: 4, id: control.id });
+            a.deliver();
+        }
+        const after = app.receipt(),
+            work =
+                after.ticks -
+                before.ticks +
+                after.copies.runtimeStatements -
+                before.copies.runtimeStatements;
+        t.diagnostic(JSON.stringify({ navigation: name, work }));
+        assert.ok(
+            work < budget,
+            "shared full serializer reduces page navigation work",
+        );
+        assert.equal(after.full - before.full, 1);
+        sameGeometry(app, reference);
+        checkPacketSpans(app);
+        assert.deepEqual(prior, saved);
+    }
+});
+
+function checkPacketSpans(a: ReturnType<typeof application>) {
+    const packet = a.window._scenePacket,
+        scene = a.window._scene,
+        raw = new Uint8Array(packet.buffer),
+        recordsEnd = 640 + packet[10] * 128;
+    assert.ok(packet.byteLength <= 8388608);
+    assert.equal(packet[11], packet.byteLength);
+    for (let i = 0; i < packet[10]; i++)
+        for (const field of [1, 30, 31]) {
+            const offset = packet[160 + i * 32 + field];
+            if (!offset) continue;
+            assert.ok(offset >= recordsEnd && offset < scene.bytes);
+            const end = raw.indexOf(0, offset);
+            assert.ok(end >= offset && end < scene.bytes);
+        }
+    const stringCommands = new Set<number>();
+    let rangeEnd = 0;
+    for (const range of scene.stringRanges) {
+        assert.ok(range.index >= rangeEnd && range.count > 0);
+        rangeEnd = range.index + range.count;
+        assert.ok(rangeEnd <= packet[10]);
+        for (let i = range.index; i < rangeEnd; i++) stringCommands.add(i);
+    }
+    for (let i = 0; i < packet[10]; i++)
+        assert.equal(
+            stringCommands.has(i),
+            [1, 30, 31].some((field) => packet[160 + i * 32 + field] !== 0),
+            "relocation ranges cover exactly the string-bearing commands",
+        );
+    for (const span of scene.textRecords.values()) {
+        assert.ok(
+            span.first < span.index && span.index + span.count < span.after,
+        );
+        assert.ok(
+            span.start >= recordsEnd &&
+                span.start < span.end &&
+                span.end <= scene.bytes,
+        );
+        for (let i = 0; i < span.count; i++) {
+            assert.equal(packet[160 + (span.index + i) * 32], 6);
+            for (const field of [1, 30, 31]) {
+                const offset = packet[160 + (span.index + i) * 32 + field];
+                if (offset)
+                    assert.ok(offset >= span.start && offset < span.end);
+            }
+        }
+    }
+}
+
+test("GUI resize repairs control string ranges before retained multiline relocation", () => {
+    const app = application(0),
+        reference = application(0, true);
+    function build(a: typeof app) {
+        const E = a.Element,
+            label = new E("text", {
+                text: "seed",
+                height: 120,
+                fontFamily: "serif",
+                font: "font.ttf",
+            }),
+            entries = [
+                new E("entry", { text: "", height: 36 }),
+                new E("entry", {
+                    text: "",
+                    accessibleName: "named entry",
+                    height: 36,
+                }),
+                new E("entry", { text: "initial", height: 36 }),
+                new E("entry", { text: "", height: 36 }),
+            ];
+        a.window.setRoot(
+            new E("column", {}, [
+                label,
+                new E("image", { src: "image.png", width: 20, height: 20 }),
+                new E("button", { text: "before", height: 36 }),
+                ...entries,
+            ]),
+        );
+        return { label, entries };
+    }
+    const actual = build(app),
+        expected = build(reference),
+        snapshots: {
+            packet: Uint32Array;
+            bytes: Uint32Array;
+            scene: any;
+            ranges: string;
+        }[] = [];
+    for (let turn = 0; turn < 3; turn++) {
+        const before = app.window._scenePacket;
+        snapshots.push({
+            packet: before,
+            bytes: before.slice(),
+            scene: app.window._scene,
+            ranges: JSON.stringify(app.window._scene.stringRanges),
+        });
+        for (const [a, elements] of [
+            [app, actual],
+            [reference, expected],
+        ] as const) {
+            for (const [i, entry] of elements.entries.entries())
+                a.queue.push({
+                    code: 5,
+                    id: entry.id,
+                    text:
+                        (turn + i) % 3 === 2
+                            ? ""
+                            : "native 🐈 " + "x".repeat(turn * 32),
+                });
+            a.deliver();
+            a.queue.push({
+                code: 2,
+                id: 0,
+                width: 820 + turn,
+                height: 700 + turn,
+            });
+            a.deliver();
+        }
+        sameGeometry(app, reference);
+        assert.equal(app.window._scenePacket[12], 0);
+        // Deliberately check actual relocated pointers first: stale metadata
+        // becomes an invalid native packet only on the following text growth.
+        for (const text of ["one\n\ntwo\n", "short", "🐈\n".repeat(12)]) {
+            const before = app.receipt().full;
+            app.edit(actual.label, { text });
+            reference.edit(expected.label, { text });
+            assert.equal(
+                app.receipt().full,
+                before,
+                "retain the text transaction",
+            );
+            checkPacketSpans(app);
+            sameGeometry(app, reference);
+        }
+        for (const snapshot of snapshots) {
+            assert.deepEqual(snapshot.packet, snapshot.bytes);
+            assert.equal(
+                JSON.stringify(snapshot.scene.stringRanges),
+                snapshot.ranges,
+            );
+        }
+    }
+});
+
+test("GUI geometry reflow matches full layout through dynamic fractional nested scenes and navigation", () => {
+    const app = application(0),
+        reference = application(0, true);
+    function build(a: typeof app) {
+        const E = a.Element,
+            label = new E("text", {
+                text: "🐈\n\nlast\n",
+                lineHeight: 13.3,
+                padding: [1.2, 2.3, 3.4, 4.5],
+                background: "#20304050",
+                borderWidth: 0.75,
+                radius: 2.125,
+            }),
+            entry = new E("entry", {
+                text: "e",
+                width: "fill",
+                height: 25.125,
+            }),
+            toggle = new E("toggle", { text: "toggle", height: 27.25 }),
+            inner = new E(
+                "column",
+                {
+                    width: "fill",
+                    height: 94.625,
+                    gap: 0.1,
+                    scroll: true,
+                    clip: true,
+                    scrollX: 0.1,
+                    scrollY: 7.3,
+                    padding: [1.1, 2.2, 3.3, 4.4],
+                },
+                [label, entry, toggle],
+            ),
+            image = new E("image", {
+                src: "pixels.png",
+                width: "fill",
+                height: 23.625,
+                imageFit: "cover",
+            }),
+            drawing = new E("drawing", {
+                width: "fill",
+                height: 42.125,
+                commands: [
+                    {
+                        op: "fillRect",
+                        x: 0.1,
+                        y: 1.3,
+                        width: 12.2,
+                        height: 17.1,
+                        radius: 3.2,
+                        color: "#98765432",
+                    },
+                    {
+                        op: "strokeRect",
+                        x: -2.3,
+                        y: 0.2,
+                        width: 9.1,
+                        height: 15.2,
+                        lineWidth: 0.75,
+                        color: "#abcdef",
+                    },
+                    {
+                        op: "circle",
+                        x: 13.2,
+                        y: 9.1,
+                        radius: 4.25,
+                        color: "#321654",
+                    },
+                    {
+                        op: "line",
+                        x1: 0.1,
+                        y1: -0.5,
+                        x2: 25.2,
+                        y2: 26.4,
+                        lineWidth: 1.25,
+                        color: "#456789",
+                    },
+                ],
+            }),
+            root = new E(
+                "column",
+                {
+                    padding: [2.1, 3.2, 4.3, 5.4],
+                    gap: 1 / 3,
+                    align: "stretch",
+                    scroll: true,
+                    clip: true,
+                    scrollY: 1.1,
+                },
+                [
+                    inner,
+                    new E(
+                        "row",
+                        {
+                            height: "fill",
+                            minHeight: 13.2,
+                            maxHeight: 91.125,
+                            gap: 0.3,
+                            align: "stretch",
+                        },
+                        [
+                            new E(
+                                "column",
+                                {
+                                    width: "fill",
+                                    minWidth: 12.3,
+                                    maxWidth: 123.125,
+                                    gap: 0.2,
+                                },
+                                [image, drawing],
+                            ),
+                            new E("column", { width: "auto", height: "auto" }, [
+                                new E("text", {
+                                    text: "intrinsic\nheight",
+                                    lineHeight: 14.2,
+                                }),
+                            ]),
+                        ],
+                    ),
+                ],
+            );
+        a.window.setRoot(root);
+        return { root, label, entry, toggle, inner, image, drawing };
+    }
+    const actual = build(app),
+        expected = build(reference);
+    for (let i = 0; i < 12; i++) {
+        for (const [a, elements] of [
+            [app, actual],
+            [reference, expected],
+        ] as const) {
+            a.edit(elements.label, {
+                text: ["", "é\n\n🐈\n", "short\nend", "\ud800\n\udc00"][i % 4],
+            });
+            if (i % 3 === 0)
+                a.edit(elements.label, {
+                    font: i % 2 ? "alternate.ttf" : "font.ttf",
+                    fontFamily: i === 6 ? "" : i % 2 ? "serif" : "sans",
+                    fontSize: 13.25 + i,
+                    color: "#12345678",
+                });
+            if (i > 0 && i % 4 === 0)
+                a.edit(elements.image, {
+                    src: (i / 4) % 2 ? "other.png" : "pixels.png",
+                    imageFit: (i / 4) % 2 ? "stretch" : "contain",
+                });
+            if (i > 0 && i % 5 === 0)
+                a.edit(elements.drawing, {
+                    commands: [
+                        {
+                            op: "circle",
+                            x: 1.2 + i,
+                            y: 3.4,
+                            radius: 5.6,
+                            color: "#fedcba",
+                        },
+                    ],
+                });
+            a.edit(elements.inner, { scrollX: i / 3, scrollY: i * 1.125 });
+            a.queue.push({
+                code: 5,
+                id: elements.entry.id,
+                text: "native 🐈 " + "x".repeat(i * 7),
+            });
+            a.queue.push({ code: 6, id: elements.toggle.id, value: i % 2 });
+            a.deliver();
+        }
+        const prior = app.window._scenePacket,
+            saved = prior.slice(),
+            oldScene = app.window._scene,
+            spans = JSON.stringify([...oldScene.textRecords]),
+            epochs = [...app.window._attached.values()].map(
+                (t: any) => t.epoch,
+            );
+        for (const a of [app, reference]) {
+            a.queue.push({ code: 3, id: 0, scale: (i % 2) + 1 });
+            a.queue.push({
+                code: 2,
+                id: 0,
+                width: [820, 410.125, 760.25][i % 3],
+                height: [700, 333.3, 650.5][i % 3],
+            });
+            a.deliver();
+        }
+        sameGeometry(app, reference);
+        checkPacketSpans(app);
+        assert.deepEqual(prior, saved);
+        assert.equal(JSON.stringify([...oldScene.textRecords]), spans);
+        assert.deepEqual(
+            [...app.window._attached.values()].map((t: any) => t.epoch),
+            epochs,
+        );
+        for (const [a, elements] of [
+            [app, actual],
+            [reference, expected],
+        ] as const)
+            a.edit(elements.label, { text: "after resize\n\n" + i });
+        sameGeometry(app, reference);
+        checkPacketSpans(app);
+    }
+    // Real page navigation still does a complete rebuild and fresh ownership.
+    for (const name of ["Settings", "Services", "Settings", "Services"])
+        for (const a of [app, reference]) {
+            a.window.setRoot(a.root);
+            const control = a.root.children[1].children.find(
+                (e: any) => e.properties.text === name,
+            );
+            a.queue.push({ code: 4, id: control.id });
+            a.deliver();
+            checkPacketSpans(a);
+        }
+    sameGeometry(app, reference);
+});
+
+test("GUI native reflow failures preserve committed state and proof mismatch uses full rebuild", () => {
+    for (const failure of [true, "service"] as const) {
+        const app = application(failure === "service" ? 1 : 0, false, true),
+            reference = application(0, true);
+        for (const a of [app, reference]) {
+            a.data("one\ntwo\nthree\n");
+            a.scroll();
+            a.edit(a.input, { text: "", accessibleName: "" });
+            a.queue.push({ code: 5, id: a.input.id, text: "native 🐈" });
+            a.deliver();
+        }
+        const packet = app.window._scenePacket,
+            saved = packet.slice(),
+            scene = app.window._scene,
+            spans = JSON.stringify([...scene.textRecords]),
+            ranges = JSON.stringify(scene.stringRanges),
+            attached = app.window._attached,
+            bounds = JSON.stringify(app.root.bounds),
+            events = app.events.length;
+        app.fail(failure);
+        app.queue.push({ code: 2, id: 0, width: 820, height: 700 });
+        assert.throws(
+            () => app.deliver(),
+            /GUI (native service|scene update) failed/,
+        );
+        assert.equal(app.window._scenePacket, packet);
+        assert.deepEqual(packet, saved);
+        assert.equal(app.window._scene, scene);
+        assert.equal(JSON.stringify([...scene.textRecords]), spans);
+        assert.equal(JSON.stringify(scene.stringRanges), ranges);
+        assert.equal(app.window._attached, attached);
+        assert.equal(JSON.stringify(app.root.bounds), bounds);
+        assert.equal(app.events.length, events);
+        app.fail(false);
+        // Stale viewport text/scroll paths must retry full rendering.
+        for (const a of [app, reference]) {
+            a.window._width = 820;
+            a.window._height = 700;
+            a.edit(a.logText, { text: "retry\n\n🐈" });
+        }
+        sameGeometry(app, reference);
+        checkPacketSpans(app);
+        // Deliberately remove the internal proof. No public state is changed.
+        app.window._scene = { ...app.window._scene, structure: new Map() };
+        const before = app.receipt().colorParses;
+        for (const a of [app, reference]) {
+            a.queue.push({ code: 2, id: 0, width: 760, height: 650 });
+            a.deliver();
+        }
+        assert.ok(
+            app.receipt().colorParses > before,
+            "unproved structure uses ordinary paint construction",
+        );
+        sameGeometry(app, reference);
+        checkPacketSpans(app);
+    }
+});
+
+test("GUI reflow checkpoints service the committed scene before resize listeners and later input", () => {
+    const app = application(1 / 20, false, true);
+    app.data(
+        Array.from({ length: 28 }, (_, i) => "service stdout " + i).join("\n") +
+            "\n",
+    );
+    app.scroll();
+    const packet = app.window._scenePacket,
+        saved = packet.slice(),
+        bounds = JSON.stringify(app.root.bounds),
+        events = app.events.length,
+        takes = app.takes,
+        services = app.receipt().services;
+    let constructing = true,
+        checked = 0;
+    app.check(() => {
+        if (!constructing) return;
+        checked++;
+        assert.equal(app.window._scenePacket, packet);
+        assert.deepEqual(packet, saved);
+        assert.equal(JSON.stringify(app.root.bounds), bounds);
+        assert.equal(app.events.length, events);
+        assert.equal(
+            app.takes,
+            takes + 3,
+            "only the initial batch take and its empty receipt",
+        );
+    });
+    app.checkRecording(() => {
+        constructing = false;
+    });
+    app.queue.push(
+        { code: 2, id: 0, width: 820, height: 700 },
+        { code: 4, id: app.run.id },
+    );
+    app.deliver();
+    assert.ok(checked > 0 && app.receipt().services > services);
+    assert.deepEqual(
+        app.events.slice(events).map((e: any) => e.type),
+        ["resize", "activate", "state"],
+    );
+    assert.equal(app.root.bounds.width, 820);
+    checkPacketSpans(app);
 });
 
 function sameGeometry(
@@ -1603,8 +2203,8 @@ test("GUI growing fixed-height desktop log repaints without full layout or unrel
         "encode repeated fonts once during initial construction",
     );
     assert.ok(
-        receipt.initialTicks < 7623,
-        "reduce initial construction work from eacef931",
+        receipt.initialTicks + receipt.initialBuiltin < 9000,
+        "bound initial construction including production typed setter work",
     );
     assert.deepEqual(
         app.encodedValues,

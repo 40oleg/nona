@@ -9,6 +9,7 @@ import {
 import { scene, publishBounds } from "nona:internal/gui-layout";
 import {
     scenePacket,
+    reflowScenePacket,
     textScenePacket,
     scrollScenePacket,
     serviceScene,
@@ -277,7 +278,7 @@ function deliverEvent(event) {
         // the requested-size scene. Leave that identical scene intact so
         // mapping/AT-SPI initialization need not wait for another layout
         // and packet build (especially under collect-before-every-op GC).
-        if (changed) window._render();
+        if (changed) window._render(true);
     }
     if (code === 3) {
         // The initial notification establishes the scale of the logical scene;
@@ -429,12 +430,22 @@ export class Window {
         setWindowRoot(this, element);
         return this;
     }
-    _render() {
+    _render(geometryOnly = false) {
         if (!this._session) return;
         // Empty windows need no drawing widget until their first root.
         if (!this._root && !this._hasScene) return;
         serviceScene();
-        const result = scene(this._root, this._width, this._height);
+        let result =
+            geometryOnly &&
+            this._scene &&
+            scene(
+                this._root,
+                this._width,
+                this._height,
+                this._scene,
+                this._scenePacket,
+            );
+        if (!result) result = scene(this._root, this._width, this._height);
         const attached = new Map();
         result.controls = [];
         for (const bounds of result.bounds) {
@@ -489,8 +500,20 @@ export class Window {
                 font: "",
             });
         }
-        const candidate = scenePacket(result, this._session),
-            packet = candidate.packet;
+        let candidate =
+            result.packet &&
+            reflowScenePacket(
+                result,
+                this._scene,
+                this._scenePacket,
+                this._session,
+            );
+        if (result.packet && !candidate) {
+            this._render();
+            return;
+        }
+        if (!candidate) candidate = scenePacket(result, this._session);
+        const packet = candidate.packet;
         serviceScene();
         const status = native(packet);
         if (status < 0)
