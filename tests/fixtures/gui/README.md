@@ -29,7 +29,11 @@ owned PID, object reference and live ancestry. `input.json` additionally retains
 raw AT-SPI receipts for each pointer target. Those input rectangles are never
 rewritten as border bounds. `control-allocations.json` contains exact independent
 fixture comparisons for both native borders and viewports, including measured
-scale conversion. Native receipts and raw AT-SPI observations are saved before
+scale conversion. The exact content bounds translate measured window rectangles
+by the independently measured, verified canvas origin. Direct canvas floats are
+preserved with separate device-edge corroboration under the
+[ordinary layout raster contract](x11-extent-7a539ba7.md).
+Native receipts and raw AT-SPI observations are saved before
 asserting their agreement.
 
 [`content-origin-ee4643e5.json`](content-origin-ee4643e5.json) preserves both
@@ -37,6 +41,11 @@ original scale-1 ordinary-GC native, raw AT-SPI, complete accessibility and layo
 receipts from run 46334866625. The decorated Wayland tree has 41 nodes; X11 has 33.
 Tests keep hypothetical new root queries distinct from these raw historical data.
 See the [public jobs, REST metadata and exact limits](wayland-geometry-ee4643e5.md).
+[`content-extent-7a539ba7.json`](content-extent-7a539ba7.json) pins the later real
+X11 scale-2 float discrepancy with the complete native and raw live control
+queries, frame and surface, without duplicating the full accessibility tree.
+The original inputs, full tree and source discrepancy are retained; see the
+[public evidence](x11-extent-7a539ba7.md).
 Wayland seat replies now retain actual xdg geometry, GDK surface dimensions and
 injected surface/global points alongside the unchanged raw WINDOW rectangles;
 screenshots remain full output captures. Native acceptance is still pending.

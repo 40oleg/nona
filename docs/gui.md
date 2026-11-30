@@ -253,6 +253,12 @@ Native command 15 checks
 the actual window/overlay/canvas relationship and mapped parentage; legacy
 command 13 preserves its original outputs. See the
 [decorated Wayland evidence and acceptance limits](../tests/fixtures/gui/wayland-geometry-ee4643e5.md).
+For ordinary desktop fixture validation, the measured canvas origin translates
+the native window-relative control and viewport bounds into content coordinates.
+Those full-precision translated bounds are the exact fixture oracle. The direct
+canvas floats remain raw observations and independently corroborate device edges;
+they need not have identical bits. See the
+[native extent evidence and raster contract](../tests/fixtures/gui/x11-extent-7a539ba7.md).
 
 ## Private bridge protocol, version 4
 
@@ -941,12 +947,21 @@ a matching panel or wrapper cannot fill that gap.
 
 The corrected driver requires `control-native.json` for **both actual controls**
 and their actual clipping viewports, each queried in both the real window and
-independently identified render canvas. It compares all four canvas-relative
-numbers exactly with the unchanged independent fixture,
-then compares device conversion using the observed surface scale. It separately
+independently identified render canvas. In this ordinary GTK layout, verified
+semantic-root/canvas identity, local/window allocations and origin establish a
+translation from window into canvas space. The validator subtracts that measured
+origin from each native window rectangle, preserving size and subpixel precision,
+then compares all four numbers exactly with the unchanged independent fixture
+and checks device conversion using the observed surface scale. The direct canvas
+queries remain in `control-native.json` and `control-allocations.json`; their
+measured device edges must corroborate the translated measurements using the
+[explicit raster contract](../tests/fixtures/gui/x11-extent-7a539ba7.md).
+This applies to the production untransformed overlay/drawing-area layout, not
+arbitrary CSS transforms. It separately
 retains `control-atspi.json` with fresh name/role/PID/reference/live ancestry and
 raw input extents. Raw origin/size must agree with the independent native content
-origin/border-size queries; no normalization, theme offset or tolerance is used.
+origin/border-size queries. Exact acceptance uses no guessed theme offset or
+epsilon tolerance.
 The complete snapshot, physical pointer activation, focus, keyboard, IME,
 chooser and lifecycle assertions and existing deadlines remain required.
 

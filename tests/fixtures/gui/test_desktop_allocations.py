@@ -1,6 +1,7 @@
 """Exact geometry acceptance, without a display or invented theme corrections."""
 import copy
 import json
+import struct
 from pathlib import Path
 import unittest
 from types import SimpleNamespace
@@ -79,6 +80,82 @@ class Allocations(unittest.TestCase):
                 self.assertEqual(result["run"]["viewport"], [284, 186, 150, 36])
                 self.assertEqual((self.native, self.raw), before)
 
+    def test_real_x11_scale_two_extent_keeps_direct_canvas_floats(self):
+        captured = json.loads((HERE / "content-extent-7a539ba7.json").read_text())
+        self.native, self.raw = captured["control-native"], captured["control-atspi"]
+        self.frame, self.surface = captured["frame"], captured["surface"]
+        before = copy.deepcopy(captured)
+        result = self.check()
+        for key in ["input", "run"]:
+            for field in ["border", "viewport"]:
+                actual = result[key]
+                self.assertEqual(actual[field], self.fixture["logical"][key])
+                self.assertEqual(actual[field + "_canvas"], [self.native["controls"][key]["content"][field][k] for k in ["x", "y", "width", "height"]])
+                self.assertEqual(actual[field + "_canvas_device_edges"], actual[field + "_device_edges"])
+        self.assertNotEqual(result["run"]["border_canvas"][2], result["run"]["border"][2])
+        self.assertEqual(captured, before)
+
+    def test_authoritative_translation_rejects_pixel_and_float32_displacements(self):
+        baseline = copy.deepcopy(self.native)
+        for scale in [1, 2]:
+            self.surface["scaleFactor"] = scale
+            for key in ["input", "run"]:
+                for field in ["border", "viewport"]:
+                    for axis in ["x", "y", "width", "height"]:
+                        value = baseline["controls"][key][field][axis]
+                        bits = struct.unpack("I", struct.pack("f", value))[0]
+                        adjacent = [struct.unpack("f", struct.pack("I", bits + step))[0] - value for step in [-1, 1]]
+                        for delta in [1, -1, 1/scale, -1/scale, *adjacent]:
+                            self.native = copy.deepcopy(baseline)
+                            self.native["scaleFactor"] = scale
+                            for control in self.native["controls"].values(): control["content"]["scaleFactor"] = scale
+                            # Move BOTH observations consistently. Device-edge
+                            # corroboration must never replace exact acceptance.
+                            control = self.native["controls"][key]
+                            control[field][axis] += delta
+                            control["content"][field][axis] += delta
+                            with self.subTest(scale=scale, key=key, field=field, axis=axis, delta=delta):
+                                with self.assertRaises(AssertionError) as rejected: self.check()
+                                self.assertEqual(rejected.exception.args[0][:2], (key, field))
+
+    def test_direct_canvas_query_must_corroborate_measured_device_edges(self):
+        baseline = copy.deepcopy(self.native)
+        for scale in [1, 2]:
+            self.surface["scaleFactor"] = scale
+            for key in ["input", "run"]:
+                for field in ["border", "viewport"]:
+                    for axis in ["x", "y", "width", "height"]:
+                        for delta in [1, -1, 1/scale, -1/scale]:
+                            self.native = copy.deepcopy(baseline)
+                            self.native["scaleFactor"] = scale
+                            for control in self.native["controls"].values(): control["content"]["scaleFactor"] = scale
+                            self.native["controls"][key]["content"][field][axis] += delta
+                            with self.subTest(scale=scale, key=key, field=field, axis=axis, delta=delta), self.assertRaisesRegex(AssertionError, field + " canvas device edges"):
+                                self.check()
+
+    def test_device_edge_contract_uses_far_edges_and_half_ties_toward_positive(self):
+        baseline = copy.deepcopy(self.native)
+        for scale in [1, 2]:
+            self.surface["scaleFactor"] = self.native["scaleFactor"] = scale
+            for control in self.native["controls"].values(): control["content"]["scaleFactor"] = scale
+            control = self.native["controls"]["run"]
+            original = copy.deepcopy(control["content"]["border"])
+            # Both x and width individually round back, but their measured
+            # far edge crosses a half-device-pixel boundary and must fail.
+            for axis in ["x", "width"]: control["content"]["border"][axis] += 0.375/scale
+            with self.assertRaisesRegex(AssertionError, "border canvas device edges"): self.check()
+            control["content"]["border"] = copy.deepcopy(original)
+            control["content"]["border"]["width"] += 0.5/scale
+            with self.assertRaisesRegex(AssertionError, "border canvas device edges"): self.check()
+            # Use the preceding float32 value below the tie.
+            bits = struct.unpack("I", struct.pack("f", control["content"]["border"]["width"]))[0]
+            control["content"]["border"]["width"] = struct.unpack("f", struct.pack("I", bits - 1))[0]
+            self.check()
+            control["content"]["border"] = copy.deepcopy(original)
+            control["content"]["border"]["width"] -= 0.5/scale
+            self.check()
+            self.native = copy.deepcopy(baseline)
+
     def test_decorated_and_undecorated_both_axes_scales_and_mismatched_transforms(self):
         baseline = copy.deepcopy((self.native, self.raw))
         for offset in [(0, 0), (13, 37)]:
@@ -156,6 +233,14 @@ class Allocations(unittest.TestCase):
                 control["content"][field]["width"] -= 1
             control["content"]["origin"]["x"] += 1
         with self.assertRaisesRegex(AssertionError, "displaced or shrunk render canvas"): self.check()
+
+    def test_controls_cannot_use_different_individually_valid_content_roots(self):
+        control = self.native["controls"]["run"]
+        for field in ["border", "viewport", "contentOrigin"]:
+            control[field]["x"] += 13
+            control[field]["y"] += 37
+        control["content"] = self.content_queries(control, [13, 37, 747, 613])
+        with self.assertRaisesRegex(AssertionError, "different content roots"): self.check()
 
     def test_clipped_surface_bad_native_transform_and_independent_native_scale_fail(self):
         for field, value in [("width", 2), ("height", 2)]:

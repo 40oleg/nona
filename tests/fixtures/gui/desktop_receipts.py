@@ -25,8 +25,10 @@ def _content_space(actual, frame, surface):
     assert window == frame["window_bounds"], "window/content confusion"
     assert all(type(surface[k]) is int and surface[k] >= window[i+2] + abs(native[axis])
                for i, (k, axis) in enumerate([("width", "x"), ("height", "y")])), "clipped native surface/transform"
-    # Production's canvas fills the actual GtkWindow child. Its bounds and its
-    # independent origin query must agree; a displaced/shrunk canvas must fail.
+    # Production uses ordinary GtkOverlay allocation of its GtkDrawingArea child
+    # (no CSS/custom transform). With native identity/parent checks in command 15,
+    # these measured local/window axes and allocations establish translation only.
+    # A displaced/shrunk canvas must fail; the control cannot supply its own basis.
     # Decorations may consume either axis. No header size is assumed here.
     assert local == [0, 0, *root[2:]], "semantic root local allocation"
     assert canvas == local, "displaced or shrunk render canvas"
@@ -34,6 +36,14 @@ def _content_space(actual, frame, surface):
     assert [origin["x"], origin["y"]] == root[:2], "canvas origin mismatch"
     assert root[0] >= 0 and root[1] >= 0 and [root[0]+root[2], root[1]+root[3]] == window[2:], "semantic root/window allocation"
     return content
+
+
+def _device_edges(rect, scale):
+    # Corroboration only: nearest device-pixel boundaries, half ties toward +inf.
+    # Use measured far edges, not separately rounded origins and sizes. Exact
+    # fixture equality below uses the full translated native floats, never this.
+    x, y, width, height = rect
+    return [math.floor(edge * scale + 0.5) for edge in [x, y, x+width, y+height]]
 
 
 def _control_observations(native, raw, frame, fixture, surface):
@@ -74,11 +84,19 @@ def _control_observations(native, raw, frame, fixture, surface):
         observed = {}
         for field in ["border", "viewport"]:
             window_rect = _rect(actual.get(field), field + " window")
-            rect = _rect(content.get(field), field + " content")
-            assert window_rect == [rect[0]+content["origin"]["x"], rect[1]+content["origin"]["y"], *rect[2:]], field + " window/content transform"
+            direct = _rect(content.get(field), field + " content")
+            # Window bounds are the exact native oracle in this verified ordinary
+            # layout. GTK's sibling-canvas query additionally inverts/composes
+            # float matrices; its bits need not equal a measured translation.
+            rect = [window_rect[0]-content["origin"]["x"], window_rect[1]-content["origin"]["y"], *window_rect[2:]]
+            edges, direct_edges = _device_edges(rect, scale), _device_edges(direct, scale)
+            assert direct_edges == edges, field + " canvas device edges"
             assert rect[0] >= 0 and rect[1] >= 0 and rect[0]+rect[2] <= content["canvas"]["width"] and rect[1]+rect[3] <= content["canvas"]["height"], field + " outside canvas"
             device = [v * scale for v in rect]
             observed[field], observed[field + "_device"] = rect, device
+            observed[field + "_canvas"] = direct
+            observed[field + "_device_edges"] = edges
+            observed[field + "_canvas_device_edges"] = direct_edges
             observed[field + "_window"] = window_rect
             observed[field + "_window_device"] = [v * scale for v in window_rect]
         result[key] = observed

@@ -61,9 +61,13 @@ Separate GTK queries measure each actual control and its actual clipping viewpor
 against both the window and canvas. Canvas allocation and origin are measured
 against the window and semantic child, independently of either tested control.
 
-The desktop validator compares the canvas-relative rectangles with the unchanged
-fixture, then checks exact window/canvas translation, dimensions, canvas fill,
+The desktop validator translates window-relative native rectangles by the
+measured canvas origin and compares them exactly with the unchanged fixture,
+after checking the ordinary layout's dimensions, canvas fill,
 root allocation, measured scale, and raw live AT-SPI identity and ancestry.
+The direct canvas floats are preserved and separately corroborate measured device
+edges under the [later native extent contract](x11-extent-7a539ba7.md); GTK's sibling
+matrix computations need not produce the translation's exact bits.
 The window widget scale is queried independently of GDK's surface scale; the
 surface must contain the measured window extent and native translation.
 It never selects a geometrically matching unnamed ancestor or derives the root

@@ -12,7 +12,9 @@
 - Compare native desktop control geometry in independently measured GTK window
   and render-canvas coordinates, preserving decorated window diagnostics, raw
   AT-SPI input and genuine shifted/shrunk control negatives. Retain compositor
-  geometry and injected pointer coordinates. Native desktop and GC acceptance
+  geometry and injected pointer coordinates. Use measured native canvas
+  translation for exact ordinary-layout fixture equality and preserve direct
+  canvas floats with device-edge corroboration. Native desktop and GC acceptance
   remain pending ([#664](https://github.com/40oleg/nona/issues/664)).
 
 - Dispatch up to eight buffered native GUI events per scheduler enumeration,
