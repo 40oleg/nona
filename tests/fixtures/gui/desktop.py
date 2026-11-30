@@ -18,9 +18,95 @@ import traceback
 from types import SimpleNamespace
 from service_trace import capture as service_capture
 from desktop_receipts import observed_surface, reopened_progress, validate, validate_control_allocations, validate_allocation_negative, live_scale_transition
-from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics, budget, check_deadline
+from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics, budget, check_deadline, remaining_ms
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def collect_failed_event(event_path, app, trace, description, after_seq, failed_at):
+    # Only these two application waits have passive post-failure evidence.
+    expected = {
+        "resize to 820x700": dict(type="resize", width=820, height=700),
+        "U+1F408 composition commit": dict(type="input", name="Service name", text="gateway🐈"),
+    }[description]
+    expected = dict(expected, pid=app.pid)
+    until = failed_at + 12
+    receipt = dict(description=description, owned_pid=app.pid, expected=expected,
+                   after_seq=after_seq, failed_monotonic_ms=round(failed_at*1000),
+                   deadline_monotonic_ms=round(until*1000), status="still-missing",
+                   event=None, process_status=None)
+    def in_time():
+        check_deadline()  # an enclosing budget can only shorten this interval
+        return time.monotonic() < until
+    try:
+        if in_time():
+            # Read each byte once, in bounded chunks; no whole-log read, text
+            # decoding or repeated parsing of the backlog. Keep split UTF-8 and
+            # partial writes until newline. Relevant event records are small.
+            with event_path.open("rb", buffering=0) as source:
+                pending = b""
+                while in_time():
+                    receipt["process_status"] = app.poll()
+                    if not in_time(): break
+                    if receipt["process_status"] is not None:
+                        receipt["status"] = "app-exit"
+                        break
+                    chunk = source.read(4096)
+                    if not in_time(): break
+                    pending += chunk
+                    while b"\n" in pending and in_time():
+                        line, _, pending = pending.partition(b"\n")
+                        if len(line) > 65536: raise ValueError("diagnostic event line exceeds 64 KiB")
+                        try: event = json.loads(line)
+                        except json.JSONDecodeError:
+                            if not in_time(): break
+                            continue
+                        # A read or parse that consumed the remaining time
+                        # cannot deliver an admissible diagnostic event.
+                        if not in_time(): break
+                        receipt["process_status"] = app.poll()
+                        if not in_time(): break
+                        if receipt["process_status"] is not None:
+                            receipt["status"] = "app-exit"
+                            break
+                        if event["seq"] > after_seq and all(event.get(k) == v for k, v in expected.items()):
+                            receipt.update(status="event", event=event)
+                            break
+                    if receipt["status"] != "still-missing" or not in_time(): break
+                    if len(pending) > 65536: raise ValueError("diagnostic event line exceeds 64 KiB")
+                    # Do not use wait(): it pumps GUI work and retries predicates.
+                    if not chunk:
+                        time.sleep(min(0.05, max(0, until-time.monotonic()), max(0, remaining_ms()/1000)))
+    except BaseException as error:
+        receipt.update(status="collection-error", error=repr(error))
+    ended = time.monotonic()
+    trace.emit("post-failure-event", **receipt, monotonic_ms=round(ended*1000),
+               elapsed_ms=round((ended-failed_at)*1000))
+
+
+def observe_desktop(check, description, seconds=8, *, app, trace, observation, errors,
+                    service_diagnostic=False, event_path=None, after_seq=None):
+    observation["waiting"] = description
+    trace.emit("awaiting", description=description, owned_pid=app.pid, process_status=app.poll())
+    try:
+        value = wait(check, description=description, seconds=seconds, process=app, errors=errors)
+    except Exception as error:
+        failed_at = time.monotonic()
+        try:
+            trace.emit("failed", description=description, owned_pid=app.pid, process_status=app.poll(), error=str(error),
+                       accessibility_errors=errors, monotonic_ms=round(failed_at*1000))
+            # SIGTERM also raises TimeoutError; only wait()'s own deadline qualifies.
+            if (service_diagnostic and isinstance(error, TimeoutError) and after_seq is not None
+                    and str(error).startswith("observation deadline awaiting " + description + ";")
+                    and description in ["resize to 820x700", "U+1F408 composition commit"]):
+                collect_failed_event(event_path, app, trace, description, after_seq, failed_at)
+        except BaseException:
+            pass  # evidence collection/writing must never replace the original failure
+        raise
+    observation["last_observed"] = description
+    observation["waiting"] = None
+    trace.emit("observed", description=description, owned_pid=app.pid)
+    return value
 
 
 def run(args, **kwargs):
@@ -366,6 +452,7 @@ def drive(args):
     app = None
     entry = None
     entry_reference = None
+    failure_error = None
     def events():
         result = []
         for line in trace_path.read_text().splitlines():
@@ -374,19 +461,10 @@ def drive(args):
         return result
     def seen(kind, **values):
         return any(e["type"] == kind and all(e.get(k) == v for k, v in values.items()) for e in events())
-    def observe(check, description, seconds=8):
-        observation["waiting"] = description
-        trace.emit("awaiting", description=description, owned_pid=app.pid, process_status=app.poll())
-        try:
-            value = wait(check, description=description, seconds=seconds, process=app, errors=accessibility_errors)
-        except Exception as error:
-            trace.emit("failed", description=description, owned_pid=app.pid, process_status=app.poll(), error=str(error),
-                       accessibility_errors=accessibility_errors)
-            raise
-        observation["last_observed"] = description
-        observation["waiting"] = None
-        trace.emit("observed", description=description, owned_pid=app.pid)
-        return value
+    def observe(check, description, seconds=8, *, after_seq=None):
+        return observe_desktop(check, description, seconds, app=app, trace=trace, observation=observation,
+                               errors=accessibility_errors, service_diagnostic=getattr(args, "service_diagnostic", False),
+                               event_path=trace_path, after_seq=after_seq)
     def find(name, role=None, within=None):
         return find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors, trace=trace, within=within)
     def accessible(name, role=None, within=None):
@@ -459,6 +537,9 @@ def drive(args):
                              compositor_geometry_reply=compositor,
                              **{k: surface[k] for k in ["surface", "slot", "session", "scaleFactor"]}))
     def failure(process, error):
+        nonlocal failure_error
+        # Retain the application failure before any teardown receipt can fail.
+        failure_error = error
         trace.emit("driver-failed", owned_pid=process.pid, process_status=process.poll(), error=repr(error))
         if process.poll() is None: bus_diagnostics(trace, process.pid)
         trace.emit("cleanup", owned_pid=process.pid, process_status=process.poll())
@@ -541,7 +622,8 @@ def drive(args):
                 text("gateway", "U+1F408 preedit preserves committed text", caret=7, selections=[])
                 assert sum(e["type"] == "input" for e in events()) == committed, "preedit leaked into committed input"
                 assert not seen("input", text="gateway🐈")
-                key("Return"); observe(lambda: seen("input", text="gateway🐈"), "U+1F408 composition commit")
+                commit_after = events()[-1]["seq"] if getattr(args, "service_diagnostic", False) else None
+                key("Return"); observe(lambda: seen("input", text="gateway🐈"), "U+1F408 composition commit", after_seq=commit_after)
                 text("gateway🐈", "U+1F408 committed text", caret=8, selections=[])
                 assert sum(e["type"] == "input" for e in events()) == committed + 1, "unexpected composition input"
                 committed = sum(e["type"] == "input" for e in events())
@@ -577,7 +659,8 @@ def drive(args):
                 text("gateway🐈x", "selected suffix replacement commit", caret=9, selections=[])
                 assert [e for e in events() if e["type"] == "input"][-1]["text"] == "gateway🐈x"
                 click("Scroll log"); observe(lambda: seen("scroll", offset=104), "scroll offset 104")
-                key("ctrl", "r"); observe(lambda: seen("resize", width=820, height=700), "resize to 820x700")
+                resize_after = events()[-1]["seq"] if getattr(args, "service_diagnostic", False) else None
+                key("ctrl", "r"); observe(lambda: seen("resize", width=820, height=700), "resize to 820x700", after_seq=resize_after)
                 screenshot("services")
                 key("ctrl", "s"); observe(lambda: seen("shortcut") and seen("screen", screen="settings"), "consumed Control+s shortcut and settings page")
                 assert accessible("Start automatically").getRoleName() == "check box"
@@ -620,11 +703,20 @@ def drive(args):
                 assert any(i.get("transport") == ("weston-seat" if args.backend == "wayland" else "XTest")
                            and "pointer" in i for i in inputs)
                 (destination / ("DIAGNOSTIC.json" if getattr(args, "service_diagnostic", False) else "PASS.json")).write_text(json.dumps(result, indent=2))
+    except BaseException as error:
+        # owned() still cleans up if its callback fails; service_capture can also
+        # fail while decoding/writing. Neither may replace the original error.
+        if failure_error is None: failure_error = error
+        if failure_error is not error:
+            raise failure_error from None
+        raise
     finally:
         observation["accessibility_errors"] = accessibility_errors
-        (destination / "observations.json").write_text(json.dumps(observation, ensure_ascii=False, indent=2))
-        (destination / "input.json").write_text(json.dumps(inputs, ensure_ascii=False, indent=2))
-        (destination / "captures.json").write_text(json.dumps(captures, indent=2))
+        for name, value in [("observations.json", observation), ("input.json", inputs), ("captures.json", captures)]:
+            try:
+                (destination / name).write_text(json.dumps(value, ensure_ascii=False, indent=2))
+            except BaseException:
+                if failure_error is None: raise
 
 
 def main():
@@ -653,8 +745,11 @@ def main():
     try:
         (launch if args.mode == "launch" else drive)(args)
     except BaseException:
-        Path(args.output).mkdir(parents=True, exist_ok=True)
-        Path(args.output, "FAIL.txt").write_text(traceback.format_exc())
+        try:
+            Path(args.output).mkdir(parents=True, exist_ok=True)
+            Path(args.output, "FAIL.txt").write_text(traceback.format_exc())
+        except BaseException:
+            pass  # failure reporting must preserve the exception/exit status
         raise
 
 

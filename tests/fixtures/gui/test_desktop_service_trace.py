@@ -1,4 +1,5 @@
 """Display-free service checks, included by the existing hosted desktop glob."""
+import contextlib
 import json
 from pathlib import Path
 import runpy
@@ -12,6 +13,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from service_trace import SIZE, capture, decode
+import desktop as desktop_driver
+from desktop_accessibility import Trace
 
 
 PHASES = {str(i): name for i, name in enumerate([
@@ -35,6 +38,308 @@ def records(destination, stem="controls"):
 
 
 class ServiceTrace(unittest.TestCase):
+    def failed_desktop_event(self, destination, *, description="resize to 820x700",
+                             diagnostic=True, scheduled=(), exited_at=None,
+                             collection_error=None, receipt_error=False, outer_seconds=None,
+                             initial_error=None, after_seq=10, teardown_failure=None,
+                             log_contents="", read_seconds=0, parse_seconds=0):
+        # Real wait/trace/JSONL and a synthetic clock; no display, app or input.
+        # The initial predicate would cause a side effect if retried after failure.
+        import desktop_accessibility as access
+        now = [100.0]
+        path = destination / "events.jsonl"
+        path.write_text(log_contents, encoding="utf-8")
+        pending = list(scheduled)
+        checks = []
+        error = initial_error if initial_error is not None else TimeoutError(
+            "observation deadline awaiting " + description + "; recent accessibility errors: []")
+        process = Mock(pid=42)
+        status = [None]
+        process.poll.side_effect = lambda: status[0] if status[0] is not None else (
+            17 if exited_at is not None and now[0] >= exited_at else None)
+        process.wait.side_effect = lambda **kwargs: status[0]
+        observation = {}
+        trace = Trace(destination / "discovery.jsonl")
+        original_emit = trace.emit
+        sink_failed = False
+        def emit(stage, **values):
+            nonlocal sink_failed
+            if teardown_failure == "discovery" and stage in ["post-failure-event", "driver-failed"]: sink_failed = True
+            if sink_failed: raise OSError("persistent discovery sink failure")
+            if receipt_error and stage == "post-failure-event":
+                raise OSError("receipt write failed")
+            original_emit(stage, **values)
+        trace.emit = emit
+        def sleep(seconds):
+            now[0] = round(now[0] + seconds, 6)
+            with path.open("a", encoding="utf-8") as output:
+                while pending and pending[0][0] <= now[0]:
+                    _, event = pending.pop(0)
+                    output.write(event if isinstance(event, str) else json.dumps(event, ensure_ascii=False) + "\n")
+        def check():
+            self.assertLess(now[0], 108, "post-failure predicate retry")
+            checks.append(now[0])
+            return False
+        def pump():
+            self.assertLess(now[0], 108, "post-failure GUI pumping")
+        real_wait = access.wait
+        def wait(*args, **kwargs):
+            try: return real_wait(*args, **kwargs)
+            except TimeoutError: raise error
+        original_open = Path.open
+        class SlowLog:
+            def __init__(self, stream): self.stream = stream
+            def __enter__(self): return self
+            def __exit__(self, *args): self.stream.close()
+            def read(self, size=-1):
+                chunk = self.stream.read(size)
+                # Time scales with bytes, so a whole-log read exceeds the cap.
+                now[0] += read_seconds * max(1, (len(chunk) + 4095) // 4096)
+                return chunk
+        def open_log(file, mode="r", *args, **kwargs):
+            if file == path and "r" in mode and now[0] >= 108:
+                if collection_error is not None: raise collection_error
+                return SlowLog(original_open(file, mode, *args, **kwargs))
+            return original_open(file, mode, *args, **kwargs)
+        original_loads = json.loads
+        def loads(line, *args, **kwargs):
+            value = original_loads(line, *args, **kwargs)
+            if isinstance(value, dict) and "seq" in value: now[0] += parse_seconds
+            return value
+        original_write = Path.write_text
+        def write(file, *args, **kwargs):
+            if file.name == teardown_failure:
+                raise OSError("artifact write failed: " + file.name)
+            return original_write(file, *args, **kwargs)
+        def stop(pid, app):
+            self.assertIs(app, process)
+            self.assertEqual(pid, 42)
+            status[0] = -9
+        real_observe = desktop_driver.observe_desktop
+        def drive_observation(*args, **kwargs):
+            # Reach the real failure path without any preceding GUI assertions.
+            self.assertEqual(args[1], "application ready")
+            return real_observe(check, description, app=process, trace=trace,
+                observation=observation, errors=[], service_diagnostic=diagnostic,
+                event_path=path, after_seq=after_seq)
+        with patch("time.monotonic", side_effect=lambda: now[0]), \
+             patch("time.sleep", side_effect=sleep), patch.object(access, "pump", side_effect=pump), \
+             patch.object(desktop_driver, "wait", side_effect=wait), \
+             patch.object(Path, "open", open_log), patch.object(json, "loads", side_effect=loads):
+            with access.budget(outer_seconds) if outer_seconds is not None else contextlib.nullcontext():
+                with self.assertRaises(type(error)) as raised:
+                    if teardown_failure is None:
+                        desktop_driver.observe_desktop(check, description, app=process, trace=trace,
+                            observation=observation, errors=[], service_diagnostic=diagnostic,
+                            event_path=path, after_seq=after_seq)
+                    else:
+                        import ctypes
+                        libc = Mock()
+                        libc.prctl.return_value = 0
+                        argv = ["desktop.py", "drive", "--output", str(destination), "--binary", __file__,
+                            "--backend", "x11", "--scale", "1"] + (["--service-diagnostic"] if diagnostic else [])
+                        with patch.dict(sys.modules, {"pyatspi": Mock()}), \
+                             patch.object(desktop_driver, "desktop"), patch.object(desktop_driver, "Trace", return_value=trace), \
+                             patch.object(desktop_driver, "observe_desktop", side_effect=drive_observation), \
+                             patch.object(desktop_driver.subprocess, "Popen", return_value=process), \
+                             patch.object(desktop_driver, "stop_group", side_effect=stop), \
+                             patch.object(desktop_driver, "bus_diagnostics"), patch.object(Path, "write_text", write), \
+                             patch.object(sys, "argv", argv), patch.object(ctypes, "CDLL", return_value=libc), \
+                             patch("signal.signal"), patch("os.umask"):
+                            desktop_driver.main()
+        self.assertIs(raised.exception, error)
+        if teardown_failure is not None:
+            self.assertEqual(status[0], -9)
+            process.wait.assert_called_once_with(timeout=2)
+            self.assertFalse((destination / "DIAGNOSTIC.json").exists())
+            if teardown_failure != "FAIL.txt":
+                report = (destination / "FAIL.txt").read_text(encoding="utf-8")
+                self.assertIn(type(error).__name__ + ": " + str(error), report)
+                self.assertNotIn("OSError", report)
+        self.assertTrue(checks)
+        receipts = [json.loads(line) for line in trace.path.read_text(encoding="utf-8").splitlines()]
+        failed = next(r for r in receipts if r["stage"] == "failed")
+        self.assertEqual(failed["monotonic_ms"], 108000)
+        self.assertIsNone(failed["process_status"])
+        self.assertEqual(failed["error"], str(error))
+        self.assertEqual(observation["waiting"], description)
+        self.assertNotIn("last_observed", observation)
+        self.assertFalse((destination / "PASS.json").exists())
+        observations = [r["stage"] for r in receipts if r["stage"] in ["awaiting", "failed", "observed"]]
+        self.assertEqual(observations, ["awaiting", "failed"])
+        return now[0], receipts
+
+    def test_failed_desktop_event_retains_exact_late_event_and_original_phase_end(self):
+        for description, detail in [
+                ("resize to 820x700", dict(type="resize", width=820, height=700)),
+                ("U+1F408 composition commit", dict(type="input", name="Service name", text="gateway🐈"))]:
+            with self.subTest(description=description), tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory)
+                event = dict(seq=13, pid=42, session=1, time=5033, ticks=17, jobs=17, lines=589, **detail)
+                # Stale matching event, wrong owner, and wrong event values never satisfy it.
+                stale = dict(event, seq=10)
+                wrong_owner = dict(event, seq=11, pid=99)
+                wrong_value = dict(event, seq=12, **({"width": 821} if detail["type"] == "resize" else {"text": "gateway"}))
+                ended, receipts = self.failed_desktop_event(destination, description=description,
+                    scheduled=[(108.5, stale), (109, wrong_owner), (109.5, wrong_value), (110, event)])
+                self.assertEqual(ended, 110)
+                receipt = receipts[-1]
+                self.assertEqual(receipt["stage"], "post-failure-event")
+                self.assertEqual(receipt["status"], "event")
+                self.assertEqual(receipt["event"], event)
+                self.assertEqual(receipt["after_seq"], 10)
+                self.assertEqual(receipt["failed_monotonic_ms"], 108000)
+                self.assertEqual(receipt["monotonic_ms"], 110000)
+                self.assertEqual(receipt["elapsed_ms"], 2000)
+                self.assertEqual(receipt["deadline_monotonic_ms"], 120000)
+                (destination / "desktop.service-schema.json").write_text(json.dumps(dict(phases=PHASES)), encoding="utf-8")
+                with capture(destination, stem="desktop", discovery="discovery.jsonl"): records(destination, "desktop")
+                result = json.loads((destination / "desktop.service.json").read_text(encoding="utf-8"))
+                self.assertEqual([(r["start_ms"], r["end_ms"], r["status"]) for r in result["observations"]],
+                                 [(100000, 108000, "failed")])
+
+    def test_failed_desktop_event_missing_is_bounded_and_exit_stops_early(self):
+        for exited_at, status, end, code in [(None, "still-missing", 120, None), (109, "app-exit", 109, 17)]:
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
+                ended, receipts = self.failed_desktop_event(Path(directory), exited_at=exited_at)
+                self.assertEqual(ended, end)
+                self.assertEqual(receipts[-1]["status"], status)
+                self.assertEqual(receipts[-1]["process_status"], code)
+                self.assertEqual(receipts[-1]["elapsed_ms"], (end-108)*1000)
+                self.assertIsNone(receipts[-1]["event"])
+
+    def test_failed_desktop_event_respects_outer_budget(self):
+        for seconds in [9, 9.013]:
+            with self.subTest(seconds=seconds), tempfile.TemporaryDirectory() as directory:
+                ended, receipts = self.failed_desktop_event(Path(directory), outer_seconds=seconds)
+                self.assertLessEqual(ended, 100+seconds)
+                self.assertEqual(receipts[-1]["status"], "collection-error")
+
+    def test_failed_event_reads_large_backlog_incrementally_within_cap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # The desired event is beyond 12 chunks of old events. Whole-log
+            # reads take over 13 seconds; bounded reads stop before reaching it.
+            stale = json.dumps(dict(seq=1, pid=42, type="stdout", text="x" * 100)) + "\n"
+            event = dict(seq=11, pid=42, type="resize", width=820, height=700)
+            ended, receipts = self.failed_desktop_event(Path(directory), read_seconds=1,
+                log_contents=stale * 400 + json.dumps(event) + "\n")
+            self.assertEqual(ended, 120)
+            self.assertEqual(receipts[-1]["elapsed_ms"], 12000)
+            self.assertEqual(receipts[-1]["status"], "still-missing")
+            self.assertIsNone(receipts[-1]["event"])
+
+    def test_failed_event_rechecks_local_and_outer_deadlines_after_read_and_parse(self):
+        event = json.dumps(dict(seq=11, pid=42, type="resize", width=820, height=700)) + "\n"
+        for operation, seconds, outer, status in [
+                ("read", 12, None, "still-missing"), ("parse", 12, None, "still-missing"),
+                ("read", 1, 9, "collection-error"), ("parse", 1, 9, "collection-error")]:
+            with self.subTest(operation=operation, outer=outer), tempfile.TemporaryDirectory() as directory:
+                ended, receipts = self.failed_desktop_event(Path(directory), log_contents=event,
+                    read_seconds=seconds if operation == "read" else 0,
+                    parse_seconds=seconds if operation == "parse" else 0, outer_seconds=outer)
+                self.assertEqual(ended, 120 if outer is None else 109)
+                self.assertEqual(receipts[-1]["status"], status)
+                self.assertIsNone(receipts[-1]["event"])
+
+    def test_failed_event_preserves_partial_writes_and_utf8_across_chunks(self):
+        event = dict(seq=11, pid=42, type="input", name="Service name", text="gateway🐈")
+        line = json.dumps(event, ensure_ascii=False)
+        # Put the four-byte cat across the 4096-byte read boundary.
+        prefix = " " * (4094 - line.encode("utf-8").index("🐈".encode("utf-8")))
+        for contents, scheduled, expected_end in [
+                (prefix + line + "\n", [], 108),
+                ("{malformed}\n", [(108.5, line[:-1]), (109, line[-1:] + "\n")], 109)]:
+            with self.subTest(partial=bool(scheduled)), tempfile.TemporaryDirectory() as directory:
+                ended, receipts = self.failed_desktop_event(Path(directory),
+                    description="U+1F408 composition commit", log_contents=contents, scheduled=scheduled)
+                self.assertEqual(ended, expected_end)
+                self.assertEqual(receipts[-1]["event"], event)
+
+    def test_failed_event_oversize_line_stops_collection_without_replacing_timeout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ended, receipts = self.failed_desktop_event(Path(directory), log_contents="x" * 65537)
+            self.assertEqual(ended, 108)
+            self.assertEqual(receipts[-1]["status"], "collection-error")
+            self.assertIsNone(receipts[-1]["event"])
+
+    def test_failed_event_stops_if_app_exits_during_parsing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            event = dict(seq=11, pid=42, type="resize", width=820, height=700)
+            ended, receipts = self.failed_desktop_event(Path(directory), exited_at=109,
+                log_contents=json.dumps(event) + "\n", parse_seconds=1)
+            self.assertEqual(ended, 109)
+            self.assertEqual(receipts[-1]["status"], "app-exit")
+            self.assertEqual(receipts[-1]["process_status"], 17)
+            self.assertIsNone(receipts[-1]["event"])
+
+    def test_canonical_and_unrelated_wait_failures_do_not_collect(self):
+        for diagnostic, description in [(False, "resize to 820x700"), (False, "U+1F408 composition commit"),
+                                         (True, "scroll offset 104"), (True, "accessible Service name")]:
+            with self.subTest(diagnostic=diagnostic, description=description), tempfile.TemporaryDirectory() as directory:
+                ended, receipts = self.failed_desktop_event(Path(directory), diagnostic=diagnostic, description=description)
+                self.assertEqual(ended, 108)
+                self.assertEqual([r["stage"] for r in receipts], ["awaiting", "failed"])
+
+    def test_ordinary_error_or_absent_sequence_boundary_does_not_collect(self):
+        for options in [dict(initial_error=ValueError("predicate failed")),
+                        dict(initial_error=TimeoutError("desktop driver terminated")),
+                        dict(initial_error=TimeoutError("predicate I/O timed out")),
+                        dict(initial_error=AssertionError("owned process exited while awaiting resize to 820x700: 17")),
+                        dict(after_seq=None)]:
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as directory:
+                ended, receipts = self.failed_desktop_event(Path(directory), **options)
+                self.assertEqual(ended, 108)
+                self.assertEqual([r["stage"] for r in receipts], ["awaiting", "failed"])
+
+    def test_successful_desktop_observation_is_unchanged_in_diagnostic_mode(self):
+        for diagnostic in [False, True]:
+            with self.subTest(diagnostic=diagnostic), tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory)
+                trace = Trace(destination / "discovery.jsonl")
+                observation = {}
+                event = dict(seq=11, type="resize", width=820, height=700)
+                result = desktop_driver.observe_desktop(lambda: event, "resize to 820x700",
+                    app=SimpleNamespace(pid=42, poll=lambda: None), trace=trace,
+                    observation=observation, errors=[], service_diagnostic=diagnostic,
+                    event_path=destination / "must-not-read.jsonl", after_seq=10)
+                self.assertIs(result, event)
+                self.assertIsNone(observation["waiting"])
+                self.assertEqual(observation["last_observed"], "resize to 820x700")
+                receipts = [json.loads(line) for line in trace.path.read_text(encoding="utf-8").splitlines()]
+                self.assertEqual([r["stage"] for r in receipts], ["awaiting", "observed"])
+
+    def test_failed_desktop_event_collection_errors_preserve_original_exception(self):
+        for error, receipt_error in [(OSError("JSONL read failed"), False), (KeyboardInterrupt(), False), (None, True)]:
+            with self.subTest(error=error, receipt_error=receipt_error), tempfile.TemporaryDirectory() as directory:
+                ended, receipts = self.failed_desktop_event(Path(directory), collection_error=error, receipt_error=receipt_error)
+                if not receipt_error:
+                    self.assertEqual(ended, 108)
+                    self.assertEqual(receipts[-1]["status"], "collection-error")
+                else:
+                    self.assertEqual(ended, 120)
+                    self.assertEqual([r["stage"] for r in receipts], ["awaiting", "failed"])
+
+    def test_desktop_teardown_preserves_timeout_when_diagnostic_sinks_fail(self):
+        for failure, description in product(
+                ["discovery", "desktop.service.json", "observations.json", "input.json", "captures.json", "FAIL.txt"],
+                ["resize to 820x700", "U+1F408 composition commit"]):
+            with self.subTest(failure=failure, description=description), tempfile.TemporaryDirectory() as directory:
+                ended, receipts = self.failed_desktop_event(Path(directory), teardown_failure=failure,
+                    description=description, exited_at=109)
+                self.assertEqual(ended, 109)
+                if failure != "discovery":
+                    self.assertEqual(next(r for r in receipts if r["stage"] == "driver-failed")["error"],
+                        repr(TimeoutError("observation deadline awaiting " + description + "; recent accessibility errors: []")))
+
+    def test_desktop_teardown_preserves_ordinary_and_canonical_failures(self):
+        for diagnostic in [False, True]:
+            for failure in ["discovery", "observations.json", "FAIL.txt"]:
+                with self.subTest(diagnostic=diagnostic, failure=failure), tempfile.TemporaryDirectory() as directory:
+                    ended, receipts = self.failed_desktop_event(Path(directory), diagnostic=diagnostic,
+                        initial_error=ValueError("ordinary predicate failure"), teardown_failure=failure)
+                    self.assertEqual(ended, 108)
+                    self.assertFalse(any(r["stage"] == "post-failure-event" for r in receipts))
+
     def mock_initial_snapshot(self, access, node):
         # Substitute a complete startup result at the external AT-SPI boundary;
         # the wire-driver tests exercise real snapshot traversal and stale hints.

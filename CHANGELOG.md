@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Retain bounded passive post-failure event evidence in the optional desktop
+  service diagnostic for the real resize and U+1F408 commit waits. Record the
+  original failure before observing JSONL for at most 12 additional seconds;
+  report the exact late event, missing event, app exit or collection error
+  separately. Bound incremental reads and parsing, reject results at or after
+  the deadlines, and preserve the original failure through diagnostic teardown
+  and artifact-write failures. Canonical runs, application
+  behavior and all existing caps remain unchanged
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce GTK modal action discovery roundtrips by reusing the actual dialog's
   owner reference and batching independent live checks. Revalidate modal
   identity/state and its full attachment chain after button ancestry, including

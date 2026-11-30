@@ -1724,6 +1724,54 @@ directory contains source/image/schema/raw/decoded traces and can write only
 the uninstrumented bridge remain required. No new hosted result is claimed;
 remote dispatch/push was excluded from this local repair.
 
+The `ee1b45f8` canonical X11 2× archive `15420198856` and separate service
+diagnostic archive `15421650854` (job `142132165982`) both passed scroll and
+timed out on resize 820×700 after eight seconds. In the diagnostic, resize
+rendering began after 5.012 s and its scene after 5.033 s; teardown preceded
+serialization. This does not establish late delivery or a permanently missing
+event. X11 1× also observed real Return keydown without a committed U+1F408
+input receipt before its deadline.
+
+Only the optional desktop service diagnostic now keeps the same app alive after
+either of those two event waits times out. The driver first writes the original
+`failed` record to `discovery.jsonl`. It then passively reads `events.jsonl` for
+at most one additional 12-second interval, shortened by enclosing budgets or app
+exit. Reads advance through the file once in chunks of at most 4096 bytes,
+retaining partial lines and split UTF-8 until a newline arrives. A line over
+64 KiB ends collection with an error, bounding parsing and buffered data.
+Both deadlines are checked after each read and parse; a result completed at
+or after either deadline cannot count as an observed event.
+It matches the owned PID and exact event fields (resize 820×700, or
+`input` on `Service name` with text `gateway🐈`), with `seq` strictly greater
+than the boundary captured before the original input. It sends no further input,
+makes no GUI queries, pumps no GUI work and never retries the original predicate
+or proceeds to another assertion.
+
+A separate `post-failure-event` discovery receipt reports `status` as `event`,
+`still-missing`, `app-exit` or `collection-error`. It retains `expected`,
+`after_seq`, the complete matching `event` when present, `process_status`,
+`failed_monotonic_ms`, `deadline_monotonic_ms`, the receipt's `monotonic_ms` and
+`elapsed_ms` since the initial failure. These use the existing monotonic clock
+for comparison with native phase records. The original observation ends at its
+initial `failed` record; additional evidence cannot turn it into success or
+extend its phase accounting. Collection, receipt, failure-callback, diagnostic
+finalization and final artifact-write errors cannot replace the original
+exception, including when a sink remains broken during teardown. Process cleanup
+still runs, and even a failed `FAIL.txt` write preserves the original error.
+The driver still fails and cannot write `PASS.json` or
+reach its final `DIAGNOSTIC.json` on this path. Canonical rows do not collect
+this evidence; their caps, application watchdog and outer launcher limits are
+unchanged. Hosted timing and complete native acceptance remain required.
+
+Run the focused display-free checks serially with
+`python3 -m unittest discover -s tests/fixtures/gui -p test_desktop_service_trace.py`.
+They cover late/missing events, sequence and owner matching, app exit, enclosing
+budgets, collection failures, original phase boundaries and ordinary/canonical
+observation behavior. Slow reads and parsing advance the test clock independently
+of sleep. Teardown checks exercise `desktop.py`'s real `main`, owned-process and
+failure-callback path with persistent discovery and artifact sink failures.
+They execute no native application.
+
 ### Ordinary bridge acceptance and remaining deadline at 1409ea55 (#664)
 
 [Run 46354897407, job 141636608993](https://github.com/40oleg/nona/actions/runs/46354897407/job/141636608993)
