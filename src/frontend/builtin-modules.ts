@@ -2,6 +2,7 @@ import type { ModuleHost } from "./modules.js";
 import { ffiModuleSource } from "../ffi.js";
 import { win32SettingsModuleSource } from "./win32-settings-module.js";
 import { fsModuleSource, fsPromisesModuleSource } from "./fs-module.js";
+import { constantsModuleSource } from "./constants-module.js";
 import { CompileError } from "../diagnostics.js";
 import { getTarget, type Target } from "../target.js";
 import { eventsModuleForTarget } from "./events-module.js";
@@ -133,6 +134,7 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:win32/settings", win32SettingsModuleSource],
     ["nona:fs", fsModuleSource],
     ["node:fs", fsModuleSource],
+    ["node:constants", constantsModuleSource],
     ...["node:fs/promises", "nona:fs/promises"].map(
         (name) =>
             [name, () => fsPromisesModuleSource] as [string, () => string],

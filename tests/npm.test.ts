@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
     mkdtempSync,
     mkdirSync,
@@ -10,9 +11,10 @@ import {
     readFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { join, dirname, resolve } from "node:path";
 import { compile } from "../src/compiler.js";
-import { requireHostTarget } from "../src/target.js";
+import { requireHostTarget, type Target } from "../src/target.js";
+import { withBuiltinModules } from "../src/frontend/builtin-modules.js";
 import {
     NodeResolver,
     parsePackageSpecifier,
@@ -372,6 +374,281 @@ module.exports = { greet: name => helper.prefix + name, count: () => ++counter }
         },
         "index.js",
     ));
+
+test("constants aliases share an instance and match Node filesystem values and presence", () =>
+    agree(
+        {
+            "main.cjs": String.raw`
+const constants = require('constants'), prefixed = require('node:constants');
+const {isBuiltin, builtinModules} = require('node:module');
+const fs = require('fs');
+console.log(constants === prefixed, isBuiltin('constants'), isBuiltin('node:constants'), builtinModules.includes('constants'));
+// O_WRONLY and the presence of O_SYMLINK are used by graceful-fs/polyfills.js.
+// Include flags absent on this host to catch fabricated undefined properties.
+const names = Array.from(new Set(Object.keys(fs.constants).concat(['O_WRONLY', 'O_SYMLINK', 'O_NOATIME', 'O_DIRECT', 'S_IFBLK', 'S_IFSOCK', 'S_IXUSR']))).sort();
+for (const name of names) {
+    console.log(name, constants.hasOwnProperty(name), typeof constants[name], constants[name]);
+}
+`,
+        },
+        "main.cjs",
+    ));
+
+test("constants supports default and named ES module imports with CommonJS identity", () =>
+    agree(
+        {
+            "main.mjs": String.raw`
+import constants, {O_WRONLY, O_CREAT, S_IFMT, COPYFILE_EXCL} from 'node:constants';
+import bare from 'constants';
+import {createRequire} from 'node:module';
+const require = createRequire(import.meta.url);
+console.log(constants === bare, constants === require('constants'), bare === require('node:constants'));
+console.log(O_WRONLY, O_CREAT, S_IFMT, COPYFILE_EXCL, constants.O_WRONLY === O_WRONLY);
+`,
+        },
+        "main.mjs",
+    ));
+
+test("constants cross-compilation selects target flags and omits absent exports", async () => {
+    const cases: [
+        Target,
+        number,
+        number | undefined,
+        number | undefined,
+        number | undefined,
+    ][] = [
+        ["linux-x64", 64, 65536, 16384, undefined],
+        ["linux-arm64", 64, 16384, 65536, undefined],
+        ["win32-x64", 256, undefined, 33554432, undefined],
+        ["win32-arm64", 256, undefined, 33554432, undefined],
+        ["darwin-x64", 512, 1048576, undefined, 2097152],
+        ["darwin-arm64", 512, 1048576, undefined, 2097152],
+        ["freebsd-x64", 512, 131072, 65536, undefined],
+        ["openbsd-x64", 512, 131072, undefined, undefined],
+    ];
+    for (const [target, create, directory, direct, symlink] of cases) {
+        const host = withBuiltinModules(
+            { resolve: () => undefined, read: () => undefined },
+            target,
+        );
+        assert.equal(host.resolve("constants", "main.cjs"), "node:constants");
+        const source = host.read("node:constants");
+        assert.ok(source, target);
+        const ns = await import(
+            "data:text/javascript," + encodeURIComponent(source)
+        );
+        for (const [name, expected] of Object.entries({
+            O_WRONLY: 1,
+            O_CREAT: create,
+            O_DIRECTORY: directory,
+            O_DIRECT: direct,
+            O_SYMLINK: symlink,
+        })) {
+            assert.equal(ns.default[name], expected, target + " " + name);
+            assert.equal(
+                Object.hasOwn(ns.default, name),
+                expected !== undefined,
+                target + " " + name,
+            );
+            assert.equal(
+                Object.hasOwn(ns, name),
+                expected !== undefined,
+                target + " export " + name,
+            );
+            assert.equal(ns[name], expected, target + " named " + name);
+        }
+    }
+});
+
+test("graceful-fs loads its constants polyfills and reads files through callbacks", () => {
+    const files: Record<string, string> = {
+        "main.cjs": String.raw`
+const fs = require('graceful-fs');
+console.log('graceful-fs loaded', typeof fs.gracefulify, typeof fs.readFile);
+let callbacks = 0;
+fs.readFile('existing.txt', 'utf8', function (error, text) {
+    if (error) throw error;
+    console.log('read', text);
+    callbacks++;
+    fs.readFile('missing.txt', 'utf8', function (missing, data) {
+        if (!missing || missing.code !== 'ENOENT') throw new Error('expected ENOENT');
+        console.log('missing', missing.code, missing.path.endsWith('missing.txt'), data === undefined);
+        callbacks++;
+    });
+});
+process.on('exit', function () { console.log('callbacks', callbacks); });
+`,
+        "existing.txt": "graceful fixture",
+    };
+    for (const name of [
+        "package.json",
+        "graceful-fs.js",
+        "polyfills.js",
+        "legacy-streams.js",
+        "clone.js",
+    ])
+        files["node_modules/graceful-fs/" + name] = readFileSync(
+            join("tests", "fixtures", "graceful-fs", name),
+            "utf8",
+        );
+    const { native, oracle } = runProject(files, "main.cjs");
+    assert.equal(
+        oracle,
+        "graceful-fs loaded function function\nread graceful fixture\nmissing ENOENT true true\ncallbacks 2\n",
+    );
+    assert.equal(native, oracle);
+});
+
+// Preserve the coordinator's public comparison input, including line endings.
+function verifyUpdaterLoadFixture(directory: string): void {
+    for (const [name, hash] of Object.entries({
+        "package-lock.json":
+            "366fd616dc7b29d018c204fa21e2e485d82b9f3324438bc1eaa83830f8d6cf2f",
+        "package.json":
+            "15b137fc4a0f3e284aa3c9f64cfcdfc3ede40087ad321ccd35c40576bbb976d7",
+        "probe.cjs":
+            "8b1e1b35d187e589b1af871443adea3c99b06cded5398665dc562b30553273f3",
+    }))
+        assert.equal(
+            createHash("sha256")
+                .update(readFileSync(join(directory, name)))
+                .digest("hex"),
+            hash,
+            name + " must retain the public comparison bytes",
+        );
+}
+
+test("electron-updater public fixture retains the exact comparison inputs", () => {
+    verifyUpdaterLoadFixture(join("tests", "fixtures", "updater-load"));
+});
+
+test(
+    "electron-updater public load-only probe passes on Linux after the constants fix",
+    { skip: process.env.NONA_UPDATER_LOAD_INTEGRATION !== "1" },
+    (t) => {
+        assert.equal(process.platform, "linux");
+        assert.equal(process.arch, "x64");
+        assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
+        const baselineCli = process.env.NONA_UPDATER_BASELINE_CLI;
+        assert.ok(baselineCli, "the untouched v0.36.0 source CLI is required");
+        const candidateCli = resolve("dist/cli.js");
+        const baseline = resolve(baselineCli);
+        const directory = mkdtempSync(join(tmpdir(), "nona-updater-load-"));
+        try {
+            const fixture = join("tests", "fixtures", "updater-load");
+            verifyUpdaterLoadFixture(fixture);
+            for (const name of [
+                "package.json",
+                "package-lock.json",
+                "probe.cjs",
+            ])
+                writeFileSync(
+                    join(directory, name),
+                    readFileSync(join(fixture, name)),
+                );
+            const run = (
+                command: string,
+                args: string[],
+                timeout = 120_000,
+            ) => {
+                const result = spawnSync(command, args, {
+                    cwd: directory,
+                    encoding: "utf8",
+                    timeout,
+                    maxBuffer: 8 * 1024 * 1024,
+                    env: { ...process.env, NONA_CACHE: "0", NODE_PATH: "" },
+                });
+                assert.ifError(result.error);
+                assert.equal(result.signal, null, result.stderr);
+                return result;
+            };
+            const succeeded = (result: ReturnType<typeof run>) =>
+                assert.equal(result.status, 0, result.stdout + result.stderr);
+            succeeded(
+                run("npm", [
+                    "ci",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                ]),
+            );
+            verifyUpdaterLoadFixture(directory);
+            const lock = JSON.parse(
+                readFileSync(join(directory, "package-lock.json"), "utf8"),
+            );
+            for (const [name, version] of Object.entries({
+                "electron-updater": "6.6.2",
+                "graceful-fs": "4.2.11",
+                "fs-extra": "10.1.0",
+            })) {
+                assert.equal(
+                    lock.packages["node_modules/" + name].version,
+                    version,
+                );
+                const installed = JSON.parse(
+                    readFileSync(
+                        join(directory, "node_modules", name, "package.json"),
+                        "utf8",
+                    ),
+                );
+                assert.equal(installed.version, version, name);
+                t.diagnostic(name + " " + version);
+            }
+            for (const [name, cli] of [
+                ["v0.36.0", baseline],
+                ["candidate", candidateCli],
+            ] as const) {
+                const executable = join(directory, name);
+                succeeded(
+                    run(process.execPath, [
+                        cli,
+                        "build",
+                        "probe.cjs",
+                        "--target",
+                        "linux-x64",
+                        "-o",
+                        executable,
+                    ]),
+                );
+                const image = readFileSync(executable);
+                assert.deepEqual(
+                    image.subarray(0, 5),
+                    Buffer.from([0x7f, 69, 76, 70, 2]),
+                );
+                assert.equal(image.readUInt16LE(18), 62, "ELF x86-64");
+                const result = run(executable, [], 30_000);
+                if (name === "candidate") {
+                    succeeded(result);
+                    assert.equal(result.stdout, "AppUpdater function\n");
+                    assert.equal(result.stderr, "");
+                } else {
+                    assert.equal(
+                        result.status,
+                        1,
+                        result.stdout + result.stderr,
+                    );
+                    assert.equal(result.stdout, "");
+                    assert.match(
+                        result.stderr.replaceAll(directory, "<fixture>"),
+                        /^Error: Cannot find module 'constants'\nRequire stack:\n- <fixture>\/node_modules\/graceful-fs\/polyfills\.js\n(?:- <fixture>\/node_modules\/[^\n]+\n)*- <fixture>\/probe\.cjs\n$/,
+                    );
+                }
+                t.diagnostic(
+                    name +
+                        ": " +
+                        result.status +
+                        "\n" +
+                        result.stdout +
+                        result.stderr,
+                );
+                verifyUpdaterLoadFixture(directory);
+            }
+            verifyUpdaterLoadFixture(fixture);
+        } finally {
+            removeTemporaryDirectory(directory);
+        }
+    },
+);
 
 test("CommonJS cycles see partial exports; require.cache controls reloading; a module that throws is loaded again", () =>
     agree(

@@ -31,7 +31,7 @@ Every function also has a callback form (same name without `Sync`) and, except
 see [Callbacks and promises](#callbacks-and-promises) for the complete list. The
 module also exports the `Dirent` and `Stats` classes (returned by `readdirSync`
 with `withFileTypes` and by `statSync`) and the `constants` object
-(`COPYFILE_EXCL`, `F_OK`, `R_OK`, `W_OK`, `X_OK`).
+(see [Filesystem constants](#filesystem-constants)).
 
 `readFileSync`, `writeFileSync` and `appendFileSync` also accept the file
 descriptors `0` (stdin), `1` (stdout) and `2` (stderr) instead of a path, so
@@ -62,6 +62,34 @@ documented syscall numbers and 64-bit stat/directory-entry layouts:
 [Darwin ABI](https://github.com/apple-oss-distributions/xnu/tree/main/bsd/sys).
 Windows canonical paths can expand DOS short names; compare exact `dev`/`ino`
 identities when deciding whether paths refer to the same file.
+
+## Filesystem constants
+
+`fs.constants` contains the target's open flags (`O_*`), file type and permission
+bits (`S_IF*`, `S_I*`), access modes (`F_OK`, `R_OK`, `W_OK`, `X_OK`), copy flags
+(`COPYFILE_*`) and libuv filesystem constants (`UV_FS_*`, `UV_DIRENT_*`).
+Values and property presence follow the selected target OS and architecture,
+including when cross-compiling; they do not come from the compiler host.
+For example, `O_SYMLINK` exists on Darwin and is absent on Linux and Windows;
+Linux ARM64 has different `O_DIRECTORY`, `O_NOFOLLOW` and `O_DIRECT` values from
+Linux x64. A constant's presence does not add support for the corresponding
+filesystem operation or flag beyond the functions documented above.
+
+`require('constants')` and `require('node:constants')` return the same object.
+This built-in provides the filesystem subset listed above, with a default export
+and named ES module exports for the constants present on the target. Its provider
+reuses the filesystem constant table without linking the filesystem implementation.
+Signal, errno, crypto and other non-filesystem constants from Node's legacy
+`constants` module are not provided.
+
+This subset covers graceful-fs 4.2.11's `polyfills.js`: it tests
+`constants.hasOwnProperty('O_SYMLINK')` before installing symlink polyfills and
+uses `O_WRONLY | O_SYMLINK` for its legacy lchmod implementation. The
+[offline fixture](../tests/fixtures/graceful-fs/README.md) and
+[npm regressions](../tests/npm.test.ts) check alias identity, property presence,
+values against Node, package loading and callback reads, including `ENOENT`.
+Cross-target provider checks cover all eight targets; they do not execute foreign
+native code or establish full graceful-fs/electron-updater compatibility.
 
 ## Stats fields
 

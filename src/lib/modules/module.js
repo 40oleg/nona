@@ -4,6 +4,7 @@ export const builtinModules = [
     "assert/strict",
     "buffer",
     "child_process",
+    "constants",
     "events",
     "fs",
     "fs/promises",

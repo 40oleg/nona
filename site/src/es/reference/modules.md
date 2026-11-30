@@ -4,6 +4,8 @@ La [auditoría de completitud](/reference/completeness-audit) (en inglés) regis
 
 Los programas de Nona se ejecutan sin Node.js. Las APIs del host que se describen a continuación forman parte del compilador: el runtime nativo y pequeños preludios de JavaScript se compilan en cada ejecutable, y los módulos integrados se compilan cuando un programa los importa.
 
+`constants` y `node:constants` comparten una instancia y proporcionan el subconjunto de constantes del sistema de archivos de la plataforma de destino, con exportaciones predeterminadas y con nombre en los ocho destinos. No incluyen constantes de señales, errno ni criptografía; véase la [referencia en inglés](/reference/fs#filesystem-constants).
+
 El `fetch` global está disponible sin importar módulos de red en Windows x64 y Linux x64, en scripts, CommonJS y módulos ES. Admite JSON, cuerpos binarios, redirecciones, cancelación y lectura incremental con colas de 16 KiB. Consuma o cancele cada cuerpo de respuesta, incluido 401; la aplicación controla la reautenticación. Consulte el [subconjunto de Fetch y la gestión de respuestas](/reference/network#global-fetch) (en inglés).
 
 `dns` y `node:dns` ofrecen `lookup` con callback en Linux/Windows x64. Véanse los [límites DNS y resultados PostgreSQL](/reference/network#node-dns).

@@ -1,0 +1,1 @@
+{"name":"nona-updater-load-probe","version":"1.0.0","private":true,"dependencies":{"electron-updater":"6.6.2"},"overrides":{"graceful-fs":"4.2.11"}}
