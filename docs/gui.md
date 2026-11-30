@@ -1651,6 +1651,68 @@ No application/RPC/chooser deadline, workload or negative check was reduced.
 The original receipts remain unchanged; the optimized canonical bridge and the
 complete desktop matrix still require hosted execution.
 
+### Desktop stdout retention work after 1409ea55 (#664)
+
+The earlier [canonical X11/scale-2/forced-GC row](https://github.com/40oleg/nona/actions/runs/46345417897/job/141608095000)
+and the independent [desktop service diagnostic](https://github.com/40oleg/nona/actions/runs/46354897514/job/141638542037)
+both failed the initial snapshot's `GetState` at 801 ms, before input.
+The independent [original artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15349463764)
+records archive SHA-256
+`f372165158916298c6c44252c8735c283533a8cf1bfac06b629d57780c53e4fa`.
+Its environment identifies the actual tested merge source as `a92674b8`,
+Ubuntu 24.04.5, GTK 4.14.5 and scale 2. The verified originals remain in
+`work/desktop-stdout-service-1409`; this change does not overwrite them.
+
+The independent trace retained 164 events with zero drops. During the request
+at monotonic 189223–190024 ms, the last GUI service exited at +1.61 ms;
+`timers.runReady` entered at +9 ms, child dispatch at +12 ms, the stdout
+callback at +244 ms and StringDecoder at +246 ms (returning at +367 ms).
+`appendLog` entered at +506 ms and had not returned at the last live capture
+observation, +846 ms. There was no later GTK service. The unfinished append
+span is censored: it neither identifies its current instruction nor assigns
+the whole gap to decoding, retention or text rendering. This full-application
+failure is separate from the smaller controls fixture's 80-second chooser
+failure and the driver optimization in `a80557f0`.
+
+The sample previously sliced each incoming line, called a retention helper,
+pushed it, and shifted every line beyond 28. It now validates and counts every
+line boundary first, locates at most 28 retained records backwards, splits only
+that tail, and trims previous history once. It still rejects a line longer
+than 4096 UTF-16 code units before CRLF removal, including discarded history.
+The pending partial line remains capped at 4096; retained history remains 28
+ordered lines. Split UTF-8, blank lines, CRLF and an unterminated final line
+(including its literal trailing CR) keep their previous meanings. The child
+read path already limits each delivery to 65536 bytes. Scanning remains linear
+in that delivery; no deferred queue or additional pending work is introduced.
+
+The deterministic regression runs the normal sample, decoder, layout and packet
+writer with counters on actual log-string slices and history shifts. Only the
+native boundary and clocks are substituted. It requires the real text recording
+and exact retained output. Running the same regression against the original
+artifact's `fixture.mjs` fails both operation bounds:
+
+| Coalesced lines | Original log-string slices / shifts | Current slices / shifts |
+| --------------- | ----------------------------------- | ----------------------- |
+| 20              | 20 / 0                              | 2 / 0                   |
+| 900             | 900 / 872                           | 2 / 0                   |
+
+These are source-operation counts, not native allocation counts or GTK latency
+measurements. The regression suite also checks discarded oversized lines,
+incremental history/EOF, timer/Promise progress during disposal and normal exit;
+a separate small real 10 Hz child supplies actual pipe output. All nine checks
+pass serially. Both GC-mode desktop compiler checks and all four diagnostic
+cross-link checks pass: source-origin selection still uniquely resolves the
+real stdout, decoder, append, rendering and scheduler bodies and preserves
+original stack-map bases.
+
+Every completed delivery still makes the same real `logText.update`; growing
+text can still rebuild layout/packets. No native callback, real child work, GC,
+focus, coordinate or input assertion is removed. The eight-second observation,
+800 ms RPC and 80-second application clocks remain unchanged. The original
+failure is preserved; this reduction alone does not establish that its native
+deadline now passes. Production bridge and all eight desktop rows, plus the
+independent diagnostic replay, remain hosted validation requirements.
+
 | Acceptance evidence                                                           | Current result                           |
 | ----------------------------------------------------------------------------- | ---------------------------------------- |
 | Ubuntu 24.04 X11/Xvfb, scales 1 and 2, both GC modes                          | Pending hosted receipts                  |

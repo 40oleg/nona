@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Reduce synchronous desktop log retention work by validating every line while
+  constructing only the retained last 28, trimming history once per delivery.
+  Preserve UTF-8/CRLF/EOF semantics, line limits, real text recordings and all
+  acceptance clocks. Add fail-first operation counts against the original
+  full-sample failure; native GTK deadline acceptance remains pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Revalidate previously found main-window controls directly in the GTK controls
   driver, avoiding repeated application discovery and cache queries while keeping
   live PID, name, role, state, ancestry, attachment and pre-input checks. Retain

@@ -25,6 +25,9 @@ function application() {
         .join("\n");
     const callbacks = new Map<string, (chunk?: Buffer) => void>();
     const events: any[] = [];
+    const timeouts = new Map<() => void, number>();
+    const intervals = new Set<() => void>();
+    let killed = 0;
     let packet: Uint32Array | undefined;
     let recordings = 0;
     const context: any = {
@@ -38,8 +41,16 @@ function application() {
                 events.push(JSON.parse(value));
             },
         },
-        setTimeout() {},
-        setInterval() {},
+        setTimeout(callback: () => void, delay: number) {
+            timeouts.set(callback, delay);
+            return callback;
+        },
+        clearTimeout: (callback: () => void) => timeouts.delete(callback),
+        setInterval(callback: () => void) {
+            intervals.add(callback);
+            return callback;
+        },
+        clearInterval: (callback: () => void) => intervals.delete(callback),
         __nonaIoLoop() {},
         spawn(command: string, args: string[]) {
             assert.equal(command, "/usr/bin/python3");
@@ -50,6 +61,9 @@ function application() {
                     on: (name: string, cb: any) => callbacks.set(name, cb),
                 },
                 on() {},
+                kill() {
+                    killed++;
+                },
             };
         },
         __nonaGui(value: Uint32Array) {
@@ -69,11 +83,30 @@ function application() {
         "",
     );
     runInNewContext(
-        managed +
+        `
+const logWork = {slices: 0, shifts: 0, maxSplit: 0};
+const sliceString = String.prototype.slice, splitString = String.prototype.split,
+    shiftArray = Array.prototype.shift;
+String.prototype.slice = function(...args) {
+    if (this.startsWith('service stdout ')) logWork.slices++;
+    return sliceString.apply(this, args);
+};
+String.prototype.split = function(...args) {
+    const parts = splitString.apply(this, args);
+    if (this.startsWith('service stdout ')) logWork.maxSplit = Math.max(logWork.maxSplit, parts.length);
+    return parts;
+};
+Array.prototype.shift = function(...args) {
+    if (typeof this[0] === 'string' && this[0].startsWith('service stdout ')) logWork.shifts++;
+    return shiftArray.apply(this, args);
+};
+globalThis.logWork = logWork;
+` +
+            managed +
             "\n" +
             source +
             `
-globalThis.sample = {logText,log,art,scrollLog,get lines(){return lines;},get logs(){return logs;},get pending(){return typeof pendingLog === 'undefined' ? '' : pendingLog;}};`,
+globalThis.sample = {logText,log,art,scrollLog,finishDemo,get lines(){return lines;},get logs(){return logs;},get pending(){return typeof pendingLog === 'undefined' ? '' : pendingLog;}};`,
         context,
     );
     return {
@@ -82,7 +115,17 @@ globalThis.sample = {logText,log,art,scrollLog,get lines(){return lines;},get lo
         art: context.sample.art,
         scrollLog: () => context.sample.scrollLog(),
         sample: context.sample,
+        work: context.logWork as {
+            slices: number;
+            shifts: number;
+            maxSplit: number;
+        },
         events,
+        timeouts,
+        intervals,
+        get killed() {
+            return killed;
+        },
         data: (chunk: Buffer) => callbacks.get("data")!(chunk),
         end: () => callbacks.get("end")?.(),
         get recordings() {
@@ -112,6 +155,44 @@ globalThis.sample = {logText,log,art,scrollLog,get lines(){return lines;},get lo
         },
     };
 }
+
+for (const count of [20, 900])
+    test(`GUI stdout constructs only retained history for ${count} coalesced lines`, (t) => {
+        const app = application();
+        const records = Array.from(
+            { length: count },
+            (_, i) => "service stdout " + i,
+        );
+        const before = app.recordings;
+        app.data(Buffer.from(records.join("\n") + "\n"));
+        assert.equal(app.sample.lines, count);
+        assert.equal(
+            app.logText.properties.text,
+            records.slice(-28).join("\n"),
+        );
+        assert.deepEqual(
+            app
+                .textCommands()
+                .slice(-Math.min(count, 28))
+                .map((c) => c.text),
+            records.slice(-28),
+        );
+        assert.equal(
+            app.recordings,
+            before + 1,
+            "real text recording still runs",
+        );
+        t.diagnostic(JSON.stringify({ count, ...app.work }));
+        // The old callback sliced once per incoming line and shifted every
+        // discarded line. Count actual operations in the unmodified sample,
+        // including its real text update, rather than a copy of the log parser.
+        assert.ok(app.work.slices <= 2, "construct the retained tail in bulk");
+        assert.equal(app.work.shifts, 0, "trim discarded history once");
+        assert.ok(
+            app.work.maxSplit <= 28,
+            "never split discarded history into strings",
+        );
+    });
 
 test("GUI stdout retains the latest 28 logical lines independently of pipe segmentation", () => {
     const real = Array.from({ length: 900 }, (_, i) => "service stdout " + i);
@@ -186,6 +267,92 @@ test("GUI stdout preserves an unterminated final line and rejects oversized pend
     assert.ok(invalid.sample.pending.length <= 4096);
 });
 
+test("GUI stdout counts leading and consecutive blank lines and strips CR only at LF", () => {
+    for (const [value, expected] of [
+        ["\n\n", ["", ""]],
+        ["\r\n\nx\n", ["", "", "x"]],
+        ["\npart\r", ["", "part\r"]],
+        ["\n\r\n\n", ["", "", ""]],
+        ["\r", ["\r"]],
+        ["A\n", ["A"]],
+    ] as const) {
+        for (const size of [1, value.length]) {
+            const app = application();
+            for (let at = 0; at < value.length; at += size)
+                app.data(Buffer.from(value.slice(at, at + size)));
+            app.end();
+            assert.equal(
+                app.sample.lines,
+                expected.length,
+                JSON.stringify(value),
+            );
+            assert.equal(app.logText.properties.text, expected.join("\n"));
+            assert.deepEqual(Array.from(app.sample.logs), expected);
+        }
+    }
+});
+
+test("GUI stdout validates the cap in history that would be discarded", () => {
+    const tail =
+        Array.from({ length: 29 }, (_, i) => "service stdout " + i).join("\n") +
+        "\n";
+    for (const value of [
+        "A".repeat(4097) + "\n" + tail,
+        "first\n" + "A".repeat(4097) + "\n" + tail,
+        "A".repeat(4096) + "\r\n" + tail,
+    ]) {
+        const app = application();
+        assert.throws(() => app.data(Buffer.from(value)), /stdout line/);
+    }
+    const valid = application();
+    valid.data(Buffer.from("A".repeat(4095) + "\r\n" + tail));
+    valid.end();
+    assert.equal(valid.sample.lines, 30);
+    assert.equal(
+        valid.logText.properties.text,
+        tail.trimEnd().split("\n").slice(-28).join("\n"),
+    );
+});
+
+test("GUI stdout merges retained history with partial and final deliveries in order", () => {
+    const app = application();
+    app.data(
+        Buffer.from(
+            Array.from({ length: 30 }, (_, i) => "service stdout " + i).join(
+                "\n",
+            ) + "\nnext",
+        ),
+    );
+    assert.equal(app.sample.lines, 30);
+    assert.equal(app.sample.logs[0], "service stdout 2");
+    assert.equal(app.sample.logs[27], "service stdout 29");
+    assert.equal(app.sample.pending, "next");
+    app.data(Buffer.from("\r"));
+    assert.equal(app.sample.lines, 30);
+    app.data(Buffer.from("\n\nfinal\r"));
+    assert.equal(app.sample.lines, 32);
+    assert.equal(app.sample.logs[0], "service stdout 4");
+    assert.deepEqual(Array.from(app.sample.logs.slice(-3)), [
+        "service stdout 29",
+        "next",
+        "",
+    ]);
+    app.end();
+    assert.equal(app.sample.lines, 33);
+    assert.equal(app.sample.logs.length, 28);
+    assert.equal(app.sample.logs[0], "service stdout 5");
+    assert.deepEqual(Array.from(app.sample.logs.slice(-3)), [
+        "next",
+        "",
+        "final\r",
+    ]);
+    assert.equal(app.sample.pending, "");
+    const recordings = app.recordings;
+    app.end();
+    assert.equal(app.sample.lines, 33);
+    assert.equal(app.recordings, recordings, "empty EOF does not add a record");
+});
+
 test("GUI stdout consumes every line of a real 10Hz child through split and coalesced deliveries", async () => {
     const app = application();
     const child = spawn(process.execPath, [
@@ -212,4 +379,42 @@ test("GUI stdout consumes every line of a real 10Hz child through split and coal
         app.logText.properties.text,
         "service stdout 0\nservice stdout 1\nservice stdout 2\nservice stdout 3",
     );
+});
+
+test("GUI stdout and EOF keep counting after dispose while timers/jobs drain normally", async () => {
+    const app = application();
+    app.data(Buffer.from("first\n"));
+    app.sample.finishDemo();
+    const recordings = app.recordings;
+    app.data(Buffer.from("after\nfinal caf"));
+    app.data(Buffer.from([0xc3]));
+    app.data(Buffer.from([0xa9]));
+    app.end();
+    assert.equal(app.sample.lines, 3);
+    assert.deepEqual(Array.from(app.sample.logs), [
+        "first",
+        "after",
+        "final café",
+    ]);
+    assert.equal(app.sample.pending, "");
+    assert.equal(
+        app.recordings,
+        recordings,
+        "disposed text never records again",
+    );
+    for (const callback of app.intervals) callback();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const drain = [...app.timeouts].find(([, delay]) => delay === 400);
+    assert.ok(drain, "the unchanged disposal drain runs after 400 ms");
+    drain[0]();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const receipt = app.events.find((e) => e.type === "drain");
+    assert.equal(receipt.progress, true);
+    assert.equal(receipt.late, 0);
+    assert.equal(receipt.rootDisposed, true);
+    assert.equal(receipt.inputDisposed, true);
+    assert.equal(app.killed, 1);
+    assert.equal(app.intervals.size, 0);
+    assert.ok(![...app.timeouts.values()].includes(80000));
+    assert.equal(app.events.at(-1).type, "normal-exit");
 });
