@@ -93,7 +93,7 @@ def weston(command):
 def physical_keys(backend, names, run, weston, inputs):
     # Linux evdev codes go through the real Weston seat; X11 uses keysyms.
     keycodes = {"Tab": 15, "Return": 28, "space": 57, "Escape": 1, "ctrl": 29, "shift": 42,
-                "End": 107, "Left": 105, "7": 8,
+                "End": 107, "Left": 105, "Right": 106, "7": 8,
                 "s": 31, "l": 38, "r": 19, "u": 22, "x": 45, "1": 2, "f": 33, "4": 5, "0": 11, "8": 9}
     replies = []
     if backend == "wayland":
@@ -112,6 +112,33 @@ def prepare_append(expected, text, key, delivered):
     key("End")
     delivered()
     text(expected, "after physical End", caret=len(expected), selections=[])
+
+
+def prepare_suffix_replacement(expected, text, key, events, observe, *, pid):
+    # GtkEntry's public delegate API sorts selection bounds, so its exported
+    # caret cannot reconstruct a backwards GtkText selection. Start unselected
+    # at end, move Left, then select forwards with an unambiguous end caret.
+    end = len(expected)
+    assert end > 0, "replacement requires a final character"
+    text(expected, "before physical Left", caret=end, selections=[])
+    receipts = []
+    for names, keyval, caret, selections in [
+            (("Left",), 65361, end - 1, []),
+            (("shift", "Right"), 65363, end, [[end - 1, end]])]:
+        before = events()
+        after = before[-1]["seq"]
+        committed = sum(e["type"] == "input" for e in before)
+        key(*names)
+        description = "physical " + "+".join(names) + " delivered to Service name"
+        delivery = observe(lambda: next((e for e in events()
+            if e["type"] == "keydown" and e.get("pid") == pid
+            and e.get("name") == "Service name" and e.get("keyval") == keyval
+            and e["seq"] > after), None), description)
+        text(expected, "after physical " + "+".join(names), caret=caret, selections=selections)
+        assert sum(e["type"] == "input" for e in events()) == committed, "selection key changed committed input"
+        receipts.append(dict(keys=names, after_seq=after, keydown_seq=delivery["seq"],
+                             pid=pid, name=delivery["name"], keyval=keyval))
+    return receipts
 
 
 def launch(args):
@@ -396,13 +423,9 @@ def drive(args):
                 assert sum(e["type"] == "input" for e in events()) == committed + 1, "cancelled preedit affected later editing"
                 # Separate replacement case: genuine selected text IS deleted
                 # at preedit-start. Do not confuse that input edit with a leak.
-                selected_after = events()[-1]["seq"]
                 committed = sum(e["type"] == "input" for e in events())
-                key("shift", "Left")
-                observe(lambda: any(e["type"] == "keydown" and e.get("name") == "Service name"
-                                    and e.get("keyval") == 65361 and e["seq"] > selected_after for e in events()),
-                        "physical Shift+Left delivered to Service name")
-                text("gateway🐈x", "selected suffix before replacement", caret=8, selections=[[8, 9]])
+                observation["replacement_setup"] = prepare_suffix_replacement(
+                    "gateway🐈x", text, key, events, observe, pid=app.pid)
                 assert sum(e["type"] == "input" for e in events()) == committed, "selection changed committed input"
                 key("ctrl", "shift", "u"); key("7"); key("8")
                 observe(lambda: sum(e["type"] == "input" for e in events()) == committed + 1,

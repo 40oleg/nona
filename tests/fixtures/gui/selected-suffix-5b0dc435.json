@@ -1,0 +1,277 @@
+{
+    "job": "https://github.com/40oleg/nona/actions/runs/46328738407/job/141559278189",
+    "artifact": "https://api.github.com/repos/40oleg/nona/actions/artifacts/15338756061",
+    "head": "5b0dc435",
+    "tested_merge": "1a0618d21fea984da2d2f48228265ccff36a0586",
+    "sha256": {
+        "observations.json": "c68d394b206982db5589d8433d94eb08c5393e0f2ff553b4747d7452d520f282",
+        "input.json": "fb942b5c42549c0a9ff634b6b31fe642f456f18b732be0589fdc7dbcda63ecd8",
+        "events.jsonl": "f6bb954c0474b2f23f92f19dd3fa0ec8f7aa5150c197dbce3e5e0410da732f60"
+    },
+    "text_observations": [
+        {
+            "stage": "before physical End",
+            "owned_pid": 4869,
+            "reference": [
+                ":1.2",
+                "/org/gtk/application/unknown/a11y/aabd1454_66d0_467e_b8de_1bd3b5589f7e"
+            ],
+            "expected": "gateway",
+            "expected_caret": null,
+            "expected_selections": null,
+            "focused": true,
+            "actual": "gateway",
+            "character_count": 7,
+            "range": [0, 7],
+            "caret_offset": 7,
+            "selection_count": 1,
+            "selections": [[0, 7]]
+        },
+        {
+            "stage": "after physical End",
+            "owned_pid": 4869,
+            "reference": [
+                ":1.2",
+                "/org/gtk/application/unknown/a11y/aabd1454_66d0_467e_b8de_1bd3b5589f7e"
+            ],
+            "expected": "gateway",
+            "expected_caret": 7,
+            "expected_selections": [],
+            "focused": true,
+            "actual": "gateway",
+            "character_count": 7,
+            "range": [0, 7],
+            "caret_offset": 7,
+            "selection_count": 0,
+            "selections": []
+        },
+        {
+            "stage": "U+1F408 preedit preserves committed text",
+            "owned_pid": 4869,
+            "reference": [
+                ":1.2",
+                "/org/gtk/application/unknown/a11y/aabd1454_66d0_467e_b8de_1bd3b5589f7e"
+            ],
+            "expected": "gateway",
+            "expected_caret": 7,
+            "expected_selections": [],
+            "focused": true,
+            "actual": "gateway",
+            "character_count": 7,
+            "range": [0, 7],
+            "caret_offset": 7,
+            "selection_count": 0,
+            "selections": []
+        },
+        {
+            "stage": "U+1F408 committed text",
+            "owned_pid": 4869,
+            "reference": [
+                ":1.2",
+                "/org/gtk/application/unknown/a11y/aabd1454_66d0_467e_b8de_1bd3b5589f7e"
+            ],
+            "expected": "gateway🐈",
+            "expected_caret": 8,
+            "expected_selections": [],
+            "focused": true,
+            "actual": "gateway🐈",
+            "character_count": 8,
+            "range": [0, 8],
+            "caret_offset": 8,
+            "selection_count": 0,
+            "selections": []
+        },
+        {
+            "stage": "cancelled preedit preserves committed text",
+            "owned_pid": 4869,
+            "reference": [
+                ":1.2",
+                "/org/gtk/application/unknown/a11y/aabd1454_66d0_467e_b8de_1bd3b5589f7e"
+            ],
+            "expected": "gateway🐈",
+            "expected_caret": 8,
+            "expected_selections": [],
+            "focused": true,
+            "actual": "gateway🐈",
+            "character_count": 8,
+            "range": [0, 8],
+            "caret_offset": 8,
+            "selection_count": 0,
+            "selections": []
+        },
+        {
+            "stage": "after Escape before ordinary insertion",
+            "owned_pid": 4869,
+            "reference": [
+                ":1.2",
+                "/org/gtk/application/unknown/a11y/aabd1454_66d0_467e_b8de_1bd3b5589f7e"
+            ],
+            "expected": "gateway🐈",
+            "expected_caret": 8,
+            "expected_selections": [],
+            "focused": true,
+            "actual": "gateway🐈",
+            "character_count": 8,
+            "range": [0, 8],
+            "caret_offset": 8,
+            "selection_count": 0,
+            "selections": []
+        },
+        {
+            "stage": "ordinary insertion after Escape",
+            "owned_pid": 4869,
+            "reference": [
+                ":1.2",
+                "/org/gtk/application/unknown/a11y/aabd1454_66d0_467e_b8de_1bd3b5589f7e"
+            ],
+            "expected": "gateway🐈x",
+            "expected_caret": 9,
+            "expected_selections": [],
+            "focused": true,
+            "actual": "gateway🐈x",
+            "character_count": 9,
+            "range": [0, 9],
+            "caret_offset": 9,
+            "selection_count": 0,
+            "selections": []
+        },
+        {
+            "stage": "selected suffix before replacement",
+            "owned_pid": 4869,
+            "reference": [
+                ":1.2",
+                "/org/gtk/application/unknown/a11y/aabd1454_66d0_467e_b8de_1bd3b5589f7e"
+            ],
+            "expected": "gateway🐈x",
+            "expected_caret": 8,
+            "expected_selections": [[8, 9]],
+            "focused": true,
+            "actual": "gateway🐈x",
+            "character_count": 9,
+            "range": [0, 9],
+            "caret_offset": 9,
+            "selection_count": 1,
+            "selections": [[8, 9]],
+            "error": "unexpected character caret"
+        }
+    ],
+    "keys": [
+        ["Tab"],
+        ["Return"],
+        ["space"],
+        ["shift", "Tab"],
+        ["End"],
+        ["ctrl", "shift", "u"],
+        ["1"],
+        ["f"],
+        ["4"],
+        ["0"],
+        ["8"],
+        ["Return"],
+        ["ctrl", "shift", "u"],
+        ["1"],
+        ["Escape"],
+        ["x"],
+        ["shift", "Left"]
+    ],
+    "events": [
+        {
+            "seq": 118,
+            "type": "keydown",
+            "time": 3981.9005400000024,
+            "pid": 4869,
+            "session": 1,
+            "ticks": 26,
+            "jobs": 26,
+            "lines": 27,
+            "name": "Service name",
+            "keyval": 65367,
+            "text": "",
+            "checked": true
+        },
+        {
+            "seq": 154,
+            "type": "input",
+            "time": 4659.968326000002,
+            "pid": 4869,
+            "session": 1,
+            "ticks": 33,
+            "jobs": 33,
+            "lines": 34,
+            "name": "Service name",
+            "keyval": 0,
+            "text": "gateway🐈",
+            "checked": false
+        },
+        {
+            "seq": 177,
+            "type": "keydown",
+            "time": 5183.192670999997,
+            "pid": 4869,
+            "session": 1,
+            "ticks": 38,
+            "jobs": 38,
+            "lines": 39,
+            "name": "Service name",
+            "keyval": 65307,
+            "text": "",
+            "checked": true
+        },
+        {
+            "seq": 187,
+            "type": "keydown",
+            "time": 5395.2788169999985,
+            "pid": 4869,
+            "session": 1,
+            "ticks": 40,
+            "jobs": 40,
+            "lines": 42,
+            "name": "Service name",
+            "keyval": 120,
+            "text": "",
+            "checked": true
+        },
+        {
+            "seq": 188,
+            "type": "input",
+            "time": 5395.472680000006,
+            "pid": 4869,
+            "session": 1,
+            "ticks": 40,
+            "jobs": 40,
+            "lines": 42,
+            "name": "Service name",
+            "keyval": 0,
+            "text": "gateway🐈x",
+            "checked": false
+        },
+        {
+            "seq": 195,
+            "type": "keydown",
+            "time": 5575.028591000009,
+            "pid": 4869,
+            "session": 1,
+            "ticks": 42,
+            "jobs": 42,
+            "lines": 43,
+            "name": "Service name",
+            "keyval": 65505,
+            "text": "",
+            "checked": true
+        },
+        {
+            "seq": 196,
+            "type": "keydown",
+            "time": 5586.669878000001,
+            "pid": 4869,
+            "session": 1,
+            "ticks": 42,
+            "jobs": 42,
+            "lines": 43,
+            "name": "Service name",
+            "keyval": 65361,
+            "text": "",
+            "checked": true
+        }
+    ]
+}

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Establish desktop suffix replacement with physical Left then Shift+Right and
+  exact live Unicode caret/selection receipts for GtkEntry's public AT-SPI
+  contract. Retain per-key delivery/non-mutation checks and the original X11
+  scale-2 failure; corrected native replacement and downstream acceptance remain
+  pending hosted receipts ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Establish the desktop IME append position with physical End and live AT-SPI
   selection, Unicode caret, focus and identity receipts. Preserve separate
   physical selected-text replacement coverage and run up to four independent

@@ -1299,8 +1299,9 @@ The following real sample steps were reviewed through chooser disposal and
 normal child reaping. Append preedit must still preserve `gateway` without an
 input edit; Return must produce `gateway🐈` with caret 8. Cancelled preedit and
 Escape preserve that text and caret, and the subsequent ordinary insertion
-produces `gateway🐈x` at caret 9. A separate physical Shift+Left selects only
-the final `x` at `[8, 9]`, caret 8. Starting hex preedit genuinely deletes that
+produces `gateway🐈x` at caret 9. A separate physical Left establishes caret 8
+with no selection; Shift+Right selects only the final `x` at `[8, 9]`, caret 9.
+Starting hex preedit genuinely deletes that
 selection and emits `gateway🐈`; committing U+0078 restores `gateway🐈x` in a
 second input edit. This checks GTK's replacement semantics without treating
 selection deletion as a preedit leak or changing select-on-focus settings.
@@ -1311,6 +1312,59 @@ The complete normal bridge and eight backend/scale/GC desktop rows, real
 pixels, keyboard, redraw workload and lifecycle checks remain required on
 hosted runners. Local focused tests establish driver behavior only; current-head
 native acceptance is still pending.
+
+### X11 selected-suffix setup at 5b0dc435 (#664)
+
+The original [job `141559278189`](https://github.com/40oleg/nona/actions/runs/46328738407/job/141559278189)
+and [REST artifact metadata `15338756061`](https://api.github.com/repos/40oleg/nona/actions/artifacts/15338756061)
+retain the ordinary-GC X11 scale-2 receipt on Ubuntu 24.04.5 / GTK 4.14.5.
+The head was `5b0dc435`; the tested merge was
+`1a0618d21fea984da2d2f48228265ccff36a0586`. The local authoritative files are
+in `work/desktop-selected-suffix-5b0dc435`; a compact
+[regression excerpt](../tests/fixtures/gui/selected-suffix-5b0dc435.json)
+records source-file hashes, text states and key/input sequences.
+
+Verified in that receipt: focus selected `[0, 7]`; physical End cleared the
+selection at caret 7; cat preedit preserved `gateway`; Return committed
+`gateway🐈` at character 8. Cancelled preedit and Escape preserved it, and
+ordinary `x` produced `gateway🐈x` at caret 9. Shift+Left keydown 196 selected
+exactly `[8, 9]`, but GtkEntry exported caret 9. The driver's expected caret 8
+caused the failure before replacement preedit. These successful append/cancel
+steps are native evidence; suffix deletion/recommit is still pending.
+
+Nona creates a GtkEntry. GTK's
+[entry interface](https://github.com/GNOME/gtk/blob/4.14.5/gtk/gtkentry.c#L909-L922)
+delegates to GtkText; its
+[default selection getter](https://github.com/GNOME/gtk/blob/4.14.5/gtk/gtkeditable.c#L253-L260)
+calls the public API that
+[sorts the bounds](https://github.com/GNOME/gtk/blob/4.14.5/gtk/gtkeditable.c#L639-L654).
+[GetPosition](https://github.com/GNOME/gtk/blob/4.14.5/gtk/gtkeditable.c#L613-L620)
+returns that interface's end, which
+[AT-SPI CaretOffset](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspitext.c#L1398-L1404)
+exports. The internal
+[GtkText getter](https://github.com/GNOME/gtk/blob/4.14.5/gtk/gtktext.c#L3290-L3300)
+retains direction; it is not the actual entry's exported caret contract.
+
+The driver now starts from a fresh stable end/unselected receipt, sends
+unmodified Left and requires the same text at caret 8 with no selection, then
+sends Shift+Right and requires `[8, 9]` with caret 9. XTest uses Left/Shift+Right;
+Weston uses evdev 105/106 with real modifier press/release. Each key requires a
+new owned-entry keydown sequence and no input mutation, plus independent live
+text, Unicode offsets, selection, focus, PID and reference checks. Repeated
+reads and final identity validation retain the existing per-operation deadlines.
+Display-free regressions reject the original exact caret assertion, stale or
+mismatched key deliveries and wrong/mutating/unowned state at either transition.
+The following native preedit must still delete just `x` and produce exactly one
+following commit.
+
+Downstream review covered the existing services/settings captures, physical
+scroll/resize/shortcut routing and all four chooser results, progress and
+close/reopen/disposal checks. This artifact stops before those operations and
+contains only the initial capture. No independent application defect was
+established; those operations and the application remain unchanged. Corrected
+native suffix replacement, downstream captures/lifecycle and all eight
+X11/Weston × scale 1/2 × GC off/on rows require hosted receipts. Local driver
+regressions do not establish current-head native acceptance.
 
 ### Integrated bridge failure at fd822ec9 (#664)
 

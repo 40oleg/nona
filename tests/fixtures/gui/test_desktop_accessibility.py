@@ -1576,6 +1576,129 @@ class WireDriver(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "changed during observation"):
                     self.edit_state(node, "gateway", [])
 
+    def suffix_setup(self, backend, *, fault=None, failed_step=None, expected="gateway🐈x"):
+        import desktop
+        self.assertTrue(callable(getattr(desktop, "prepare_suffix_replacement", None)),
+                        "desktop replacement must establish Left then forward Shift+Right")
+        self.delay = 0
+        self.pid = 42
+        self.nodes["/entry"][:3] = ["Service name", 105, "/box"]
+        self.states["/entry"] = 1 << 12
+        self.text, self.caret, self.selections = expected, len(expected), []
+        node = self.lookup()
+        # Old, otherwise matching events must never certify either physical key.
+        events = [dict(seq=1, type="keydown", name="Service name", keyval=65361, pid=42),
+                  dict(seq=2, type="keydown", name="Service name", keyval=65363, pid=42)]
+        observations, inputs, deliveries = [], [], []
+        step = 0
+        def native(names):
+            nonlocal step
+            step += 1
+            active = fault if step == failed_step else None
+            if names == ("Left",):
+                self.caret, self.selections = len(expected) - 1, []
+            elif names == ("shift", "Right"):
+                self.caret, self.selections = len(expected), [(len(expected) - 1, len(expected))]
+            elif names == ("shift", "Left"):
+                # Actual GtkEntry public delegate API sorts the raw GtkText range.
+                self.caret, self.selections = len(expected), [(len(expected) - 1, len(expected))]
+            else: self.fail("unexpected physical selection key " + repr(names))
+            if active == "caret": self.caret = 0
+            if active == "range": self.selections = [(0, len(expected))]
+            if active == "text": self.text = "changed"
+            if active == "focus": self.states["/entry"] = 0
+            if active == "defunct": self.states["/entry"] |= 1 << 6
+            if active == "pid": self.pid = 99
+            if active == "reference": node.path = "/button"
+            if active == "parent": self.nodes["/entry"][2] = None
+            if active == "input":
+                events.append(dict(seq=len(events) + 1, type="input", text=expected, pid=42))
+            if active != "stale":
+                events.append(dict(seq=len(events) + 1, type="keydown",
+                    name="Other" if active == "key-name" else "Service name",
+                    keyval=0 if active == "keyval" else 65361 if names[-1] == "Left" else 65363,
+                    pid=99 if active == "key-pid" else 42))
+            return "ok"
+        def key(*names):
+            def seat(command):
+                if command == ("key 105 0" if names == ("Left",) else "key 42 0"):
+                    return native(names)
+                return "ok"
+            desktop.physical_keys(backend, names, lambda command: native(names), seat, inputs)
+        def read(value, stage, **kwargs):
+            return access.assert_edit_state(node, value, observations, stage, pid=42,
+                expected_reference=(self.service, "/entry"), **kwargs)
+        def observe(check, description):
+            delivery = check()
+            if not delivery: raise TimeoutError(description)
+            deliveries.append(delivery)
+            return delivery
+        result = desktop.prepare_suffix_replacement(expected, read, key, lambda: events,
+                                                     observe, pid=42)
+        return observations, inputs, deliveries, result
+
+    def test_suffix_setup_checks_before_left_after_left_and_forward_selection_on_both_backends(self):
+        for backend in ["x11", "wayland"]:
+            for expected, carets, ranges in [("gateway🐈x", [9, 8, 9], [[], [], [[8, 9]]]),
+                                             ("gateway🐈", [8, 7, 8], [[], [], [[7, 8]]])]:
+                with self.subTest(backend=backend, text=expected):
+                    observations, inputs, deliveries, result = self.suffix_setup(backend, expected=expected)
+                    self.assertEqual([i["keys"] for i in inputs], [("Left",), ("shift", "Right")])
+                    self.assertEqual([s["actual"] for s in observations], [expected] * 3)
+                    self.assertEqual([s["caret_offset"] for s in observations], carets)
+                    self.assertEqual([s["selections"] for s in observations], ranges)
+                    self.assertEqual([d["seq"] for d in deliveries], [3, 4])
+                    self.assertEqual([(r["after_seq"], r["keydown_seq"]) for r in result], [(2, 3), (3, 4)])
+                    for state in observations:
+                        self.assertTrue(state["focused"] and state["final_identity"]["focused"])
+                        self.assertEqual(state["reference"], (self.service, "/entry"))
+                        self.assertEqual(state["owned_pid"], 42)
+                        self.assertEqual(state["verified"]["actual"], expected)
+
+    def test_each_suffix_key_rejects_stale_mismatched_mutating_or_unowned_state(self):
+        for backend in ["x11", "wayland"]:
+            for step in [1, 2]:
+                for fault in ["stale", "key-name", "key-pid", "keyval", "caret", "range", "text", "input",
+                              "focus", "defunct", "pid", "reference", "parent"]:
+                    with self.subTest(backend=backend, step=step, fault=fault):
+                        with self.assertRaises((AssertionError, RuntimeError, TimeoutError)):
+                            self.suffix_setup(backend, fault=fault, failed_step=step)
+
+    def test_suffix_setup_requires_fresh_end_unselected_state_before_sending_left(self):
+        from desktop import prepare_suffix_replacement
+        self.delay = 0
+        node = self.lookup()
+        for actual, caret, selections in [("gateway🐈x", 8, []), ("gateway🐈x", 9, [(8, 9)]),
+                                          ("gateway🐈x", 9, [(0, 9)]), ("different", 9, [])]:
+            with self.subTest(actual=actual, caret=caret, selections=selections):
+                self.states["/entry"] = 1 << 12
+                self.text, self.caret, self.selections = actual, caret, selections
+                keys = []
+                def read(expected, stage, **kwargs):
+                    return self.edit_state(node, expected, [], **kwargs)
+                with self.assertRaises(AssertionError):
+                    prepare_suffix_replacement("gateway🐈x", read, lambda *names: keys.append(names),
+                        lambda: [dict(seq=1, type="ready", pid=42)],
+                        lambda *args: dict(seq=2, name="Service name"), pid=42)
+                self.assertEqual(keys, [])
+
+    def test_original_gtkentry_suffix_receipt_exposes_end_not_internal_direction(self):
+        original = json.loads(Path(__file__).with_name("selected-suffix-5b0dc435.json").read_text(encoding="utf-8"))
+        state = original["text_observations"][-1]
+        self.assertEqual((state["actual"], state["character_count"], state["caret_offset"], state["selections"]),
+                         ("gateway🐈x", 9, 9, [[8, 9]]))
+        self.assertEqual((state["expected_caret"], state["error"]), (8, "unexpected character caret"))
+        self.assertEqual(original["events"][-1]["seq"], 196)
+        self.assertEqual(original["events"][-1]["keyval"], 65361)
+        self.assertEqual(original["keys"][-1], ["shift", "Left"])
+        self.delay = 0
+        node = self.lookup()
+        self.states["/entry"] = 1 << 12
+        self.text, self.caret, self.selections = state["actual"], state["caret_offset"], state["selections"]
+        with self.assertRaisesRegex(AssertionError, "unexpected character caret"):
+            self.edit_state(node, "gateway🐈x", [], caret=8, selections=[[8, 9]])
+        self.edit_state(node, "gateway🐈x", [], caret=9, selections=[[8, 9]])
+
     def test_three_row_lazy_cache_uses_returned_refs_when_indexed_children_are_null(self):
         observations = []
         found = self.lookup(trace=SimpleNamespace(tree=observations.append))

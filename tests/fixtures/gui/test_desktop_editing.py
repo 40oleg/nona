@@ -50,7 +50,8 @@ class Editing(unittest.TestCase):
             self.assertEqual(calls[-1][2], dict(caret=len(expected), selections=[]))
 
     def test_both_physical_backends_support_end_selection_and_replacement_keys(self):
-        for names, codes in [(('End',), [107]), (('shift', 'Left'), [42, 105]),
+        for names, codes in [(('End',), [107]), (('Left',), [105]),
+                             (('shift', 'Right'), [42, 106]), (('shift', 'Left'), [42, 105]),
                              (('7',), [8]), (('8',), [9])]:
             for backend in ["x11", "wayland"]:
                 with self.subTest(backend=backend, names=names):
