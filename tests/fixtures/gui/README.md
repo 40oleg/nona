@@ -100,12 +100,24 @@ NONA_WESTON_SCALE_TEST=1 python3 -m unittest discover -s tests/fixtures/gui -p t
 The native probe is skipped by default on display-free hosts; a skip is no native
 pass. It neither replaces the Nona application matrix nor alters its deadlines.
 
+For chooser three, the full application uses ordinary desktop operation on both
+backends: Cancel the owned modal, observe its null result and continued
+timer/Promise/stdout progress, then observe the still-mapped original
+slot/session/surface before requesting native parent close. X11 retains
+`wmctrl -i -c`; Wayland retains Weston's real desktop-surface close request.
+`input.json` records `cancel-before-close` and the observed sequence boundaries.
+Acceptance requires an application close, the next session's mapped native
+lifetime and renewed background delivery before request four. Request four still
+disposes the parent while its chooser is pending. See the
+[failure evidence and GTK modality distinction](../../../docs/gui.md#native-desktop-parent-close-after-chooser-three-664).
+
 Stage 3's `controls.mjs` and `drive-controls.py` exercise native controls,
 AT-SPI roles/names, Unicode text, folder selection/cancellation and close/reopen
 with background timers, Promises and child stdout. X11 additionally injects
 pointer and keyboard input through XTest/xdotool, including GTK simple-IM
-composition commit/cancellation across redraws. The chooser checks cover modal
-background progress and parent disposal before late completion. The driver
+composition commit/cancellation across redraws. The chooser checks retain public
+programmatic close/reopen while request three is pending, modal background
+progress and parent disposal before late completion. The driver
 retains raw output, accessibility snapshots and an injected-input trace per
 backend/scale/GC mode under
 `work/gui-evidence/controls-*`. These are configured tests, not a claim that

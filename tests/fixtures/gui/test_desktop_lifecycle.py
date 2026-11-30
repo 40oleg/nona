@@ -27,9 +27,14 @@ class Lifecycle(unittest.TestCase):
         pending = events[:modal+1]
         if completed:
             pending.append(next(e for e in events if e["type"] == "chooser-result" and e["request"] == 3))
-        if ordering == "old-mapped-session":
+        if ordering in ["old-mapped-session", "wrong-mapped-session", "foreign-mapped-process"]:
             surface = next(e for e in events if e["type"] == "surface" and e["slot"] == 1)
-            surface.update(slot=0, session=1)
+            surface.update({"old-mapped-session": dict(slot=0, session=1),
+                            "wrong-mapped-session": dict(session=3), "foreign-mapped-process": dict(pid=99)}[ordering])
+        if ordering in ["changed-parent", "stale-parent", "unmapped-parent"]:
+            surface = next(e for e in reversed(events[:boundary]) if e["type"] == "surface")
+            surface.update({"changed-parent": dict(surface="other"), "stale-parent": dict(seq=1),
+                            "unmapped-parent": dict(mapped=False)}[ordering])
         if ordering == "same-demo-session":
             next(e for e in events if e["type"] == "reopen")["session"] = 1
         if ordering == "selected":
@@ -40,26 +45,27 @@ class Lifecycle(unittest.TestCase):
             events = [e for e in events if not (e["type"] == "stdout" and e["seq"] > events[boundary]["seq"])]
         calls, inputs = [], []
         cancelled = False
-        wm_closed = False
+        native_closed = False
+        def close_native():
+            nonlocal native_closed
+            if failed: raise RuntimeError("native close failed")
+            self.assertTrue(any(e["type"] == "chooser-after" and e["request"] == 3 for e in pending), "close preceded settled cancellation")
+            native_closed = True
+            pending[:] = events
         def run(command, **kwargs):
-            nonlocal wm_closed
             calls.append(command)
             if command[:2] == ["xdotool", "search"]:
-                return SimpleNamespace(stdout="999\n" if wrong_parent else ("4194400\n" if wm_closed else "4194308\n"))
+                return SimpleNamespace(stdout="999\n" if wrong_parent else ("4194400\n" if native_closed else "4194308\n"))
             if command[:2] == ["xdotool", "getwindowpid"]: return SimpleNamespace(stdout="42\n")
             if command[:2] == ["xdotool", "getwindowname"]: return SimpleNamespace(stdout="Nona desktop acceptance\n")
             if command[0] == "xprop": return SimpleNamespace(stdout="WM_PROTOCOLS(ATOM): " + ("WM_DELETE_WINDOW" if protocol else "_NET_WM_PING"))
             if command[0] == "wmctrl":
-                if failed: raise RuntimeError("WM close failed")
-                self.assertTrue(any(e["type"] == "chooser-after" and e["request"] == 3 for e in pending), "X11 close preceded settled cancellation")
-                wm_closed = True
-                pending[:] = events
+                close_native()
                 return SimpleNamespace(returncode=0)
             self.fail("unexpected operation: " + str(command))
         def weston(command):
             calls.append(command)
-            self.assertFalse(any(e["type"] == "chooser-result" and e["request"] == 3 for e in pending))
-            pending[:] = events
+            close_native()
             return "ok"
         def action(name):
             nonlocal cancelled
@@ -69,26 +75,31 @@ class Lifecycle(unittest.TestCase):
             cancelled = True
         def observe(check, description):
             value = check()
-            if not value and cancelled and not unsettled and not wm_closed:
+            if not value and cancelled and not unsettled and not native_closed:
                 pending[:] = events[:boundary]
                 value = check()
             self.assertTrue(value, description)
             return value
         self.calls, self.inputs = calls, inputs
-        return desktop.close_pending_parent(backend, "4194308", 42, lambda: pending, observe, run, weston, inputs, action)
+        return desktop.close_pending_parent(backend, "4194308" if backend == "x11" else None,
+                                            42, lambda: pending, observe, run, weston, inputs, action)
 
-    def test_x11_cancels_and_observes_settlement_before_original_parent_wm_close(self):
-        self.close()
-        self.assertEqual([c for c in self.calls if c[0] == "wmctrl"], [["wmctrl", "-i", "-c", "4194308"]])
+    def check_delivery(self):
         delivery = self.inputs[-1]
-        self.assertEqual(delivery["window"], "4194308")
         self.assertLess(delivery["cancel_after_seq"], delivery["result_seq"])
         self.assertLess(delivery["result_seq"], delivery["settled_seq"])
-        self.assertLessEqual(delivery["settled_seq"], delivery["after_seq"])
+        self.assertLess(delivery["settled_seq"], delivery["parent_seq"])
+        self.assertLessEqual(delivery["parent_seq"], delivery["after_seq"])
         self.assertLess(delivery["after_seq"], delivery["close_seq"])
         self.assertNotEqual(delivery["parent"], delivery["reopened"])
         self.assertEqual(self.inputs[0], dict(accessibility_action="Cancel"))
         self.assertEqual(delivery["ordering"], "cancel-before-close")
+
+    def test_x11_cancels_and_observes_settlement_before_original_parent_wm_close(self):
+        self.close()
+        self.check_delivery()
+        self.assertEqual([c for c in self.calls if c[0] == "wmctrl"], [["wmctrl", "-i", "-c", "4194308"]])
+        self.assertEqual(self.inputs[-1]["window"], "4194308")
 
     def test_precompleted_chooser_wrong_parent_or_missing_delete_protocol_cannot_receive_close(self):
         for options in [dict(completed=True), dict(wrong_parent=True), dict(protocol=False)]:
@@ -97,26 +108,37 @@ class Lifecycle(unittest.TestCase):
             self.assertFalse(any(i.get("close_parent") for i in self.inputs))
 
     def test_failed_window_operation_cannot_write_a_close_receipt(self):
-        with self.assertRaisesRegex(RuntimeError, "WM close failed"): self.close(failed=True)
-        self.assertFalse(any(i.get("close_parent") for i in self.inputs))
-
-    def test_failed_cancel_or_unsettled_chooser_cannot_request_wm_close(self):
-        for options in [dict(cancel_failed=True), dict(unsettled=True), dict(ordering="selected")]:
-            with self.subTest(options=options), self.assertRaises((RuntimeError, AssertionError)):
-                self.close(**options)
-            self.assertFalse(any(c[0] == "wmctrl" for c in self.calls))
+        for backend in ["x11", "wayland"]:
+            with self.subTest(backend=backend), self.assertRaisesRegex(RuntimeError, "native close failed"):
+                self.close(backend, failed=True)
             self.assertFalse(any(i.get("close_parent") for i in self.inputs))
 
+    def test_failed_cancel_or_unsettled_chooser_cannot_request_native_close(self):
+        for backend in ["x11", "wayland"]:
+            for options in [dict(cancel_failed=True), dict(unsettled=True), dict(completed=True), dict(ordering="selected")]:
+                with self.subTest(backend=backend, options=options), self.assertRaises((RuntimeError, AssertionError)):
+                    self.close(backend, **options)
+                self.assertFalse(any(i.get("close_parent") for i in self.inputs))
+
+    def test_original_surface_must_still_be_mapped_after_cancellation_before_native_close(self):
+        for backend in ["x11", "wayland"]:
+            for ordering in ["changed-parent", "stale-parent", "unmapped-parent"]:
+                with self.subTest(backend=backend, ordering=ordering), self.assertRaises(AssertionError):
+                    self.close(backend, ordering=ordering)
+                self.assertFalse(any(i.get("close_parent") for i in self.inputs))
+
     def test_adverse_ordering_cannot_produce_a_reopened_receipt(self):
-        for ordering in ["old-mapped-session", "same-demo-session", "stuck", "no-background"]:
-            with self.subTest(ordering=ordering), self.assertRaises(AssertionError): self.close(ordering=ordering)
+        for backend in ["x11", "wayland"]:
+            for ordering in ["old-mapped-session", "wrong-mapped-session", "foreign-mapped-process", "same-demo-session", "stuck", "no-background"]:
+                with self.subTest(backend=backend, ordering=ordering), self.assertRaises(AssertionError):
+                    self.close(backend, ordering=ordering)
 
     def test_wayland_keeps_its_compositor_close(self):
         self.close("wayland")
-        self.assertEqual(self.calls, ["close"])
+        self.check_delivery()
+        self.assertEqual(self.calls, [["action", "Cancel"], "close"])
         self.assertEqual(self.inputs[-1]["transport"], "weston-desktop-close")
-        self.assertLess(self.inputs[-1]["close_seq"], self.inputs[-1]["result_seq"])
-        self.assertEqual(self.inputs[-1]["ordering"], "close-while-pending")
+        self.assertEqual(self.inputs[-1]["compositor_reply"], "ok")
 
 
 if __name__ == "__main__": unittest.main()

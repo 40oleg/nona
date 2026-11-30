@@ -190,17 +190,13 @@ def validate_chooser_lifecycle(events, backend):
             assert phases[request-1][3]["seq"] < opened["seq"], "overlapping chooser requests"
         phases[request] = (opened, modal, result, after)
     opened, modal, result, after = phases[3]
-    if backend == "x11":
-        # GTK's fallback dialog can grab modal input and suppress parent WM
-        # close. The ordinary desktop dismisses it first, unlike controls.mjs's
-        # separate application-owned close with a pending chooser.
-        assert after["seq"] < closed["seq"], "request three requires settled cancellation before X11 parent close"
-    else:
-        assert modal["seq"] < closed["seq"] < result["seq"], "request three requires a pending parent close"
+    # Both ordinary desktops respect GTK modality. The controls fixture retains
+    # the separate public programmatic close with a pending chooser.
+    assert after["seq"] < closed["seq"], "request three requires settled cancellation before native parent close"
     assert opened["session"] == closed["session"] and reopened["session"] == closed["session"] + 1, "close/reopen session mismatch"
     assert closed["seq"] < reopened["seq"] < phases[4][0]["seq"], "close/reopen order"
     for request in range(1, 5):
-        expected_session = closed["session"] if request < 3 or (request == 3 and backend == "x11") else reopened["session"]
+        expected_session = closed["session"] if request < 4 else reopened["session"]
         assert phases[request][2]["session"] == phases[request][3]["session"] == expected_session, "chooser completion session mismatch"
         assert phases[request][0]["session"] == phases[request][1]["session"] == (
             closed["session"] if request < 4 else reopened["session"]), "chooser parent session mismatch"
@@ -212,6 +208,7 @@ def validate_chooser_lifecycle(events, backend):
     # new lifetime even then; a late observation of the old session cannot pass.
     mapped = next((e for e in events if observed_surface(e, backend)
                    and reopened["seq"] < e["seq"] < opened4["seq"]
+                   and e["pid"] == closed["pid"] and e["session"] == reopened["session"]
                    and (e["slot"], e["session"]) != (first["slot"], first["session"])), None)
     assert mapped, "reopened surface missing before request four"
     assert reopened_progress(events, closed, reopened, opened4["seq"]), "missing reopened background timer/Promise/stdout delivery"

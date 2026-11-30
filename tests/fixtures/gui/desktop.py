@@ -212,32 +212,35 @@ def close_pending_parent(backend, original_wid, pid, events, observe, run, westo
         return before, opened
     before, opened = pending()
     parent = next(e for e in before if observed_surface(e, backend))
+    assert parent["pid"] == pid and parent["session"] == opened["session"], "chooser three changed original parent session"
     receipt = dict(close_parent=True, transport="wmctrl" if backend == "x11" else "weston-desktop-close",
                    window=original_wid, parent=[parent[k] for k in ["slot", "session", "surface"]],
-                   ordering="cancel-before-close" if backend == "x11" else "close-while-pending")
+                   ordering="cancel-before-close")
     if backend == "x11":
         assert x11_parent(pid, run) == original_wid, "original parent changed before close"
-        # Respect the fallback dialog's GTK modal grab. Cancel the actual owned
-        # chooser, observe its completion and background progress, then request
-        # normal WM close of the still-live original parent.
-        before, opened = pending()
-        receipt["cancel_after_seq"] = before[-1]["seq"]
-        action("Cancel")
-        result = observe(lambda: next((e for e in events() if e["type"] == "chooser-result" and e["request"] == 3
-                         and e["seq"] > receipt["cancel_after_seq"]), None), "chooser three cancellation settled")
-        assert result["folder"] is None and result["session"] == opened["session"] and result["pid"] == pid, "chooser three was not cancelled on original parent"
-        settled = observe(lambda: next((e for e in events() if e["type"] == "chooser-after" and e["request"] == 3
-                          and e["seq"] > result["seq"]), None), "progress after chooser three cancellation")
-        assert settled["progress"] and settled["session"] == opened["session"] and settled["pid"] == pid \
-            and all(settled[k] > result[k] for k in ["ticks", "jobs", "lines"]), "chooser three cancellation did not settle with progress"
-        receipt.update(result_seq=result["seq"], settled_seq=settled["seq"])
+    # GTK's modal grab can suppress native parent delete events on either
+    # backend. Dismiss the owned chooser before normal desktop parent close;
+    # controls.mjs separately exercises public programmatic close while pending.
+    before, opened = pending()
+    receipt["cancel_after_seq"] = before[-1]["seq"]
+    action("Cancel")
+    result = observe(lambda: next((e for e in events() if e["type"] == "chooser-result" and e["request"] == 3
+                     and e["seq"] > receipt["cancel_after_seq"]), None), "chooser three cancellation settled")
+    assert result["folder"] is None and result["session"] == opened["session"] and result["pid"] == pid, "chooser three was not cancelled on original parent"
+    settled = observe(lambda: next((e for e in events() if e["type"] == "chooser-after" and e["request"] == 3
+                      and e["seq"] > result["seq"]), None), "progress after chooser three cancellation")
+    assert settled["progress"] and settled["session"] == opened["session"] and settled["pid"] == pid \
+        and all(settled[k] > result[k] for k in ["ticks", "jobs", "lines"]), "chooser three cancellation did not settle with progress"
+    mapped = observe(lambda: next((e for e in reversed(events()) if observed_surface(e, backend)
+                     and e["seq"] > settled["seq"]), None), "original parent still mapped after cancellation")
+    assert all(mapped[k] == parent[k] for k in ["pid", "slot", "session", "surface"]), "original parent changed after cancellation"
+    receipt.update(result_seq=result["seq"], settled_seq=settled["seq"], parent_seq=mapped["seq"])
+    if backend == "x11":
         assert x11_parent(pid, run) == original_wid, "original parent changed after cancellation"
         protocols = run(["xprop", "-id", original_wid, "WM_PROTOCOLS"], capture_output=True, text=True).stdout
         assert "WM_DELETE_WINDOW" in protocols, "parent does not support normal WM close"
-        before = events()
-        assert not any(e["type"] in ["close", "reopen", "dispose-pending"] for e in before), "parent closed before WM request"
-    else:
-        before, opened = pending()
+    before = events()
+    assert not any(e["type"] in ["close", "reopen", "dispose-pending"] for e in before), "parent closed before native request"
     receipt["after_seq"] = before[-1]["seq"]
     if backend == "x11":
         run(["wmctrl", "-i", "-c", original_wid])
@@ -248,16 +251,12 @@ def close_pending_parent(backend, original_wid, pid, events, observe, run, westo
                      and e["seq"] > receipt["after_seq"]), None), "native parent close after desktop request")
     assert closed["session"] == opened["session"] and closed["pid"] == pid, "closed another parent session"
     receipt["close_seq"] = closed["seq"]
-    if backend == "wayland":
-        result = observe(lambda: next((e for e in events() if e["type"] == "chooser-result" and e["request"] == 3), None),
-                         "chooser three cancelled by compositor parent close")
-        assert result["seq"] > closed["seq"] and result["folder"] is None, "chooser three completed before parent close"
-        receipt["result_seq"] = result["seq"]
     reopened = observe(lambda: next((e for e in events() if e["type"] == "reopen" and e["seq"] > closed["seq"]), None),
                        "window reopen after chooser close")
     assert reopened["session"] == closed["session"] + 1 and reopened["pid"] == pid, "parent did not enter a new session"
     surface = observe(lambda: next((e for e in events() if observed_surface(e, backend)
-                      and e["seq"] > reopened["seq"] and (e["slot"], e["session"]) != (parent["slot"], parent["session"])), None),
+                      and e["seq"] > reopened["seq"] and e["pid"] == pid and e["session"] == reopened["session"]
+                      and (e["slot"], e["session"]) != (parent["slot"], parent["session"])), None),
                       "reopened mapped surface")
     receipt.update(reopen_seq=reopened["seq"], reopened=[surface[k] for k in ["slot", "session", "surface"]])
     if backend == "x11":
@@ -591,7 +590,7 @@ def drive(args):
                     if request < 3:
                         action("Select" if request == 1 else "Cancel")
                     elif request == 3:
-                        if args.backend == "x11": validate_input(accessible("Nona workspace", "dialog"))
+                        validate_input(accessible("Nona workspace", "dialog"))
                         close_pending_parent(args.backend, original_wid, app.pid, events, observe, run, weston, inputs, action)
                         screenshot("reopened")
                     # Request four disposes its parent with chooser/stdout/timer work pending.

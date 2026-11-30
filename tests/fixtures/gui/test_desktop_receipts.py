@@ -28,22 +28,16 @@ def receipt(backend="wayland"):
             add("scale", scaleFactor=2)
             add("surface", **dict(surface, scaleFactor=2))
             add("surface", **dict(surface, scaleFactor=2, frame=11, presentationTime=101))
-            if backend == "wayland":
-                add("close")
-                session = 2
         if request == 4:
             add("dispose-pending")
         add("chooser-result", request=request, folder="/workspace" if request == 1 else None)
-        if request == 3 and backend == "wayland":
-            add("reopen")
-            add("surface", **dict(surface, slot=1, surface="1:3"))
         add("chooser-after", request=request, progress=True)
         if request == 3:
-            if backend == "x11":
-                add("close")
-                session = 2
-                add("reopen")
-                add("surface", **dict(surface, slot=1, surface="1:3"))
+            add("surface", **dict(surface, scaleFactor=2))
+            add("close")
+            session = 2
+            add("reopen")
+            add("surface", **dict(surface, slot=1, surface="1:3"))
             for kind in ["timer", "promise", "stdout"]:
                 add(kind)
     add("stdout", disposed=True)
@@ -143,35 +137,24 @@ class Receipts(unittest.TestCase):
             next(e for e in events if e["type"] == kind)[field] = value
             with self.subTest(kind=kind), self.assertRaises(AssertionError): self.check(events)
 
-    def test_x11_cancel_settles_before_real_parent_close_and_wayland_closes_pending(self):
+    def test_both_desktops_cancel_and_settle_before_real_parent_close(self):
         from desktop_receipts import validate_chooser_lifecycle
         for backend in ["x11", "wayland"]:
             with self.subTest(backend=backend):
                 validate_chooser_lifecycle(receipt(backend), backend)
 
-    def test_wayland_does_not_accept_x11_cancellation_order(self):
+    def test_neither_desktop_accepts_close_before_cancellation_or_settlement(self):
         from desktop_receipts import validate_chooser_lifecycle
-        with self.assertRaisesRegex(AssertionError, "pending parent close"):
-            validate_chooser_lifecycle(receipt("x11"), "wayland")
-
-    def test_x11_does_not_claim_pending_parent_close_or_unsettled_cancellation(self):
-        from desktop_receipts import validate_chooser_lifecycle
-        with self.assertRaisesRegex(AssertionError, "settled cancellation"):
-            validate_chooser_lifecycle(receipt(), "x11")
-        events = receipt("x11")
-        after = next(e for e in events if e["type"] == "chooser-after" and e["request"] == 3)
-        after["seq"] = next(e["seq"] for e in events if e["type"] == "close") + 1
-        with self.assertRaisesRegex(AssertionError, "settled cancellation"):
-            validate_chooser_lifecycle(events, "x11")
-
-    def test_cancel_then_close_is_not_a_wayland_pending_parent_close(self):
-        events = receipt()
-        result = next(e for e in events if e["type"] == "chooser-result" and e["request"] == 3)
-        events.remove(result)
-        events.insert(next(i for i, e in enumerate(events) if e["type"] == "close"), result)
-        for i, event in enumerate(events): event["seq"] = i + 1
-        with self.assertRaisesRegex(AssertionError, "pending parent close"):
-            self.check(events)
+        for backend in ["x11", "wayland"]:
+            for boundary in ["chooser-result", "chooser-after"]:
+                events = receipt(backend)
+                closed = next(e for e in events if e["type"] == "close")
+                events.remove(closed)
+                index = next(i for i, e in enumerate(events) if e["type"] == boundary and e.get("request") == 3)
+                events.insert(index, closed)
+                for i, event in enumerate(events): event["seq"] = i + 1
+                with self.subTest(backend=backend, boundary=boundary), self.assertRaisesRegex(AssertionError, "settled cancellation"):
+                    validate_chooser_lifecycle(events, backend)
 
     def test_disposal_must_happen_during_request_four_after_modal_progress(self):
         from desktop_receipts import validate_chooser_lifecycle
@@ -222,6 +205,15 @@ class Receipts(unittest.TestCase):
         mapped.update(slot=0, session=1)
         with self.assertRaisesRegex(AssertionError, "reopened surface missing"):
             self.check(events)
+
+    def test_reopened_mapping_must_match_the_reopened_session_and_process(self):
+        from desktop_receipts import validate_chooser_lifecycle
+        for backend in ["x11", "wayland"]:
+            for field, value in [("session", 1), ("session", 3), ("pid", 99)]:
+                events = receipt(backend)
+                next(e for e in events if e["type"] == "surface" and e["slot"] == 1)[field] = value
+                with self.subTest(backend=backend, field=field, value=value), self.assertRaisesRegex(AssertionError, "reopened surface missing"):
+                    validate_chooser_lifecycle(events, backend)
 
     def test_each_backend_requires_background_delivery_after_reopen_before_request_four(self):
         from desktop_receipts import validate_chooser_lifecycle
