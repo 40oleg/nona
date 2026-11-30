@@ -65,9 +65,27 @@ export function scenePacket(result, session) {
 // intrinsic height. Reuse geometry only while that count and UTF-8 storage fit.
 // The copy remains a candidate until native recording succeeds (rollback).
 export function textScenePacket(result, previous, element, text) {
-    const records = result.textRecords.get(element),
-        lines = text.split("\n");
-    if (!records || records.length !== lines.length) return null;
+    const records = result.textRecords.get(element);
+    if (!records) return null;
+    // The common label redraw needs neither a line array nor a map callback.
+    // Keep native UTF-8 encoding and a fresh candidate: the committed packet
+    // must remain unchanged if recording fails.
+    if (records.length === 1 && !text.includes("\n")) {
+        const record = records[0],
+            encoded = sceneEncoder.encode(text);
+        if (!record.textCapacity || encoded.length + 1 > record.textCapacity)
+            return null;
+        const packet = new Uint32Array(previous.length),
+            raw = new Uint8Array(packet.buffer),
+            offset = record.offsets[0];
+        packet.set(previous);
+        raw.set(encoded, offset);
+        raw[offset + encoded.length] = 0;
+        packet[12] = 1;
+        return packet;
+    }
+    const lines = text.split("\n");
+    if (records.length !== lines.length) return null;
     const encoded = lines.map((line) => sceneEncoder.encode(line));
     for (let i = 0; i < records.length; i++)
         if (

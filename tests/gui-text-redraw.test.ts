@@ -1,0 +1,279 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { guiManagedSource } from "./helpers/gui-native.js";
+
+// Managed work counts, not native latency: execute the real controls fixture's
+// background callback and update/render/encoder path, replacing only OS edges
+// and scheduling. The hosted fixture, real child and acceptance clocks stay intact.
+function controls() {
+    let count = false,
+        failure = false,
+        onRecord: (() => void) | undefined;
+    const work = {
+        splits: 0,
+        maps: 0,
+        mappedLines: 0,
+        dispatchSearches: 0,
+        encodes: 0,
+        encodedBytes: 0,
+        recordings: 0,
+    };
+    class Encoder extends TextEncoder {
+        override encode(text?: string) {
+            const bytes = super.encode(text);
+            if (count) {
+                work.encodes++;
+                work.encodedBytes += bytes.length;
+            }
+            return bytes;
+        }
+    }
+    const context: any = {
+        TextEncoder: Encoder,
+        TextDecoder,
+        performance: { now: () => 0 },
+        process: { execPath: "/app/demo", env: {}, exit() {} },
+        console: { log() {}, error() {} },
+        setTimeout() {
+            return 1;
+        },
+        clearTimeout() {},
+        spawn() {
+            return { stdout: { on() {} }, on() {}, kill() {} };
+        },
+        __nonaIoLoop() {},
+        __nonaGui(packet: Uint32Array) {
+            if (packet[0] === 1) {
+                packet[1] = 0;
+                packet[2] = 1;
+            }
+            if (count && packet[0] === 6) {
+                work.recordings++;
+                assert.equal(packet[12], 1, "recording-only native turn");
+                onRecord?.();
+                if (failure) return -6;
+            }
+            return 0;
+        },
+        observe(op: keyof typeof work, n = 1) {
+            if (count) work[op] += n;
+        },
+    };
+    runInNewContext(
+        `
+const split = String.prototype.split, map = Array.prototype.map,
+    includes = Array.prototype.includes;
+String.prototype.split = function(...args) { observe('splits'); return split.apply(this,args); };
+Array.prototype.map = function(...args) { observe('maps'); observe('mappedLines',this.length); return map.apply(this,args); };
+Array.prototype.includes = function(...args) { observe('dispatchSearches'); return includes.apply(this,args); };
+`,
+        context,
+    );
+    const fixture = readFileSync(
+        "tests/fixtures/gui/controls.mjs",
+        "utf8",
+    ).replace(/^import .*;\r?\n/gm, "");
+    runInNewContext(
+        guiManagedSource +
+            "\n" +
+            fixture +
+            `
+globalThis.api = { label, window, state, background, stop };
+`,
+        context,
+    );
+    return {
+        ...context.api,
+        work,
+        measure() {
+            count = true;
+        },
+        fail(value: boolean) {
+            failure = value;
+        },
+        onRecord(callback: () => void) {
+            onRecord = callback;
+        },
+        flush: () => runInNewContext("void 0", context),
+    };
+}
+
+test("GUI repeated controls text redraw avoids generic dispatch and line arrays", async (t) => {
+    const app = controls(),
+        snapshot = app.label.properties,
+        firstPacket = app.window._scenePacket,
+        firstBytes = firstPacket.slice(),
+        scene = app.window._scene,
+        attached = app.window._attached;
+    app.measure();
+    // Job 141653570078: all 63 real redraws use Background 1 .. Background 63.
+    for (let tick = 1; tick <= 63; tick++) {
+        app.background();
+        await app.flush();
+        assert.equal(app.label.properties.text, "Background " + tick);
+        assert.ok(Object.isFrozen(app.label.properties));
+        assert.ok(
+            Buffer.from(app.window._scenePacket.buffer).includes(
+                Buffer.from("Background " + tick + "\0"),
+            ),
+        );
+    }
+    assert.equal(snapshot.text, "Background progress");
+    assert.deepEqual(
+        firstPacket,
+        firstBytes,
+        "committed packet is never edited",
+    );
+    assert.equal(app.window._scene, scene);
+    assert.equal(app.window._attached, attached);
+    t.diagnostic(JSON.stringify(app.work));
+    assert.equal(app.work.recordings, 63);
+    assert.equal(app.work.encodes, 63);
+    assert.equal(app.work.encodedBytes, 810);
+    assert.equal(app.work.splits, 0, "one-line redraw needs no line array");
+    assert.equal(
+        app.work.maps,
+        0,
+        "one-line redraw needs no encoded-line array",
+    );
+    assert.equal(
+        app.work.dispatchSearches,
+        0,
+        "known text needs no property dispatch",
+    );
+    app.stop(0);
+});
+
+test("GUI text getter publication preserves every old snapshot on success and native failure", () => {
+    for (const fail of [false, true]) {
+        const app = controls(),
+            packet = app.window._scenePacket,
+            bytes = packet.slice();
+        let published: any,
+            reads = 0;
+        let candidate: any;
+        app.measure();
+        app.fail(fail);
+        app.onRecord(() => {
+            candidate = app.label.properties;
+        });
+        const update = () =>
+            app.label.update({
+                get text() {
+                    reads++;
+                    published = app.label.properties;
+                    return "new";
+                },
+            });
+        if (fail) assert.throws(update, /scene update failed/);
+        else update();
+        assert.equal(reads, 1);
+        assert.ok(Object.isFrozen(published));
+        assert.equal(published.text, "Background progress");
+        assert.ok(Object.isFrozen(candidate));
+        assert.equal(
+            candidate.text,
+            "new",
+            "even a failed published candidate keeps its value",
+        );
+        assert.deepEqual(packet, bytes);
+        assert.equal(
+            app.label.properties.text,
+            fail ? "Background progress" : "new",
+        );
+        if (fail) {
+            assert.equal(app.label.properties, published);
+            assert.equal(app.window._scenePacket, packet);
+        } else assert.notEqual(app.label.properties, published);
+        app.fail(false);
+        app.onRecord(() => {});
+        app.label.update({ text: "retry" });
+        assert.equal(published.text, "Background progress");
+        assert.equal(
+            candidate.text,
+            "new",
+            "later updates cannot reuse a published candidate",
+        );
+        assert.equal(app.label.properties.text, "retry");
+        app.stop(0);
+    }
+});
+
+function packetTexts(packet: Uint32Array) {
+    const view = new DataView(packet.buffer),
+        raw = new Uint8Array(packet.buffer),
+        result: string[] = [];
+    for (let i = 0; i < packet[10]!; i++) {
+        const start = 640 + i * 128;
+        if (view.getUint32(start, true) !== 6) continue;
+        const offset = view.getUint32(start + 4, true);
+        let end = offset;
+        while (raw[end]) end++;
+        result.push(
+            offset ? new TextDecoder().decode(raw.subarray(offset, end)) : "",
+        );
+    }
+    return result;
+}
+
+test("GUI single-line redraw validates strings and uses UTF-8 capacity including the terminator", () => {
+    const app = controls(),
+        original = app.label.properties,
+        committed = app.window._scenePacket;
+    for (const text of [null, 1, {}, "bad\0text", "x".repeat(65536)]) {
+        assert.throws(() => app.label.update({ text }), /GUI string/);
+        assert.equal(app.label.properties, original);
+        assert.equal(app.window._scenePacket, committed);
+    }
+    for (const patch of [
+        ["text"],
+        { text: "ok", unknown: true },
+        { text: "ok", fontSize: 0 },
+    ]) {
+        assert.throws(() => app.label.update(patch));
+        assert.equal(app.label.properties, original);
+        assert.equal(app.window._scenePacket, committed);
+    }
+    // Initial "Background progress" has a 19-byte payload plus its NUL slot.
+    for (const [text, decoded] of [
+        ["", ""],
+        ["é 🐈", "é 🐈"],
+        ["\ud800", "�"],
+        ["é".repeat(9) + "a", "é".repeat(9) + "a"],
+    ]) {
+        app.label.update({ text });
+        assert.equal(app.window._scenePacket[12], 1);
+        assert.deepEqual(packetTexts(app.window._scenePacket), [decoded]);
+    }
+    app.label.update({ text: "é".repeat(10) });
+    assert.equal(
+        app.window._scenePacket[12],
+        0,
+        "20 UTF-8 bytes require growth",
+    );
+    assert.deepEqual(packetTexts(app.window._scenePacket), ["é".repeat(10)]);
+    app.label.update({ text: "a\nb" });
+    assert.equal(
+        app.window._scenePacket[12],
+        0,
+        "changed line count rebuilds layout",
+    );
+    app.label.update({ text: "c\n" });
+    assert.equal(
+        app.window._scenePacket[12],
+        1,
+        "multiline path still reuses slots",
+    );
+    assert.deepEqual(packetTexts(app.window._scenePacket), ["c", ""]);
+    app.label.update({ text: "short" });
+    assert.equal(
+        app.window._scenePacket[12],
+        0,
+        "two lines to one rebuilds layout",
+    );
+    assert.deepEqual(packetTexts(app.window._scenePacket), ["short"]);
+    assert.equal(original.text, "Background progress");
+    app.stop(0);
+});

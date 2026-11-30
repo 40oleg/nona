@@ -247,6 +247,15 @@ recording, packet, properties and controls. Text storage growth or line-count
 changes use the full transaction. See the managed and native CPU regressions in
 [gui-controls.test.ts](../tests/gui-controls.test.ts).
 
+The single-line path validates the new string directly, copies the previous
+properties before invoking a patch getter, and encodes without temporary line
+arrays. It still creates a new properties object and a candidate packet on every
+update: any snapshot published during a getter or failed native recording keeps
+its own value. The managed operation-count regression in
+[gui-text-redraw.test.ts](../tests/gui-text-redraw.test.ts) replays the controls
+fixture's background callback; companion tests cover snapshots and UTF-8
+boundaries. These checks measure managed work, not native latency.
+
 Close disconnects draw entry and clears recording ownership before widget
 destruction; stale draw-area identities are ignored. All graphics/callbacks
 remain on the main runtime thread and perform no managed allocation. Future

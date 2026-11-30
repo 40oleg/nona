@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Reduce retained single-line text redraw work with direct text validation and
+  packet encoding, avoiding generic property dispatch and temporary line arrays.
+  Preserve immutable snapshots, UTF-8 capacity checks and transactional native
+  recording; hosted forced-GC deadline acceptance remains pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce synchronous desktop log retention work by validating every line while
   constructing only the retained last 28, trimming history once per delivery.
   Preserve UTF-8/CRLF/EOF semantics, line limits, real text recordings and all

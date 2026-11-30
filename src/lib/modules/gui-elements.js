@@ -162,6 +162,18 @@ function properties(kind, input, previous, keys) {
     const out = previous
         ? { ...previous }
         : { ...defaultProperties, role: controlRoles[kind] || "" };
+    // A text-only patch cannot change the already validated sizing fields.
+    // Copy before reading text: its getter can publish the old snapshot or
+    // reenter rendering. Never mutate that object, even on native failure.
+    if (
+        previous &&
+        kind === "text" &&
+        keys.length === 1 &&
+        keys[0] === "text"
+    ) {
+        out.text = string(input.text);
+        return out;
+    }
     for (const key of keys || Object.keys(input)) {
         const value = input[key];
         if (numeric.includes(key)) {
