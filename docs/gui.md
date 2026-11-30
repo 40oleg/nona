@@ -2103,6 +2103,74 @@ child/GTK controls bridge, full X11/Wayland matrix, GC/platform rows and indepen
 desktop trace must run hosted with original workloads, deadlines and assertions.
 No new native acceptance result is claimed.
 
+#### Genuine post-stdout scroll work (#664)
+
+The owner-supplied verified failures recur after the original real Scroll log
+activation, rather than an accessibility query failure:
+
+- `19c640ee`, job `141891000034`, archive `15385945943`, SHA-256
+  `54c75e0aa7c863c38cc2b6e3a0a7adf8450703db142bfef2b2b8f9209848c2d2`:
+  177 live queries passed in 1.953 s, followed by physical Return/Space, real
+  U+1F408 commit/cancellation and selected-suffix replacement. The verified
+  XTest pointer path clicked Scroll log at window position `[216,834]`.
+  Activation seq118 was at application +98.883 s with 573 child lines and
+  17 timers/promises. The independent ready observation bounds activation to
+  approximately 547380 monotonic ms, leaving at least 5.8 s in the original
+  545208–553208 ms offset-observation interval. No AT-SPI errors were reported.
+- `ae81d50c`, job `141940438655`, archive `15393363736`, SHA-256
+  `b876ce4da3de734878903f509c7c07a86550e0604225411436c70be7560849e4`:
+  all 177 queries passed in 1.589 s and the same editing/composition steps
+  passed. Activation seq118 was at +101.595 s with 589 child lines. Ready at
+  +39.966 s, independently observed at 131982 monotonic ms, bounds activation
+  to at most 193611 ms within the original 191323–199323 ms wait. More than
+  5.7 s remained, with zero intervening post-scroll receipts.
+
+Neither receipt measures a particular layout/encoder/native function's duration.
+The subsequent `4628c876` controls dispatch/text repair is preserved. Source
+replays of `19c640ee`, `ae81d50c` and `4628c876` all execute the identical full
+scroll path: 5829 application/renderer statements plus 5106 statements in the
+pinned production typed setter, 194 setter calls and 41 UTF-8 encodings. Earlier
+cold/warm text packet optimizations do not apply to `scrollY`.
+
+The [source comparison](../tests/gui-render-service.test.ts) executes the actual
+sample stdout callback through 589 lines, leaving its real 28-line retained tail,
+then updates the entry/status with Unicode and calls the unchanged `scrollLog`.
+Its independent reference forces a fresh full render. The measured full path
+repeats 48 recursive intrinsic measurements, 36 color conversions (108 `parseInt`
+calls, including each log line), and 41 encodings despite the packet-local
+encoding map sharing fonts. Packet serialization and selected typed-setter
+preparation dominate **source statement work**; this does not rank elapsed
+native allocation, shaping, copying or forced-GC time. No cache or color/parser
+change is justified separately by that evidence.
+
+The writer now reuses the committed scene for the conservative text-leaf scroll
+case specified in the [transaction contract](gui-elements.md#trees-and-transactions).
+It copies the packet once and patches every affected leaf's complete paint range,
+without remeasurement, encoding or control reconciliation. It retains exact
+full-layout arithmetic rather than accumulating deltas. The new full renderer
+also records the bounded reuse metadata, so its cost is reported separately:
+
+| Same post-stdout scroll work     | Earlier full path | Current fresh full render | Retained scroll |
+| -------------------------------- | ----------------: | ------------------------: | --------------: |
+| Application/renderer statements  |              5829 |                      5960 |             292 |
+| Selected typed-setter statements |              5106 |                      5106 |              26 |
+| Typed setter calls               |               194 |                       194 |               1 |
+| UTF-8 encodings                  |                41 |                        41 |               0 |
+| Color component parses           |               108 |                       108 |               0 |
+| Full layouts                     |                 1 |                         1 |               0 |
+
+The combined modeled work falls from 10935 (earlier full) or 11066 (current
+fresh full) to 318 statements, approximately 97%. The one bulk copy still copies
+the whole retained packet (13964 bytes in this replay). Every line still reaches
+the synchronous native recorder; no receipt is emitted before the real update.
+A separate source delivery test drives the real sample guard through the event
+dispatcher and observes activation before recording and the scroll receipt only
+after publication. It substitutes the native boundary, not a physical click.
+All native/full gates, real click and async workloads, offset 104, event order and
+observation deadlines remain unchanged. These numbers establish source work
+reduction only. Canonical X11 scale-2 forced-GC and the full hosted native matrix
+still need passing receipts before the defect or #664 can be called resolved.
+
 | Acceptance evidence                                                           | Current result                           |
 | ----------------------------------------------------------------------------- | ---------------------------------------- |
 | Ubuntu 24.04 X11/Xvfb, scales 1 and 2, both GC modes                          | Pending hosted receipts                  |

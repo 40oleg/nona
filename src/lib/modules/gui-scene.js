@@ -22,6 +22,17 @@ function assetPath(value) {
     const executable = process.execPath;
     return executable.slice(0, executable.lastIndexOf("/") + 1) + value;
 }
+// Logical clipping shared by full layout and retained scroll candidates.
+export function sceneClip(clip, x, y, width, height) {
+    const left = Math.max(clip.x, x),
+        top = Math.max(clip.y, y);
+    return {
+        x: left,
+        y: top,
+        width: Math.max(0, Math.min(clip.x + clip.width, x + width) - left),
+        height: Math.max(0, Math.min(clip.y + clip.height, y + height) - top),
+    };
+}
 export function scenePacket(result, session) {
     serviceScene();
     for (const c of result.controls || []) result.commands.push(c);
@@ -97,6 +108,14 @@ export function scenePacket(result, session) {
         const first = records[0],
             last = records[records.length - 1];
         textRecords.set(element, {
+            first: text.first,
+            after: text.after,
+            bounds: text.bounds,
+            clip: text.clip,
+            inheritedClip: text.inheritedClip,
+            originX: text.originX,
+            originY: text.originY,
+            props: text.props,
             index: text.index,
             count: records.length,
             start: first.offsets[0],
@@ -105,9 +124,65 @@ export function scenePacket(result, session) {
             packed: records.length === 1,
         });
     }
-    // Layout commands are construction-only. Retain packet spans, not a second
-    // mutable command tree which would become stale after a paint transaction.
-    return { packet, scene: { textRecords, bytes } };
+    // Layout commands are construction-only. Retain spans and leaf geometry,
+    // not a second command tree which would become stale after a transaction.
+    return {
+        packet,
+        scene: { textRecords, scrollRecords: result.scrollRecords, bytes },
+    };
+}
+
+// Reuse a committed scroller of text leaves. The viewport's own paint/clip and
+// every control record stay byte-identical. Each translated leaf gets its full
+// paint range, new logical bounds and effective clip, including offscreen leaves.
+export function scrollScenePacket(result, previous, element, props) {
+    const region = result.scrollRecords.get(element);
+    if (!region) return null;
+    serviceScene();
+    const packet = new Uint32Array(previous.length);
+    packet.set(previous);
+    const view = new DataView(packet.buffer),
+        textRecords = new Map(result.textRecords),
+        bounds = [];
+    for (const child of region.children) {
+        serviceScene();
+        const record = result.textRecords.get(child),
+            p = record.props,
+            old = record.bounds,
+            x = record.originX - props.scrollX + p.x,
+            y = record.originY - props.scrollY + p.y,
+            frame = { ...old, x, y },
+            clip =
+                p.clip || p.scroll
+                    ? sceneClip(
+                          record.inheritedClip,
+                          x,
+                          y,
+                          old.width,
+                          old.height,
+                      )
+                    : record.inheritedClip;
+        for (let i = record.first; i < record.after; i++) {
+            serviceScene();
+            const at = 640 + i * 128,
+                op = packet[160 + i * 32];
+            if (op === 1 || op === 2) continue;
+            // Text leaves have only save/restore, background/border, clip and
+            // per-line text commands. Reconstruct coordinates in layout order.
+            view.setFloat64(at + 8, op === 6 ? x + p.padding[3] : x, true);
+            view.setFloat64(
+                at + 16,
+                op === 6
+                    ? y + p.padding[0] + (i - record.index) * p.lineHeight
+                    : y,
+                true,
+            );
+        }
+        bounds.push(frame);
+        textRecords.set(child, { ...record, bounds: frame, clip });
+    }
+    packet[12] = 1;
+    return { packet, scene: { ...result, textRecords }, bounds };
 }
 
 // Text width uses available width. Intrinsic height depends on the line count;
@@ -205,7 +280,7 @@ export function textScenePacket(result, previous, element, props) {
             capacity,
             packed: true,
         });
-        return { packet, scene: { textRecords, bytes: end } };
+        return { packet, scene: { ...result, textRecords, bytes: end } };
     }
     // UTF-8 encodes LF as one byte, never inside another code point. Replacing
     // those separators with NUL yields exactly the separately encoded lines,
@@ -338,6 +413,8 @@ export function textScenePacket(result, previous, element, props) {
             key,
             key === element
                 ? {
+                      ...span,
+                      after: span.after + lines.length - record.count,
                       index: record.index,
                       count: lines.length,
                       start,
@@ -347,6 +424,14 @@ export function textScenePacket(result, previous, element, props) {
                   }
                 : {
                       ...span,
+                      first:
+                          span.first > record.index
+                              ? span.first + lines.length - record.count
+                              : span.first,
+                      after:
+                          span.after > record.index
+                              ? span.after + lines.length - record.count
+                              : span.after,
                       index:
                           span.index > record.index
                               ? span.index + lines.length - record.count
@@ -361,5 +446,5 @@ export function textScenePacket(result, previous, element, props) {
     // Private scene ABI: recording only; retain all committed GTK controls.
     packet[12] = 1;
     serviceScene();
-    return { packet, scene: { textRecords, bytes } };
+    return { packet, scene: { ...result, textRecords, bytes } };
 }

@@ -10,6 +10,7 @@ import { scene, publishBounds } from "nona:internal/gui-layout";
 import {
     scenePacket,
     textScenePacket,
+    scrollScenePacket,
     serviceScene,
 } from "nona:internal/gui-scene";
 export { Element };
@@ -533,6 +534,31 @@ export class Window {
         const status = native(candidate.packet);
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
+        this._scene = candidate.scene;
+        this._scenePacket = candidate.packet;
+    }
+    _renderScroll(element) {
+        if (!this._session) return;
+        const candidate =
+            this._scene &&
+            this._sceneWidth === this._width &&
+            this._sceneHeight === this._height &&
+            this._sceneScaleFactor === this._scaleFactor &&
+            scrollScenePacket(
+                this._scene,
+                this._scenePacket,
+                element,
+                state(element).props,
+            );
+        if (!candidate) {
+            this._render();
+            return;
+        }
+        serviceScene();
+        const status = native(candidate.packet);
+        if (status < 0)
+            throw new Error("GUI scene update failed (" + status + ")");
+        publishBounds(candidate);
         this._scene = candidate.scene;
         this._scenePacket = candidate.packet;
     }

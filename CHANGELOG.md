@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Reuse committed GUI paint packets for pure scroll updates of clipped
+  containers containing text leaves. Preserve native controls and publish all
+  affected bounds/clips transactionally; use full layout for unproven shapes,
+  reentrant validation and stale viewport geometry. The realistic post-stdout
+  source replay reduces modeled managed work by about 97%; native timing and
+  full desktop acceptance remain pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce recurring GUI service, poll and event preparation work. Service uses an
   independent native packet; capture reads fields by event kind and delivery
   reuses already validated state. A bounded compiled small-controls replay uses

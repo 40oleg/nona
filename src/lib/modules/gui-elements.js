@@ -432,6 +432,15 @@ export class Element {
                     owner._scenePacket === packet
                 )
                     s.owner._renderText(this);
+                else if (
+                    keys.length > 0 &&
+                    keys.every(
+                        (key) => key === "scrollX" || key === "scrollY",
+                    ) &&
+                    s.owner === owner &&
+                    owner._scenePacket === packet
+                )
+                    s.owner._renderScroll(this);
                 else s.owner._render();
             }
         } catch (error) {

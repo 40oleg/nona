@@ -1,5 +1,5 @@
 import { state } from "nona:internal/gui-elements";
-import { serviceScene } from "nona:internal/gui-scene";
+import { serviceScene, sceneClip } from "nona:internal/gui-scene";
 
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 function extent(element, axis, available) {
@@ -58,7 +58,8 @@ export function scene(root, width, height) {
     const commands = [],
         bounds = [];
     const clips = new Map(),
-        textRecords = new Map();
+        textRecords = new Map(),
+        scrollRecords = new Map();
     const push = (op, args = [], text = "", family = "", font = "") => {
         serviceScene();
         if (commands.length >= 16384)
@@ -73,20 +74,11 @@ export function scene(root, width, height) {
         x += p.x;
         y += p.y;
         let clip = inheritedClip;
-        if (p.clip || p.scroll) {
-            const right = Math.min(clip.x + clip.width, x + w),
-                bottom = Math.min(clip.y + clip.height, y + h);
-            clip = {
-                x: Math.max(clip.x, x),
-                y: Math.max(clip.y, y),
-                width: 0,
-                height: 0,
-            };
-            clip.width = Math.max(0, right - clip.x);
-            clip.height = Math.max(0, bottom - clip.y);
-        }
+        if (p.clip || p.scroll) clip = sceneClip(clip, x, y, w, h);
         clips.set(element, clip);
-        bounds.push({ element, x, y, width: w, height: h });
+        const frame = { element, x, y, width: w, height: h },
+            first = commands.length;
+        bounds.push(frame);
         push(1);
         if (p.background !== "#00000000")
             push(4, [x, y, w, h, p.radius, ...rgba(p.background)]);
@@ -115,7 +107,15 @@ export function scene(root, width, height) {
         if (s.kind === "text") {
             const lines = p.text.split("\n"),
                 records = [];
-            textRecords.set(element, { index: commands.length, records });
+            textRecords.set(element, {
+                index: commands.length,
+                records,
+                first,
+                bounds: frame,
+                clip,
+                inheritedClip,
+                props: p,
+            });
             for (let i = 0; i < lines.length; i++)
                 records.push(
                     push(
@@ -241,9 +241,31 @@ export function scene(root, width, height) {
                 sh,
                 clip,
             );
+            const text = textRecords.get(child);
+            if (text) {
+                // Preserve the operations used by full layout, rather than
+                // adding deltas to rounded coordinates on successive scrolls.
+                text.originX = cx + dx;
+                text.originY = cy + dy;
+            }
             cursor += (row ? sw : sh) + p.gap;
         }
         push(2);
+        const text = textRecords.get(element);
+        if (text) text.after = commands.length;
+        // Only leaf text paint can move without native control reconciliation
+        // or recomputing descendants' layout/clips. All other shapes fall back.
+        if (
+            p.scroll &&
+            s.children.length &&
+            s.children.every((child) => {
+                const c = state(child);
+                return c.kind === "text" && c.children.length === 0;
+            })
+        )
+            scrollRecords.set(element, {
+                children: s.children.slice(),
+            });
     };
     if (root) {
         const p = state(root).props;
@@ -264,7 +286,7 @@ export function scene(root, width, height) {
             { x: 0, y: 0, width, height },
         );
     }
-    return { commands, bounds, clips, textRecords };
+    return { commands, bounds, clips, textRecords, scrollRecords };
 }
 export function publishBounds(result) {
     for (const b of result.bounds)

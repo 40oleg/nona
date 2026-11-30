@@ -16,8 +16,15 @@ function instrument(source: string, phase: string) {
         key?: string,
         checkpoint = false,
         workPhase = phase,
+        scope = "",
     ) {
         if (!node || typeof node !== "object") return;
+        if (node.type === "FunctionDeclaration") scope = node.id?.name || scope;
+        if (
+            node.type === "VariableDeclarator" &&
+            node.init?.type === "ArrowFunctionExpression"
+        )
+            scope = node.id?.name || scope;
         if (
             node.type === "FunctionDeclaration" &&
             node.id?.name === "appendLog"
@@ -28,7 +35,7 @@ function instrument(source: string, phase: string) {
                 node.id?.name === "serviceScene") ||
             (node.type === "ExpressionStatement" &&
                 node.expression?.callee?.name === "serviceScene");
-        const step = `step(${JSON.stringify(checkpoint ? "checkpoint" : workPhase)});`;
+        const step = `step(${JSON.stringify(checkpoint ? "checkpoint" : workPhase)},${JSON.stringify(scope)});`;
         if (
             node.type &&
             (node.type.endsWith("Statement") ||
@@ -52,9 +59,9 @@ function instrument(source: string, phase: string) {
             if (k === "loc" || k === "comments" || k === "tokens") continue;
             if (Array.isArray(value))
                 for (const child of value)
-                    visit(child, node, k, checkpoint, workPhase);
+                    visit(child, node, k, checkpoint, workPhase, scope);
             else if (value && typeof value === "object")
-                visit(value, node, k, checkpoint, workPhase);
+                visit(value, node, k, checkpoint, workPhase, scope);
         }
     }
     visit(tree);
@@ -112,6 +119,7 @@ function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
         initialEncodes = 0,
         initialTicks = 0,
         layouts = 0;
+    let colorParses = 0;
     const copies = {
         sets: 0,
         views: 0,
@@ -131,11 +139,13 @@ function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
     const paintEntries: { ticks: number; builtin: number }[] = [];
     const events: any[] = [];
     const phases: Record<string, number> = {},
+        scopes: Record<string, number> = {},
         servicePhases: Record<string, number> = {};
     let phase = "",
         poller: any,
         scratch: Uint32Array | undefined,
-        checkService = () => {};
+        checkService = () => {},
+        checkRecord = () => {};
     const callbacks = new Map<string, (chunk: Buffer) => void>(),
         queue: { code: number; id: number; text?: string; scale?: number }[] =
             [],
@@ -156,6 +166,10 @@ function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
         }
     }
     const context: any = {
+        parseInt(value: string, radix: number) {
+            if (measuring) colorParses++;
+            return parseInt(value, radix);
+        },
         TextEncoder: Encoder,
         TextDecoder,
         Buffer,
@@ -182,7 +196,7 @@ function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
         __nonaIoLoop(value: unknown) {
             poller = value;
         },
-        step(name: string) {
+        step(name: string, scope: string) {
             // Keep the original renderer clock/bounds comparable. Builtin work
             // is measured separately, including any selected per-word loops.
             if (name === "typed-set" || name === "typed-view") {
@@ -200,6 +214,8 @@ function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
             }
             if (name !== "checkpoint") phase = name;
             phases[name] = (phases[name] || 0) + 1;
+            const key = name + ":" + scope;
+            scopes[key] = (scopes[key] || 0) + 1;
             ticks++;
         },
         copyWork(kind: "sets" | "views", bytes: number) {
@@ -271,6 +287,12 @@ function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
                     if (fail === "service") return -5;
                 }
                 if (p[0] === 6 && measuring) {
+                    measuring = false;
+                    try {
+                        checkRecord();
+                    } finally {
+                        measuring = true;
+                    }
                     if (renderWorkSince !== null)
                         maxWorkGap = Math.max(
                             maxWorkGap,
@@ -381,7 +403,7 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
             instrument(decoder, "decoder") +
             "\n" +
             instrument(sample, "sample") +
-            "\nglobalThis.app = {window,logText,log,run,input,status,root,scrollLog,state,Element,activate,get lines(){return lines;}};",
+            "\nglobalThis.app = {window,logText,log,run,input,status,root,scrollButton:scroll,scrollLog,state,Element,activate,get lines(){return lines;}};",
         Object.assign(context, {
             isMeasuring: () => measuring,
             layoutCall: () => layouts++,
@@ -390,6 +412,8 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
     constructing = false;
     if (forceFull)
         context.app.window._renderText = () => context.app.window._render();
+    if (forceFull)
+        context.app.window._renderScroll = () => context.app.window._render();
     return {
         ...context.app,
         clock: context.performance,
@@ -442,11 +466,39 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
                 measuring = false;
             }
         },
+        scroll() {
+            measuring = true;
+            try {
+                context.app.scrollLog();
+            } finally {
+                measuring = false;
+            }
+        },
+        render() {
+            measuring = true;
+            try {
+                context.app.window._render();
+            } finally {
+                measuring = false;
+            }
+        },
         fail(value: boolean | "service") {
             fail = value;
         },
         check(callback: () => void) {
             checkService = callback;
+        },
+        checkRecording(callback: () => void) {
+            checkRecord = callback;
+        },
+        deliver() {
+            measuring = true;
+            try {
+                const n = poller.poll(0);
+                for (let i = 0; i < n; i++) poller.run(i);
+            } finally {
+                measuring = false;
+            }
         },
         get poller() {
             return poller;
@@ -470,9 +522,11 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
                 encodes,
                 bytes,
                 layouts,
+                colorParses,
                 initialEncodes,
                 initialTicks,
                 phases,
+                scopes,
                 servicePhases,
                 copies,
                 stringWork,
@@ -528,6 +582,445 @@ function textRecords(p: Uint32Array) {
     }
     return records;
 }
+
+test("GUI genuine post-stdout scroll reuses paint and controls against a fresh full render", (t) => {
+    const app = application(0, false, true),
+        reference = application(0, true, true);
+    const snapshot = (app: ReturnType<typeof application>) =>
+        JSON.parse(JSON.stringify(app.receipt()));
+    const delta = (after: any, before: any): any =>
+        Object.fromEntries(
+            Object.entries(after).map(([key, value]) => [
+                key,
+                typeof value === "number"
+                    ? value - (before[key] || 0)
+                    : delta(value, before[key] || {}),
+            ]),
+        );
+    for (const a of [app, reference]) {
+        // Real stdout callback leaves a 28-line retained tail after 589 receipts.
+        for (let first = 0; first < 589; first += 19)
+            a.data(
+                Array.from(
+                    { length: Math.min(19, 589 - first) },
+                    (_, i) => "service stdout " + (first + i),
+                ).join("\n") + "\n",
+            );
+        a.edit(a.input, { text: "gateway 🐈 selected suffix" });
+        a.edit(a.status, { text: "Actions: 4 · gateway 🐈 selected suffix" });
+    }
+    const prior = app.window._scenePacket,
+        saved = prior.slice(),
+        attached = app.window._attached;
+    const before = snapshot(app),
+        fullBefore = snapshot(reference);
+    app.scroll();
+    reference.scroll();
+    const retained = delta(snapshot(app), before),
+        full = delta(snapshot(reference), fullBefore);
+    t.diagnostic(JSON.stringify({ retained, full }));
+    assert.equal(app.log.properties.scrollY, 104);
+    assert.equal(app.events.at(-1).type, "scroll");
+    assert.equal(app.events.at(-1).offset, 104);
+    assert.deepEqual(
+        effectiveScene(app.window._scenePacket),
+        effectiveScene(reference.window._scenePacket),
+    );
+    assert.deepEqual(prior, saved);
+    const span = app.window._scene.textRecords.get(app.logText),
+        oldBytes = Buffer.from(prior.buffer),
+        newBytes = Buffer.from(app.window._scenePacket.buffer),
+        first = 640 + span.first * 128,
+        after = 640 + span.after * 128;
+    // Only the affected leaf's paint coordinates and private transaction flag
+    // may change. Keep unrelated commands, controls and all payload bytes exact.
+    assert.deepEqual(newBytes.subarray(0, 48), oldBytes.subarray(0, 48));
+    assert.deepEqual(
+        newBytes.subarray(52, first),
+        oldBytes.subarray(52, first),
+    );
+    assert.deepEqual(newBytes.subarray(after), oldBytes.subarray(after));
+    assert.equal(retained.recordings, 1);
+    assert.equal(
+        retained.layouts,
+        0,
+        "pure clipped-text scroll must reuse committed geometry",
+    );
+    assert.equal(
+        retained.encodes,
+        0,
+        "scroll does not encode unchanged strings",
+    );
+    assert.equal(
+        app.window._attached,
+        attached,
+        "native controls retain their committed identities",
+    );
+    assert.equal(
+        app.window._scenePacket[12],
+        1,
+        "recording-only transaction keeps native widgets",
+    );
+    assert.ok(
+        retained.ticks + retained.copies.runtimeStatements <
+            (full.ticks + full.copies.runtimeStatements) / 2,
+    );
+});
+
+test("GUI real sample scroll receipt follows activation and synchronous publication", () => {
+    const app = application(0),
+        reference = application(0, true);
+    for (const a of [app, reference])
+        a.data(
+            Array.from({ length: 28 }, (_, i) => "service stdout " + i).join(
+                "\n",
+            ) + "\n",
+        );
+    const stable = app.window._scenePacket,
+        bounds = JSON.stringify(app.logText.bounds);
+    app.checkRecording(() => {
+        assert.equal(app.events.at(-1).type, "activate");
+        assert.equal(app.events.at(-1).name, "Scroll log");
+        assert.equal(
+            app.window._scenePacket,
+            stable,
+            "candidate not yet committed",
+        );
+        assert.equal(JSON.stringify(app.logText.bounds), bounds);
+    });
+    for (const a of [app, reference]) {
+        a.queue.push({ code: 4, id: a.scrollButton.id });
+        a.deliver();
+    }
+    assert.deepEqual(
+        app.events.slice(-2).map((e: any) => [e.type, e.name || e.offset]),
+        [
+            ["activate", "Scroll log"],
+            ["scroll", 104],
+        ],
+    );
+    assert.equal(app.events.at(-1).seq, app.events.at(-2).seq + 1);
+    assert.notEqual(app.window._scenePacket, stable);
+    sameGeometry(app, reference);
+});
+
+function sameGeometry(
+    app: ReturnType<typeof application>,
+    reference: ReturnType<typeof application>,
+) {
+    assert.deepEqual(
+        effectiveScene(app.window._scenePacket),
+        effectiveScene(reference.window._scenePacket),
+    );
+    const frames = (element: any): any => ({
+        id: element.id,
+        bounds: JSON.parse(JSON.stringify(element.bounds)),
+        children: element.children.map(frames),
+    });
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(frames(app.window._root))),
+        JSON.parse(JSON.stringify(frames(reference.window._root))),
+    );
+    const clips = (a: typeof app) =>
+        Array.from(a.window._scene.textRecords, ([element, span]: any) => [
+            element.id,
+            JSON.parse(JSON.stringify(span.clip)),
+        ]);
+    assert.deepEqual(clips(app), clips(reference));
+}
+
+test("GUI retained scroll preserves exact fractional geometry, clips and relocated text spans", () => {
+    const app = application(0),
+        reference = application(0, true);
+    const build = (a: typeof app) => {
+        const first = new a.Element("text", {
+            text: "first\n\n猫 🐈\n",
+            height: 260.25,
+            width: "fill",
+            x: -3.125,
+            y: 0.1,
+            padding: [1.125, 2.25, 3.5, 4.1],
+            background: "#12345678",
+            borderWidth: 0.75,
+            borderColor: "#aabbcc",
+            radius: 3.25,
+            clip: true,
+            lineHeight: 17.3,
+        });
+        const second = new a.Element("text", {
+            text: "café\né",
+            width: 150.3,
+            padding: 2.1,
+            y: -40.625,
+            height: "auto",
+            lineHeight: 26.3,
+            scroll: true,
+        });
+        const viewport = new a.Element(
+            "column",
+            {
+                width: 310.25,
+                height: 130.125,
+                padding: [4.3, 7.125, 6.1, 5.625],
+                gap: 2.25,
+                scroll: true,
+                clip: true,
+                background: "#abcdef",
+                borderWidth: 1.5,
+                scrollX: 0.1,
+                scrollY: 0.3,
+                x: -10.3,
+                y: 4.25,
+            },
+            [first, second],
+        );
+        const root = new a.Element("column", { padding: 3.1, clip: true }, [
+            a.input,
+            viewport,
+            a.run,
+        ]);
+        // The sample's controls must be detached before moving to this root.
+        a.root.setChildren([]);
+        a.window.setRoot(root);
+        return { first, second, viewport };
+    };
+    // Use fresh controls: the sample's input/run still belong to detached rows.
+    const setup = (a: typeof app) => {
+        a.input = new a.Element("entry", {
+            text: "focus 🐈",
+            width: 200,
+            height: 36,
+        });
+        a.run = new a.Element("button", {
+            text: "Run",
+            width: 100,
+            height: 36,
+        });
+        return build(a);
+    };
+    const actual = setup(app),
+        expected = setup(reference);
+    sameGeometry(app, reference);
+    const attached = app.window._attached;
+    const old: {
+        packet: Uint32Array;
+        bytes: Uint32Array;
+        scene: any;
+        metadata: string;
+    }[] = [];
+    for (let i = 0; i < 12; i++) {
+        old.push({
+            packet: app.window._scenePacket,
+            bytes: app.window._scenePacket.slice(),
+            scene: app.window._scene,
+            metadata: JSON.stringify([...app.window._scene.textRecords]),
+        });
+        const patch = {
+            scrollX: [0.1, 24.625, 12.1, 0][i % 4],
+            scrollY: [104.1, 18.625, 1 / 3, 0][i % 4],
+        };
+        const before = app.receipt().layouts;
+        app.edit(actual.viewport, patch);
+        reference.edit(expected.viewport, patch);
+        assert.equal(app.receipt().layouts, before);
+        assert.equal(app.window._attached, attached);
+        sameGeometry(app, reference);
+        const text = ["a\n\n終わり\n", "é", "x".repeat(300), "🐈\n".repeat(28)][
+            i % 4
+        ]!;
+        // Change counts both before and after a sibling's packet spans. Auto
+        // height deliberately forces layout for the second leaf when needed.
+        app.edit(actual.first, { text });
+        reference.edit(expected.first, { text });
+        app.edit(actual.second, { text: i % 2 ? "猫\nfin" : "a\nb" });
+        reference.edit(expected.second, { text: i % 2 ? "猫\nfin" : "a\nb" });
+        sameGeometry(app, reference);
+    }
+    for (const saved of old) {
+        assert.deepEqual(saved.packet, saved.bytes);
+        assert.equal(
+            JSON.stringify([...saved.scene.textRecords]),
+            saved.metadata,
+        );
+    }
+});
+
+test("GUI nested scrolls, interactive descendants and mixed patches choose proven geometry or full layout", () => {
+    const app = application(0),
+        reference = application(0, true);
+    const build = (a: typeof app) => {
+        const label = new a.Element("text", {
+            text: "a\n猫\n",
+            height: 200,
+            clip: true,
+            padding: 3.25,
+        });
+        const inner = new a.Element(
+            "column",
+            {
+                height: 90,
+                width: 180,
+                scroll: true,
+                clip: true,
+                padding: 6.1,
+                y: -8.3,
+            },
+            [label],
+        );
+        const outer = new a.Element(
+            "column",
+            { height: 120, width: 220, scroll: true, clip: true, padding: 4.2 },
+            [inner],
+        );
+        const root = new a.Element("column", { clip: true, x: -9.1, y: 5.3 }, [
+            outer,
+        ]);
+        a.window.setRoot(root);
+        return { label, inner, outer };
+    };
+    const actual = build(app),
+        expected = build(reference);
+    for (const [target, patch, full] of [
+        ["outer", { scrollX: 2.3, scrollY: 15.1 }, true],
+        ["inner", { scrollX: 7.25, scrollY: 13.3 }, false],
+        ["inner", { scrollY: 54.25, padding: 4.125 }, true],
+        ["inner", { scrollY: 99.125 }, false],
+    ] as const) {
+        const before = app.receipt().layouts;
+        app.edit(actual[target], patch);
+        reference.edit(expected[target], patch);
+        assert.equal(app.receipt().layouts - before, full ? 1 : 0);
+        sameGeometry(app, reference);
+    }
+    for (const a of [app, reference]) {
+        const group = a === app ? actual : expected;
+        group.inner.setChildren([
+            group.label,
+            new a.Element("entry", {
+                text: "unchanged",
+                width: 80,
+                height: 36,
+            }),
+        ]);
+    }
+    const before = app.receipt().layouts;
+    app.edit(actual.inner, { scrollY: 12.5 });
+    reference.edit(expected.inner, { scrollY: 12.5 });
+    assert.equal(app.receipt().layouts, before + 1);
+    sameGeometry(app, reference);
+});
+
+test("GUI retained scroll rolls back service and recording failures before retrying text and scroll", () => {
+    for (const failure of [true, "service"] as const) {
+        const app = application(1),
+            reference = application(0, true);
+        for (const a of [app, reference])
+            a.data(
+                Array.from(
+                    { length: 28 },
+                    (_, i) => "service stdout " + i + " 猫",
+                ).join("\n") + "\n",
+            );
+        const stable = {
+            packet: app.window._scenePacket,
+            scene: app.window._scene,
+            attached: app.window._attached,
+            bounds: JSON.stringify(app.logText.bounds),
+            props: app.log.properties,
+        };
+        const bytes = stable.packet.slice(),
+            metadata = JSON.stringify([...stable.scene.textRecords]);
+        const takes = app.takes;
+        app.check(() => {
+            assert.equal(app.window._scene, stable.scene);
+            assert.equal(app.window._scenePacket, stable.packet);
+            assert.equal(app.window._attached, stable.attached);
+            assert.equal(JSON.stringify(app.logText.bounds), stable.bounds);
+            assert.equal(
+                app.takes,
+                takes,
+                "construction service never takes events",
+            );
+        });
+        app.fail(failure);
+        assert.throws(
+            () => app.edit(app.log, { scrollY: 104 }),
+            /GUI (native service|scene update) failed/,
+        );
+        app.check(() => {});
+        assert.equal(app.log.properties, stable.props);
+        assert.equal(app.window._scenePacket, stable.packet);
+        assert.equal(app.window._scene, stable.scene);
+        assert.equal(app.window._attached, stable.attached);
+        assert.equal(JSON.stringify(app.logText.bounds), stable.bounds);
+        assert.deepEqual(stable.packet, bytes);
+        assert.equal(JSON.stringify([...stable.scene.textRecords]), metadata);
+        app.fail(false);
+        for (const a of [app, reference]) {
+            a.edit(a.log, { scrollY: 0.125 });
+            a.edit(a.logText, { text: "ASCII\n🐈\n\n" });
+            a.edit(a.log, { scrollX: 12.3, scrollY: 104.25 });
+        }
+        sameGeometry(app, reference);
+    }
+});
+
+test("GUI reentrant scroll getters and stale viewport dimensions fall back to full layout", () => {
+    const app = application(0),
+        reference = application(0, true);
+    for (const a of [app, reference])
+        a.data("service stdout 0\nservice stdout 1\n");
+    let reads = 0;
+    const before = app.receipt().layouts;
+    for (const a of [app, reference])
+        a.edit(a.log, {
+            get scrollY() {
+                reads++;
+                a.status.update({ text: "reentrant 🐈" });
+                return 1.3;
+            },
+        });
+    assert.equal(reads, 2);
+    assert.equal(
+        app.receipt().layouts,
+        before + 1,
+        "getter replaced the captured committed packet",
+    );
+    sameGeometry(app, reference);
+    const packet = app.window._scenePacket,
+        scene = app.window._scene,
+        props = app.log.properties;
+    for (const scroll of [{ scrollX: -0.125 }, { scrollY: -104 }])
+        assert.throws(
+            () => app.edit(app.log, scroll),
+            /GUI number outside supported range/,
+        );
+    assert.equal(app.window._scenePacket, packet);
+    assert.equal(app.window._scene, scene);
+    assert.equal(
+        app.log.properties,
+        props,
+        "negative offsets retain the existing validation/rollback contract",
+    );
+    for (const field of ["_width", "_height", "_scaleFactor"]) {
+        for (const a of [app, reference]) a.window[field] += 1;
+        const layouts = app.receipt().layouts;
+        const oldPacket = app.window._scenePacket,
+            oldScene = app.window._scene;
+        app.fail(true);
+        assert.throws(
+            () => app.edit(app.log, { scrollY: 16.125 }),
+            /scene update failed/,
+        );
+        assert.equal(app.window._scenePacket, oldPacket);
+        assert.equal(app.window._scene, oldScene);
+        app.fail(false);
+        app.edit(app.log, { scrollY: 16.125 });
+        reference.edit(reference.log, { scrollY: 16.125 });
+        assert.equal(app.receipt().layouts, layouts + 2);
+        sameGeometry(app, reference);
+    }
+});
 
 for (const first of [19, 24, 28])
     test(`GUI cold ${first}-line packet bounds bulk preparation and its finite service tail`, (t) => {

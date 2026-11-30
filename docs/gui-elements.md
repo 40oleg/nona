@@ -113,6 +113,33 @@ This path applies only to growth; large shrink still releases the old payload.
 The cold replay in the focused tests checks fresh compact equivalence after the
 first burst, the first status, later coalesced log growth and failed recording.
 
+A patch containing only `scrollX`/`scrollY` can reuse the committed packet when
+the scrolling container has only text leaves as children and viewport dimensions
+and scale still match. The managed layout records each leaf's complete paint
+range and its origin before scroll subtraction. The writer copies the packet
+once and reconstructs every leaf's background, border, clip and line positions
+in full-layout arithmetic order, including fractional offsets and negative
+origins. It publishes every affected leaf's bounds and effective clip only after
+native recording succeeds. The container's own paint and clip, unrelated packet
+regions and all native control records remain unchanged; GTK keeps the same
+widgets, input state and attachment generations. The native reader still builds
+a real recording and rechecks assets synchronously before success.
+
+Mixed patches, nested container descendants, interactive descendants, stale
+viewport geometry or property getters that replace the captured scene use full
+layout. Nested scrolling ancestors are safe only while their own geometry stays
+committed; scrolling such an ancestor uses full layout. Negative scroll offsets
+remain invalid. Text edits repair the retained paint ranges when line counts
+change. Metadata belongs only to the committed scene and is bounded by its
+elements/commands; no content or encoding cache accumulates across renders.
+These writer guarantees preserve the bounds API and the native reader's
+transaction and control-identity contract. The
+[scroll source comparisons](../tests/gui-render-service.test.ts) check every
+paint operand, element bound, effective text clip and native interactive region
+against fresh rendering, plus immutable old packets, reentrancy, resize retries
+and service/recording failure rollback. They establish source work reduction,
+not hosted GTK timing or pixel acceptance.
+
 Unowned/closed trees validate managed values without initializing GTK/loading
 assets. `open()` loads assets; a failed initial recording destroys the new
 session and keeps the tree available for correction. Close releases the scene
