@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Repaint retained fixed-height text when its line count or UTF-8 storage grows,
+  reusing committed geometry and unrelated encoded scene content. Keep per-line
+  drawing order, controls, immutable transactions, limits and rollback; guard
+  intrinsic-height changes and stale geometry with full rendering. The actual
+  growing-log replay matches fresh full rendering with no full layouts or
+  unrelated encodes. Hosted startup and physical-progress acceptance remains
+  pending ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Service the existing native GTK context at elapsed checkpoints during private
   synchronous layout and scene-packet construction, including growing desktop
   logs. Preserve scene bytes, controls, rollback and normal JS event order;

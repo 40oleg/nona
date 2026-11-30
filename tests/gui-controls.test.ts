@@ -35,6 +35,7 @@ function managed() {
         value?: number;
         request?: number;
         revision?: number;
+        scale?: number;
         width?: number;
         height?: number;
         x?: number;
@@ -70,7 +71,7 @@ function managed() {
             p[10] = e.id || 0;
             p[11] = e.epoch || 1;
             p[12] = e.value || 0;
-            p[9] = e.revision || 1;
+            p[9] = e.scale || e.revision || 1;
             p[15] = e.request || 0;
             const bytes = new TextEncoder().encode(e.text || "");
             p[14] = bytes.length;
@@ -290,14 +291,10 @@ test("GUI text-only redraw reuses layout and preserves controls transactionally"
         Buffer.from(packet().buffer).includes(Buffer.from("Background 2\0")),
     );
     label.update({ text: "a\nb" });
-    assert.equal(m.layouts, layouts + 1, "changed line count uses full layout");
-    assert.equal(packet()[12], 0);
+    assert.equal(m.layouts, layouts, "fixed height permits changed line count");
+    assert.equal(packet()[12], 1);
     label.update({ text: "longer text beyond the committed UTF-8 storage\nb" });
-    assert.equal(
-        m.layouts,
-        layouts + 2,
-        "storage growth rebuilds transactionally",
-    );
+    assert.equal(m.layouts, layouts, "storage growth repaints transactionally");
     root.update({ gap: 8 });
     assert.equal(packet()[12], 0);
     assert.ok(entry.bounds.y > bounds.y);
@@ -370,6 +367,8 @@ test("GUI text repaint retries full layout after a failed resize", () => {
     const m = managed(),
         label = new m.Element("text", { text: "Background progress" });
     const w = new m.Window({ width: 400, height: 340 }).setRoot(label).open();
+    m.events.push({ code: 3, scale: 1 });
+    m.drain();
     const previous = w._scenePacket;
     m.events.push({ code: 2, width: 420, height: 360 });
     assert.equal(m.poller.poll(0), 1);
@@ -379,6 +378,26 @@ test("GUI text repaint retries full layout after a failed resize", () => {
     label.update({ text: "Background 1" });
     assert.equal(w._scenePacket[12], 0);
     assert.equal(label.bounds.width, 420);
+    m.events.push({ code: 3, scale: 2 });
+    m.drain();
+    label.update({ text: "scale repair" });
+    assert.equal(
+        w._scenePacket[12],
+        0,
+        "changed scale invalidates cached geometry",
+    );
+    label.update({ text: "scale retry" });
+    assert.equal(w._scenePacket[12], 1);
+    w.close();
+    w.open();
+    m.events.push({ code: 3, scale: 3 });
+    m.drain();
+    label.update({ text: "reopened scale" });
+    assert.equal(
+        w._scenePacket[12],
+        1,
+        "reopen establishes its own initial scale",
+    );
     w.dispose();
 });
 

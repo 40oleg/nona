@@ -259,6 +259,14 @@ function deliverEvent(event) {
         // and packet build (especially under collect-before-every-op GC).
         if (changed) window._render();
     }
+    if (event.code === 3) {
+        // The initial notification establishes the scale of the logical scene;
+        // Cairo applies device scaling during replay. Only later changes can
+        // make a previously observed scale stale for a text-only transaction.
+        if (window._scaleFactor === undefined)
+            window._sceneScaleFactor = event.scaleFactor;
+        window._scaleFactor = event.scaleFactor;
+    }
     // runReady owns exception handling and the microtask checkpoint.
     window._onEvent(detail);
 }
@@ -311,6 +319,7 @@ export class Window {
         session.generation = scratch[2];
         sessions[session.slot] = session;
         this._session = session;
+        this._scaleFactor = undefined;
         count++;
         try {
             this._render();
@@ -460,7 +469,8 @@ export class Window {
                 font: "",
             });
         }
-        const packet = scenePacket(result, this._session);
+        const candidate = scenePacket(result, this._session),
+            packet = candidate.packet;
         serviceScene();
         const status = native(packet);
         if (status < 0)
@@ -470,10 +480,11 @@ export class Window {
             state(target.element).epoch = target.epoch;
         this._attached = attached;
         this._hasScene = true;
-        this._scene = result;
+        this._scene = candidate.scene;
         this._scenePacket = packet;
         this._sceneWidth = this._width;
         this._sceneHeight = this._height;
+        this._sceneScaleFactor = this._scaleFactor;
     }
     _renderText(element) {
         if (!this._session) return;
@@ -481,28 +492,30 @@ export class Window {
         // Retry layout rather than reusing geometry from the older viewport.
         if (
             this._sceneWidth !== this._width ||
-            this._sceneHeight !== this._height
+            this._sceneHeight !== this._height ||
+            this._sceneScaleFactor !== this._scaleFactor
         ) {
             this._render();
             return;
         }
-        const packet =
+        const candidate =
             this._scene &&
             textScenePacket(
                 this._scene,
                 this._scenePacket,
                 element,
-                state(element).props.text,
+                state(element).props,
             );
-        if (!packet) {
+        if (!candidate) {
             this._render();
             return;
         }
         serviceScene();
-        const status = native(packet);
+        const status = native(candidate.packet);
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
-        this._scenePacket = packet;
+        this._scene = candidate.scene;
+        this._scenePacket = candidate.packet;
     }
     _focus(element) {
         this._requireOpen();

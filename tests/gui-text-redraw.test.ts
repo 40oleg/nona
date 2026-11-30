@@ -250,15 +250,15 @@ test("GUI single-line redraw validates strings and uses UTF-8 capacity including
     app.label.update({ text: "é".repeat(10) });
     assert.equal(
         app.window._scenePacket[12],
-        0,
-        "20 UTF-8 bytes require growth",
+        1,
+        "UTF-8 storage growth reuses geometry",
     );
     assert.deepEqual(packetTexts(app.window._scenePacket), ["é".repeat(10)]);
     app.label.update({ text: "a\nb" });
     assert.equal(
         app.window._scenePacket[12],
-        0,
-        "changed line count rebuilds layout",
+        1,
+        "fixed height permits changed line count",
     );
     app.label.update({ text: "c\n" });
     assert.equal(
@@ -270,8 +270,8 @@ test("GUI single-line redraw validates strings and uses UTF-8 capacity including
     app.label.update({ text: "short" });
     assert.equal(
         app.window._scenePacket[12],
-        0,
-        "two lines to one rebuilds layout",
+        1,
+        "fixed height permits two lines to one",
     );
     assert.deepEqual(packetTexts(app.window._scenePacket), ["short"]);
     assert.equal(original.text, "Background progress");

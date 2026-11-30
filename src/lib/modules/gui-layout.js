@@ -115,7 +115,7 @@ export function scene(root, width, height) {
         if (s.kind === "text") {
             const lines = p.text.split("\n"),
                 records = [];
-            textRecords.set(element, records);
+            textRecords.set(element, { index: commands.length, records });
             for (let i = 0; i < lines.length; i++)
                 records.push(
                     push(

@@ -1066,14 +1066,17 @@ Pure replay tests cover the retained sample, stalled EOF and the hard cap.
 
 The same run records real text-label redraws of 4073.4 and 4077.6 ms, then times
 out in AT-SPI discovery during a third redraw. Text-only updates now reuse the
-committed layout/packet when the line count and UTF-8 storage fit. The native
+committed layout/packet when the line count is unchanged or text height is numeric
+or `fill`; UTF-8 storage growth replaces only the text's packet spans. The native
 recording transaction preserves all GTK controls without synchronous control
 reconciliation, including accessibility and IME identity. Public property
 snapshots remain frozen, with updated private text state frozen on first public
 read. Reentrant scene changes during property validation require full rendering.
-The tiny CPU probe counts 14,189 forced collections for a full update versus
-793 for a text repaint, and zero GTK control setters for that repaint; these are
-local CPU-probe counts, not hosted timing. Native Ubuntu confirmation remains
+The historical tiny CPU probe counted 14,189 forced collections for a full update
+versus 793 for a text repaint, and zero GTK control setters for that repaint;
+these are earlier local CPU-probe counts, not current counts or hosted timing.
+The current [growing-log comparison](../tests/fixtures/gui/desktop-render-8b5d.md)
+records managed work and the separate `eacef931` native outcomes. Native Ubuntu confirmation remains
 required; no discovery/input/chooser timeout was widened.
 
 The retained `c8707726` report, job `141272612310`, remains a failed stressed

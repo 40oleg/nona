@@ -180,7 +180,7 @@ Decoded image handles are also released after recording.
 Cairo retains native glyph/image references needed by its recording
 until replacement/close. Removal/disposal rebuilds the scene and releases old
 references. No asset file descriptor or managed-buffer borrow survives a call.
-Updates currently rebuild the whole scene, including decoding/shaping; large
+Updates replace the Cairo recording, including decoding/shaping; large
 assets or frequent updates pause the runtime thread.
 
 ## Drawing and native ownership
@@ -232,19 +232,29 @@ rebuilds layout or mutates widgets. Replacement queues drawing outside that
 callback, following [GTK's restrictions](https://docs.gtk.org/gtk4/method.DrawingArea.set_draw_func.html).
 
 For a patch containing only `text` on a text element, the wrapper can reuse the
-committed geometry if the line count is unchanged and UTF-8 bytes fit the existing
-string slots, and property enumeration/validation has not committed another scene
-or changed the owning window. Reentrant scene changes fall back to full rendering
+committed geometry if the line count is unchanged, or the element has a numeric
+or `fill` height. This model uses available text width and a fixed line height;
+only intrinsic height depends on line count. Property enumeration/validation must
+not have committed another scene or changed the owning window. Reentrant scene changes fall back to full rendering
 so the packet matches the outer update's validated property snapshot. This relies
-on this layout model's available-width text and line-count-based intrinsic height;
-it does not apply to font, sizing, tree or
-viewport changes. The private scene packet's word 12 is zero for full replacement
+on this layout model; it does not apply to font, sizing, tree, scale or viewport
+changes. Stale viewport/observed-scale metadata requires full recomputation.
+The first scale notification after open/reopen establishes the logical scene's
+initial scale without extra rendering; Cairo applies device scaling during replay.
+The private scene packet's word 12 is zero for full replacement
 and one for recording-only replacement of an existing scene. The runtime validates
 that flag and recording, then commits the new Cairo recording without preparing,
 retiring or reconciling GTK controls. Entry/IME and accessibility identities,
 epochs, native text and queued input remain intact. Failure keeps the previous
-recording, packet, properties and controls. Text storage growth or line-count
-changes use the full transaction. See the managed and native CPU regressions in
+recording, packet, properties and controls. Text storage growth uses an independent
+candidate packet: the wrapper replaces only that element's command/string spans,
+copies unrelated encoded bytes and relocates string pointers. It keeps immutable
+span metadata rather than retaining a second command tree. Per-line native draws,
+pen positions, requested line heights, clipping, scrolling, fonts, empty/trailing
+lines and UTF-8 match fresh full rendering. LF bytes in a single UTF-8 encoding
+become per-line NUL terminators; each line retains its own native text command.
+The same 16,384-command and 8 MiB limits apply, with rollback on overflow or native
+failure. Intrinsic-height line-count changes use the full transaction. See the managed and native CPU regressions in
 [gui-controls.test.ts](../tests/gui-controls.test.ts).
 
 The single-line path validates the new string directly, copies the previous
@@ -255,6 +265,11 @@ its own value. The managed operation-count regression in
 [gui-text-redraw.test.ts](../tests/gui-text-redraw.test.ts) replays the controls
 fixture's background callback; companion tests cover snapshots and UTF-8
 boundaries. These checks measure managed work, not native latency.
+The [growing-log replay](../tests/gui-render-service.test.ts) compares every
+decoded effective command with a fresh full render on each of 35 real sample
+deliveries, including its last-28 retention, and counts full layout, unrelated
+encodings and work. Full construction skips string setup for stringless commands
+and encodes repeated values once, retaining separate mutable text storage.
 
 Close disconnects draw entry and clears recording ownership before widget
 destruction; stale draw-area identities are ignored. All graphics/callbacks
