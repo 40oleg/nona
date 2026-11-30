@@ -1,9 +1,20 @@
 // node:crypto, the part npm packages use most (issue #249): OS random bytes,
 // random UUIDs and integers, the MD5/SHA-1/SHA-256/SHA-512 hashes and HMAC,
-// timingSafeEqual and HKDF. Ciphers, key pairs, signatures and the subtle
+// timingSafeEqual, HKDF and X.509 certificate inspection (#668).
+// Ciphers, key pairs, signatures and the subtle
 // API are not provided (the TLS client has its own primitives in
 // nona:internal/tls-crypto). The module that includes this text defines
 // randomBytes(size) on top of the OS entropy source (entropySource).
+import {
+    parseCertificate,
+    certificateList,
+    formatTime,
+    altNameText,
+    toHex,
+    parseIP,
+    equalBytes,
+} from "nona:internal/x509-core";
+
 const nativeRandomBytes = randomBytes;
 const encoder = new TextEncoder();
 
@@ -836,10 +847,85 @@ export function hkdf(digest, ikm, salt, info, keylen, callback) {
         callback(null, result);
     });
 }
+// Keep parsed bytes private: neither constructor input nor returned Buffers
+// can change the identity used by the inspection getters and checkIP.
+const certificates = new WeakMap();
+export class X509Certificate {
+    constructor(buffer) {
+        if (typeof buffer !== "string" && !ArrayBuffer.isView(buffer)) {
+            const error = new TypeError(
+                'The "buffer" argument must be a string, Buffer, TypedArray or DataView.',
+            );
+            error.code = "ERR_INVALID_ARG_TYPE";
+            throw error;
+        }
+        let parsed;
+        try {
+            const raw = certificateList(buffer)[0];
+            if (raw === undefined) throw new Error("No certificate found");
+            parsed = parseCertificate(raw, true);
+        } catch {
+            const error = new Error("Invalid X.509 certificate");
+            error.code = "ERR_NONA_DER";
+            throw error;
+        }
+        certificates.set(this, parsed);
+    }
+    get raw() {
+        return Buffer.from(certificates.get(this).raw);
+    }
+    get validFrom() {
+        return formatTime(certificates.get(this).notBefore);
+    }
+    get validTo() {
+        return formatTime(certificates.get(this).notAfter);
+    }
+    get validFromDate() {
+        return new Date(certificates.get(this).notBefore);
+    }
+    get validToDate() {
+        return new Date(certificates.get(this).notAfter);
+    }
+    get fingerprint256() {
+        const der = certificates.get(this).raw;
+        return toHex(
+            createHash("sha256").update(der).digest(),
+            ":",
+        ).toUpperCase();
+    }
+    get subjectAltName() {
+        const names = certificates
+            .get(this)
+            .altNames.map(altNameText)
+            .filter((text) => text !== null);
+        return names.length > 0 ? names.join(", ") : undefined;
+    }
+    checkIP(ip) {
+        if (typeof ip !== "string") {
+            const error = new TypeError('The "ip" argument must be a string.');
+            error.code = "ERR_INVALID_ARG_TYPE";
+            throw error;
+        }
+        const bytes = parseIP(ip);
+        if (bytes === null) {
+            const error = new TypeError(
+                'The "ip" argument must be an IP address.',
+            );
+            error.code = "ERR_INVALID_ARG_VALUE";
+            throw error;
+        }
+        for (const name of certificates.get(this).altNames)
+            if (name.type === "IP Address" && equalBytes(bytes, name.bytes))
+                return ip;
+        return undefined;
+    }
+}
+
 export const webcrypto = { getRandomValues, randomUUID };
 export const constants = {};
 export { Hash, Hmac };
 export default {
+    X509Certificate,
     createHash,
     createHmac,
     hash,

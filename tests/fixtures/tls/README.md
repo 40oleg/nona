@@ -3,6 +3,12 @@
 Keys and certificates for the TLS client tests (`tests/tls.test.ts`, issue
 #301). They are test material only: the private keys are public.
 
+`tests/https-pinning.test.ts` (#668) reuses `ec-cert.pem` for the accepted peer,
+`rsa-cert.pem` for a different valid certificate for the same IP, and
+`chain/{expired,wrong-host,untrusted,bad-signature}.pem` with their existing
+keys and issuers for independent rejection controls. Tests consume these
+checked-in files directly; CI needs neither OpenSSL nor certificate generation.
+
 - `ca.pem`, `ca-key.pem`: the test CA (ECDSA P-256, `CN=Nona Test CA`).
 - `ec-cert.pem`, `ec-key.pem`: a server certificate for `localhost` and
   `127.0.0.1` with an ECDSA P-256 key, signed by the CA.
