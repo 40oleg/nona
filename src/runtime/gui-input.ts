@@ -169,9 +169,8 @@ export function guiInput(b: RuntimeBuilder): void {
 }
 
 function inspectControl(b: RuntimeBuilder) {
-    // RCX=validated window record, RDX=borrowed command buffer. This query is
-    // leaf with respect to the managed heap. GTK owns every pointer; no retained
-    // geometry enters the query and no native pointer escapes to JavaScript.
+    // RCX holds the window record and RDX the caller's buffer.
+    // It copies GTK geometry without allocating on the managed heap.
     b.fn("gui.input.inspect", 136, (a) => {
         a.store(slot(56), "rdx");
         a.store(slot(88), "rcx");
@@ -262,16 +261,14 @@ function inspectControl(b: RuntimeBuilder) {
         narrow(a);
         a.test("rax", "rax");
         a.jcc("e", invalid);
-        // Command 13 keeps its original 64..103 outputs. Command 15 adds the
-        // semantic canvas queries. All outputs fit the already
-        // required 640-byte minimum view, including a nonzero view byteOffset.
+        // Command 13 ends at byte 103. Command 15 adds canvas measurements
+        // within the same 640-byte view, relative to its byteOffset.
         a.load("r11", slot(56));
         a.load("rax", { base: "r11" }, 32);
         a.cmp("rax", 15);
         const success = a.unique("success");
         a.jcc("ne", success);
-        // Resolve semantics, never a control-derived or matching ancestor:
-        // GtkWindow.child == committed overlay; overlay.child == render canvas.
+        // Verify the live GtkWindow → committed overlay → render canvas.
         call(a, "gtk_window_get_child", [slot(48)]);
         a.test("rax", "rax");
         a.jcc("e", invalid);
