@@ -17,7 +17,7 @@ import time
 import traceback
 from types import SimpleNamespace
 from service_trace import capture as service_capture
-from desktop_receipts import observed_surface, reopened_progress, validate, validate_control_allocations, validate_allocation_negative
+from desktop_receipts import observed_surface, reopened_progress, validate, validate_control_allocations, validate_allocation_negative, live_scale_transition
 from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -283,6 +283,10 @@ def launch(args):
         else:
             environment["WAYLAND_DISPLAY"] = "nona-wayland"
             environment["NONA_WESTON_INPUT"] = str(runtime / "input.sock")
+            environment.pop("NONA_WESTON_LIVE_SCALE", None)
+            if args.live_scale:
+                assert args.scale == 1, "live Wayland transition starts at scale 1"
+                environment["NONA_WESTON_LIVE_SCALE"] = "1"
             command = ["weston", "--backend=headless-backend.so", "--use-pixman", "--no-config",
                        "--socket=nona-wayland", "--width=1920", "--height=1600", "--scale=" + str(args.scale),
                        "--idle-time=0", "--modules=" + str((ROOT / args.module).resolve()),
@@ -579,15 +583,19 @@ def drive(args):
                         result = next(e for e in events() if e["type"] == "chooser-result" and e["request"] == 1)
                         assert result["folder"] == str(destination), result
                     if request == 2 and args.live_scale:
-                        first = next(e for e in events() if e["type"] == "surface" and e["presentationTime"] > 0)
+                        before = events()
+                        first = next(e for e in reversed(before) if observed_surface(e, "wayland"))
+                        assert first["scaleFactor"] == 1, "live scale must start at measured scale 1"
                         requested_at = time.monotonic_ns() // 1000
                         reply = weston("scale 2")
-                        assert reply == "ok reconfigured scale 2 same surface", reply
-                        inputs.append({"scale_request": 2, "surface": first["surface"], "monotonic_us": requested_at,
-                                       "compositor_reply": reply})
-                        observe(lambda: any(e["type"] == "surface" and e["surface"] == first["surface"]
-                                            and e["session"] == first["session"] and e["scaleFactor"] == 2
-                                            and e["presentationTime"] > requested_at for e in events()), "presented same-surface scale transition to 2")
+                        membership = json.loads(reply.removeprefix("ok "))
+                        assert membership["scale"] == 2 and membership["output"] == "nona-scale-2" \
+                            and membership["mask"] == 1 << membership["output_id"], reply
+                        receipt = dict(scale_request=2, surface=first["surface"], session=first["session"],
+                                       after_seq=before[-1]["seq"], monotonic_us=requested_at, compositor_reply=reply)
+                        inputs.append(receipt)
+                        receipt["presentation"] = observe(lambda: live_scale_transition(events(), first, before[-1]["seq"]),
+                                                          "presented same-surface scale transition to 2")
                         screenshot("live-scale-2")
                 assert app.wait(timeout=5) == 0, "abnormal application exit"
                 result = validate(events(), args.backend, args.scale, args.live_scale, captures=captures)

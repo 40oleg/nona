@@ -218,6 +218,30 @@ def validate_chooser_lifecycle(events, backend):
     return first, mapped
 
 
+def live_scale_transition(events, baseline, after_seq):
+    """Require another actually presented frame AFTER observing live scale 2.
+
+    GDK presentation timestamps and the driver need not share a clock origin.
+    Order the same GDK frame clock's completed frames, never cross-clock times.
+    """
+    identity = ["pid", "slot", "session", "surface", "width", "height"]
+    callback = next((e for e in events if e["type"] == "scale" and e["seq"] > after_seq
+                     and e.get("pid") == baseline["pid"] and e.get("session") == baseline["session"]
+                     and e.get("scaleFactor") == 2), None)
+    if not callback or baseline["scaleFactor"] != 1: return None
+    scaled = [e for e in events if observed_surface(e, "wayland") and e["scaleFactor"] == 2
+              and e["seq"] > callback["seq"] and all(e.get(k) == baseline[k] for k in identity)
+              and type(e.get("frame")) is int and e["frame"] >= baseline.get("frame", 0)]
+    if not scaled: return None
+    anchor = scaled[0]
+    presented = next((e for e in scaled[1:] if e["frame"] > anchor["frame"]
+                      and e["presentationTime"] > anchor["presentationTime"]), None)
+    if presented:
+        return dict(scale_seq=callback["seq"], first_scaled_seq=anchor["seq"], presented_seq=presented["seq"],
+                    frame_before=anchor["frame"], frame_after=presented["frame"])
+    return None
+
+
 def validate(events, backend, scale, live_scale=False, captures=()):
     assert events and [e["seq"] for e in events] == list(range(1, len(events) + 1)), "unordered or incomplete trace"
     assert len({e["pid"] for e in events}) == 1, "mixed application processes"
@@ -250,6 +274,14 @@ def validate(events, backend, scale, live_scale=False, captures=()):
         assert changes, "no same-surface scale transition"
         assert any(e["type"] == "scale" and e["scaleFactor"] == 2
                    and first["seq"] < e["seq"] <= changes[-1]["seq"] for e in events), "no scale callback"
+        callback = next((e for e in events if e["type"] == "scale" and e["scaleFactor"] == 2
+                         and e["pid"] == first["pid"] and e["session"] == first["session"]
+                         and first["seq"] < e["seq"] <= changes[-1]["seq"]), None)
+        assert callback, "no owned scale callback"
+        baseline = next(e for e in reversed(surfaces) if e["surface"] == first["surface"]
+                        and (e["slot"], e["session"]) == (first["slot"], first["session"])
+                        and e["scaleFactor"] == 1 and e["seq"] < callback["seq"])
+        assert live_scale_transition(events, baseline, baseline["seq"]), "no newly presented same-surface frame after measured scale 2"
     disposed = next(e for e in events if e["type"] == "dispose-pending")
     assert any(e["type"] == "stdout" and e.get("disposed") and e["seq"] > disposed["seq"] for e in events)
     drain = next(e for e in events if e["type"] == "drain")

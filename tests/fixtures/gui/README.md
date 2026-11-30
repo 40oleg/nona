@@ -80,6 +80,26 @@ production cleanup, so the live-scale row cannot contaminate later scale-1
 negative controls. The display-free launcher regression also rejects starting
 negatives after a production failure.
 
+The live-scale fixture keeps two real Weston outputs enabled before GTK starts
+and moves the same view between them. See the concise
+[original failure and pinned Weston/GTK analysis](wayland-scale-8b5d.md).
+`test_desktop_scale.py` rejects static/stale frames, foreign callbacks, changed
+geometry and cross-request evidence, and replays all 109 original surface samples.
+The hosted `test_desktop_scale_native.py` loads the actual private module and a
+public GTK 4.14 client. It checks static scales 1/2 and live 1→2→1→2, exact 820×700
+geometry, unchanged surface/view, widget/surface scale, actual protocol
+enter/leave/output-scale events, new completed presented frames and native close.
+It retains raw protocol, output, client and compositor logs under
+`work/gui-evidence/weston-scale-*`. Run serially on the hosted Ubuntu runner after
+building `weston-input.so`:
+
+```sh
+NONA_WESTON_SCALE_TEST=1 python3 -m unittest discover -s tests/fixtures/gui -p test_desktop_scale_native.py
+```
+
+The native probe is skipped by default on display-free hosts; a skip is no native
+pass. It neither replaces the Nona application matrix nor alters its deadlines.
+
 Stage 3's `controls.mjs` and `drive-controls.py` exercise native controls,
 AT-SPI roles/names, Unicode text, folder selection/cancellation and close/reopen
 with background timers, Promises and child stdout. X11 additionally injects

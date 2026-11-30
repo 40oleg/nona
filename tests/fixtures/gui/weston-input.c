@@ -1,6 +1,6 @@
 /* Test-only Weston 13 module, never linked into or installed with Nona.
- * The private display accepts compositor-seat input and a live output scale
- * change over a mode-0600 Unix datagram socket in its private runtime directory.
+ * The private display accepts compositor-seat input and moves its existing
+ * desktop view between real outputs over a mode-0600 Unix datagram socket.
  * Uses the same libweston input entry points as the Weston test backend.
  */
 #define _GNU_SOURCE
@@ -32,6 +32,7 @@ void notify_key(struct weston_seat *, const struct timespec *, uint32_t,
 
 struct driver {
     struct weston_compositor *compositor;
+    struct weston_output *outputs[3];
     struct weston_seat seat;
     struct wl_listener destroy, capture;
     struct wl_event_source *source;
@@ -49,46 +50,51 @@ static struct weston_view *main_view(struct driver *d) {
     return NULL;
 }
 
-static int reconfigure_scale(struct driver *d, struct weston_view *v, int scale) {
+static int configure_scale_outputs(struct driver *d) {
     const struct weston_windowed_output_api *api = weston_windowed_output_get_api(d->compositor);
-    if (!api || !v || wl_list_length(&d->compositor->output_list) != 1) return -1;
-    struct weston_output *old = wl_container_of(d->compositor->output_list.next, old, link);
-    struct weston_head *head = weston_output_get_first_head(old);
-    if (!head || weston_output_iterate_heads(old, head)) return -1;
-    int width = old->current_mode->width, height = old->current_mode->height;
-    if (width % scale || height % scale) return -1;
-    uint32_t transform = old->transform;
-    struct weston_coord_global position = old->pos;
-    struct weston_surface *surface = v->surface;
-
-    /* Scale and headless output size are initial configuration. Recreate the
-     * compositor output on its existing head, configuring it BEFORE enable.
-     * Do not recreate the client, desktop surface or application window. */
-    weston_output_disable(old);
-    if (old->enabled) return -1; /* Never re-enable an asynchronously disabling output. */
-    weston_output_destroy(old);
-    struct weston_output *output = weston_compositor_create_output(d->compositor, head,
-                                                                  weston_head_get_name(head));
+    if (!api || wl_list_length(&d->compositor->output_list) != 1) return -1;
+    struct weston_output *first = wl_container_of(d->compositor->output_list.next, first, link);
+    if (first->current_scale != 1 || api->create_head(d->compositor->primary_backend, "nona-scale-2") < 0) return -1;
+    struct weston_head *head = NULL;
+    while ((head = weston_compositor_iterate_heads(d->compositor, head)))
+        if (strcmp(weston_head_get_name(head), "nona-scale-2") == 0) break;
+    if (!head) return -1;
+    struct weston_output *output = weston_compositor_create_output(d->compositor, head, "nona-scale-2");
     if (!output) return -1;
-    weston_output_set_scale(output, scale);
-    weston_output_set_transform(output, transform);
-    if (api->output_set_size(output, width / scale, height / scale) < 0 ||
+    /* Weston 13's windowed-output API supports multiple headless heads. Both
+     * outputs and their wl_output resources exist BEFORE the client maps.
+     * No output/global teardown, manual protocol sends or client mutation. */
+    weston_output_set_scale(output, 2);
+    weston_output_set_transform(output, WL_OUTPUT_TRANSFORM_NORMAL);
+    if (api->output_set_size(output, 960, 800) < 0 ||
         weston_output_enable(output) < 0) {
         weston_output_destroy(output);
         return -1;
     }
+    struct weston_coord_global position = first->pos;
+    position.c.x += first->width;
     weston_output_move(output, position);
-    v = main_view(d);
-    if (!v || v->surface != surface || output->current_scale != scale) return -1;
-    /* The logical output shrinks at scale 2. Keep the SAME surface visible
-     * so subsequent compositor-seat input still reaches the application. */
+    d->outputs[1] = first;
+    d->outputs[2] = output;
+    return 0;
+}
+
+static int move_to_scale(struct driver *d, struct weston_view *v, int scale) {
+    struct weston_output *output = d->outputs[scale];
+    if (!v || !output || !output->enabled || output->current_scale != scale) return -1;
+    struct weston_surface *surface = v->surface;
+    struct weston_coord_global position = output->pos;
     position.c.x += 32;
     position.c.y += 32;
     weston_view_set_position(v, position);
     weston_view_update_transform(v);
     weston_view_schedule_repaint(v);
     weston_output_damage(output);
-    return 0;
+    /* Assignment computes actual intersection and sends ordinary enter/leave
+     * to this surface's client. Never acknowledge a straddled or wrong view. */
+    return main_view(d) == v && v->surface == surface && v->output == output &&
+           surface->output == output && v->output_mask == (1u << output->id) &&
+           surface->output_mask == v->output_mask ? 0 : -1;
 }
 
 static int command(int fd, uint32_t mask, void *data) {
@@ -131,10 +137,14 @@ static int command(int fd, uint32_t mask, void *data) {
     } else if (strcmp(line, "close") == 0 && v) {
         weston_desktop_surface_close(weston_surface_get_desktop_surface(v->surface));
     } else if (sscanf(line, "scale %u", &code) == 1 && (code == 1 || code == 2)) {
-        if (reconfigure_scale(d, v, code) < 0)
-            snprintf(reply, sizeof(reply), "error output reconfiguration or surface preservation failed");
-        else
-            snprintf(reply, sizeof(reply), "ok reconfigured scale %u same surface", code);
+        if (move_to_scale(d, v, code) < 0)
+            snprintf(reply, sizeof(reply), "error output membership or surface preservation failed");
+        else {
+            struct weston_output *output = d->outputs[code];
+            snprintf(reply, sizeof(reply), "ok {\"scale\":%u,\"output\":\"%s\",\"output_id\":%u,"
+                     "\"mask\":%u,\"surface\":\"%p\",\"view\":\"%p\"}",
+                     code, output->name, output->id, v->surface->output_mask, (void *)v->surface, (void *)v);
+        }
     } else {
         snprintf(reply, sizeof(reply), "error invalid command or unmapped main surface");
     }
@@ -169,6 +179,9 @@ WL_EXPORT int wet_module_init(struct weston_compositor *compositor, int *argc, c
     struct driver *d = calloc(1, sizeof(*d));
     if (!d) return -1;
     d->compositor = compositor;
+    if (getenv("NONA_WESTON_LIVE_SCALE") && configure_scale_outputs(d) < 0) {
+        free(d); return -1;
+    }
     strcpy(d->path, path);
     d->fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     struct sockaddr_un address = { .sun_family = AF_UNIX };

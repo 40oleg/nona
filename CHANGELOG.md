@@ -201,8 +201,9 @@
   Resolve empty control text and accessible labels to native empty strings.
   Preserve queued toggle changes across caption updates and observed layout
   dimensions after resize requests that GTK may ignore.
-  Reconfigure the Weston output on its existing head for live scale validation,
-  preserving the application surface and retaining the compositor acknowledgement.
+  Validate live scale by moving the existing surface between two real, initially
+  configured Weston outputs, retaining ordinary protocol notifications, exclusive
+  output membership and a newly presented same-surface frame at measured scale 2.
   Document build/install commands and unsupported environments. Native acceptance
   receipts remain pending until hosted execution
   ([#664](https://github.com/40oleg/nona/issues/664)).

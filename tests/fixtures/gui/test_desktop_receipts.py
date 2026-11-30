@@ -15,7 +15,7 @@ def receipt(backend="wayland"):
                            ticks=step, jobs=step, lines=step, **data))
     add("ready", child=43)
     surface = dict(slot=0, surface="1:2", mapped=True, width=760, height=650,
-                   complete=True, presentationTime=100,
+                   complete=True, presentationTime=100, frame=10,
                    backend="GdkX11Display" if backend == "x11" else "GdkWaylandDisplay", scaleFactor=1)
     add("surface", **surface)
     for kind in ["timer", "promise", "stdout", "pointerdown", "pointerup", "focus", "keydown",
@@ -27,6 +27,7 @@ def receipt(backend="wayland"):
         if request == 3:
             add("scale", scaleFactor=2)
             add("surface", **dict(surface, scaleFactor=2))
+            add("surface", **dict(surface, scaleFactor=2, frame=11, presentationTime=101))
             if backend == "wayland":
                 add("close")
                 session = 2

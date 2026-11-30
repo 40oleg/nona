@@ -354,6 +354,8 @@ class NativeLaunch(unittest.TestCase):
             @contextmanager
             def owned(command, **kwargs):
                 if command[0] == "weston":
+                    self.assertEqual(kwargs["env"].get("NONA_WESTON_LIVE_SCALE"), "1" if not displays else None,
+                                     "only production live-scale owns two outputs; negatives start clean")
                     self.assertFalse(active, "the previous display must finish before another starts")
                     token = object()
                     active.append(token)

@@ -482,16 +482,21 @@ dimensions, distinct-color counts and matching surface/session/scale observation
 Missing captures, blank captures (at most eight colors) or captures smaller than
 the measured device bounds fail acceptance; zero GDK
 timestamps remain zero. Each Wayland scale-1 row
-separately changes the live compositor output to scale 2; acceptance requires a
-scale callback and two presented observations for the **same surface and session**.
-The module disables and destroys the old compositor output, then configures a
-replacement on the same head before enabling it. Scale and headless size setters
-are used only for initial output configuration, following the
-[Weston output lifecycle](https://mvlad.pages.freedesktop.org/weston/toc/libweston/output.html).
-It checks that the application surface survives and the replacement output has
-the requested scale before acknowledging the command; the driver retains this
-reply alongside the independent GDK observations. Independent initial-scale
-launches cannot satisfy that assertion. Both GC modes run this transition.
+separately moves the existing desktop view from a real scale-1 output to a real
+scale-2 output. The private Weston 13 module creates both heads/outputs before
+the client starts, using the windowed-output API's initial scale/size setters.
+Ordinary output intersection supplies `wl_surface.enter/leave`; neither output
+is removed or reconfigured. The acknowledgement checks the same view/surface and
+exclusive destination output mask, retained alongside independent live GDK scale
+and the application's scale callback. After observing scale 2, acceptance requires
+another completed, positively timestamped frame with increasing frame counter
+and presentation time on that **same surface and session**, at unchanged geometry.
+Only observations from the same GDK frame clock are compared: the driver's
+monotonic clock and Weston's presentation clock need not have the same origin.
+Independent initial-scale launches cannot satisfy the transition. Both GC modes
+exercise it and retain the subsequent real input, close/reopen and cleanup.
+The [original ordinary failure and pinned protocol diagnosis](../tests/fixtures/gui/wayland-scale-8b5d.md)
+explain why recreating the sole output lost the effective GTK output membership.
 
 The application and driver exercise pointer press/release and state updates,
 Tab/Shift+Tab, Enter/Space, consumed shortcuts, real GTK simple-IM preedit across
