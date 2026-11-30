@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Limit Pages external-link checks to two concurrent requests per host to reduce
+  transient failures. ([#680](https://github.com/40oleg/nona/issues/680))
+
 - Retry transient Windows sharing violations when semantic replay removes its
   own executable, with bounded waits and compilation/execution receipts saved
   before cleanup. Permanent cleanup errors still fail the worker.
