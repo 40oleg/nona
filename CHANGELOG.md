@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-- Write bounded single-line ASCII GUI strings directly into owned scene packets
-  using the existing native UTF-8 leaf. Avoid temporary encoding buffers during
-  recurring labels, cold construction and fresh reopen; preserve Unicode,
-  closed-window updates and transaction rollback. Hosted native timing and
-  complete desktop acceptance remain required
+- Defer public GUI input details until delivery finds listeners, and deliver
+  single-listener events without materializing a listener array. Preserve owned
+  keydown/keyup records, late registration, state updates and callback ordering.
+  Restore TextEncoder preparation and the original bounded scalar-write versus
+  bulk-copy allocation regression after the short-ASCII shortcut increased
+  native collections. Hosted desktop timing remains required
   ([#664](https://github.com/40oleg/nona/issues/664)).
 
 - Reduce full GUI render/reflow work after native geometry changes. Recompute
@@ -15,8 +16,12 @@
   Batch full text serialization and short writes, parse per-element text style
   once and omit superseded intrinsic measurements. Preserve recording, bounds,
   input ownership, immutable snapshots and rollback. Repair control string
-  relocation ranges when native input adds or removes strings. Hosted native
-  timing and complete desktop acceptance remain required
+  relocation ranges when native input adds or removes strings. Reuse validated
+  child state during layout, eliminate per-child size pairs and empty leaf
+  layout work, and pass reflow draw coordinates without temporary arrays.
+  Preserve elapsed native-service checkpoints throughout child sizing, including
+  fixed, fill/stretch and intrinsic layouts. Hosted native timing and complete
+  desktop acceptance remain required
   ([#664](https://github.com/40oleg/nona/issues/664)).
 
 - Reduce cold GUI text relocation with string-bearing command ranges and

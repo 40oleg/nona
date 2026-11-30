@@ -1,34 +1,12 @@
 // This packet is borrowed only while the runtime builds a Cairo recording.
 // Cairo owns all paths, glyphs and image references after the synchronous call.
 const sceneEncoder = new TextEncoder();
-const sceneUtf8 =
-    typeof __nonaRegexpVm !== "undefined" && __nonaRegexpVm.utf8Encode;
 const sceneNative = __nonaGui;
 const sceneNow = performance.now.bind(performance);
 const noSceneStrings = [0, 0, 0];
 const sceneServicePacket = new Uint32Array(160);
 sceneServicePacket[0] = 12;
 let sceneServiceAt = sceneNow() + 10;
-// A bounded single-line ASCII payload already is UTF-8. Keep its primitive
-// string until writing the owned packet, avoiding an intermediate encoder buffer.
-// Everything else uses TextEncoder, including LF splitting and lone surrogates.
-function sceneEncode(value) {
-    return sceneUtf8 &&
-        value.length <= 32 &&
-        !value.includes("\n") &&
-        sceneUtf8(value, undefined) === value.length
-        ? value
-        : sceneEncoder.encode(value);
-}
-function writeSceneString(raw, offset, encoded) {
-    if (typeof encoded === "string") {
-        // Sizing above proves the full payload fits this private attached view.
-        // The native leaf never allocates, calls JS or keeps the borrowed view.
-        sceneUtf8(encoded, new Uint8Array(raw.buffer, offset, encoded.length));
-    } else if (encoded.length <= 32) {
-        for (let i = 0; i < encoded.length; i++) raw[offset + i] = encoded[i];
-    } else raw.set(encoded, offset);
-}
 // Private construction checkpoints only: GTK sees the committed recording and
 // controls, queues native events, and never takes ready work or calls JS. Use a
 // separate packet; the wrapper's scratch may still hold a taken event. Never
@@ -65,7 +43,7 @@ export function scenePacket(result, session) {
     const encode = (value) => {
         let encoded = encodings.get(value);
         if (!encoded) {
-            encoded = sceneEncode(value);
+            encoded = sceneEncoder.encode(value);
             encodings.set(value, encoded);
         }
         return encoded;
@@ -75,7 +53,7 @@ export function scenePacket(result, session) {
     // Font strings are shared only inside this leaf's span, as in text edits.
     for (const text of result.textRecords.values()) {
         serviceScene();
-        const encoded = sceneEncode(text.props.text),
+        const encoded = sceneEncoder.encode(text.props.text),
             start = bytes,
             family = text.props.fontFamily
                 ? encode(text.props.fontFamily)
@@ -98,8 +76,7 @@ export function scenePacket(result, session) {
                 family ? familyAt : 0,
                 font ? fontAt : 0,
             ];
-            const end =
-                text.records.length === 1 ? -1 : encoded.indexOf(10, offset);
+            const end = encoded.indexOf(10, offset);
             if (end >= 0) encoded[end] = 0;
             offset = end + 1;
         }
@@ -183,7 +160,10 @@ export function scenePacket(result, session) {
     }
     for (const s of strings) {
         serviceScene();
-        writeSceneString(raw, s.offset, s.encoded);
+        if (s.encoded.length <= 32) {
+            for (let i = 0; i < s.encoded.length; i++)
+                raw[s.offset + i] = s.encoded[i];
+        } else raw.set(s.encoded, s.offset);
     }
     const textRecords = new Map();
     for (const [element, text] of result.textRecords) {
@@ -252,7 +232,7 @@ export function reflowScenePacket(result, retained, previous, session) {
             }
             let encoded = encodings.get(value);
             if (!encoded) {
-                encoded = sceneEncode(value);
+                encoded = sceneEncoder.encode(value);
                 encodings.set(value, encoded);
             }
             const offset = previous[word + (j ? 30 : 1)],
@@ -297,7 +277,10 @@ export function reflowScenePacket(result, retained, previous, session) {
     }
     for (const s of strings) {
         serviceScene();
-        writeSceneString(raw, s.offset, s.encoded);
+        if (s.encoded.length <= 32) {
+            for (let i = 0; i < s.encoded.length; i++)
+                raw[s.offset + i] = s.encoded[i];
+        } else raw.set(s.encoded, s.offset);
         raw[s.offset + s.encoded.length] = 0;
     }
     packet[11] = packet.byteLength;
@@ -401,7 +384,7 @@ export function textScenePacket(result, previous, element, props) {
     if (!record) return null;
     // A candidate always owns its bytes; earlier recordings and their metadata
     // remain immutable even when native recording fails.
-    const encoded = sceneEncode(text);
+    const encoded = sceneEncoder.encode(text);
     serviceScene();
     if (
         record.count === 1 &&
@@ -415,7 +398,12 @@ export function textScenePacket(result, previous, element, props) {
             raw = new Uint8Array(packet.buffer),
             offset = record.start;
         packet.set(previous);
-        writeSceneString(raw, offset, encoded);
+        // Only label writes bypass the general setter's preparation. Bound
+        // scalar stores to 32 UTF-8 bytes; longer strings retain bulk copying.
+        if (encoded.length <= 32) {
+            for (let i = 0; i < encoded.length; i++)
+                raw[offset + i] = encoded[i];
+        } else raw.set(encoded, offset);
         raw[offset + encoded.length] = 0;
         packet[12] = 1;
         return { packet, scene: result };
@@ -442,7 +430,7 @@ export function textScenePacket(result, previous, element, props) {
         packet.set(previous);
         if (record.end > fontStart)
             raw.set(old.subarray(fontStart, record.end), start + capacity);
-        writeSceneString(raw, start, encoded);
+        for (let i = 0; i < encoded.length; i++) raw[start + i] = encoded[i];
         raw[start + encoded.length] = 0;
         packet[word + 1] = start;
         const delta = start + capacity - fontStart;
@@ -468,9 +456,9 @@ export function textScenePacket(result, previous, element, props) {
         const packet = new Uint32Array(previous.length),
             raw = new Uint8Array(packet.buffer);
         packet.set(previous);
-        writeSceneString(raw, record.start, encoded);
+        raw.set(encoded, record.start);
         raw[record.start + encoded.length] = 0;
-        let end = typeof encoded === "string" ? -1 : encoded.indexOf(10),
+        let end = encoded.indexOf(10),
             count = 1;
         // Scan the original encoding while converting only the private copy.
         // Fuse offset packing into this pass; stable byte widths retain their
@@ -496,7 +484,7 @@ export function textScenePacket(result, previous, element, props) {
     // those separators with NUL yields exactly the separately encoded lines,
     // including empty/trailing lines and replacement of unpaired surrogates.
     const lines = [0];
-    let end = typeof encoded === "string" ? -1 : encoded.indexOf(10);
+    let end = encoded.indexOf(10);
     while (end >= 0) {
         serviceScene();
         encoded[end] = 0;
@@ -607,7 +595,7 @@ export function textScenePacket(result, previous, element, props) {
         packet[word + 1] = start + lines[i];
     }
     serviceScene();
-    writeSceneString(raw, start, encoded);
+    raw.set(encoded, start);
     serviceScene();
     raw[start + encoded.length] = 0;
     copySceneRange(

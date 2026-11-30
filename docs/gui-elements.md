@@ -186,6 +186,30 @@ content, fonts, images, drawing, native input, resize, navigation and rollback.
 Their independent source-work counts include the selected production typed-array
 helpers; they do not establish forced-GC native latency or desktop acceptance.
 
+Both layout paths pass validated child state through sizing and placement, using
+one flat size/state array per nonleaf instead of per-child pairs and repeated
+WeakMap reads. Fixed extents need no padding walk; leaves without drawn content
+need no child-layout setup. Reflow passes draw coordinates directly, avoiding
+temporary argument/spread arrays. These changes retain the same arithmetic and
+remeasure every allocation and clip against the new viewport; they introduce no
+cross-render geometry cache. Sibling sizing, recursive intrinsic measurement,
+fill distribution and justification each check the elapsed construction-service
+budget, including when fixed extents or fill/stretch skip intrinsic work.
+These checkpoints only service the committed native scene; they do not deliver
+callbacks or publish candidate bounds. The focused render tests cover 100-leaf
+fixed, fill/stretch and intrinsic layouts against full-render geometry and the
+existing source-clock service bound; modeled work units are not native latency.
+
+The focused resize replay uses `f17ba642`'s actual stdout boundaries through 677
+lines, a scrolled 28-line tail and 760×650 → 820×700 at scale 2. Private source
+measurements found 102 → 9 layout array creations, 119 → 46 state lookups and
+37 → 8 text-record lookups. Nonexecuting inspection of these production bodies
+with Nona's Linux x64 lowering confirms allocated array literals and array-free
+reflow coordinate writes. This identifies removed allocation/lookup work, not
+attained native latency. The existing real forced-GC trace still misses the
+eight-second resize deadline inside layout, before reflow serialization;
+hosted timing and full desktop acceptance remain required.
+
 ## Layout and style
 
 Lengths are finite logical pixels, including fractions. `x`/`y` allow
@@ -341,18 +365,16 @@ retiring or reconciling GTK controls. Entry/IME and accessibility identities,
 epochs, native text and queued input remain intact. Failure keeps the previous
 recording, packet, properties and controls. The common single-line repaint keeps
 its candidate independent: allocate a packet of the committed length and bulk-copy it with
-`packet.set(previous)`. Single-line ASCII strings of at most 32 bytes use the
-existing private native UTF-8 leaf to size and write directly into a fresh
-destination view, without an intermediate encoder buffer. This also applies to
-cold construction and geometry reflow. Unicode, LF and longer strings retain
-TextEncoder and bounded stores/bulk copies. A typed-source constructor would instead take the
+`packet.set(previous)`, then write at most 32 encoded UTF-8 bytes with bounded
+stores; longer strings use a bulk copy. The bound applies only to label writes,
+never the whole packet. A typed-source constructor would instead take the
 compiled runtime's general per-word `Array.from` path. No committed buffer is
 recycled or mutated, and UTF-8 replacement semantics, getter reentrancy and
 immutable public properties are unchanged. The compiled
 [controls regression](../tests/gui-controls.test.ts) checks cumulative GC work,
-Unicode bytes, fresh close/reopen ownership and rollback in both modes. Close
-discards scene data; reopening builds current layout and new control epochs,
-including updates made while closed. Text storage growth uses an independent
+Unicode bytes and rollback in both modes. Close discards scene data; reopening
+builds current layout and new control epochs, including updates made while
+closed. Text storage growth uses an independent
 candidate packet: the wrapper replaces only that element's command/string spans,
 copies unrelated encoded bytes and relocates string pointers. It keeps immutable
 span metadata rather than retaining a second command tree. Per-line native draws,
@@ -375,7 +397,7 @@ The [growing-log replay](../tests/gui-render-service.test.ts) compares every
 decoded effective command with a fresh full render on each of 35 real sample
 deliveries, including its last-28 retention, and counts full layout, unrelated
 encodings and work. Full construction skips string setup for stringless commands
-and shares sizing or encoded payloads for repeated values, retaining separate
+and encodes repeated values once, retaining separate
 mutable text storage.
 
 Close disconnects draw entry and clears recording ownership before widget
@@ -462,6 +484,18 @@ and JS listener return values are ignored. There is no `preventDefault`, synchro
 DOM bubbling or promise that the current native state equals an older queued
 snapshot. Listener additions take effect on the next event; removals/disposal
 take effect during delivery. Exceptions follow the normal I/O-loop policy.
+
+The managed wrapper retains owned records, including unobserved key releases,
+until delivery rechecks session, attachment, epoch and state revision. It then
+resolves the current listeners: a callback can subscribe to a later record
+already captured in the same batch. Without listeners, input/toggle state still
+updates, but no public detail or listener snapshot is built. A single listener
+is selected before its call without an intermediate array; additions during
+that call wait for the next event. Multiple listeners retain the removal-aware
+snapshot. Every observed record gets a fresh detail shared by its listeners.
+The focused regressions in `tests/gui-controls.test.ts` cover late keyup
+registration, unobserved state, listener mutation and event identity. These
+managed checks establish equivalence and removed work, not hosted input latency.
 
 Tab/Shift+Tab follow GTK focus traversal. Space uses GTK's native activation;
 Enter/KP_Enter activate buttons and toggles once during native key dispatch;

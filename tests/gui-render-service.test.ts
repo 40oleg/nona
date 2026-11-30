@@ -722,13 +722,15 @@ test("GUI real retained sample commits native resize with bounded full construct
     const app = application(0, false, true),
         reference = application(0, false, true);
     for (const a of [app, reference]) {
-        // Actual stdout receipts at 53791256, X11 2x forced-GC job
-        // 141993341023. Preserve its three status updates and final 28-line tail.
+        // Actual stdout receipts at f17ba642, X11 2x forced-GC job
+        // 142075083609. Preserve its three status updates and final 28-line tail.
+        a.queue.push({ code: 3, id: 0, scale: 2 });
+        a.deliver();
         let first = 0,
             actions = 0;
         for (const end of [
-            23, 110, 166, 211, 251, 286, 320, 355, 392, 427, 467, 493, 522, 567,
-            594, 631,
+            23, 94, 144, 189, 227, 260, 294, 327, 363, 396, 435, 460, 487, 531,
+            557, 593,
         ]) {
             a.data(
                 Array.from(
@@ -736,7 +738,7 @@ test("GUI real retained sample commits native resize with bounded full construct
                     (_, i) => "service stdout " + (first + i),
                 ).join("\n") + "\n",
             );
-            if ([23, 166, 211].includes(end))
+            if ([23, 144, 189].includes(end))
                 a.edit(a.status, {
                     text: "Actions: " + ++actions + " · gateway",
                 });
@@ -745,7 +747,7 @@ test("GUI real retained sample commits native resize with bounded full construct
         a.queue.push({ code: 5, id: a.input.id, text: "gateway🐈x" });
         a.deliver();
         a.scroll();
-        for (const end of [691, 717]) {
+        for (const end of [651, 677]) {
             a.data(
                 Array.from(
                     { length: end - first },
@@ -781,6 +783,7 @@ test("GUI real retained sample commits native resize with bounded full construct
     assert.deepEqual(prior, saved);
     assert.equal(app.root.bounds.width, 820);
     assert.equal(app.root.bounds.height, 700);
+    assert.equal(app.window._scaleFactor, 2);
     assert.equal(app.log.bounds.width, 788);
     assert.equal(app.events.at(-1).type, "resize");
     assert.equal(app.events.at(-1).width, 820);
@@ -1258,6 +1261,49 @@ test("GUI native reflow failures preserve committed state and proof mismatch use
         checkPacketSpans(app);
     }
 });
+
+for (const sizing of ["fixed", "fill/stretch", "intrinsic"])
+    test(`GUI resize services GTK while sizing ${sizing} siblings`, (t) => {
+        const app = application(1 / 20, false, true),
+            reference = application(0, true, true);
+        for (const a of [app, reference]) {
+            const leaves = Array.from(
+                { length: 100 },
+                () =>
+                    new a.Element("text", {
+                        text: "leaf",
+                        ...(sizing === "fill/stretch"
+                            ? { height: "fill" }
+                            : { width: 60, height: 20 }),
+                    }),
+            );
+            a.window.setRoot(
+                new a.Element(
+                    "column",
+                    { align: "stretch", justify: "center" },
+                    sizing === "intrinsic"
+                        ? [new a.Element("column", { width: 320 }, leaves)]
+                        : leaves,
+                ),
+            );
+        }
+        const packet = app.window._scenePacket,
+            saved = packet.slice();
+        app.queue.push({ code: 2, id: 0, width: 820, height: 700 });
+        app.deliver();
+        reference.window._width = 820;
+        reference.window._height = 700;
+        reference.render();
+        sameGeometry(app, reference);
+        assert.deepEqual(packet, saved);
+        const { maxWorkGap, services } = app.receipt();
+        t.diagnostic(JSON.stringify({ sizing, maxWorkGap, services }));
+        assert.ok(services > 0);
+        assert.ok(
+            maxWorkGap <= 260,
+            "sizing must retain the existing elapsed service budget (modeled work, not native milliseconds)",
+        );
+    });
 
 test("GUI reflow checkpoints service the committed scene before resize listeners and later input", () => {
     const app = application(1 / 20, false, true);

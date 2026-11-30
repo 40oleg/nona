@@ -287,9 +287,41 @@ export function acceptControlState(element, event, s = state(element)) {
     // snapshots must retain their original committed text/checked value.
     s.propsFrozen = false;
 }
-export function deliverElementEvent(element, detail, s = state(element)) {
-    const listeners = s.listeners.get(detail.type);
-    if (!listeners) return;
+export function deliverElementEvent(element, type, event, s = state(element)) {
+    // Resolve listeners at delivery, after earlier callbacks may register them.
+    // Unobserved records still own their fields and update native control state,
+    // but need neither a public detail object nor a listener snapshot.
+    const listeners = s.listeners.get(type);
+    if (!listeners || listeners.size === 0) return;
+    const detail =
+        type === "pointerup"
+            ? {
+                  type,
+                  target: element,
+                  button: event.value,
+                  modifiers: event.modifiers,
+                  x: event.x,
+                  y: event.y,
+              }
+            : {
+                  type,
+                  target: element,
+                  text: event.text,
+                  checked: !!event.value,
+                  keyval: event.value,
+                  button: event.value,
+                  modifiers: event.modifiers,
+                  x: event.x,
+                  y: event.y,
+              };
+    if (listeners.size === 1) {
+        // Returning after the captured listener excludes additions made by it.
+        // No user code runs between selecting it and the call.
+        for (const listener of listeners) {
+            listener.call(element, detail);
+            return;
+        }
+    }
     // Snapshot additions, but honor removal/disposal during delivery.
     for (const listener of Array.from(listeners)) {
         if (s.disposed) break;

@@ -228,35 +228,13 @@ function deliverEvent(event) {
         if (stateEvent && event.revision && event.revision !== s.revision)
             return;
         if (stateEvent) acceptControlState(element, event, s);
-        const type = inputTypes[code - 4];
-        deliverElementEvent(
-            element,
-            {
-                type,
-                target: element,
-                text: event.text,
-                checked: !!event.value,
-                keyval: event.value,
-                button: event.value,
-                modifiers: event.modifiers,
-                x: event.x,
-                y: event.y,
-            },
-            s,
-        );
+        deliverElementEvent(element, inputTypes[code - 4], event, s);
         return;
     }
     if (code === 13) {
         const target = window._attached.get(event.id);
         if (target && target.epoch === event.epoch && !target.element.disposed)
-            deliverElementEvent(target.element, {
-                type: "pointerup",
-                target: target.element,
-                button: event.value,
-                modifiers: event.modifiers,
-                x: event.x,
-                y: event.y,
-            });
+            deliverElementEvent(target.element, "pointerup", event);
         return;
     }
     if (code === 14) {
