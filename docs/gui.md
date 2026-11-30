@@ -1597,6 +1597,60 @@ directory contains source/image/schema/raw/decoded traces and can write only
 the uninstrumented bridge remain required. No new hosted result is claimed;
 remote dispatch/push was excluded from this local repair.
 
+### Ordinary bridge acceptance and remaining deadline at 1409ea55 (#664)
+
+[Run 46354897407, job 141636608993](https://github.com/40oleg/nona/actions/runs/46354897407/job/141636608993)
+and its [artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15348272299)
+retain the production and separate service-diagnostic receipts in
+`work/gtk-controls-progress-1409ea55`. The run's head is `1409ea55`; its actual
+tested PR merge checkout is `a92674b8`, joining `118a95e1` and `1409ea55`.
+The environment records Ubuntu 24.04.5, GTK 4.14.5, Node 26.9.0, X11/Xvfb,
+scale 1. The job reports 168/169 tests passing with zero skips.
+
+Both child/window cases passed. Ordinary production controls returned driver
+status 0 after genuine Unicode editing, IME commit/cancellation during redraw,
+pointer/focus and Return/KP_Enter/Space activation, all four chooser lifecycles,
+modal/after-folder timer/Promise/stdout progress, reopen, parent disposal,
+`disposed-events 0` and `normal exit`. The ordinary diagnostic replay also
+returned 0. This establishes that ordinary native bridge outcome; the complete
+desktop backend/scale/GC matrix remains separate.
+
+Production forced-GC controls passed Unicode/IME, physical input and activation,
+chooser 1 selection and chooser 2 cancellation, with modal and after-folder
+progress. Its unchanged 80-second application timer then exited 91 while the
+driver awaited chooser request 3; `choosing 3` was never logged. The driver
+returned 1, about 104.4 seconds after launching the process. Application readiness
+was logged at about 21.2 seconds of fixture time, including a 13.56-second spawn
+call. Background text recordings during input took approximately 184–194 ms.
+The separately instrumented stressed replay failed earlier in the complete
+snapshot at `Properties.GetAll`; it does not replace the canonical failure.
+
+Across the production stressed trace, 49 discovery observations recorded 711
+query records and 29,445 ms. Thirty-three single-candidate successes took
+17,692 ms. Of the successful unscoped main-window lookups, 27 repeated an already
+found name/role. The controls driver now retains those exact object references
+as optional hints. `find` tries a hint through the existing live validator,
+including a fresh daemon PID, name, role, state, every Parent edge and final
+root attachment, within the original observation budget. Focus still requires
+the current focused state and application log. Pre-input validation remains
+independent. A rejected hint is recorded with `source: previous-reference` and
+its stale/error evidence, then normal discovery uses the same remaining budget.
+Failed lookups discard their hint. Modal dialogs and scoped chooser controls
+continue through normal discovery; clients without a WireNode hint do too.
+
+A display-free replay of those 27 lookups against the complete captured native
+tree reduced wire requests from 327 to 273: 27 repeated `Cache.GetItems` calls
+and 27 redundant application PID requests were removed. The fresh candidate PID
+checks and all name/role/state/Parent/attachment requests are unchanged, with
+identical live identity/ancestry evidence and zero outstanding requests after
+completion. This is deterministic request-count evidence, not a native latency
+measurement or proof that the deadline now passes. The small driver regressions
+also cover replacements, stale names/roles, defunct/detached/missing/cyclic
+objects, changed PID/focus, late replies and post-lookup detachment before input.
+No application/RPC/chooser deadline, workload or negative check was reduced.
+The original receipts remain unchanged; the optimized canonical bridge and the
+complete desktop matrix still require hosted execution.
+
 | Acceptance evidence                                                           | Current result                           |
 | ----------------------------------------------------------------------------- | ---------------------------------------- |
 | Ubuntu 24.04 X11/Xvfb, scales 1 and 2, both GC modes                          | Pending hosted receipts                  |

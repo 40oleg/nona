@@ -1129,7 +1129,7 @@ def wire_search(tree, bulk, modal_action, name, role):
                 (deferred if modal_action and record.get("role") in file_roles else sources).append(source)
 
 
-def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=None, required_state=None):
+def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=None, required_state=None, hint=None):
     started = time.monotonic()
     roots = [(root, None)]
     query_errors = []
@@ -1142,7 +1142,19 @@ def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=Non
         observation.update(started_unix_ms=round(time.time() * 1000), started_monotonic_ms=round(started * 1000),
                            deadline_monotonic_ms=round(until * 1000))
         try:
-            if pid is not None:
+            # A previous result supplies only an object reference. Repeat every
+            # live candidate check (including daemon PID and final attachment),
+            # within this observation's budget. Modal discovery stays unchanged.
+            if (pid is not None and within is None and isinstance(hint, WireNode) and
+                    getattr(hint, "owned_pid", None) == pid and
+                    reference(hint.scope) == reference(hint.application)):
+                receipt = observation["hint"] = {}
+                record = {"name": name, "role": role, "source": "previous-reference"}
+                found = find_candidate([(hint, record)], name, role, required_state, pid,
+                                       observation, visited, receipt, query_errors)
+                check_deadline()
+                if found is not None: roots = []
+            if found is None and pid is not None:
                 roots = []
                 for application in children(root, query_errors):
                     identity = {}

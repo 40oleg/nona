@@ -1607,6 +1607,141 @@ class WireDriver(unittest.TestCase):
     def lookup(self, name="Service name", role="text", **kwargs):
         return find(Accessible(self.app), name, role, pid=getattr(self, "pid", 42), **kwargs)
 
+    def test_repeat_reference_lookup_keeps_live_checks_without_rediscovery(self):
+        self.delay = 0
+        node = self.lookup()
+        self.calls.clear()
+        observations = []
+        found = self.lookup(hint=node, trace=SimpleNamespace(tree=observations.append))
+        self.assertEqual(access.reference(found), self.ref("/entry"))
+        calls = [(path, method) for path, _, method, _ in self.calls]
+        self.assertEqual(calls.count(("/org/freedesktop/DBus", "GetConnectionUnixProcessID")), 1)
+        self.assertIn(("/entry", "GetAll"), calls)
+        self.assertIn(("/entry", "GetRole"), calls)
+        self.assertIn(("/entry", "GetState"), calls)
+        self.assertIn(("/box", "Get"), calls)
+        self.assertIn(("/frame", "Get"), calls)
+        self.assertIn(("/root", "GetChildren"), calls)
+        self.assertFalse(any(method == "GetItems" for _, method in calls))
+        self.assertEqual(observations[-1]["nodes"][0]["source"], "previous-reference")
+        self.assertEqual(observations[-1]["nodes"][0]["validation"], "live")
+        # Retaining a lookup result must not bypass the later pre-input check.
+        self.nodes["/root"][3] = []
+        with self.assertRaisesRegex(RuntimeError, "detached"):
+            found.setTextContents("must not be delivered")
+        self.assertEqual(self.text, "initial")
+
+    def test_repeat_reference_failures_are_traced_and_discover_live_replacements(self):
+        self.delay = 0
+        original = {p: [n, r, parent, list(children)] for p, (n, r, parent, children) in self.nodes.items()}
+        for fault in ["name", "role", "defunct", "detached", "missing", "parent"]:
+            with self.subTest(fault=fault):
+                self.nodes = {p: [n, r, parent, list(children)] for p, (n, r, parent, children) in original.items()}
+                self.states = {}
+                node = self.lookup()
+                if fault == "name": self.nodes["/entry"][0] = "Old entry"
+                if fault == "role": self.nodes["/entry"][1] = 106
+                if fault == "defunct": self.states["/entry"] = 1 << 6
+                if fault == "detached":
+                    self.nodes["/root"][3] = ["/newframe"]
+                    self.nodes["/newframe"] = ["Replacement frame", 102, "/root", ["/replacement"]]
+                    parent = "/newframe"
+                else:
+                    parent = "/box"
+                    self.nodes["/box"][3] = ["/replacement", "/button"]
+                if fault == "missing": del self.nodes["/entry"]
+                if fault == "parent": self.nodes["/entry"][2] = "/entry"
+                self.nodes["/replacement"] = ["Service name", 105, parent, []]
+                observations = []
+                found = self.lookup(hint=node, trace=SimpleNamespace(tree=observations.append))
+                self.assertEqual(access.reference(found), self.ref("/replacement"))
+                rejected = observations[-1]["nodes"][0]
+                self.assertEqual(rejected["source"], "previous-reference")
+                self.assertTrue(rejected.get("error") or rejected.get("validation") != "live")
+                self.assertEqual(observations[-1]["nodes"][-1]["validation"], "live")
+                self.assertEqual(self.actions, [])
+
+    def test_repeat_reference_rechecks_pid_focus_and_original_deadline(self):
+        self.delay = 0
+        node = self.lookup()
+        observations = []
+        self.pid = 99
+        self.assertIsNone(find(Accessible(self.app), "Service name", "text", pid=42, hint=node,
+                               trace=SimpleNamespace(tree=observations.append)))
+        self.assertIn("unowned", str(observations[-1]["errors"]))
+        self.pid = 42
+        self.assertIsNone(access.focused(Accessible(self.app), "Service name", "text", 12, pid=42, hint=node))
+        self.states["/entry"] = 1 << 12
+        self.assertIsNotNone(access.focused(Accessible(self.app), "Service name", "text", 12, pid=42, hint=node))
+        self.bus.ignore_limits = True
+        self.bus.latency = lambda path, method: 0.5
+        before = self.now
+        with access.budget(0.1):
+            self.assertIsNone(self.lookup(hint=node, trace=SimpleNamespace(tree=observations.append)))
+        # Existing GIO cancellation has its own bounded 100 ms drain after
+        # acceptance expires. It must never turn a late reply into success.
+        self.assertLessEqual(self.now - before, 0.2 + 1e-9)
+        self.assertEqual(observations[-1]["status"], "deadline-exhausted")
+        self.assertTrue(all(timeout <= 100 for _, _, _, timeout in self.bus.started[-4:]))
+        self.assertTrue(all(q["started_monotonic_ms"] < observations[-1]["deadline_monotonic_ms"]
+                            for q in observations[-1]["queries"]))
+        self.now += 0.5
+        while self.bus.context.pending(): self.bus.context.iteration(False)
+        self.assertEqual(self.bus.active, 0)
+        self.assertEqual(len(access._gio_outstanding), 0)
+
+    def test_controls_driver_retains_main_window_references_but_not_modal_results(self):
+        import ast
+        self.delay = 0
+        source = ast.parse(Path(__file__).with_name("drive-controls.py").read_text(encoding="utf-8"))
+        selected = [item for item in source.body if
+                    isinstance(item, ast.FunctionDef) and item.name in ["find", "focus"] or
+                    isinstance(item, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "lookup_hints" for t in item.targets)]
+        context = dict(desktop_root=Accessible(self.app), app=SimpleNamespace(pid=42),
+                       accessibility_errors=[], trace=None, find_accessible=find,
+                       pyatspi=SimpleNamespace(STATE_FOCUSED=12), logged=lambda text: True,
+                       wait=lambda check, description: self.assertTrue(check()), input_receipt={"steps": []})
+        exec(compile(ast.Module(body=selected, type_ignores=[]), "drive-controls.py", "exec"), context)
+        lookup = context["find"]
+        self.assertIsNotNone(lookup("Service name", "text"))
+        self.calls.clear()
+        self.assertIsNotNone(lookup("Service name", "text"))
+        self.assertFalse(any(method == "GetItems" for _, _, method, _ in self.calls))
+        self.states["/entry"] = 1 << 12
+        self.calls.clear()
+        context["focus"]("Service name", "text", "entry")
+        self.assertFalse(any(method == "GetItems" for _, _, method, _ in self.calls))
+        self.assertEqual(context["input_receipt"]["steps"][0]["atspi_focused"], True)
+        self.nodes["/entry"][0] = "Gone"
+        self.assertIsNone(lookup("Service name", "text"))
+        self.assertNotIn(("Service name", "text"), context["lookup_hints"])
+        self.nodes["/entry"][0] = "Service name"
+        self.assertIsNotNone(lookup("Service name", "text"))
+        self.nodes["/entry"][0] = "Old entry"
+        self.nodes["/replacement"] = ["Service name", 105, "/box", []]
+        self.nodes["/box"][3] = ["/replacement", "/button"]
+        self.states["/replacement"] = 1 << 12
+        context["focus"]("Service name", "text", "entry")
+        self.assertEqual(access.reference(context["lookup_hints"][("Service name", "text")]), self.ref("/replacement"))
+        self.calls.clear()
+        context["focus"]("Service name", "text", "entry")
+        self.assertFalse(any(method == "GetItems" for _, _, method, _ in self.calls))
+        self.nodes["/replacement"][0] = "Gone"
+        def rejected_focus(check, description):
+            self.assertFalse(check())
+            raise TimeoutError(description)
+        context["wait"] = rejected_focus
+        with self.assertRaises(TimeoutError): context["focus"]("Service name", "text", "entry")
+        self.assertNotIn(("Service name", "text"), context["lookup_hints"])
+        self.nodes["/root"][3].append("/dialog")
+        self.nodes["/dialog"] = ["Owned chooser", 103, "/root", ["/select"]]
+        self.nodes["/select"] = ["Select", 104, "/dialog", []]
+        self.states["/dialog"] = 1 << 16
+        dialog = lookup("Owned chooser", "dialog")
+        self.assertNotIn(("Owned chooser", "dialog"), context["lookup_hints"])
+        self.assertIsNotNone(lookup("Select", "push button", (dialog, "Owned chooser", "dialog")))
+        self.assertNotIn(("Select", "push button"), context["lookup_hints"])
+
     def edit_state(self, node, expected, observations, **kwargs):
         return access.assert_edit_state(node, expected, observations, "append receipt", pid=42,
                                         expected_reference=(self.service, "/entry"), **kwargs)

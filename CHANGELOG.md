@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Revalidate previously found main-window controls directly in the GTK controls
+  driver, avoiding repeated application discovery and cache queries while keeping
+  live PID, name, role, state, ancestry, attachment and pre-input checks. Retain
+  the successful ordinary native bridge receipt and its remaining forced-GC
+  chooser/deadline failure; hosted validation of this optimization is pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Correct the private Xvfb test driver's pre-click window check to accept the
   target on the actual mapped pointer path at the verified screen/device point.
   Keep the legacy WM_STATE-derived window as diagnostic information and retain

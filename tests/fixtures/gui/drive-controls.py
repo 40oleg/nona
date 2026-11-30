@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from service_trace import capture
 
 import pyatspi
-from desktop_accessibility import desktop, write_snapshot, validate_input, find as find_accessible, focused, x11_point, wait as observe, assert_text, Trace, bus_diagnostics
+from desktop_accessibility import desktop, write_snapshot, validate_input, find as find_accessible, x11_point, wait as observe, assert_text, Trace, bus_diagnostics
 from desktop_accessibility import budget, query, recording_queries, reference, x11_click
 
 desktop_root = desktop(pyatspi)
@@ -34,6 +34,7 @@ trace_path = destination / "controls.discovery.jsonl"
 trace_path.write_text("", encoding="utf-8")
 trace = Trace(trace_path)
 last_edit = None
+lookup_hints = {}
 
 
 def edit_text_observation(node, edit, edge):
@@ -83,8 +84,15 @@ def wait(check, description, seconds=8):
         raise AssertionError(str(error) + "; application stdout: " + log_path.read_text(encoding="utf-8")) from error
 
 
-def find(name, role=None, within=None):
-    return find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors, trace=trace, within=within)
+def find(name, role=None, within=None, *, required_state=None):
+    key = (name, role)
+    retain = within is None and role != "dialog"
+    node = find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors, trace=trace, within=within,
+                           hint=lookup_hints.get(key) if retain else None, required_state=required_state)
+    if retain:
+        if node is None: lookup_hints.pop(key, None)
+        else: lookup_hints[key] = node
+    return node
 
 
 def accessible(name, role=None, within=None):
@@ -100,7 +108,7 @@ def text(expected, stage):
 
 
 def focus(name, role, kind):
-    wait(lambda: focused(desktop_root, name, role, pyatspi.STATE_FOCUSED, pid=app.pid, errors=accessibility_errors, trace=trace)
+    wait(lambda: find(name, role, required_state=pyatspi.STATE_FOCUSED)
          and logged("focus " + kind), "observed input focus on " + name)
     input_receipt["steps"].append({"focus": name, "role": role, "atspi_focused": True, "application_focus": kind})
 
