@@ -846,6 +846,152 @@ test("GUI real retained sample commits native resize with bounded full construct
     }
 });
 
+test("GUI completed 550-line resize reuses its working packet and committed control strings", (t) => {
+    const app = application(0, false, true),
+        reference = application(0, true, true);
+    for (const a of [app, reference]) {
+        a.queue.push({ code: 3, id: 0, scale: 2 });
+        a.deliver();
+        let first = 0;
+        // 3effa4bd, artifact 15430306748: separate real stdout callbacks,
+        // including 483 -> 530 -> 550 after the physical scroll.
+        for (const end of [
+            20, 46, 107, 129, 165, 196, 222, 249, 274, 302, 328, 358, 377, 398,
+            433, 453, 483, 530, 550,
+        ]) {
+            a.data(
+                Array.from(
+                    { length: end - first },
+                    (_, i) => "service stdout " + (first + i),
+                ).join("\n") + "\n",
+            );
+            if ([46, 129, 165].includes(end)) a.activate();
+            if ([274, 328, 398, 453].includes(end)) {
+                a.queue.push({
+                    code: 5,
+                    id: a.input.id,
+                    text: [274, 398].includes(end) ? "gateway🐈" : "gateway🐈x",
+                });
+                a.deliver();
+            }
+            if (end === 483) a.scroll();
+            first = end;
+        }
+    }
+    for (let turn = 0; turn < 2; turn++) {
+        const before = JSON.parse(JSON.stringify(app.receipt())),
+            packet = app.window._scenePacket,
+            saved = packet.slice(),
+            ranges = app.window._scene.stringRanges;
+        app.queue.push({
+            code: 2,
+            id: 0,
+            width: 820 + turn,
+            height: 700 + turn,
+        });
+        app.deliver();
+        reference.window._width = 820 + turn;
+        reference.window._height = 700 + turn;
+        reference.render();
+        const after = app.receipt(),
+            work =
+                after.ticks -
+                before.ticks +
+                after.copies.runtimeStatements -
+                before.copies.runtimeStatements;
+        t.diagnostic(
+            JSON.stringify({
+                turn,
+                work,
+                sets: after.copies.sets - before.copies.sets,
+                encodes: after.encodes - before.encodes,
+            }),
+        );
+        sameGeometry(app, reference);
+        checkPacketSpans(app);
+        assert.deepEqual(packet, saved);
+        assert.equal(after.recordings - before.recordings, 1);
+        assert.equal(app.events.at(-1).type, "resize");
+        assert.equal(app.window._scenePacket[12], 0);
+        assert.equal(
+            after.copies.sets - before.copies.sets,
+            turn === 0 ? 2 : 1,
+            "copy again only when the native edit grows past packet storage",
+        );
+        assert.equal(
+            after.encodes - before.encodes,
+            turn === 0 ? 1 : 0,
+            "encode native edits, reuse actually committed control strings",
+        );
+        assert.equal(
+            app.window._scene.stringRanges,
+            ranges,
+            "unchanged string-bearing command membership needs no new ranges",
+        );
+    }
+});
+
+test("GUI reflow commits control string snapshots only after success and repairs membership", () => {
+    const app = application(0),
+        reference = application(0, true);
+    for (const a of [app, reference])
+        a.edit(a.input, {
+            text: "long original 🐈 capacity",
+            accessibleName: "",
+        });
+    const packet = app.window._scenePacket,
+        saved = packet.slice(),
+        attached = app.window._attached,
+        ranges = app.window._scene.stringRanges;
+    for (const a of [app, reference]) {
+        a.queue.push({ code: 5, id: a.input.id, text: "é🐈" });
+        a.deliver();
+    }
+    app.fail(true);
+    app.queue.push({ code: 2, id: 0, width: 800, height: 700 });
+    assert.throws(() => app.deliver(), /GUI scene update failed/);
+    assert.equal(app.window._attached, attached);
+    assert.deepEqual(packet, saved);
+    assert.equal(app.window._scene.stringRanges, ranges);
+    app.fail(false);
+    let width = 801;
+    for (const text of ["é🐈", "", "猫 e\u0301 🐈".repeat(20)]) {
+        for (const a of [app, reference]) {
+            a.queue.push({ code: 5, id: a.input.id, text });
+            a.deliver();
+        }
+        const before = app.receipt();
+        const encodes = before.encodes,
+            sets = before.copies.sets;
+        app.queue.push({ code: 2, id: 0, width, height: 700 });
+        app.deliver();
+        reference.window._width = width++;
+        reference.window._height = 700;
+        reference.render();
+        sameGeometry(app, reference);
+        checkPacketSpans(app);
+        assert.equal(
+            app.receipt().encodes - encodes,
+            text ? 1 : 0,
+            "shared caption/name encoding reflects current native input",
+        );
+        if (text === "é🐈")
+            assert.equal(
+                app.receipt().copies.sets - sets,
+                1,
+                "changed UTF-8 within capacity needs only layout's copy",
+            );
+        const held = app.window._scene,
+            metadata = JSON.stringify(held.stringRanges);
+        app.edit(app.status, { text: "after resize\n".repeat(8) });
+        reference.edit(reference.status, { text: "after resize\n".repeat(8) });
+        sameGeometry(app, reference);
+        checkPacketSpans(app);
+        assert.equal(JSON.stringify(held.stringRanges), metadata);
+        assert.deepEqual(packet, saved);
+    }
+});
+
 function checkPacketSpans(a: ReturnType<typeof application>) {
     const packet = a.window._scenePacket,
         scene = a.window._scene,

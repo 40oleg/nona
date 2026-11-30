@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Reduce native GUI resize preparation by patching the owned layout packet,
+  iterating validated controls directly and reusing actually committed control
+  strings and immutable relocation ranges. Preserve native edits, generations,
+  clipping, storage limits and rollback. The completed 550-line source replay
+  drops from 3146 to 2695 work units; hosted native deadline validation remains
+  required ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Retain bounded passive post-failure event evidence in the optional desktop
   service diagnostic for the real resize and U+1F408 commit waits. Record the
   original failure before observing JSONL for at most 12 additional seconds;

@@ -59,7 +59,8 @@ function rgba(value) {
 }
 export function scene(root, width, height, retained = null, previous = null) {
     const commands = [],
-        bounds = [];
+        bounds = [],
+        controlBounds = [];
     const clips = new Map(),
         textRecords = new Map(),
         scrollRecords = new Map(),
@@ -119,6 +120,10 @@ export function scene(root, width, height, retained = null, previous = null) {
         const frame = { element, x, y, width: w, height: h },
             first = count;
         bounds.push(frame);
+        if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle") {
+            frame.control = s;
+            controlBounds.push(frame);
+        }
         push(1);
         if (p.background !== "#00000000") {
             if (packet) move(4, x, y, w, h);
@@ -426,6 +431,7 @@ export function scene(root, width, height, retained = null, previous = null) {
     return {
         commands,
         bounds,
+        controlBounds,
         clips,
         textRecords,
         scrollRecords,

@@ -215,73 +215,123 @@ export function reflowScenePacket(result, retained, previous, session) {
         previous[2] !== session.generation
     )
         return null;
-    let bytes = retained.bytes;
-    const strings = [],
-        encodings = new Map(),
-        old = new Uint8Array(previous.buffer);
+    // Layout already owns this packet. Grow only for changed control strings
+    // that cannot fit their old slots; never write into the published packet.
+    let packet = result.packet,
+        bytes = retained.bytes,
+        strings = null,
+        old = null,
+        rangesChanged = false;
+    const scalars = new Float64Array(packet.buffer, 640, previous[10] * 16);
     for (let i = 0; i < controls.length; i++) {
         serviceScene();
         const c = controls[i],
-            word = 160 + (result.drawCount + i) * 32;
-        if (previous[word] !== c.op) return null;
-        c.offsets = [];
-        for (const [j, value] of [c.text, c.family].entries()) {
-            if (!value) {
-                c.offsets.push(0);
-                continue;
+            s = c.control,
+            p = s.props,
+            prior = c.previousProps,
+            word = 160 + (result.drawCount + i) * 32,
+            at = 1 + (result.drawCount + i) * 16,
+            op = s.kind === "button" ? 10 : s.kind === "entry" ? 11 : 12;
+        if (
+            !prior ||
+            previous[word] !== op ||
+            scalars[at] !== s.id ||
+            scalars[at + 1] !== c.epoch
+        )
+            return null;
+        let textEncoding = null;
+        for (let j = 0; j < 2; j++) {
+            const value = j ? p.accessibleName || p.text : p.text,
+                before = j ? prior.accessibleName || prior.text : prior.text;
+            if (value === before) continue;
+            const field = word + (j ? 30 : 1);
+            let offset = 0;
+            if (value) {
+                const encoded =
+                    j && value === p.text && textEncoding
+                        ? textEncoding
+                        : sceneEncoder.encode(value);
+                if (!j) textEncoding = encoded;
+                if (!old) old = new Uint8Array(previous.buffer);
+                offset = previous[field];
+                const capacity = offset
+                    ? old.indexOf(0, offset) + 1 - offset
+                    : 0;
+                if (encoded.length + 1 > capacity) {
+                    offset = bytes;
+                    bytes += encoded.length + 1;
+                }
+                if (!strings) strings = [];
+                strings.push({ offset, encoded });
             }
-            let encoded = encodings.get(value);
-            if (!encoded) {
-                encoded = sceneEncoder.encode(value);
-                encodings.set(value, encoded);
-            }
-            const offset = previous[word + (j ? 30 : 1)],
-                capacity = offset ? old.indexOf(0, offset) + 1 - offset : 0,
-                at = encoded.length + 1 <= capacity ? offset : bytes;
-            if (at === bytes) bytes += encoded.length + 1;
-            c.offsets.push(at);
-            strings.push({ offset: at, encoded });
+            packet[field] = offset;
         }
+        if (
+            !!(previous[word + 1] || previous[word + 30]) !==
+            !!(packet[word + 1] || packet[word + 30])
+        )
+            rangesChanged = true;
+        const clip = result.clips.get(c.element),
+            x = Math.max(c.x, clip.x),
+            y = Math.max(c.y, clip.y);
+        // Identity and generation were proved above. Write live state and new
+        // geometry directly, without temporary command/argument records.
+        scalars[at + 2] = c.x;
+        scalars[at + 3] = c.y;
+        scalars[at + 4] = c.width;
+        scalars[at + 5] = c.height;
+        scalars[at + 6] = p.checked ? 1 : 0;
+        scalars[at + 7] = p.enabled ? 1 : 0;
+        scalars[at + 8] = s.revision;
+        scalars[at + 9] = x;
+        scalars[at + 10] = y;
+        scalars[at + 11] = Math.max(
+            0,
+            Math.min(c.x + c.width, clip.x + clip.width) - x,
+        );
+        scalars[at + 12] = Math.max(
+            0,
+            Math.min(c.y + c.height, clip.y + clip.height) - y,
+        );
     }
     if (bytes > 8388608) return null;
-    const packet = new Uint32Array(Math.ceil(bytes / 4));
-    packet.set(result.packet);
-    const scalars = new Float64Array(packet.buffer, 640, previous[10] * 16),
-        raw = new Uint8Array(packet.buffer),
-        stringRanges = [];
-    // Draw pointers are unchanged, but native input can add or remove control
-    // strings. Rebuild their relocation ranges for subsequent text growth.
-    // Own the copied ranges so coalescing cannot alter a committed snapshot.
-    for (const range of retained.stringRanges) {
-        serviceScene();
-        if (range.index >= result.drawCount) break;
-        stringRanges.push({
-            index: range.index,
-            count: Math.min(range.count, result.drawCount - range.index),
-        });
+    if (bytes > packet.byteLength) {
+        packet = new Uint32Array(Math.ceil(bytes / 4));
+        packet.set(result.packet);
     }
-    for (let i = 0; i < controls.length; i++) {
-        serviceScene();
-        const c = controls[i],
-            word = 160 + (result.drawCount + i) * 32;
-        packet[word + 1] = c.offsets[0];
-        packet[word + 30] = c.offsets[1];
-        for (let j = 0; j < c.args.length; j++)
-            scalars[1 + (result.drawCount + i) * 16 + j] = c.args[j];
-        if (c.offsets[0] || c.offsets[1]) {
+    let stringRanges = retained.stringRanges;
+    if (rangesChanged) {
+        stringRanges = [];
+        // Copy before coalescing; the preceding snapshot remains immutable.
+        for (const range of retained.stringRanges) {
+            serviceScene();
+            if (range.index >= result.drawCount) break;
+            stringRanges.push({
+                index: range.index,
+                count: Math.min(range.count, result.drawCount - range.index),
+            });
+        }
+        for (let i = 0; i < controls.length; i++) {
+            serviceScene();
             const index = result.drawCount + i,
-                last = stringRanges[stringRanges.length - 1];
-            if (last && last.index + last.count === index) last.count++;
-            else stringRanges.push({ index, count: 1 });
+                word = 160 + index * 32;
+            if (packet[word + 1] || packet[word + 30]) {
+                const last = stringRanges[stringRanges.length - 1];
+                if (last && last.index + last.count === index) last.count++;
+                else stringRanges.push({ index, count: 1 });
+            }
         }
     }
-    for (const s of strings) {
-        serviceScene();
-        if (s.encoded.length <= 32) {
-            for (let i = 0; i < s.encoded.length; i++)
-                raw[s.offset + i] = s.encoded[i];
-        } else raw.set(s.encoded, s.offset);
-        raw[s.offset + s.encoded.length] = 0;
+    if (strings) {
+        const raw = new Uint8Array(packet.buffer);
+        for (const s of strings) {
+            serviceScene();
+            if (s.encoded.length <= 32) {
+                for (let i = 0; i < s.encoded.length; i++)
+                    raw[s.offset + i] = s.encoded[i];
+            } else raw.set(s.encoded, s.offset);
+            raw[s.offset + s.encoded.length] = 0;
+        }
     }
     packet[11] = packet.byteLength;
     packet[12] = 0;

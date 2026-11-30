@@ -161,13 +161,20 @@ string storage uses the ordinary compact full rebuild.
 
 Reflow recomputes every element's allocation, exact fractional coordinates,
 inherited clips, line geometry and control viewport, including nested scrolls
-and intrinsic/fill sizes. It rebuilds control records from current properties,
-input state, revisions and attachment generations. Control strings overwrite
-their own slots when they fit, otherwise append within the same 8 MiB cap;
-unused bytes remain charged until a compact rebuild. Reflow rebuilds the control
-string relocation ranges from the new pointers, including strings introduced by
-native input into an initially empty control. Subsequent text growth or shrinkage
-therefore relocates every current control pointer with the string area. It submits
+and intrinsic/fill sizes. Layout collects control bounds with validated state;
+the wrapper iterates those controls directly. Reflow patches layout's owned
+working packet without temporary control commands/argument arrays, copying it
+again only when changed strings require more storage. Successful attachments
+retain the immutable properties actually submitted. Comparing current caption
+and effective accessible name with that snapshot avoids encoding matching
+strings while still accepting native edits. Control identity, order, generation
+and session are checked before reuse; live state and clipping are always written.
+Changed strings overwrite their own slots when they fit, otherwise append within
+the same 8 MiB cap; unused bytes remain charged until a compact rebuild.
+String relocation ranges remain shared and immutable unless string-bearing
+command membership changes, including native input into an initially empty
+control. Then reflow builds independent ranges from the new pointers. Subsequent
+text growth or shrinkage relocates every current control pointer. It submits
 a full native transaction (word 12 zero), so GTK reconciles controls, checks assets
 and creates a new recording even when draw strings are unchanged. Bounds, packet metadata
 and attachments publish only after success; service/recording errors preserve
@@ -206,9 +213,22 @@ measurements found 102 → 9 layout array creations, 119 → 46 state lookups an
 37 → 8 text-record lookups. Nonexecuting inspection of these production bodies
 with Nona's Linux x64 lowering confirms allocated array literals and array-free
 reflow coordinate writes. This identifies removed allocation/lookup work, not
-attained native latency. The existing real forced-GC trace still misses the
-eight-second resize deadline inside layout, before reflow serialization;
-hosted timing and full desktop acceptance remain required.
+attained native latency. That earlier forced-GC trace ended inside layout after
+the eight-second resize deadline and could not time reflow serialization.
+
+The completed `3effa4bd` X11 2× forced-GC diagnostic (job `142198054501`,
+artifact `15430306748`) observes resize seq132 at +9.405 s, still failing the
+original eight-second wait. Layout returns at +7.240 s; native submission starts
+at +9.194 s. The identical-source replay of its stdout boundaries through 550
+lines, native entry edits and scroll reduces construction from 3146 to 2695
+source work units, including selected production typed-setter preparation.
+Executed array expressions fall from 50 to 12 and encodings from seven to one;
+the changed entry still requires storage growth and two packet copies. A second
+resize needs one copy and no encodings. The direct control pass removes 19
+repeated state lookups and per-element kind arrays in this sample. Decoded native
+operands match fresh rendering; rollback and subsequent text relocation retain
+old snapshots. These source counts establish no native deadline result: hosted
+forced-GC timing and full desktop acceptance remain required.
 
 ## Layout and style
 

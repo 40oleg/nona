@@ -1644,7 +1644,7 @@ they do not record the pointer at the failed command. A stationary pointer is
 therefore an inference, not a measured cause of that canonical timeout.
 [Older xdotool](https://github.com/jordansissel/xdotool/blob/v3.20160805.1/cmd_mousemove.c#L203-L209)
 always waits for departure; the
-[newer guard](https://github.com/jordansissel/xdotool/blob/master/cmd_mousemove.c#L177-L216)
+[newer guard](https://github.com/jordansissel/xdotool/blob/14ca26a2c95035f9c635a6a11d075e8d7d0d6529/cmd_mousemove.c#L187-L229)
 compares previous root coordinates/screen against unconverted window-relative
 inputs. A stationary target at nonzero origin or a screen mismatch can enter a
 wait for movement that the request will not produce.
@@ -2290,6 +2290,21 @@ All native/full gates, real click and async workloads, offset 104, event order a
 observation deadlines remain unchanged. These numbers establish source work
 reduction only. Canonical X11 scale-2 forced-GC and the full hosted native matrix
 still need passing receipts before the defect or #664 can be called resolved.
+
+The release-integrated `3effa4bd` [X11 2× forced-GC service diagnostic](https://github.com/40oleg/nona/actions/runs/46517224856/job/142198054501),
+[artifact `15430306748`](https://api.github.com/repos/40oleg/nona/actions/artifacts/15430306748),
+finally measures a complete physical resize after the original eight-second
+failure: the same PID emits seq132 for 820×700 with 550 stdout lines, observed
+at +9.405 s. Render spans +3.806–9.364 s, layout +3.822–7.240 s, and native
+submission +9.194–9.198 s. Two separate child stdout/redraw callbacks precede it.
+The 1.954 s after layout is additional measured production work, which earlier
+mid-render traces could not bound. The canonical bridge on this commit passed
+all 184 tests without skips, including all four real choosers in 62.12 s forced;
+that does not pass the desktop resize. The [owned-packet/control repair](gui-elements.md#trees-and-transactions)
+reduces source construction on the same inputs, preserving the real native
+transaction, notifications, workload, fallbacks and original bounds. Hosted
+before/after latency and the unchanged full desktop matrix remain required;
+earlier failure receipts above remain evidence.
 
 | Acceptance evidence                                                           | Current result                           |
 | ----------------------------------------------------------------------------- | ---------------------------------------- |

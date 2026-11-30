@@ -425,14 +425,13 @@ export class Window {
             );
         if (!result) result = scene(this._root, this._width, this._height);
         const attached = new Map();
-        result.controls = [];
-        for (const bounds of result.bounds) {
+        result.controls = result.packet ? result.controlBounds : [];
+        for (const bounds of result.controlBounds) {
             serviceScene();
             const element = bounds.element,
-                s = state(element),
+                s = bounds.control,
                 p = s.props;
-            const kind = ["button", "entry", "toggle"].indexOf(s.kind);
-            if (kind < 0) continue;
+            const kind = s.kind === "button" ? 0 : s.kind === "entry" ? 1 : 2;
             if (
                 attached.size >= 128 ||
                 s.id > 2147483647 ||
@@ -443,7 +442,17 @@ export class Window {
                 epoch = old ? old.epoch : s.epoch + 1;
             if (epoch > 2147483647)
                 throw new RangeError("GUI control generations exhausted");
-            attached.set(s.id, { element, epoch });
+            // Props are immutable snapshots of what this attachment committed,
+            // unlike current state which native input can already have changed.
+            attached.set(s.id, { element, epoch, props: p });
+            if (result.packet) {
+                bounds.epoch = epoch;
+                bounds.previousProps =
+                    old && old.element === element && old.epoch === epoch
+                        ? old.props
+                        : null;
+                continue;
+            }
             const clip = result.clips.get(element),
                 x = Math.max(bounds.x, clip.x),
                 y = Math.max(bounds.y, clip.y);
