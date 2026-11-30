@@ -459,7 +459,8 @@
                 "pick-runner",
                 "cancel-pr-runs",
                 "run-shard",
-                "ci-changes"
+                "ci-changes",
+                "pages-link-check"
             ]
         }
     }

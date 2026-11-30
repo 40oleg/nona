@@ -14,6 +14,8 @@ on:
                 "CHANGELOG.md",
                 "AGENTS.md",
                 ".github/workflows/pages.yml",
+                "scripts/pages-link-check.mjs",
+                "tests/pages-link-check.test.ts",
             ]
     pull_request:
         # Skip Markdown in PR paths; main builds still include Markdown.
@@ -24,6 +26,8 @@ on:
             - "examples/**"
             - "src/**"
             - ".github/workflows/pages.yml"
+            - "scripts/pages-link-check.mjs"
+            - "tests/pages-link-check.test.ts"
             - "!**/*.md"
     workflow_dispatch:
 permissions:
@@ -58,14 +62,25 @@ jobs:
               working-directory: site
             - run: npm run check:links
               working-directory: site
-            # This valid Deno article intermittently returns HTTP 500 to link
-            # checkers. Keep the exception limited to this exact URL.
+            - name: Require a fresh cache and private report directory
+              id: links-init
+              run: node scripts/pages-link-check.mjs init
             - name: Check external links
+              id: links-first
               uses: lycheeverse/lychee-action@v2
               with:
-                  args: >-
+                  lycheeVersion: v0.24.2
+                  format: json
+                  output: ${{ steps.links-init.outputs.directory }}/first.json
+                  jobSummary: false
+                  # The next step permits only a valid temporary HTTP failure.
+                  fail: false
+                  # The final exclusion is a valid Deno article that
+                  # intermittently returns HTTP 500 to link checkers.
+                  args: &pages-link-args >-
                       --no-progress --accept 200..=299,429 --max-retries 5 --retry-wait-time 10
                       --host-concurrency 2
+                      --cache
                       --base-url https://40oleg.github.io/
                       --exclude '^https://github\.com/40oleg/nona/(blob|tree|edit)/'
                       --exclude '^https?://localhost'
@@ -74,7 +89,41 @@ jobs:
                       --exclude '^https://blog\.platformatic\.dev/'
                       --exclude '^https://deno\.com/blog/aws-lambda-coldstart-benchmarks$'
                       'site/.vitepress/dist/**/*.html'
-                  fail: true
+            - name: Require a valid first pass or temporary upstream failure
+              id: links-retry
+              run: node scripts/pages-link-check.mjs first
+              env:
+                  LINK_REPORT_DIR: ${{ steps.links-init.outputs.directory }}
+                  LYCHEE_EXIT_CODE: ${{ steps.links-first.outputs.exit_code }}
+            - name: Wait once for upstream recovery
+              if: steps.links-retry.outputs.retry == 'true'
+              run: sleep 30
+            - name: Replay complete external-link check with job-private successes
+              id: links-replay
+              if: steps.links-retry.outputs.retry == 'true'
+              uses: lycheeverse/lychee-action@v2
+              with:
+                  lycheeVersion: v0.24.2
+                  format: json
+                  output: ${{ steps.links-init.outputs.directory }}/retry.json
+                  jobSummary: false
+                  args: *pages-link-args
+            - name: Require a valid complete replay report
+              if: steps.links-retry.outputs.retry == 'true'
+              run: node scripts/pages-link-check.mjs retry
+              env:
+                  LINK_REPORT_DIR: ${{ steps.links-init.outputs.directory }}
+                  LYCHEE_EXIT_CODE: ${{ steps.links-replay.outputs.exit_code }}
+            - name: Test link gate and real pinned Lychee cache replay
+              run: node --test --test-concurrency=1 tests/pages-link-check.test.ts
+              env:
+                  PAGES_LINK_CHECK_LYCHEE: lychee
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: pages-link-check-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: ${{ runner.temp }}/pages-link-check-*/
+                  if-no-files-found: warn
             - uses: actions/configure-pages@v5
               if: github.event_name != 'pull_request'
             - uses: actions/upload-pages-artifact@v3
