@@ -8,6 +8,7 @@ import {
     guiSceneSource,
 } from "./gui-module.js";
 import { fsModuleSource, fsPromisesModuleSource } from "./fs-module.js";
+import { constantsModuleSource } from "./constants-module.js";
 import { CompileError } from "../diagnostics.js";
 import { getTarget, type Target } from "../target.js";
 import { eventsModuleForTarget } from "./events-module.js";
@@ -35,6 +36,7 @@ import { tlsCryptoModuleSource } from "./tls-crypto-module.js";
 import { tlsModuleSource } from "./tls-module.js";
 import { modulesFetch } from "../lib/sources.generated.js";
 import { x509ModuleSource, x509StoreModuleSource } from "./x509-module.js";
+import { modulesDer, modulesX509Core } from "../lib/sources.generated.js";
 import {
     nodeCompatModules,
     cryptoModuleSource,
@@ -142,6 +144,7 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:internal/gui-scene", () => guiSceneSource],
     ["nona:fs", fsModuleSource],
     ["node:fs", fsModuleSource],
+    ["node:constants", constantsModuleSource],
     ...["node:fs/promises", "nona:fs/promises"].map(
         (name) =>
             [name, () => fsPromisesModuleSource] as [string, () => string],
@@ -189,6 +192,8 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:internal/commonjs", () => commonJsModuleSource],
     ["nona:internal/fetch", () => modulesFetch],
     ["nona:internal/tls-crypto", () => tlsCryptoModuleSource],
+    ["nona:internal/der", () => modulesDer],
+    ["nona:internal/x509-core", () => modulesX509Core],
     ["nona:internal/x509", () => x509ModuleSource],
     ["nona:internal/x509-store", x509StoreModuleSource],
     ["node:crypto", cryptoModuleSource],

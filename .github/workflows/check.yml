@@ -279,10 +279,34 @@ jobs:
                   cache: npm
             - run: npm ci
             - run: npm run build
+            - name: Check out untouched v0.36.0 for the public updater comparison
+              uses: actions/checkout@v4
+              with:
+                  # v0.36.0 source commit, not a prebuilt release executable.
+                  ref: 1eaeb279fdd7305f6dff21299be4e395a6a970ac
+                  path: work/updater-v0.36.0
+            - name: Build the v0.36.0 source CLI
+              working-directory: work/updater-v0.36.0
+              run: |
+                  test "$(git rev-parse HEAD)" = 1eaeb279fdd7305f6dff21299be4e395a6a970ac
+                  npm ci --ignore-scripts --no-audit --no-fund
+                  npm run build
+                  git diff --exit-code
+            - name: Compare pinned public updater load-only probe on Linux x64
+              timeout-minutes: 5
+              env:
+                  NONA_UPDATER_LOAD_INTEGRATION: "1"
+                  NONA_UPDATER_BASELINE_CLI: work/updater-v0.36.0/dist/cli.js
+                  RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: node --test --test-concurrency=1 --test-name-pattern="^electron-updater public load-only probe" dist/tests/npm.test.js
             - name: Portable CLI input protection regressions
               run: node --test --test-name-pattern="^CLI protects " dist/tests/cli.test.js
             - run: node scripts/run-suite.mjs frontend elf async events
             - run: node scripts/run-suite.mjs path child-process
+            - name: Certificate inspection and shared X.509/TLS-crypto regressions
+              run: node --test --test-concurrency=1 dist/tests/crypto-x509.test.js dist/tests/x509.test.js dist/tests/tls-crypto.test.js
+            - name: Existing TLS and HTTPS suites, including live peer pinning
+              run: node --test --test-concurrency=1 dist/tests/tls.test.js dist/tests/tls-handshake.test.js dist/tests/https.test.js dist/tests/https-pinning.test.js
             - name: Focused HTTP Agent regressions
               run: node --test --test-concurrency=1 dist/tests/http-agent-source.test.js dist/tests/http-agent.test.js
             - name: Fetch source and native acceptance regressions

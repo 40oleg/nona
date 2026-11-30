@@ -3,6 +3,10 @@
 *.png binary
 *.jpg binary
 *.zip binary
+# Exact inputs from the public #669 comparison, including their line endings.
+tests/fixtures/updater-load/package*.json -text
+tests/fixtures/updater-load/probe.cjs -text whitespace=trailing-space,space-before-tab,cr-at-eol
+tests/fixtures/updater-load/package.json -text whitespace=trailing-space,space-before-tab,cr-at-eol
 # Historical #672 fixture: preserve the coordinator's exact source/lock bytes.
 bench/compiler/fixtures/pg-load/package.json -text
 bench/compiler/fixtures/pg-load/package-lock.json -text

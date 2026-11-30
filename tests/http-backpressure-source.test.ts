@@ -1,20 +1,35 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { registerHooks } from "node:module";
 import { StringDecoder } from "node:string_decoder";
-import {
-    createHash,
-    createHmac,
-    randomBytes,
-    createDecipheriv,
-} from "node:crypto";
+import { randomBytes, createDecipheriv } from "node:crypto";
 import {
     modulesNetCommon,
     modulesHttp,
     modulesNetworkStream,
     modulesTls,
-    modulesTlsCrypto,
 } from "../src/lib/sources.generated.js";
+
+// Let Node load the production crypto exports and their internal DER dependency.
+const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+        return nextResolve(
+            specifier === "nona:internal/der"
+                ? new URL("../src/lib/modules/der.js", import.meta.url).href
+                : specifier,
+            context,
+        );
+    },
+});
+let t: any;
+try {
+    t = await import(
+        new URL("../src/lib/modules/tls-crypto.js", import.meta.url).href
+    );
+} finally {
+    hooks.deregister();
+}
 
 // Execute the production modules with scripted syscalls. Only the native byte
 // helpers are adapted; Socket, Readable and HTTP methods are unchanged.
@@ -104,13 +119,6 @@ function boundary(results: number[] = [], secure?: boolean) {
     if (secure !== undefined) {
         // Real record framing, HKDF and AES-GCM; fixed traffic secrets isolate
         // write scheduling from key exchange/certificate verification (hosted).
-        const t = new Function(
-            "createHash",
-            "createHmac",
-            "randomBytes",
-            strip(modulesTlsCrypto) +
-                ";return {hkdfExpandLabel,createAead,concatBytes};",
-        )(createHash, createHmac, randomBytes);
         const tls = new Function(
             "Buffer",
             "net",

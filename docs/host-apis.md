@@ -473,6 +473,34 @@ startup. Each is available as `node:<name>` and `<name>`.
   `sha512`, with `update`, `digest` in any Buffer encoding and `copy`),
   `createHmac`, `hash`, `getHashes` and `timingSafeEqual`. `hkdf` and
   `hkdfSync` derive keys with HKDF (RFC 5869) and return an `ArrayBuffer`.
+  `X509Certificate` provides a focused subset of
+  [Node's certificate inspection API](https://nodejs.org/api/crypto.html#class-x509certificate):
+  construction from PEM strings or PEM/DER `Buffer`, `TypedArray` and `DataView`
+  inputs; `raw` (DER Buffer), `validFrom`/`validTo` (OpenSSL GMT strings),
+  `validFromDate`/`validToDate` (Dates), `fingerprint256` (SHA-256 of the complete
+  DER certificate, uppercase hex separated by colons), `subjectAltName` and
+  `checkIP(ip)`. It is available through named imports, the default export and
+  `require('crypto')`/`require('node:crypto')` on every native target. Construction
+  copies only the supplied view's bytes; later input mutation cannot change the
+  certificate. DER input is read through the first certificate, excluding any
+  trailing bytes from `raw` and the fingerprint. `raw` also returns a copy.
+  SAN text uses the TLS certificate formatter (DNS, email, URI and IP names,
+  quoting unsafe text); an absent SAN
+  returns `undefined`. `checkIP` decodes IPv4/IPv6 literals and compares only
+  `iPAddress` SAN bytes, with no CN or DNS fallback. It returns the supplied
+  spelling on a match, including equivalent IPv6 spellings, and `undefined`
+  otherwise. Non-string IP arguments throw `TypeError` with
+  `ERR_INVALID_ARG_TYPE`; invalid literals (including scoped addresses) throw
+  `TypeError` with `ERR_INVALID_ARG_VALUE`. Unsupported constructor argument
+  types throw `ERR_INVALID_ARG_TYPE`; malformed certificates throw
+  `ERR_NONA_DER`. Inspection uses the shared DER/X.509 parser without loading
+  networking, a trust store or TLS. It does not validate signatures, trust,
+  current validity or an HTTPS peer; the application must apply its trust
+  policy to the actual peer certificate before accepting a response; see the
+  [executable HTTPS pinning example and trust contract](network.md#https-peer-pinning).
+  Other `X509Certificate` methods are not provided. The
+  [oracle regressions](../tests/crypto-x509.test.ts) cover this subset and
+  compilation on targets without networking.
   Ciphers, keys, signatures, other key derivation functions and `crypto.subtle` are not provided. The global
   `crypto` is `webcrypto` (`getRandomValues` and `randomUUID`); a program
   that names `crypto` links `node:crypto`, which is evaluated on first access.
@@ -491,6 +519,12 @@ startup. Each is available as `node:<name>` and `<name>`.
   returns a `require` that resolves only the modules the program contains when
   it is built; any other id throws `MODULE_NOT_FOUND` (see
   [module.createRequire](npm.md#modulecreaterequire)).
+- `node:constants` (also `constants`): the target's filesystem constants from
+  `fs.constants`, with default and named exports. Both aliases share one instance;
+  loading it does not link the filesystem implementation. Target-specific missing
+  properties stay absent. Signal, errno and crypto constants are not provided.
+  See [filesystem constants](fs.md#filesystem-constants) for the supported subset
+  and graceful-fs regression coverage.
 - `node:worker_threads`: `isMainThread` is `true`, `parentPort` and
   `workerData` are `null`; `Worker` throws `ERR_NONA_UNSUPPORTED`.
 - `node:child_process` (also `child_process` and `nona:child_process`):

@@ -62,6 +62,9 @@ complete supported API and limitations.
 - `node:url`：`URL`、`URLSearchParams`、`fileURLToPath`、`pathToFileURL`（在 Windows 上支持盘符和 UNC 主机）、`urlToHttpOptions`、`domainToASCII`/`domainToUnicode`（仅 ASCII），以及旧式的 `parse`、`format` 和 `resolve`。
 - `node:assert` 和 `node:assert/strict`：`ok`、`equal`、`notEqual`、`strictEqual`、`notStrictEqual`、`deepEqual`、`deepStrictEqual` 及其否定形式，`throws`、`doesNotThrow`、`rejects`、`doesNotReject`、`match`、`doesNotMatch`、`ifError`、`fail` 和 `AssertionError`（`code` 为 `ERR_ASSERTION`）。失败消息比 Node.js 的差异输出更简短。
 - `node:crypto`：`randomBytes`、`randomFill`/`randomFillSync`、`randomUUID`（版本 4）、`randomInt`、`getRandomValues` 和 `webcrypto.getRandomValues` 读取操作系统的随机源（Windows 上为 `BCryptGenRandom`，其他系统为 `/dev/urandom`）。还提供 `createHash`（`md5`、`sha1`、`sha256`、`sha384`、`sha512`，支持 `update`、任意 Buffer 编码的 `digest` 和 `copy`）、`createHmac`、`hash`、`getHashes` 和 `timingSafeEqual`。不提供加密算法、密钥、签名、密钥派生和 `crypto.subtle`。全局 `crypto` 即 `webcrypto`（`getRandomValues` 和 `randomUUID`）；程序中出现 `crypto` 名称时会链接 `node:crypto`，并在首次访问时求值。
+
+    `crypto.X509Certificate` 可读取 PEM/DER、有效期和 SHA-256 指纹，`checkIP` 可匹配 IP SAN。读取证书本身不建立信任。参见[实际 HTTPS 对端证书固定示例和诊断](/reference/network#https-peer-pinning)（英文）：保留 CA、签名和身份验证；清单验证和软件包安装仍由应用负责。
+
 - `node:querystring`：`parse`/`decode`、`stringify`/`encode`、`escape`、`unescape`。
 - `node:timers`：全局定时器函数。`node:timers/promises`：`setTimeout`、`setImmediate`（均支持 `AbortSignal`）、作为异步迭代器的 `setInterval`，以及 `scheduler.wait`/`yield`。
 - `node:perf_hooks`：`performance`；`PerformanceObserver` 和 `monitorEventLoopDelay` 不观察任何内容。
