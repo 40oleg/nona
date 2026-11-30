@@ -211,6 +211,8 @@ measure('mixed',()=>{for(let i=0;i<4;i++){
 }});
 console.log('controls-deliveries',deliveries);
 console.log('controls-result',label.properties.text,Object.isFrozen(label.properties));
+measure('close-reopen',()=>{window.close();window.open();});
+measure('closed-update-reopen',()=>{window.close();label.update({text:'closed update'});window.open();});
 window.dispose();`;
         const result = runGuiProbe(guiControlProbe(source, true));
         assert.equal(result.error, undefined, result.stdout);
@@ -221,7 +223,15 @@ window.dispose();`;
         t.diagnostic(costs.map((row) => row[0]).join("\n"));
         assert.deepEqual(
             costs.map((row) => row[1]),
-            ["updates", "services", "polls", "focus-capture", "mixed"],
+            [
+                "updates",
+                "services",
+                "polls",
+                "focus-capture",
+                "mixed",
+                "close-reopen",
+                "closed-update-reopen",
+            ],
         );
         // ae81d50c: 2865 / 221 / 309 / 433 / 9553 collections on this composition.
         assert.ok(Number(costs[0]![2]) < 3000, result.stdout);
@@ -875,34 +885,40 @@ test("GUI control viewport follows retained scroll/clip bounds without replacing
 
 for (const gcStress of [false, true]) {
     test(
-        `GUI controls label repaint bounds cumulative managed work (GC stress ${gcStress})`,
+        `GUI controls label repaint and fresh reopen bound managed work (GC stress ${gcStress})`,
         { skip: !canRunGuiProbe },
         (t) => {
+            const setup = readFileSync(
+                "tests/fixtures/gui/controls.mjs",
+                "utf8",
+            )
+                .replace(/^import .*;\r?\n/gm, "")
+                .split('stage("listeners-start");')[0];
             const fixture = `
 globalThis.__nonaIoLoop=()=>{};
 const stat=globalThis.guiControlStat;
-const label=new Element('text',{text:'Background progress',height:24});
-const entry=new Element('entry',{text:'initial',accessibleName:'Service name',width:300});
-const run=new Element('button',{text:'Run service',width:180});
-const toggle=new Element('toggle',{text:'Enabled',width:180});
-const choose=new Element('button',{text:'Choose folder',width:180});
-const finish=new Element('button',{text:'Finish probe',width:180});
-const w=new Window({width:400,height:340}).setRoot(new Element('column',{padding:12,gap:8},[entry,run,toggle,choose,finish,label])).open();
+${setup}
+const w=window;
 const snapshot=label.properties,n=stat(96),sets=stat(104),draws=globalThis.guiStat(14);
 for(let i=0;i<12;i++)label.update({text:'Background '+i});
 console.log('cost',stat(96)-n,stat(104)-sets,globalThis.guiStat(14)-draws);
 console.log('state',snapshot.text,label.properties.text,entry.properties.text,Object.isFrozen(snapshot));
+function measure(name,fn){const n=stat(96),at=performance.now();fn();const elapsed=performance.now()-at;console.log('lifecycle-cost',name,stat(96)-n,elapsed);console.log('packet',name,Buffer.from(w._scenePacket.buffer).toString('hex'));}
+const oldSession=w._session,oldEpoch=w._attached.get(entry.id).epoch;
+measure('reopen',()=>{w.close();w.open();});
+console.log('ownership',w._session!==oldSession,w._session.generation>oldSession.generation,w._attached.get(entry.id).epoch>oldEpoch);
+measure('closed-update-reopen',()=>{w.close();label.update({text:'closed update'});entry.update({text:'closed entry'});w.open();});
+console.log('closed-state',label.properties.text,entry.properties.text);
 label.update({text:'日本語 é 🐈'});
 console.log('unicode',new TextDecoder().decode(new Uint8Array(w._scenePacket.buffer)).includes('日本語 é 🐈'));
 w.dispose();`;
-            // Isolate label writing: both variants keep the same full-packet
-            // bulk copy. A typed-source constructor's per-word path cannot be
-            // credited as a native copy from a small-packet GC count.
-            const bulkLabelWrapper = guiWrapper.replace(
-                /if \(encoded\.length <= 32\) \{[\s\S]*?\} else raw\.set\(encoded, offset\);/,
-                "raw.set(encoded, offset);",
+            // Same source, layout, owned packet copies and actual native leaf;
+            // only force short preparation through the encoder for comparison.
+            const encodedWrapper = guiWrapper.replace(
+                "sceneUtf8 &&",
+                "false &&",
             );
-            assert.notEqual(bulkLabelWrapper, guiWrapper);
+            assert.notEqual(encodedWrapper, guiWrapper);
             const source = guiWrapper + fixture;
             const result = runGuiProbe(
                 guiControlProbe(source, gcStress, { fixedClock: true }),
@@ -910,13 +926,32 @@ w.dispose();`;
             assert.equal(result.error, undefined, result.stdout);
             assert.equal(result.status, 0, result.stderr + result.stdout);
             const match = result.stdout.match(
-                /^cost (\d+) 0 12\nstate Background progress Background 11 initial true\nunicode true\n$/,
+                /^cost (\d+) 0 12\nstate Background progress Background 11 initial true\n/m,
             );
             assert.ok(match, result.stdout);
-            t.diagnostic(result.stdout.trim());
+            assert.match(result.stdout, /^ownership true true true$/m);
+            assert.match(
+                result.stdout,
+                /^closed-state closed update closed entry$/m,
+            );
+            assert.match(result.stdout, /^unicode true$/m);
+            const costs = (stdout: string) => [
+                ...stdout.matchAll(/^lifecycle-cost (\S+) (\d+) (\S+)$/gm),
+            ];
+            const after = costs(result.stdout);
+            const packets = (stdout: string) =>
+                stdout.match(
+                    /^packet (?:reopen|closed-update-reopen) [a-f0-9]+$/gm,
+                ) || [];
+            assert.equal(packets(result.stdout).length, 2);
+            assert.deepEqual(
+                after.map((r) => r[1]),
+                ["reopen", "closed-update-reopen"],
+            );
+            t.diagnostic([match[0], ...after.map((r) => r[0])].join("\n"));
             if (gcStress) {
                 const baseline = runGuiProbe(
-                    guiControlProbe(bulkLabelWrapper + fixture, gcStress, {
+                    guiControlProbe(encodedWrapper + fixture, gcStress, {
                         fixedClock: true,
                     }),
                 );
@@ -927,18 +962,33 @@ w.dispose();`;
                     baseline.stderr + baseline.stdout,
                 );
                 const before = baseline.stdout.match(
-                    /^cost (\d+) 0 12\nstate Background progress Background 11 initial true\nunicode true\n$/,
+                    /^cost (\d+) 0 12\nstate Background progress Background 11 initial true\n/m,
                 );
                 assert.ok(before, baseline.stdout);
-                t.diagnostic("bulk label baseline: " + baseline.stdout.trim());
+                const previous = costs(baseline.stdout);
+                assert.deepEqual(
+                    previous.map((r) => r[1]),
+                    after.map((r) => r[1]),
+                );
+                assert.deepEqual(
+                    packets(result.stdout),
+                    packets(baseline.stdout),
+                    "complete committed output must match with fresh ownership",
+                );
+                t.diagnostic(
+                    "encoder baseline: " +
+                        [before[0], ...previous.map((r) => r[0])].join("\n"),
+                );
                 assert.ok(
                     Number(match[1]) <= Number(before[1]) * 0.9,
-                    "bounded label writes must save at least 10% of cumulative collections with packet copying held fixed: " +
+                    "direct short writes must save at least 10% of cumulative collections with packet copying held fixed: " +
                         JSON.stringify({
                             before: baseline.stdout,
                             after: result.stdout,
                         }),
                 );
+                for (const [i, row] of after.entries())
+                    assert.ok(Number(row[2]) < Number(previous[i]![2]), row[0]);
             }
         },
     );

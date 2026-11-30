@@ -341,14 +341,18 @@ retiring or reconciling GTK controls. Entry/IME and accessibility identities,
 epochs, native text and queued input remain intact. Failure keeps the previous
 recording, packet, properties and controls. The common single-line repaint keeps
 its candidate independent: allocate a packet of the committed length and bulk-copy it with
-`packet.set(previous)`, then write at most 32 encoded UTF-8 bytes with bounded
-stores; longer strings use a bulk copy. The bound applies only to label writes,
-never the whole packet. A typed-source constructor would instead take the
+`packet.set(previous)`. Single-line ASCII strings of at most 32 bytes use the
+existing private native UTF-8 leaf to size and write directly into a fresh
+destination view, without an intermediate encoder buffer. This also applies to
+cold construction and geometry reflow. Unicode, LF and longer strings retain
+TextEncoder and bounded stores/bulk copies. A typed-source constructor would instead take the
 compiled runtime's general per-word `Array.from` path. No committed buffer is
 recycled or mutated, and UTF-8 replacement semantics, getter reentrancy and
 immutable public properties are unchanged. The compiled
 [controls regression](../tests/gui-controls.test.ts) checks cumulative GC work,
-Unicode bytes and rollback in both modes. Text storage growth uses an independent
+Unicode bytes, fresh close/reopen ownership and rollback in both modes. Close
+discards scene data; reopening builds current layout and new control epochs,
+including updates made while closed. Text storage growth uses an independent
 candidate packet: the wrapper replaces only that element's command/string spans,
 copies unrelated encoded bytes and relocates string pointers. It keeps immutable
 span metadata rather than retaining a second command tree. Per-line native draws,
@@ -371,7 +375,8 @@ The [growing-log replay](../tests/gui-render-service.test.ts) compares every
 decoded effective command with a fresh full render on each of 35 real sample
 deliveries, including its last-28 retention, and counts full layout, unrelated
 encodings and work. Full construction skips string setup for stringless commands
-and encodes repeated values once, retaining separate mutable text storage.
+and shares sizing or encoded payloads for repeated values, retaining separate
+mutable text storage.
 
 Close disconnects draw entry and clears recording ownership before widget
 destruction; stale draw-area identities are ignored. All graphics/callbacks

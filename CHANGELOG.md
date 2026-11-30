@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Write bounded single-line ASCII GUI strings directly into owned scene packets
+  using the existing native UTF-8 leaf. Avoid temporary encoding buffers during
+  recurring labels, cold construction and fresh reopen; preserve Unicode,
+  closed-window updates and transaction rollback. Hosted native timing and
+  complete desktop acceptance remain required
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce full GUI render/reflow work after native geometry changes. Recompute
   layout, clips and control records while reusing proven committed draw data;
   retain compact full rebuilding for content/navigation and unproved scenes.
