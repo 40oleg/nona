@@ -14,7 +14,7 @@ import time
 import traceback
 from types import SimpleNamespace
 
-from desktop_accessibility import x11_click, x11_point, wait
+from desktop_accessibility import budget, x11_click, x11_point, wait
 from desktop import x11_window_manager
 
 
@@ -281,7 +281,6 @@ def check_decorated_scale(scale, receipts, directory):
         wait(lambda: client.query_tree().parent.id != client.query_tree().root.id
              and client.get_attributes().map_state == X.IsViewable,
              description="private decorated client mapped under Openbox", process=app.process)
-        command(["xdotool", "windowraise", row["wid"], "windowfocus", row["wid"]])
         tree = client.query_tree()
         assert tree.parent.id != tree.root.id, "decorated client was not reparented"
         offset = client.get_geometry()
@@ -296,8 +295,43 @@ def check_decorated_scale(scale, receipts, directory):
                            parent_offset=[offset.x, offset.y], client_origin=[origin.x, origin.y],
                            legacy_geometry=geom, window_point=point, before_application=before)
             receipts.append(receipt)
-            result = receipt["result"] = x11_click(row["wid"], point, geom, command,
-                                                  pid=row["pid"], title=row["title"])
+
+            def focus_state(stage):
+                application = app.ask("snapshot", row["name"])
+                raw = connection.get_input_focus().focus
+                def property_window(window, name):
+                    value = window.get_full_property(connection.intern_atom(name), X.AnyPropertyType)
+                    return int(value.value[0]) if value is not None and len(value.value) else None
+                state = receipt[stage] = dict(raw_focus=getattr(raw, "id", raw),
+                    wm_active=property_window(tree.root, "_NET_ACTIVE_WINDOW"),
+                    gtk_focus_proxy=property_window(client, "_NET_WM_USER_TIME_WINDOW"),
+                    application=application)
+                return state
+
+            # Set up each positive click on our private desktop. WM activation
+            # may send WM_TAKE_FOCUS, which GTK 4.14 handles with its focus proxy:
+            # https://github.com/GNOME/gtk/blob/4.14.5/gdk/x11/gdkdisplay-x11.c#L1263-L1282
+            # Let that settle before requesting the exact client focus required
+            # by x11_click; never redirect the helper to the proxy or retry input.
+            with budget(8) as until:
+                command(["xdotool", "windowactivate", row["wid"]], timeout=min(3, until-time.monotonic()))
+                def activated():
+                    state = focus_state("activation")
+                    return state["wm_active"] == int(row["wid"]) and state["application"]["active"]
+                wait(activated, description="private decorated WM activation", process=app.process)
+                command(["xdotool", "windowfocus", row["wid"]], timeout=min(3, until-time.monotonic()))
+                def focused_client():
+                    state = focus_state("client_focus")
+                    return (state["raw_focus"] == state["wm_active"] == int(row["wid"])
+                            and state["application"]["focused"] and state["application"]["active"])
+                wait(focused_client, description="private decorated exact client focus", process=app.process)
+            try:
+                result = receipt["result"] = x11_click(row["wid"], point, geom, command,
+                                                      pid=row["pid"], title=row["title"])
+            except Exception:
+                try: focus_state("input_failure_focus")
+                except Exception as error: receipt["input_failure_focus_error"] = str(error)
+                raise
             assert result["expected"]["point"] == [origin.x+point[0], origin.y+point[1]]
             assert result["pointer"]["window_point"] == point
             assert result["moved"] == (case == "decorated moving from another screen")
