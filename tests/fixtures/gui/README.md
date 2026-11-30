@@ -391,18 +391,25 @@ nonzero origins, wrong coordinates/screen, focus theft, overlapping foreign
 windows, distinct XIDs and destroy/reopen. It records actual gesture/button
 delivery and application focus, including absence of delivery after rejection,
 in `gui-xtest-input/receipts.json`. It does not replace canonical Nona input or
-focus receipts, or any of the eight desktop rows. The shared click helper uses
+focus receipts, or any of the eight desktop rows. Additional Openbox-decorated
+cases require translated client origins, client-local pointer positions and real
+GTK pressed/released/clicked events at both scales. The shared click helper uses
 one three-second deadline for motion, verification and physical click; subprocess
 timeouts use only the remaining budget. It never uses xdotool's departure wait
-or a window-directed synthetic click. On this private fixture display, one
-Python-Xlib subprocess queries the actual pointer on the requested screen and
-its path through mapped X windows, with an 800 ms cap inside that same deadline.
-The target must be on the path at the verified device point; the legacy
+or a window-directed synthetic click. On this private fixture display, the
+Python-Xlib helper translates the owned client's `(0,0)` to its screen root
+before motion; a second call queries the pointer and its mapped X window path.
+Each call has an 800 ms cap inside the same deadline. The target must be on the
+path at the verified device point and report the requested client-local point
+with unchanged native geometry; the legacy
 `getmouselocation WINDOW` is a WM_STATE-derived value kept only for diagnostics.
 The helper's failure traceback retains expected/observed screen and device point,
 expected XID, raw root/child XIDs, mapped path and exact stage. Native receipts
 preserve the attempt even if the GTK event assertion fails. The hosted jobs
 install test-only `python3-xlib`; this adds no application dependency.
+Xvfb startup waits for its `-displayfd` notification before a genuine `xdpyinfo`
+check within the same eight-second budget. See the concise
+[faa2ae93 failure analysis](x11-openbox-faa2.md); hosted validation is pending.
 The c0998c82 bridge and independent 7a539ba7 XTest failures reached the old
 pre-click equality without logging its failing XID; see the
 [existing failure discussion](../../../docs/gui.md#buffered-fifo-and-stationary-pointer-failures-at-5b0dc435-664).

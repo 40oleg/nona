@@ -18,13 +18,33 @@ import traceback
 from types import SimpleNamespace
 from service_trace import capture as service_capture
 from desktop_receipts import observed_surface, reopened_progress, validate, validate_control_allocations, validate_allocation_negative, live_scale_transition
-from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics
+from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics, budget, check_deadline
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
 def run(args, **kwargs):
     return subprocess.run([str(a) for a in args], check=True, timeout=kwargs.pop("timeout", 5), **kwargs)
+
+
+def wait_display(readiness, environment, destination, process, *, display_number=None):
+    def ready():
+        # Avoid starting Xlib's connection/fallback path before Xvfb listens.
+        # This owned server's standard notification is followed by a live check.
+        if display_number is not None and display_number.read_bytes() != b"94\n":
+            return False
+        check_deadline()
+        try:
+            result = run(readiness, env=environment, timeout=min(5, max(0, until-time.monotonic())),
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            check_deadline()
+            (destination / "display-ready.txt").write_bytes(result.stdout)
+            return True
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            return False
+    with budget(8) as until:
+        wait(ready, description=environment["GDK_BACKEND"] + " display readiness",
+             seconds=max(0, until-time.monotonic()), process=process)
 
 
 @contextlib.contextmanager
@@ -274,11 +294,16 @@ def launch(args):
                                               ROOT / "tests/fixtures/gui/layout.json", ROOT / "tests/fixtures/gui/pixels.json",
                                               ROOT / "site/samples/gui-assets/pixels.png", ROOT / "site/samples/gui-assets/Abel-Regular.ttf"]}
     (destination / "environment.json").write_text(json.dumps(metadata, indent=2))
-    with (destination / "display.stdout.txt").open("w") as output, (destination / "display.stderr.txt").open("w") as errors:
+    with (destination / "display.stdout.txt").open("w") as output, (destination / "display.stderr.txt").open("w") as errors, contextlib.ExitStack() as startup:
+        display_options, display_number = {}, None
         if args.backend == "x11":
             environment["DISPLAY"] = ":94"
             environment["GDK_SCALE"] = str(args.scale)
             command = ["Xvfb", ":94", "-screen", "0", "1920x1600x24", "-nolisten", "tcp"]
+            display_number = destination / "display-number.txt"
+            notification = startup.enter_context(display_number.open("wb"))
+            command += ["-displayfd", str(notification.fileno())]
+            display_options["pass_fds"] = (notification.fileno(),)
             readiness = ["xdpyinfo"]
         else:
             environment["WAYLAND_DISPLAY"] = "nona-wayland"
@@ -292,15 +317,8 @@ def launch(args):
                        "--idle-time=0", "--modules=" + str((ROOT / args.module).resolve()),
                        "--log=" + str(destination / "weston.log")]
             readiness = ["wayland-info"]
-        with owned(command, env=environment, stdout=output, stderr=errors) as display:
-            def ready():
-                try:
-                    result = run(readiness, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                    (destination / "display-ready.txt").write_bytes(result.stdout)
-                    return True
-                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                    return False
-            wait(ready, description=args.backend + " display readiness", process=display)
+        with owned(command, env=environment, stdout=output, stderr=errors, **display_options) as display:
+            wait_display(readiness, environment, destination, display, display_number=display_number)
             def drive_once(binary, evidence, fault=None):
                 evidence.mkdir(parents=True, exist_ok=True)
                 driver = ["dbus-run-session", "--", "/usr/bin/python3", __file__, "drive",

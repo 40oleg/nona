@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Correct the private X11 desktop fixture's reparented-client click origin with
+  native coordinate translation and client-local pointer verification. Wait for
+  Xvfb's standard readiness notification before the live protocol check, retaining
+  the existing deadlines and XTest/lifecycle checks; hosted acceptance is pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce retained single-line text redraw work with direct text validation and
   packet encoding, avoiding generic property dispatch and temporary line arrays.
   Preserve immutable snapshots, UTF-8 capacity checks and transactional native

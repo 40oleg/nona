@@ -6,6 +6,8 @@ import json
 import threading
 import time
 import heapq
+import runpy
+import sys
 from pathlib import Path
 from unittest.mock import patch
 import desktop_accessibility as access
@@ -1324,6 +1326,7 @@ class X11ClickDriver(unittest.TestCase):
     def setUp(self):
         self.now, self.delay, self.commands = 0.0, 0.01, []
         self.geometry = dict(WINDOW="42", X="80", Y="60", WIDTH="400", HEIGHT="340", SCREEN="0")
+        self.client_geometry = {k: int(v) for k, v in self.geometry.items()}
         self.position = dict(X="251", Y="91", SCREEN="0", WINDOW="42")
         self.pointer_path = [1, 42, 43]
         self.pid, self.title, self.focus = "1234", "Nona controls probe", "42"
@@ -1342,11 +1345,16 @@ class X11ClickDriver(unittest.TestCase):
         if command[0] != "xdotool":
             self.assertEqual(command[1], "-B")
             self.assertEqual(Path(command[2]).name, "x11_pointer.py")
-            self.assertEqual(command[3], "0")
             self.assertLessEqual(left, 0.8)
+            if command[3] == "geometry":
+                self.assertEqual(command[4], "42")
+                return SimpleNamespace(stdout=json.dumps(self.client_geometry))
+            self.assertEqual(command[3], "0")
             return SimpleNamespace(stdout=json.dumps(dict(
                 screen=int(self.position["SCREEN"]), point=[int(self.position[k]) for k in ["X", "Y"]],
                 root=self.pointer_path[0], child=self.pointer_path[1], path=self.pointer_path,
+                client_geometry=self.client_geometry,
+                window_point=[int(self.position[k]) - self.client_geometry[k] for k in ["X", "Y"]],
                 same_screen=self.position["SCREEN"] == "0")))
         if operation == "getwindowgeometry": value = self.geometry
         elif operation == "getwindowpid": value = self.pid
@@ -1386,6 +1394,43 @@ class X11ClickDriver(unittest.TestCase):
         self.assertLessEqual(self.now, 3)
         self.assert_no_click()
 
+    def test_reparented_client_origin_is_translated_before_motion_at_both_scales(self):
+        # Model the old xdotool error: it adds the client's parent offset twice.
+        for scale in [1, 2]:
+            self.setUp()
+            self.geometry.update(X="581", Y="502", WIDTH=str(760*scale), HEIGHT=str(650*scale))
+            self.client_geometry = {**{k: int(v) for k, v in self.geometry.items()}, "X": 580, "Y": 482}
+            self.pointer_path = [1, 9, 42]
+            point = [376*scale, 209*scale]
+            with patch.object(access.time, "monotonic", lambda: self.now):
+                result = access.x11_click("42", point, self.geometry, self.command,
+                                         pid=1234, title=self.title)
+            self.assertEqual(result["expected"]["point"], [580+point[0], 482+point[1]])
+            self.assertEqual(result["pointer"]["window_point"], point)
+            self.assertEqual(result["pointer"]["client_geometry"], self.client_geometry)
+            self.assertEqual([c for c in self.commands if c[1] == "click"], [["xdotool", "click", "1"]])
+
+    def test_native_geometry_translates_client_zero_instead_of_parent_relative_offset(self):
+        # Load the helper without requiring a local Xlib installation/server.
+        # Its native calls are exercised with real GTK in the hosted XTest job.
+        with patch.dict(sys.modules, {"Xlib": SimpleNamespace(X=None, display=None)}):
+            helper = runpy.run_path(str(Path(__file__).with_name("x11_pointer.py")))
+        calls = []
+        root = SimpleNamespace(id=1)
+        client = SimpleNamespace(get_geometry=lambda: SimpleNamespace(
+            root=root, x=1, y=20, width=760, height=650))
+        def translate(source, x, y):
+            self.assertIs(source, client)
+            calls.append((x, y))
+            return SimpleNamespace(same_screen=True, x=580+x, y=482+y)
+        root.translate_coords = translate
+        connection = SimpleNamespace(create_resource_object=lambda kind, wid: client,
+                                     screen_count=lambda: 2,
+                                     screen=lambda i: SimpleNamespace(root=root if i == 1 else SimpleNamespace(id=2)))
+        result = helper["geometry"](connection, 42)
+        self.assertEqual(calls, [(0, 0)])
+        self.assertEqual(result, dict(WINDOW=42, X=580, Y=482, WIDTH=760, HEIGHT=650, SCREEN=1))
+
     def test_motion_and_position_verification_share_the_remaining_budget(self):
         self.position["X"] = "1"
         def expensive(command, **kwargs):
@@ -1405,7 +1450,8 @@ class X11ClickDriver(unittest.TestCase):
         report = json.loads(caught.exception.__notes__[-1].split(": ", 1)[1])
         self.assertEqual(report["expected"], dict(screen=0, point=[251, 91], window=42, window_point=[171, 31]))
         self.assertEqual(report["pointer"], dict(screen=0, point=[251, 91], root=1, child=99,
-                                               path=[1, 99], same_screen=True))
+                                               path=[1, 99], same_screen=True, client_geometry=self.client_geometry,
+                                               window_point=[171, 31]))
         self.assertEqual(report["legacy_pointer"]["WINDOW"], "42")
         self.assert_no_click()
         self.assertFalse(any(c[1] == "mousemove" for c in self.commands))
@@ -1420,10 +1466,11 @@ class X11ClickDriver(unittest.TestCase):
             with self.subTest(legacy_window=legacy_window):
                 result = self.click()
                 self.assertEqual(result["pointer"], dict(screen=0, point=[251, 91], root=1, child=42,
-                                                       path=[1, 42, 43], same_screen=True))
+                                                       path=[1, 42, 43], same_screen=True, client_geometry=self.client_geometry,
+                                                       window_point=[171, 31]))
                 self.assertEqual(result["legacy_pointer"].get("WINDOW"), legacy_window)
                 self.assertEqual([c for c in self.commands if c[1] == "click"], [["xdotool", "click", "1"]])
-                self.assertEqual(len([c for c in self.commands if c[0] != "xdotool"]), 1)
+                self.assertEqual(len([c for c in self.commands if c[0] != "xdotool"]), 2)
 
     def test_late_success_and_deadline_after_move_do_not_authorize_click(self):
         for at in [1, 4, 5, 6, 10, 11, 12, 13]:

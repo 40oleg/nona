@@ -1605,6 +1605,12 @@ def x11_click(wid, point, geometry, run, *, pid, title):
     def shell(*args, limit=3):
         return dict(line.split("=", 1) for line in invoke(*args, limit=limit).splitlines())
 
+    def native(*args):
+        result = run([sys.executable, "-B", str(Path(__file__).with_name("x11_pointer.py")), *map(str, args)],
+                     timeout=min(0.8, remaining()), capture_output=True, text=True)
+        remaining()
+        return json.loads(result.stdout)
+
     def identity():
         current = shell("getwindowgeometry", "--shell", wid)
         for field in ["WINDOW", "X", "Y", "WIDTH", "HEIGHT", "SCREEN"]:
@@ -1619,7 +1625,11 @@ def x11_click(wid, point, geometry, run, *, pid, title):
         identity()
         assert len(point) == 2 and all(isinstance(v, int) for v in point), "invalid X11 device target"
         assert 0 <= point[0] < int(geometry["WIDTH"]) and 0 <= point[1] < int(geometry["HEIGHT"]), "X11 target outside window"
-        expected = [int(geometry[axis]) + point[i] for i, axis in enumerate(["X", "Y"])]
+        receipt["stage"] = "client-origin"
+        client = receipt["client_geometry"] = native("geometry", wid)
+        for field in ["WINDOW", "WIDTH", "HEIGHT", "SCREEN"]:
+            assert int(client[field]) == int(geometry[field]), "X11 client geometry changed"
+        expected = [client[axis] + point[i] for i, axis in enumerate(["X", "Y"])]
         screen = int(geometry["SCREEN"])
         receipt["expected"] = dict(screen=screen, point=expected, window=int(wid), window_point=point)
         before = receipt["before"] = shell("getmouselocation", "--shell")
@@ -1636,13 +1646,12 @@ def x11_click(wid, point, geometry, run, *, pid, title):
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             receipt["legacy_pointer_error"] = str(error)
         receipt["stage"] = "pointer-path"
-        result = run([sys.executable, "-B", str(Path(__file__).with_name("x11_pointer.py")), str(screen)],
-                     timeout=min(0.8, remaining()), capture_output=True, text=True)
-        pointer = receipt["pointer"] = json.loads(result.stdout)
-        remaining()
+        pointer = receipt["pointer"] = native(screen, wid)
         assert "error" not in pointer, "X11 pointer observation failed"
         assert pointer["same_screen"] and pointer["screen"] == screen and pointer["point"] == expected, "X11 pointer did not reach requested device position"
         assert int(wid) in pointer["path"], "X11 pointer is over another window"
+        assert pointer["client_geometry"] == client, "X11 client geometry changed after motion"
+        assert pointer["window_point"] == list(point), "X11 pointer did not reach requested client position"
         receipt["stage"] = "focus-before-click"
         assert int(invoke("getwindowfocus", "-f")) == int(wid), "X11 window lost focus"
         receipt["stage"] = "click"

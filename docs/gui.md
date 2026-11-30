@@ -457,7 +457,8 @@ group ID, and Linux subreaper mode permits reaping orphaned descendants.
 The issue-specific PR metadata assertions apply only to #664's PR; later source
 PRs still run the reusable desktop regression without inheriting that issue's
 type or milestone. X11 clears `WAYLAND_DISPLAY`, fixes `GDK_BACKEND=x11` and
-waits for `xdpyinfo`. Wayland clears `DISPLAY` and `GDK_SCALE`, creates a private
+waits for the owned Xvfb's `-displayfd` notification followed by successful
+`xdpyinfo`, sharing the existing eight-second readiness deadline. Wayland clears `DISPLAY` and `GDK_SCALE`, creates a private
 mode-0700 `XDG_RUNTIME_DIR`, sets a private Wayland socket and
 `GDK_BACKEND=wayland`, and waits for a successful `wayland-info` round trip.
 Environment requests never count as backend/scale observations.
@@ -1540,10 +1541,11 @@ move/verify/click helper, passing only its remaining budget to each subprocess.
 They recheck XID geometry, PID, title and input focus before and after motion,
 read the actual root position and screen, and move with explicit root device
 coordinates only when necessary. On the isolated fixture-owned Xvfb display,
-a single Python-Xlib subprocess (at most 800 ms of that same deadline) queries
-the requested screen's root and follows the actual pointer through mapped X
-children. The target XID must occur on that live path, with the already verified
-device point, requested screen and current focus before one physical XTest
+the Python-Xlib helper translates the original client `(0,0)` to its root before
+motion, then queries the requested screen's root and follows the pointer through
+mapped X children. Each subprocess uses at most 800 ms of that same deadline.
+The target XID must occur on that live path, with unchanged native client geometry,
+the requested client-local point, verified device point, screen and current focus before one physical XTest
 click. `xdotool getmouselocation WINDOW` is a
 [WM_STATE-derived client lookup](https://github.com/jordansissel/xdotool/blob/v3.20160805.1/xdo.c#L806-L855),
 not the raw child returned by XQueryPointer. It is optional diagnostic information;
@@ -1559,6 +1561,9 @@ moving/stationary pointers, displaced targets, focus theft, overlapping foreign
 windows, distinct windows and reopening; GtkGestureClick/button/focus observations
 verify delivery or its absence. Their separately retained `gui-xtest-input`
 artifact and all canonical results still require hosted execution.
+Additional decorated Openbox cases retain the bare-window cases and require real
+GTK delivery at both scales; see the
+[faa2ae93 source and screenshot analysis](../tests/fixtures/gui/x11-openbox-faa2.md).
 
 The later c0998c82 bridge job `141595233451`, artifact `15343321421`, failed
 in both GC modes at the pre-click `WINDOW` equality, before clicking Enabled.

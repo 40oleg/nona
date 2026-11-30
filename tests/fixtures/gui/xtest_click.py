@@ -14,7 +14,8 @@ import time
 import traceback
 from types import SimpleNamespace
 
-from desktop_accessibility import x11_click, x11_point
+from desktop_accessibility import x11_click, x11_point, wait
+from desktop import x11_window_manager
 
 
 def fixture():
@@ -52,7 +53,7 @@ def fixture():
         if request["op"] == "create":
             generations[name] = generations.get(name, 0) + 1
             window = Gtk.Window(title="Nona XTest " + name + " " + str(generations[name]))
-            window.set_decorated(False)
+            window.set_decorated(name == "decorated")
             window.set_default_size(400, 240)
             fixed, button, events = Gtk.Fixed(), Gtk.Button(label="Physical click"), []
             button.set_size_request(160, 64)
@@ -268,12 +269,51 @@ def check_scale(scale, receipts, directory):
         click(a, "reopened window")
 
 
+def check_decorated_scale(scale, receipts, directory):
+    # The existing bare-window cases above remain unchanged. This case uses
+    # the same private display and a normal Openbox-reparented GTK client.
+    from contextlib import closing
+    from Xlib import X, display
+    app = Application(scale, directory)
+    with contextlib.closing(app), closing(display.Display()) as connection:
+        row = app.ask("create", "decorated")
+        client = connection.create_resource_object("window", int(row["wid"]))
+        wait(lambda: client.query_tree().parent.id != client.query_tree().root.id
+             and client.get_attributes().map_state == X.IsViewable,
+             description="private decorated client mapped under Openbox", process=app.process)
+        command(["xdotool", "windowraise", row["wid"], "windowfocus", row["wid"]])
+        tree = client.query_tree()
+        assert tree.parent.id != tree.root.id, "decorated client was not reparented"
+        offset = client.get_geometry()
+        assert offset.x > 0 and offset.y > 0, "missing WM frame offset"
+        command(["xdotool", "mousemove", "--screen", 1, 10, 10])
+        for case in ["decorated moving from another screen", "decorated stationary repeat"]:
+            geom, point = target(row)
+            origin = tree.root.translate_coords(client, 0, 0)
+            assert origin.x > 0 and origin.y > 0, "expected a nonzero private window origin"
+            before = app.ask("snapshot", row["name"])
+            receipt = dict(case=case, scale=scale, parent=tree.parent.id,
+                           parent_offset=[offset.x, offset.y], client_origin=[origin.x, origin.y],
+                           legacy_geometry=geom, window_point=point, before_application=before)
+            receipts.append(receipt)
+            result = receipt["result"] = x11_click(row["wid"], point, geom, command,
+                                                  pid=row["pid"], title=row["title"])
+            assert result["expected"]["point"] == [origin.x+point[0], origin.y+point[1]]
+            assert result["pointer"]["window_point"] == point
+            assert result["moved"] == (case == "decorated moving from another screen")
+            after = receipt["application"] = app.ask("snapshot", row["name"])
+            assert [e["type"] for e in after["events"][len(before["events"]):]] == ["pressed", "released", "clicked"]
+            assert after["focused"] and after["active"], after
+
+
 def main():
     destination = Path(sys.argv[1])
     destination.parent.mkdir(parents=True, exist_ok=True)
     receipts, complete, failure = [], False, None
     try:
         for scale in [1, 2]: check_scale(scale, receipts, destination.parent)
+        with x11_window_manager(dict(os.environ), destination.parent):
+            for scale in [1, 2]: check_decorated_scale(scale, receipts, destination.parent)
         complete = True
     except BaseException:
         failure = traceback.format_exc()

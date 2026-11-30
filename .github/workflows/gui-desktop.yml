@@ -106,7 +106,7 @@ jobs:
               run: |
                   test '${{ runner.environment }}' = github-hosted
                   sudo apt-get update -qq
-                  sudo apt-get install -y libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-xlib xvfb xdotool dbus-x11
+                  sudo apt-get install -y libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-xlib xvfb xdotool openbox wmctrl dbus-x11
             - name: Stationary, moving, identity and focus delivery at both scales
               run: |
                   mkdir -p work/gui-evidence/xtest-input

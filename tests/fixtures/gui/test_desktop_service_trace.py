@@ -118,7 +118,10 @@ class ServiceTrace(unittest.TestCase):
                     return app
                 def command(args, **kwargs):
                     if Path(args[2]).name == "x11_pointer.py":
-                        value = json.dumps(dict(screen=0, point=[1, 1], root=100, child=1, path=[100, 1], same_screen=True))
+                        geometry = dict(WINDOW=1, X=0, Y=0, SCREEN=0, WIDTH=400, HEIGHT=340)
+                        value = json.dumps(geometry if args[3] == "geometry" else dict(
+                            screen=0, point=[1, 1], root=100, child=1, path=[100, 1], same_screen=True,
+                            client_geometry=geometry, window_point=[1, 1]))
                     elif "getwindowgeometry" in args: value = "WINDOW=1\nX=0\nY=0\nSCREEN=0\nWIDTH=400\nHEIGHT=340\n"
                     elif "getwindowpid" in args: value = "42\n"
                     elif "getwindowname" in args: value = "Nona controls probe\n"
@@ -280,7 +283,10 @@ class ServiceTrace(unittest.TestCase):
                     return app
                 def command(args, **kwargs):
                     if Path(args[2]).name == "x11_pointer.py":
-                        value = json.dumps(dict(screen=0, point=[1, 1], root=100, child=1, path=[100, 1], same_screen=True))
+                        geometry = dict(WINDOW=1, X=0, Y=0, SCREEN=0, WIDTH=400, HEIGHT=340)
+                        value = json.dumps(geometry if args[3] == "geometry" else dict(
+                            screen=0, point=[1, 1], root=100, child=1, path=[100, 1], same_screen=True,
+                            client_geometry=geometry, window_point=[1, 1]))
                     elif "getwindowgeometry" in args: value = "WINDOW=1\nX=0\nY=0\nSCREEN=0\nWIDTH=400\nHEIGHT=340\n"
                     elif "getwindowpid" in args: value = "42\n"
                     elif "getwindowname" in args: value = "Nona controls probe\n"
