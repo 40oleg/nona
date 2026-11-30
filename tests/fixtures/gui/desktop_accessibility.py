@@ -137,6 +137,50 @@ def assert_text(node, expected, observations, stage):
         assert count == len(expected) and result["actual"] == expected, stage + ": " + repr(result)
 
 
+def assert_edit_state(node, expected, observations, stage, *, pid, expected_reference, caret=None, selections=None):
+    """Live GtkEditable receipt, never a cached name or a text-setting action."""
+    result = {**timestamp(), "stage": stage, "owned_pid": pid, "reference": reference(node),
+              "expected": expected, "expected_caret": caret, "expected_selections": selections}
+    observations.append(result)  # failures retain the actual native state too
+    with budget(8), recording_queries(result):
+        try:
+            assert isinstance(node, WireNode) and reference(node) == expected_reference, "changed entry reference"
+            assert node.owned_pid == pid, "unowned entry"
+            state = node.validate("Service name", "text", result)
+            result["focused"] = bool(state and state.contains(_atspi.STATE_FOCUSED))
+            assert result["focused"], "entry is stale, defunct or unfocused"
+            def read():
+                count = node.characterCount
+                position = node.caretOffset
+                number = node.getNSelections()
+                assert type(count) is int and count >= 0, "invalid character count"
+                assert type(number) is int and number in [0, 1], "invalid GtkEditable selection count"
+                ranges = [list(node.getSelection(i)) for i in range(number)]
+                return dict(character_count=count, range=[0, count], actual=node.getText(0, count),
+                            caret_offset=position, selection_count=number, selections=ranges)
+            result.update(read())
+            assert type(result["caret_offset"]) is int and 0 <= result["caret_offset"] <= result["character_count"], "invalid character caret"
+            for start, end in result["selections"]:
+                assert type(start) is int and type(end) is int and 0 <= start < end <= result["character_count"], "invalid selection range"
+                assert result["caret_offset"] in [start, end], "caret disagrees with selection"
+            assert result["character_count"] == len(expected) and result["actual"] == expected, "unexpected committed text"
+            if caret is not None: assert result["caret_offset"] == caret, "unexpected character caret"
+            if selections is not None: assert result["selections"] == selections, "unexpected selection"
+            # A change during serial reads cannot certify an append precondition.
+            result["verified"] = read()
+            assert all(result[k] == v for k, v in result["verified"].items()), "entry changed during observation"
+            final = result["final_identity"] = {}
+            state = node.validate("Service name", "text", final)
+            final["focused"] = bool(state and state.contains(_atspi.STATE_FOCUSED))
+            assert final["focused"], "entry focus or identity changed during observation"
+            assert reference(node) == expected_reference, "changed entry reference"
+            check_deadline()
+            return result
+        except Exception as error:
+            result["error"] = str(error)
+            raise
+
+
 class Trace:
     """Write-through diagnostics survive a failed first lookup or driver timeout."""
     def __init__(self, path):
@@ -399,9 +443,11 @@ def bus_call(service, path, interface, method, parameters, signature):
         if _connection is None or _connection.is_closed():
             _connection = None
             _connection = connect_bus()
-        return query(_connection.call_sync, service, path, interface, method, parameters,
+        values = query(_connection.call_sync, service, path, interface, method, parameters,
                      GLib.VariantType.new(signature), Gio.DBusCallFlags.NONE, max(1, remaining_ms()), None,
-                     operation=interface + "." + method, endpoint={"service": service, "path": path}).unpack()[0]
+                     operation=interface + "." + method, endpoint={"service": service, "path": path}).unpack()
+        # GetSelection has TWO top-level outputs (ii), not one struct ((ii)).
+        return values[0] if len(values) == 1 else values
     finally:
         _gio_outstanding.discard(admission)
 
@@ -652,6 +698,15 @@ class WireNode:
 
     @property
     def characterCount(self): return self.get_property("Text", "CharacterCount")
+
+    @property
+    def caretOffset(self): return self.get_property("Text", "CaretOffset")
+
+    def getNSelections(self):
+        return self.rpc("org.a11y.atspi.Text", "GetNSelections", "(i)")
+
+    def getSelection(self, index):
+        return self.rpc("org.a11y.atspi.Text", "GetSelection", "(ii)", GLib.Variant("(i)", (index,)))
 
     def getText(self, start, end):
         return self.rpc("org.a11y.atspi.Text", "GetText", "(s)", GLib.Variant("(ii)", (start, end)))

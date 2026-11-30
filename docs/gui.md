@@ -372,7 +372,9 @@ is maintained. A GLib source's own unbounded callback can still block the thread
 The [GUI desktop workflow](../.github/workflows/gui-desktop.yml) runs only on
 GitHub-hosted Ubuntu 24.04 runners. Its eight rows cover X11/Xvfb and
 Wayland/headless Weston at initial scales 1 and 2, with compiler GC instrumentation
-off and on. Rows execute serially. It requires the PR's `enhancement`, `complex`,
+off and on. Up to four independent hosted rows run concurrently, each with its
+own VM, display, child process group and artifact; operations within a row stay
+serial. It requires the PR's `enhancement`, `complex`,
 `full-ci` and `gc-stress` labels and the issue's shipping milestone. The harness
 must apply and read back this metadata **before its CI-triggering push**. This
 checkout has no PR yet; this step does not push or create one. Existing `check`,
@@ -1242,10 +1244,78 @@ here before treating this branch as resolving #664. No successful X11/Wayland de
 live-scale, dependency-comparison or Ubuntu 20.04 receipt is claimed here;
 configured jobs, compilation and stubbed executable probes do not establish them.
 
+### Ordinary desktop preedit failure at fd822ec9 (#664)
+
+Original [job `141511825625`](https://github.com/40oleg/nona/actions/runs/46306018718/job/141511825625)
+in [run `46306018718`](https://github.com/40oleg/nona/actions/runs/46306018718)
+and its [`gui-desktop-x11-1-off` artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15336111647)
+retain the X11 scale-1 failure without forced GC. The PR head was `fd822ec9`; the
+tested merge was `e696a76ae9caa29bd3583c3ed6d4a892cbfa3191`. Local originals are
+in `work/desktop-preedit-fd822ec9`; the display-free regression retains an
+[excerpt](../tests/fixtures/gui/preedit-fd822ec9.json) without adding historical
+selection or caret values.
+
+All 33 accessible nodes and 177 reads completed. Actual control allocations,
+pointer activation, focus, Return, Space and Shift+Tab succeeded. The sampled
+100 ms timer medians during real child output/redraws were 101/101/100 ms.
+Immediately after Shift+Tab the native committed text was `gateway` (7
+characters). Ctrl+Shift+u then produced a genuine application `input` event
+with empty text; the subsequent native character count was zero during hex
+preedit. The append assertion failed before Return. Neither the old text
+receipts nor the application trace measured the selection or caret.
+
+GTK 4.14.5's
+[non-pointer focus path](https://github.com/GNOME/gtk/blob/4.14.5/gtk/gtktext.c#L3089-L3113)
+selects all when `gtk-entry-select-on-focus` is enabled, and its
+[preedit-start callback](https://github.com/GNOME/gtk/blob/4.14.5/gtk/gtktext.c#L4048-L4053)
+deletes the current selection. This supports selection replacement as the
+explanation; it does not prove that the unmeasured historical selection was
+`[0, 7]`. The driver had established keyboard focus and text, but had never
+established an append position.
+
+The corrected driver retains the original entry's bus name/object path and
+records its current text, character count, caret, selection count/ranges,
+focus, PID and live ancestry before physical End. XTest sends `End`; the Weston
+seat sends evdev `KEY_END` (107), with real press/release and compositor replies.
+A fresh application End keydown and independent live AT-SPI receipt must show
+the same focused entry, `gateway`, no selection and caret 7 before composition.
+Changing text or merely receiving a transport acknowledgment cannot satisfy
+this precondition. Live identity/focus checks surround repeated serial text,
+caret and selection reads inside the existing deadline; changing or late
+replies fail.
+
+The pinned [GTK GtkEditable AT-SPI implementation](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspitext.c#L1048-L1405)
+provides the `Text.CaretOffset` property, `GetNSelections` with reply `(i)` and
+`GetSelection` with index `(i)` and reply `(ii)` (two top-level outputs).
+`CharacterCount`, caret and ranges use Unicode character offsets, rather than
+UTF-8 bytes or UTF-16 code units. The existing explicit `GetText(0, count)`
+check remains: this editable implementation clamps a negative end differently
+from other GTK text interfaces. The wire adapter preserves both selection
+outputs. Display-free tests cover selected/unselected and empty text, astral
+and combining characters, mismatched caret/ranges, changed text, stale/foreign
+identity, focus loss, deadlines and both physical key transports.
+
+The following real sample steps were reviewed through chooser disposal and
+normal child reaping. Append preedit must still preserve `gateway` without an
+input edit; Return must produce `gateway🐈` with caret 8. Cancelled preedit and
+Escape preserve that text and caret, and the subsequent ordinary insertion
+produces `gateway🐈x` at caret 9. A separate physical Shift+Left selects only
+the final `x` at `[8, 9]`, caret 8. Starting hex preedit genuinely deletes that
+selection and emits `gateway🐈`; committing U+0078 restores `gateway🐈x` in a
+second input edit. This checks GTK's replacement semantics without treating
+selection deletion as a preedit leak or changing select-on-focus settings.
+No product/runtime change is inferred from this acceptance precondition error.
+
+This follow-up leaves `eb6a0bea` and the separate forced-GC investigation intact.
+The complete normal bridge and eight backend/scale/GC desktop rows, real
+pixels, keyboard, redraw workload and lifecycle checks remain required on
+hosted runners. Local focused tests establish driver behavior only; current-head
+native acceptance is still pending.
+
 ### Integrated bridge failure at fd822ec9 (#664)
 
 Original [job `141481394739`](https://github.com/40oleg/nona/actions/runs/46306018907/job/141481394739)
-and its [`gui-window-bridge` artifact](https://github.com/40oleg/nona/actions/runs/46306018907/artifacts/15333014175)
+and its [`gui-window-bridge` artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15333014175)
 retain the environment and original 146/149 suite result. Local receipts remain
 in `work/integrated-bridge-fd822ec9`. The font-work source declared `count`
 alongside the wrapper's window count. Its single shared source now has an independent real-front-end

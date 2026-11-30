@@ -17,7 +17,7 @@ import time
 import traceback
 from types import SimpleNamespace
 from desktop_receipts import observed_surface, validate, validate_control_allocations, validate_allocation_negative
-from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, wait, assert_text, Trace, bus_diagnostics
+from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, wait, assert_edit_state, reference, Trace, bus_diagnostics
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -88,6 +88,30 @@ def weston(command):
             return reply
         finally:
             Path(client).unlink(missing_ok=True)
+
+
+def physical_keys(backend, names, run, weston, inputs):
+    # Linux evdev codes go through the real Weston seat; X11 uses keysyms.
+    keycodes = {"Tab": 15, "Return": 28, "space": 57, "Escape": 1, "ctrl": 29, "shift": 42,
+                "End": 107, "Left": 105, "7": 8,
+                "s": 31, "l": 38, "r": 19, "u": 22, "x": 45, "1": 2, "f": 33, "4": 5, "0": 11, "8": 9}
+    replies = []
+    if backend == "wayland":
+        for name in names: replies.append(weston("key %d 1" % keycodes[name]))
+        for name in reversed(names): replies.append(weston("key %d 0" % keycodes[name]))
+    else:
+        run(["xdotool", "key", "--clearmodifiers", "+".join(names)])
+    inputs.append({"keys": names, "transport": "weston-seat" if backend == "wayland" else "XTest",
+                   "compositor_replies": replies})
+
+
+def prepare_append(expected, text, key, delivered):
+    # Keyboard focus may select all. Establish append with a physical key,
+    # then require independent live evidence; End alone is not a receipt.
+    text(expected, "before physical End")
+    key("End")
+    delivered()
+    text(expected, "after physical End", caret=len(expected), selections=[])
 
 
 def launch(args):
@@ -183,6 +207,8 @@ def drive(args):
     discovery_path.write_text("")
     trace = Trace(discovery_path)
     app = None
+    entry = None
+    entry_reference = None
     def events():
         result = []
         for line in trace_path.read_text().splitlines():
@@ -208,9 +234,10 @@ def drive(args):
         return find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors, trace=trace, within=within)
     def accessible(name, role=None, within=None):
         return observe(lambda: find(name, role, within), "accessible " + repr(name) + " role=" + str(role) + " in pid=" + str(app.pid))
-    def text(expected, stage):
+    def text(expected, stage, **state):
         try:
-            assert_text(accessible("Service name", "text"), expected, observation["text_observations"], stage)
+            return assert_edit_state(entry, expected, observation["text_observations"], stage,
+                                     pid=app.pid, expected_reference=entry_reference, **state)
         finally:
             if observation["text_observations"]:
                 trace.emit("text", observation=observation["text_observations"][-1])
@@ -218,15 +245,8 @@ def drive(args):
         observe(lambda: focused(desktop_root, name, role, pyatspi.STATE_FOCUSED, pid=app.pid, errors=accessibility_errors, trace=trace)
                 and seen("focus", name=name), "observed input focus on " + name)
         inputs.append({"focus": name, "role": role, "atspi_focused": True, "application_focus": True})
-    keycodes = {"Tab": 15, "Return": 28, "space": 57, "Escape": 1, "ctrl": 29, "shift": 42,
-                "s": 31, "l": 38, "r": 19, "u": 22, "x": 45, "1": 2, "f": 33, "4": 5, "0": 11, "8": 9}
     def key(*names):
-        if args.backend == "wayland":
-            for name in names: weston("key %d 1" % keycodes[name])
-            for name in reversed(names): weston("key %d 0" % keycodes[name])
-        else:
-            run(["xdotool", "key", "--clearmodifiers", "+".join(names)])
-        inputs.append({"keys": names, "transport": "weston-seat" if args.backend == "wayland" else "XTest"})
+        physical_keys(args.backend, names, run, weston, inputs)
     def click(name, role=None):
         node = accessible(name, role)
         receipt = component_receipt(node, pyatspi.WINDOW_COORDS, pid=app.pid)
@@ -335,6 +355,8 @@ def drive(args):
                 # A pointer receipt is not evidence that GtkText owns keyboard
                 # input yet. Require live AT-SPI state and application delivery.
                 focus("Service name", "text")
+                entry = accessible("Service name", "text")
+                entry_reference = reference(entry)
                 key("Tab")
                 focus("Run service", "push button")
                 key("Return"); observe(lambda: seen("state", actions=2), "Return activation")
@@ -342,27 +364,59 @@ def drive(args):
                 key("shift", "Tab")
                 focus("Service name", "text")
                 # Native IM composition commit, with real redraws during preedit.
-                text("gateway", "initial native entry before composition")
                 committed = sum(e["type"] == "input" for e in events())
+                end_after = events()[-1]["seq"]
+                prepare_append("gateway", text, key, lambda: observe(
+                    lambda: any(e["type"] == "keydown" and e.get("name") == "Service name"
+                                and e.get("keyval") == 65367 and e["seq"] > end_after for e in events()),
+                    "physical End delivered to Service name"))
+                assert sum(e["type"] == "input" for e in events()) == committed, "End changed committed input"
                 key("ctrl", "shift", "u")
                 for name in ["1", "f", "4", "0", "8"]: key(name)
                 before = sum(e["type"] == "stdout" for e in events())
                 observe(lambda: sum(e["type"] == "stdout" for e in events()) > before, "stdout redraw during U+1F408 preedit")
-                text("gateway", "U+1F408 preedit preserves committed text")
+                text("gateway", "U+1F408 preedit preserves committed text", caret=7, selections=[])
                 assert sum(e["type"] == "input" for e in events()) == committed, "preedit leaked into committed input"
                 assert not seen("input", text="gateway🐈")
                 key("Return"); observe(lambda: seen("input", text="gateway🐈"), "U+1F408 composition commit")
-                text("gateway🐈", "U+1F408 committed text")
+                text("gateway🐈", "U+1F408 committed text", caret=8, selections=[])
+                assert sum(e["type"] == "input" for e in events()) == committed + 1, "unexpected composition input"
                 committed = sum(e["type"] == "input" for e in events())
                 key("ctrl", "shift", "u"); key("1")
                 before = sum(e["type"] == "stdout" for e in events())
                 observe(lambda: sum(e["type"] == "stdout" for e in events()) > before, "stdout redraw during cancelled preedit")
-                text("gateway🐈", "cancelled preedit preserves committed text")
+                text("gateway🐈", "cancelled preedit preserves committed text", caret=8, selections=[])
                 assert sum(e["type"] == "input" for e in events()) == committed, "preedit leaked before Escape"
-                key("Escape"); key("x")
+                key("Escape")
+                text("gateway🐈", "after Escape before ordinary insertion", caret=8, selections=[])
+                assert sum(e["type"] == "input" for e in events()) == committed, "Escape changed committed input"
+                key("x")
                 observe(lambda: seen("input", text="gateway🐈x"), "ordinary insertion after composition cancellation")
-                text("gateway🐈x", "ordinary insertion after Escape")
+                text("gateway🐈x", "ordinary insertion after Escape", caret=9, selections=[])
                 assert sum(e["type"] == "input" for e in events()) == committed + 1, "cancelled preedit affected later editing"
+                # Separate replacement case: genuine selected text IS deleted
+                # at preedit-start. Do not confuse that input edit with a leak.
+                selected_after = events()[-1]["seq"]
+                committed = sum(e["type"] == "input" for e in events())
+                key("shift", "Left")
+                observe(lambda: any(e["type"] == "keydown" and e.get("name") == "Service name"
+                                    and e.get("keyval") == 65361 and e["seq"] > selected_after for e in events()),
+                        "physical Shift+Left delivered to Service name")
+                text("gateway🐈x", "selected suffix before replacement", caret=8, selections=[[8, 9]])
+                assert sum(e["type"] == "input" for e in events()) == committed, "selection changed committed input"
+                key("ctrl", "shift", "u"); key("7"); key("8")
+                observe(lambda: sum(e["type"] == "input" for e in events()) == committed + 1,
+                        "selected suffix deleted by native preedit")
+                before = sum(e["type"] == "stdout" for e in events())
+                observe(lambda: sum(e["type"] == "stdout" for e in events()) > before, "stdout redraw during selected replacement preedit")
+                text("gateway🐈", "selected suffix deleted during preedit", caret=8, selections=[])
+                assert [e for e in events() if e["type"] == "input"][-1]["text"] == "gateway🐈"
+                assert sum(e["type"] == "input" for e in events()) == committed + 1, "selected preedit leaked hex text"
+                key("Return")
+                observe(lambda: sum(e["type"] == "input" for e in events()) == committed + 2,
+                        "selected suffix replacement committed")
+                text("gateway🐈x", "selected suffix replacement commit", caret=9, selections=[])
+                assert [e for e in events() if e["type"] == "input"][-1]["text"] == "gateway🐈x"
                 click("Scroll log"); observe(lambda: seen("scroll", offset=104), "scroll offset 104")
                 key("ctrl", "r"); observe(lambda: seen("resize", width=820, height=700), "resize to 820x700")
                 screenshot("services")

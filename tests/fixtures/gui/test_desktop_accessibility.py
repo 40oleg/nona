@@ -1337,6 +1337,7 @@ class WireDriver(unittest.TestCase):
         }
         self.exported = {"/root", "/frame", "/box"}
         self.states, self.text = {}, "initial"
+        self.caret, self.selections = 7, []
         api = SimpleNamespace(cache=SimpleNamespace(NAME=8, ROLE=16), STATE_DEFUNCT=6,
                               STATE_FOCUSED=12, STATE_MODAL=16, setTimeout=lambda *args: None)
         for number, role in enumerate(["application", "panel", "frame", "dialog", "push button", "text", "label"]):
@@ -1380,10 +1381,11 @@ class WireDriver(unittest.TestCase):
         replies = {"GetConnectionUnixProcessID": "(u)", "GetItems": "(a((so)(so)(so)iiassusau))",
                    "GetChildren": "(a(so))", "GetAll": "(a{sv})", "Get": "(v)",
                    "GetChildAtIndex": "((so))", "GetRole": "(u)", "GetState": "(au)",
-                   "GetExtents": "((iiii))", "SetTextContents": "(b)", "GetText": "(s)", "DoAction": "(b)"}
+                   "GetExtents": "((iiii))", "SetTextContents": "(b)", "GetText": "(s)", "DoAction": "(b)",
+                   "GetNSelections": "(i)", "GetSelection": "(ii)"}
         arguments = {"GetConnectionUnixProcessID": "(s)", "GetAll": "(s)", "Get": "(ss)",
                      "GetChildAtIndex": "(i)", "GetExtents": "(u)", "SetTextContents": "(s)",
-                     "GetText": "(ii)", "DoAction": "(i)"}
+                     "GetText": "(ii)", "DoAction": "(i)", "GetSelection": "(i)"}
         self.assertEqual(signature, replies[method])
         self.assertEqual(parameters.signature if parameters else None, arguments.get(method))
         self.calls.append((path, interface, method, timeout))
@@ -1404,7 +1406,10 @@ class WireDriver(unittest.TestCase):
                 value = {"Name": name, "Parent": self.ref(parent), "ChildCount": len(children),
                          "Description": "", "Locale": "C", "AccessibleId": ""}
             elif method == "Get":
-                value = {"Parent": self.ref(parent), "CharacterCount": len(self.text), "ChildCount": len(children)}[args[1]]
+                value = {"Parent": self.ref(parent), "CharacterCount": len(self.text), "ChildCount": len(children),
+                         "CaretOffset": self.caret}[args[1]]
+                if args[1] in ["CharacterCount", "CaretOffset"]:
+                    self.assertEqual(args[0], "org.a11y.atspi.Text")
             elif method == "GetChildAtIndex":
                 value = self.ref(children[args[0]])
             elif method == "GetRole": value = role
@@ -1417,6 +1422,11 @@ class WireDriver(unittest.TestCase):
             elif method == "SetTextContents":
                 self.text, value = args[0], True
             elif method == "GetText": value = self.text[args[0]:args[1]]
+            elif method == "GetNSelections": value = len(self.selections)
+            elif method == "GetSelection":
+                self.assertEqual(interface, "org.a11y.atspi.Text")
+                value = self.selections[args[0]]
+                return SimpleNamespace(unpack=lambda: tuple(value))
             elif method == "DoAction":
                 self.actions.append((path, args))
                 value = True
@@ -1425,6 +1435,146 @@ class WireDriver(unittest.TestCase):
 
     def lookup(self, name="Service name", role="text", **kwargs):
         return find(Accessible(self.app), name, role, pid=getattr(self, "pid", 42), **kwargs)
+
+    def edit_state(self, node, expected, observations, **kwargs):
+        return access.assert_edit_state(node, expected, observations, "append receipt", pid=42,
+                                        expected_reference=(self.service, "/entry"), **kwargs)
+
+    def test_selected_gateway_is_not_append_ready_even_with_end_caret(self):
+        # Synthetic selection precondition supported by GTK source; the original
+        # artifact did not measure its selection. Text/caret alone are insufficient.
+        self.delay = 0
+        node = self.lookup()
+        self.states["/entry"] = 1 << 12
+        self.text, self.caret, self.selections = "gateway", 7, [(0, 7)]
+        with self.assertRaisesRegex(AssertionError, "unexpected selection"):
+            self.edit_state(node, "gateway", [], caret=7, selections=[])
+
+    def test_append_receipt_requires_live_unselected_unicode_end_and_preserves_selected_state(self):
+        self.delay = 0
+        node = self.lookup()
+        self.states["/entry"] = 1 << 12
+        for text in ["gateway", "gateway🐈", "gateway🐈x", "日本語 e\u0301 🐈", ""]:
+            self.text, self.caret, self.selections = text, len(text), []
+            observations = []
+            self.edit_state(node, text, observations, caret=len(text), selections=[])
+            self.assertEqual(observations[-1]["caret_offset"], len(text))
+            self.assertEqual(observations[-1]["selections"], [])
+            self.assertTrue(observations[-1]["focused"])
+            self.assertEqual(observations[-1]["reference"], (self.service, "/entry"))
+        self.text, self.caret, self.selections = "gateway", 7, [(0, 7)]
+        self.edit_state(node, "gateway", observations)
+        self.assertEqual(observations[-1]["selections"], [[0, 7]])
+        with self.assertRaises(AssertionError):
+            self.edit_state(node, "gateway", observations, caret=7, selections=[])
+        # A real selection-deletion receipt is valid as empty; never valid as append.
+        self.text, self.caret, self.selections = "", 0, []
+        self.edit_state(node, "", observations, caret=0, selections=[])
+        with self.assertRaises(AssertionError): self.edit_state(node, "gateway", observations)
+        self.assertEqual(observations[-1]["actual"], "")
+
+    def test_append_receipt_rejects_bad_caret_ranges_focus_and_identity(self):
+        self.delay = 0
+        node = self.lookup()
+        for text, caret, selections in [("gateway", 0, []), ("gateway", 7, [(0, 7)]),
+                ("gateway🐈", 11, []), ("gateway🐈", 9, []), ("gateway", 7, [(0, 8)]),
+                ("gateway", 7, [(7, 0)]), ("gateway", 3, [(0, 7)]),
+                ("gateway", 7, [(0, 0)]), ("changed", 7, []), ("", 0, [])]:
+            with self.subTest(text=text, caret=caret, selections=selections):
+                self.text, self.caret, self.selections = text, caret, selections
+                self.states["/entry"] = 1 << 12
+                observations = []
+                with self.assertRaises(AssertionError):
+                    self.edit_state(node, "gateway", observations, caret=7, selections=[])
+                self.assertEqual(observations[-1]["caret_offset"], caret)
+        self.text, self.caret, self.selections = "gateway", 7, []
+        for change in ["focus", "name", "parent", "defunct", "pid", "reference"]:
+            with self.subTest(change=change):
+                self.states["/entry"] = 1 << 12
+                self.nodes["/entry"][:3] = ["Service name", 105, "/box"]
+                self.pid = 42
+                node.path = "/entry"
+                if change == "focus": self.states["/entry"] = 0
+                if change == "name": self.nodes["/entry"][0] = "Other entry"
+                if change == "parent": self.nodes["/entry"][2] = None
+                if change == "defunct": self.states["/entry"] |= 1 << 6
+                if change == "pid": self.pid = 99
+                if change == "reference": node.path = "/button"
+                with self.assertRaises((AssertionError, RuntimeError)):
+                    self.edit_state(node, "gateway", [], caret=7, selections=[])
+
+    def test_edit_receipt_rechecks_identity_after_reads_and_rejects_late_reply(self):
+        self.delay = 0
+        node = self.lookup()
+        self.text, self.caret = "gateway", 7
+        self.states["/entry"] = 1 << 12
+        original = self.reply
+        def changed(service, path, interface, method, *args):
+            result = original(service, path, interface, method, *args)
+            if method == "GetText": self.states["/entry"] = 0
+            return result
+        with patch.object(access._connection, "call_sync", side_effect=changed):
+            with self.assertRaises(AssertionError): self.edit_state(node, "gateway", [])
+        self.states["/entry"] = 1 << 12
+        self.delay = 0.3
+        with access.budget(0.4):
+            with self.assertRaises((access._Deadline, RuntimeError)):
+                self.edit_state(node, "gateway", [])
+
+    def test_physical_end_requires_independent_live_receipt_for_both_backends(self):
+        from desktop import prepare_append, physical_keys
+        self.delay = 0
+        node = self.lookup()
+        for backend in ["x11", "wayland"]:
+            for initially_selected in [False, True]:
+                for effect in ["append", "selected", "caret", "text", "focus"]:
+                    with self.subTest(backend=backend, selected=initially_selected, effect=effect):
+                        self.states["/entry"] = 1 << 12
+                        self.text, self.caret = "gateway", 7
+                        self.selections = [(0, 7)] if initially_selected else []
+                        receipts, observations = [], []
+                        def native_end(*args):
+                            self.caret, self.selections = 7, []
+                            if effect == "selected": self.selections = [(0, 7)]
+                            if effect == "caret": self.caret = 3
+                            if effect == "text": self.text = ""
+                            if effect == "focus": self.states["/entry"] = 0
+                            return "ok"
+                        def seat(command):
+                            if command == "key 107 0": return native_end()
+                            return "ok"
+                        def read(expected, stage, **kwargs):
+                            self.edit_state(node, expected, observations, **kwargs)
+                        def key(*names): physical_keys(backend, names, native_end, seat, receipts)
+                        if effect == "append":
+                            prepare_append("gateway", read, key, lambda: None)
+                            self.assertEqual(observations[0]["selections"], [[0, 7]] if initially_selected else [])
+                            self.assertEqual(observations[-1]["caret_offset"], 7)
+                        else:
+                            with self.assertRaises(AssertionError):
+                                prepare_append("gateway", read, key, lambda: None)
+                        self.assertEqual(receipts[-1]["keys"], ("End",))
+
+    def test_receipt_rejects_text_or_selection_changes_during_serial_reads(self):
+        self.delay = 0
+        node = self.lookup()
+        original = self.reply
+        for changed_field in ["text", "caret", "selections"]:
+            self.text, self.caret, self.selections = "gateway", 7, []
+            self.states["/entry"] = 1 << 12
+            changed_once = False
+            def changed(service, path, interface, method, *args):
+                nonlocal changed_once
+                result = original(service, path, interface, method, *args)
+                if method == "GetText" and not changed_once:
+                    changed_once = True
+                    if changed_field == "text": self.text = "changed"
+                    if changed_field == "caret": self.caret = 3
+                    if changed_field == "selections": self.selections = [(0, 7)]
+                return result
+            with patch.object(access._connection, "call_sync", side_effect=changed):
+                with self.assertRaisesRegex(AssertionError, "changed during observation"):
+                    self.edit_state(node, "gateway", [])
 
     def test_three_row_lazy_cache_uses_returned_refs_when_indexed_children_are_null(self):
         observations = []

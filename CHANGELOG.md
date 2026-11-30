@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Establish the desktop IME append position with physical End and live AT-SPI
+  selection, Unicode caret, focus and identity receipts. Preserve separate
+  physical selected-text replacement coverage and run up to four independent
+  hosted desktop rows concurrently; local execution stays serial. Native
+  backend/scale/GC acceptance remains pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Fix the composed native font-work probe's binding collision and compile its
   shared source on every platform. Reduce GUI input snapshot and empty-checkpoint
   work while retaining published snapshots, job/lifetime hooks and native key
