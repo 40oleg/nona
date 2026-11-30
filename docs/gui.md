@@ -239,6 +239,21 @@ clipping viewport; the query reports that difference unchanged. It is a
 diagnostic observation, not a new layout or placement API. See the
 [focused data-flow and wrapper tests](../tests/gui-control-geometry.test.ts).
 
+The additional `content` object measures the actual render canvas separately.
+`root` is the semantic `GtkWindow.child` border in window coordinates;
+`rootLocal` is its own border, and `canvas` is the committed render canvas border
+relative to that child. `canvasWindow` and `origin` independently measure the
+canvas border and `{0,0}` in the window. `content.border` and `content.viewport`
+are independent queries of the same actual control and viewport in canvas
+coordinates. `window` is the window's own border. `surfaceToWindow` preserves the
+two doubles returned by `gtk_native_get_surface_transform`. No scale conversion
+or clipping is applied to these logical measurements. `content.scaleFactor` is
+queried separately from the real window widget and checked against the surface.
+Native command 15 checks
+the actual window/overlay/canvas relationship and mapped parentage; legacy
+command 13 preserves its original outputs. See the
+[decorated Wayland evidence and acceptance limits](../tests/fixtures/gui/wayland-geometry-ee4643e5.md).
+
 ## Private bridge protocol, version 4
 
 The module captures/removes `__nonaGui`. Its single argument is a Uint32Array
@@ -253,7 +268,8 @@ Bytes 64..575 hold a NUL-terminated UTF-8 title (512 bytes). Operations are
 1 create/present, 2 destroy/discard, 3 poll/take, 4 present, 5 resize, 6 replace scene,
 7 focus control, 8 choose folder, 9 cancel request, 10 replace shortcuts,
 11 inspect the mapped native surface, 12 service the native context only,
-13 inspect a control's native allocation, 14 take an already-buffered event.
+13 inspect a control's native window allocation, 14 take an already-buffered event,
+15 inspect the same allocation plus semantic canvas coordinates.
 Operation 12 never takes a queued event, samples/removes a window, requests
 sleep or invokes a managed callback. Its caller must retain the ordinary
 poll/take/run path for event delivery and resource cleanup.
@@ -278,6 +294,22 @@ and UTF-8 display type at byte 64. Two-word fields are low/high u32 halves.
 Zero fields represent unavailable data. The caller must zero words 3 onward
 before issuing the command. Native inspection validates the session generation
 and borrows all GDK objects only for the synchronous call.
+
+Control inspection commands 13/15 read element ID/epoch at bytes 40/44.
+Both write float32 border bounds at 64..79, independent viewport bounds at
+80..95 and CSS content origin at 96..103, all relative to the real window.
+Command 15 additionally writes float32 rectangles at 104 (semantic window child
+in window), 120 (canvas in that child), 136 (actual control in canvas),
+152 (actual viewport in canvas), 168 (canvas in window), 208 (window in itself)
+and 224 (semantic child in itself). Float32 canvas origin in window is at
+184/188. Native surface-transform **float64** outputs occupy 192..199 and
+200..207. Word 60 (byte 240) is set to 1 only after all extra queries succeed.
+Word 61 (byte 244) holds the independently queried window widget scale.
+The last written byte is 247; the existing 160-word minimum is sufficient.
+Command 13 neither reads a new option nor writes these extra fields, preserving
+older callers with residual event data. All commands still validate the original
+typed-array view and borrow its actual byte offset. Geometry remains Linux x64
+only; other targets retain the GUI import rejection.
 
 Scene words 10/11 are record count and exact packet byte length (max 8 MiB).
 At byte 640 are up to 16384 128-byte records: u32 opcode at 0, primary string
@@ -908,8 +940,9 @@ lacks an exact native border query, so it cannot certify exact widget geometry;
 a matching panel or wrapper cannot fill that gap.
 
 The corrected driver requires `control-native.json` for **both actual controls**
-and their actual clipping viewports, each queried relative to the real window.
-It compares all four numbers exactly with the unchanged independent fixture,
+and their actual clipping viewports, each queried in both the real window and
+independently identified render canvas. It compares all four canvas-relative
+numbers exactly with the unchanged independent fixture,
 then compares device conversion using the observed surface scale. It separately
 retains `control-atspi.json` with fresh name/role/PID/reference/live ancestry and
 raw input extents. Raw origin/size must agree with the independent native content

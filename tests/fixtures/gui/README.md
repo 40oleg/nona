@@ -19,6 +19,11 @@ intent and its device conversion. `control-native.json` records actual GTK
 `compute_bounds` queries of **both** interactive controls and each actual
 `GtkViewport`, separately relative to the real `GtkWindow`. A separate native
 `compute_point({0,0})` query records the control's CSS content origin.
+The additional `content` queries resolve the real GtkWindow child and committed
+render canvas with verified mapped ancestry, then independently measure both
+actual controls and viewports in canvas coordinates. The original window-relative
+fields remain unchanged. Canvas/semantic-child allocation and window transforms
+are measured separately, including the raw GtkNative surface transform.
 `control-atspi.json` preserves fresh raw WINDOW GetExtents plus role, name,
 owned PID, object reference and live ancestry. `input.json` additionally retains
 raw AT-SPI receipts for each pointer target. Those input rectangles are never
@@ -26,6 +31,15 @@ rewritten as border bounds. `control-allocations.json` contains exact independen
 fixture comparisons for both native borders and viewports, including measured
 scale conversion. Native receipts and raw AT-SPI observations are saved before
 asserting their agreement.
+
+[`content-origin-ee4643e5.json`](content-origin-ee4643e5.json) preserves both
+original scale-1 ordinary-GC native, raw AT-SPI, complete accessibility and layout
+receipts from run 46334866625. The decorated Wayland tree has 41 nodes; X11 has 33.
+Tests keep hypothetical new root queries distinct from these raw historical data.
+See the [public jobs, REST metadata and exact limits](wayland-geometry-ee4643e5.md).
+Wayland seat replies now retain actual xdg geometry, GDK surface dimensions and
+injected surface/global points alongside the unchanged raw WINDOW rectangles;
+screenshots remain full output captures. Native acceptance is still pending.
 
 `allocation-tree.json` preserves the complete 33-node desktop tree from failed
 job 141393030411 (source `3c8e6bbc60049cd55ba4f32fb5c03e5afd5c8aaa`),

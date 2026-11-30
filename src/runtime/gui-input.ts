@@ -98,6 +98,10 @@ export const guiInputCalls: [string, string, string][] = [
         ["gtk_widget_get_root", "p"],
         ["gtk_widget_get_mapped", "p"],
         ["gtk_widget_is_ancestor", "pp"],
+        ["gtk_window_get_child", "p"],
+        ["gtk_overlay_get_child", "p"],
+        ["gtk_widget_get_parent", "p"],
+        ["gtk_native_get_surface_transform", "ppp"],
         ["gtk_event_controller_key_new", ""],
         ["gtk_event_controller_focus_new", ""],
         ["gtk_gesture_click_new", ""],
@@ -168,8 +172,9 @@ function inspectControl(b: RuntimeBuilder) {
     // RCX=validated window record, RDX=borrowed command buffer. This query is
     // leaf with respect to the managed heap. GTK owns every pointer; no retained
     // geometry enters the query and no native pointer escapes to JavaScript.
-    b.fn("gui.input.inspect", 104, (a) => {
+    b.fn("gui.input.inspect", 136, (a) => {
         a.store(slot(56), "rdx");
+        a.store(slot(88), "rcx");
         a.load("rax", { base: "rcx" });
         a.store(slot(48), "rax"); // the real GtkWindow, NOT its overlay/fixed
         a.load("r10", { base: "rcx", disp: 112 });
@@ -197,6 +202,14 @@ function inspectControl(b: RuntimeBuilder) {
         a.jcc("ne", loop);
         a.jmp(invalid);
         a.label(found);
+        a.load("rax", f(C.owner));
+        a.load("rdx", slot(88));
+        a.cmp("rax", "rdx");
+        a.jcc("ne", invalid);
+        a.load("rax", f(C.generation));
+        a.load("rdx", { base: "rdx", disp: 16 });
+        a.cmp("rax", "rdx");
+        a.jcc("ne", invalid);
         for (const [field, local] of [
             [C.widget, 64],
             [C.wrapper, 72],
@@ -249,6 +262,95 @@ function inspectControl(b: RuntimeBuilder) {
         narrow(a);
         a.test("rax", "rax");
         a.jcc("e", invalid);
+        // Command 13 keeps its original 64..103 outputs. Command 15 adds the
+        // semantic canvas queries. All outputs fit the already
+        // required 640-byte minimum view, including a nonzero view byteOffset.
+        a.load("r11", slot(56));
+        a.load("rax", { base: "r11" }, 32);
+        a.cmp("rax", 15);
+        const success = a.unique("success");
+        a.jcc("ne", success);
+        // Resolve semantics, never a control-derived or matching ancestor:
+        // GtkWindow.child == committed overlay; overlay.child == render canvas.
+        call(a, "gtk_window_get_child", [slot(48)]);
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.store(slot(96), "rax");
+        a.load("r10", slot(88));
+        a.load("rdx", f(88));
+        a.cmp("rax", "rdx");
+        a.jcc("ne", invalid);
+        call(a, "gtk_overlay_get_child", [slot(96)]);
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.store(slot(104), "rax");
+        a.load("r10", slot(88));
+        a.load("rdx", f(64));
+        a.cmp("rax", "rdx");
+        a.jcc("ne", invalid);
+        a.load("rax", f(80));
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.store(slot(112), "rax");
+        for (const widget of [96, 104, 112]) {
+            call(a, "gtk_widget_get_root", [slot(widget)]);
+            a.load("rdx", slot(48));
+            a.cmp("rax", "rdx");
+            a.jcc("ne", invalid);
+            call(a, "gtk_widget_get_mapped", [slot(widget)]);
+            narrow(a);
+            a.test("rax", "rax");
+            a.jcc("e", invalid);
+        }
+        for (const [widget, parent] of [
+            [104, 96],
+            [112, 96],
+            [72, 112],
+        ]) {
+            call(a, "gtk_widget_get_parent", [slot(widget!)]);
+            a.load("rdx", slot(parent!));
+            a.cmp("rax", "rdx");
+            a.jcc("ne", invalid);
+        }
+        for (const [widget, target, offset] of [
+            [96, 48, 104], // window child in the real window
+            [104, 96, 120], // render canvas in the semantic child
+            [64, 104, 136], // actual control in the actual canvas
+            [80, 104, 152], // independent clipping viewport in that canvas
+            [104, 48, 168], // canvas independently in the window
+            [48, 48, 208], // real window allocation
+            [96, 96, 224], // semantic child's own allocation
+        ]) {
+            a.load("r8", slot(56));
+            a.add("r8", offset!);
+            call(a, "gtk_widget_compute_bounds", [
+                slot(widget!),
+                slot(target!),
+                "r8",
+            ]);
+            narrow(a);
+            a.test("rax", "rax");
+            a.jcc("e", invalid);
+        }
+        a.lea("r8", mem("zero"));
+        a.load("r9", slot(56));
+        a.add("r9", 184);
+        call(a, "gtk_widget_compute_point", [slot(104), slot(48), "r8", "r9"]);
+        narrow(a);
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.load("rdx", slot(56));
+        a.add("rdx", 192); // GtkNative writes two doubles, not Graphene floats
+        a.load("r8", slot(56));
+        a.add("r8", 200);
+        call(a, "gtk_native_get_surface_transform", [slot(48), "rdx", "r8"]);
+        call(a, "gtk_widget_get_scale_factor", [slot(48)]);
+        a.load("r11", slot(56));
+        a.store({ base: "r11", disp: 244 }, "rax", 32);
+        a.load("r11", slot(56));
+        a.mov("rax", 1);
+        a.store({ base: "r11", disp: 240 }, "rax", 32);
+        a.label(success);
         a.mov("rax", 0);
         a.jmp(done);
         a.label(invalid);

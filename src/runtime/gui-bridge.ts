@@ -428,6 +428,7 @@ export function guiHelpers(): RuntimeBuilder {
             [10, shortcuts],
             [11, inspect],
             [13, inspectControl],
+            [15, inspectControl],
         ] as const) {
             a.cmp("rax", op);
             a.jcc("e", label);

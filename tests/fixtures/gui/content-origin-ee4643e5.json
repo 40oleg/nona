@@ -1,0 +1,2600 @@
+{
+    "x11": {
+        "control-native": {
+            "seq": 9,
+            "type": "control-allocation",
+            "time": 1651.3715950000042,
+            "pid": 4693,
+            "session": 1,
+            "ticks": 1,
+            "jobs": 1,
+            "lines": 2,
+            "slot": 0,
+            "surface": "0:3727e0c0",
+            "scaleFactor": 1,
+            "controls": {
+                "input": {
+                    "id": 2,
+                    "epoch": 1,
+                    "border": {
+                        "x": 16,
+                        "y": 186,
+                        "width": 260,
+                        "height": 36
+                    },
+                    "viewport": {
+                        "x": 16,
+                        "y": 186,
+                        "width": 260,
+                        "height": 36
+                    },
+                    "contentOrigin": {
+                        "x": 25,
+                        "y": 187
+                    }
+                },
+                "run": {
+                    "id": 3,
+                    "epoch": 1,
+                    "border": {
+                        "x": 284,
+                        "y": 186,
+                        "width": 150,
+                        "height": 36
+                    },
+                    "viewport": {
+                        "x": 284,
+                        "y": 186,
+                        "width": 150,
+                        "height": 36
+                    },
+                    "contentOrigin": {
+                        "x": 301,
+                        "y": 191
+                    }
+                }
+            }
+        },
+        "control-atspi": {
+            "input": {
+                "owned_pid": 4693,
+                "reference": [
+                    ":1.2",
+                    "/org/gtk/application/unknown/a11y/2a8d6efe_8078_4219_bd4e_8797336bb754"
+                ],
+                "live_name": "Service name",
+                "live_role": "text",
+                "live_ancestry": [
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/2a8d6efe_8078_4219_bd4e_8797336bb754"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/8fa17dbc_81e1_492e_aaf5_f6ba13052902"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/8fa17dbc_81e1_492e_aaf5_f6ba13052902"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/288ffab7_eb18_4e28_b2e1_ac41d85f85e0"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/288ffab7_eb18_4e28_b2e1_ac41d85f85e0"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/9d401d74_eb76_4e3e_9120_0fe1234c36b6"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/9d401d74_eb76_4e3e_9120_0fe1234c36b6"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/e07df227_f77a_4955_a95f_5303090e3b0a"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/e07df227_f77a_4955_a95f_5303090e3b0a"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/75d9926a_cd61_42e5_a067_54667966f9eb"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/75d9926a_cd61_42e5_a067_54667966f9eb"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/115b4fab_f49b_48a8_9cb0_29e9d085d184"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/115b4fab_f49b_48a8_9cb0_29e9d085d184"
+                        ],
+                        "parent": [":1.2", "/org/a11y/atspi/accessible/root"]
+                    }
+                ],
+                "validation": "live",
+                "window_bounds": [25, 187, 260, 36]
+            },
+            "run": {
+                "owned_pid": 4693,
+                "reference": [
+                    ":1.2",
+                    "/org/gtk/application/unknown/a11y/942314ce_c2cf_4018_a320_6671dc4eaf5c"
+                ],
+                "live_name": "Run service",
+                "live_role": "push button",
+                "live_ancestry": [
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/942314ce_c2cf_4018_a320_6671dc4eaf5c"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/5fd02658_8c1a_4ee9_a62d_088b045f2222"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/5fd02658_8c1a_4ee9_a62d_088b045f2222"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/2183d932_e70f_47fc_b9b3_f3369d0071ad"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/2183d932_e70f_47fc_b9b3_f3369d0071ad"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/6c24b3f9_028b_4329_ac8a_30943f4f0714"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/6c24b3f9_028b_4329_ac8a_30943f4f0714"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/e07df227_f77a_4955_a95f_5303090e3b0a"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/e07df227_f77a_4955_a95f_5303090e3b0a"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/75d9926a_cd61_42e5_a067_54667966f9eb"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/75d9926a_cd61_42e5_a067_54667966f9eb"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/115b4fab_f49b_48a8_9cb0_29e9d085d184"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/115b4fab_f49b_48a8_9cb0_29e9d085d184"
+                        ],
+                        "parent": [":1.2", "/org/a11y/atspi/accessible/root"]
+                    }
+                ],
+                "validation": "live",
+                "window_bounds": [301, 191, 150, 36]
+            }
+        },
+        "accessibility": {
+            "unix_ms": 1796005601488,
+            "monotonic_ms": 137399,
+            "owned_pid": 4693,
+            "complete": true,
+            "tree": [
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/115b4fab_f49b_48a8_9cb0_29e9d085d184"
+                    ],
+                    "name": "Nona desktop acceptance",
+                    "role": "frame",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/a11y/atspi/accessible/root"
+                        ],
+                        "name": "Unnamed",
+                        "role": "application"
+                    },
+                    "window_bounds": [0, 0, 760, 650]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/75d9926a_cd61_42e5_a067_54667966f9eb"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/115b4fab_f49b_48a8_9cb0_29e9d085d184"
+                        ],
+                        "name": "Nona desktop acceptance",
+                        "role": "frame"
+                    },
+                    "window_bounds": [0, 0, 760, 650]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/4ecccff9_e441_4040_bd92_6db3253ab336"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/75d9926a_cd61_42e5_a067_54667966f9eb"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [0, 0, 760, 650]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/e07df227_f77a_4955_a95f_5303090e3b0a"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/75d9926a_cd61_42e5_a067_54667966f9eb"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [0, 0, 760, 650]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/e3b0a15f_8d84_4a20_96d9_944a6ea37747"
+                    ],
+                    "name": "",
+                    "role": "scroll pane",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/e07df227_f77a_4955_a95f_5303090e3b0a"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [16, 72, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/7c16bb7d_40c3_4b0c_b52a_4317c049d8ff"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/e3b0a15f_8d84_4a20_96d9_944a6ea37747"
+                        ],
+                        "name": "",
+                        "role": "scroll pane"
+                    },
+                    "window_bounds": [16, 72, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/0a5f52c8_d474_4fcd_83c1_adc5752d2983"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/7c16bb7d_40c3_4b0c_b52a_4317c049d8ff"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [16, 72, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/690de26c_5775_4ec5_a67b_86e430e3d721"
+                    ],
+                    "name": "Services",
+                    "role": "push button",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/0a5f52c8_d474_4fcd_83c1_adc5752d2983"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [33, 77, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/5112686c_47a5_44ff_8a94_ffd06d3029bf"
+                    ],
+                    "name": "Services",
+                    "role": "label",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/690de26c_5775_4ec5_a67b_86e430e3d721"
+                        ],
+                        "name": "Services",
+                        "role": "push button"
+                    },
+                    "window_bounds": [33, 77, 116, 26]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/b74e9fb0_a42c_4da5_8e89_98cdd4c598d5"
+                    ],
+                    "name": "",
+                    "role": "scroll pane",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/e07df227_f77a_4955_a95f_5303090e3b0a"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [174, 72, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/e537fd80_7208_4df6_80cf_82bb7b82b1a5"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b74e9fb0_a42c_4da5_8e89_98cdd4c598d5"
+                        ],
+                        "name": "",
+                        "role": "scroll pane"
+                    },
+                    "window_bounds": [174, 72, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/45afd13c_f540_4711_806a_712ba1185714"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/e537fd80_7208_4df6_80cf_82bb7b82b1a5"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [174, 72, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/b2fd410e_8471_4357_afa0_75f070d67724"
+                    ],
+                    "name": "Settings",
+                    "role": "push button",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/45afd13c_f540_4711_806a_712ba1185714"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [191, 77, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/52de4e7a_5098_4096_80f8_81f5b9499f36"
+                    ],
+                    "name": "Settings",
+                    "role": "label",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b2fd410e_8471_4357_afa0_75f070d67724"
+                        ],
+                        "name": "Settings",
+                        "role": "push button"
+                    },
+                    "window_bounds": [191, 77, 116, 26]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/6c19a0e2_0804_447f_965c_552f79dc1cbc"
+                    ],
+                    "name": "",
+                    "role": "scroll pane",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/e07df227_f77a_4955_a95f_5303090e3b0a"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [332, 72, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/71305892_2761_414d_864b_47e010a7ecfe"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/6c19a0e2_0804_447f_965c_552f79dc1cbc"
+                        ],
+                        "name": "",
+                        "role": "scroll pane"
+                    },
+                    "window_bounds": [332, 72, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/4cd132bb_085e_4081_9aa9_886d14d08566"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/71305892_2761_414d_864b_47e010a7ecfe"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [332, 72, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/7d268f06_d124_4c71_951e_f2b426b0bb47"
+                    ],
+                    "name": "Finish demo",
+                    "role": "push button",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/4cd132bb_085e_4081_9aa9_886d14d08566"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [349, 77, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/9906e323_a913_4194_8bf8_bf2976d064fe"
+                    ],
+                    "name": "Finish demo",
+                    "role": "label",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/7d268f06_d124_4c71_951e_f2b426b0bb47"
+                        ],
+                        "name": "Finish demo",
+                        "role": "push button"
+                    },
+                    "window_bounds": [349, 77, 116, 26]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/9d401d74_eb76_4e3e_9120_0fe1234c36b6"
+                    ],
+                    "name": "",
+                    "role": "scroll pane",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/e07df227_f77a_4955_a95f_5303090e3b0a"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [16, 186, 260, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/288ffab7_eb18_4e28_b2e1_ac41d85f85e0"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/9d401d74_eb76_4e3e_9120_0fe1234c36b6"
+                        ],
+                        "name": "",
+                        "role": "scroll pane"
+                    },
+                    "window_bounds": [16, 186, 260, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/8fa17dbc_81e1_492e_aaf5_f6ba13052902"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/288ffab7_eb18_4e28_b2e1_ac41d85f85e0"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [16, 186, 260, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/2a8d6efe_8078_4219_bd4e_8797336bb754"
+                    ],
+                    "name": "Service name",
+                    "role": "text",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/8fa17dbc_81e1_492e_aaf5_f6ba13052902"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [25, 187, 260, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/6c24b3f9_028b_4329_ac8a_30943f4f0714"
+                    ],
+                    "name": "",
+                    "role": "scroll pane",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/e07df227_f77a_4955_a95f_5303090e3b0a"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [284, 186, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/2183d932_e70f_47fc_b9b3_f3369d0071ad"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/6c24b3f9_028b_4329_ac8a_30943f4f0714"
+                        ],
+                        "name": "",
+                        "role": "scroll pane"
+                    },
+                    "window_bounds": [284, 186, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/5fd02658_8c1a_4ee9_a62d_088b045f2222"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/2183d932_e70f_47fc_b9b3_f3369d0071ad"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [284, 186, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/942314ce_c2cf_4018_a320_6671dc4eaf5c"
+                    ],
+                    "name": "Run service",
+                    "role": "push button",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/5fd02658_8c1a_4ee9_a62d_088b045f2222"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [301, 191, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/465ed66e_cc6c_4ba9_9f87_b9b2932eba5a"
+                    ],
+                    "name": "Run service",
+                    "role": "label",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/942314ce_c2cf_4018_a320_6671dc4eaf5c"
+                        ],
+                        "name": "Run service",
+                        "role": "push button"
+                    },
+                    "window_bounds": [301, 191, 116, 26]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/f15d64bb_c93b_49c2_b46c_06d9b6deba34"
+                    ],
+                    "name": "",
+                    "role": "scroll pane",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/e07df227_f77a_4955_a95f_5303090e3b0a"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [16, 394, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/4b5104aa_9703_4d28_a5fd_269cd2839a53"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/f15d64bb_c93b_49c2_b46c_06d9b6deba34"
+                        ],
+                        "name": "",
+                        "role": "scroll pane"
+                    },
+                    "window_bounds": [16, 394, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/79711128_1b54_4007_a67e_5106e7592c62"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/4b5104aa_9703_4d28_a5fd_269cd2839a53"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [16, 394, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/09ab6bdf_8eb7_4cc6_a9f7_0e66c6ef04cc"
+                    ],
+                    "name": "Scroll log",
+                    "role": "push button",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/79711128_1b54_4007_a67e_5106e7592c62"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [33, 399, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/0b8fd612_776f_4cac_be87_c124352597c8"
+                    ],
+                    "name": "Scroll log",
+                    "role": "label",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/09ab6bdf_8eb7_4cc6_a9f7_0e66c6ef04cc"
+                        ],
+                        "name": "Scroll log",
+                        "role": "push button"
+                    },
+                    "window_bounds": [33, 399, 116, 26]
+                }
+            ],
+            "errors": [],
+            "query_count": 177,
+            "queries": [
+                {
+                    "operation": "org.a11y.atspi.Component.GetExtents",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/09ab6bdf_8eb7_4cc6_a9f7_0e66c6ef04cc"
+                    },
+                    "started_monotonic_ms": 137660,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 53
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetChildren",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/09ab6bdf_8eb7_4cc6_a9f7_0e66c6ef04cc"
+                    },
+                    "started_monotonic_ms": 137660,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 53
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.GetAll",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/5112686c_47a5_44ff_8a94_ffd06d3029bf"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetState",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/5112686c_47a5_44ff_8a94_ffd06d3029bf"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetRole",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/5112686c_47a5_44ff_8a94_ffd06d3029bf"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Component.GetExtents",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/5112686c_47a5_44ff_8a94_ffd06d3029bf"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetChildren",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/5112686c_47a5_44ff_8a94_ffd06d3029bf"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.GetAll",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/52de4e7a_5098_4096_80f8_81f5b9499f36"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetState",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/52de4e7a_5098_4096_80f8_81f5b9499f36"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetRole",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/52de4e7a_5098_4096_80f8_81f5b9499f36"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Component.GetExtents",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/52de4e7a_5098_4096_80f8_81f5b9499f36"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetChildren",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/52de4e7a_5098_4096_80f8_81f5b9499f36"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.GetAll",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/9906e323_a913_4194_8bf8_bf2976d064fe"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetState",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/9906e323_a913_4194_8bf8_bf2976d064fe"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetRole",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/9906e323_a913_4194_8bf8_bf2976d064fe"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Component.GetExtents",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/9906e323_a913_4194_8bf8_bf2976d064fe"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetChildren",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/9906e323_a913_4194_8bf8_bf2976d064fe"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.GetAll",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/465ed66e_cc6c_4ba9_9f87_b9b2932eba5a"
+                    },
+                    "started_monotonic_ms": 137713,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetState",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/465ed66e_cc6c_4ba9_9f87_b9b2932eba5a"
+                    },
+                    "started_monotonic_ms": 137714,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetRole",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/465ed66e_cc6c_4ba9_9f87_b9b2932eba5a"
+                    },
+                    "started_monotonic_ms": 137714,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Component.GetExtents",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/465ed66e_cc6c_4ba9_9f87_b9b2932eba5a"
+                    },
+                    "started_monotonic_ms": 137714,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetChildren",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/465ed66e_cc6c_4ba9_9f87_b9b2932eba5a"
+                    },
+                    "started_monotonic_ms": 137714,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.GetAll",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/0b8fd612_776f_4cac_be87_c124352597c8"
+                    },
+                    "started_monotonic_ms": 137714,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetState",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/0b8fd612_776f_4cac_be87_c124352597c8"
+                    },
+                    "started_monotonic_ms": 137714,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetRole",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/0b8fd612_776f_4cac_be87_c124352597c8"
+                    },
+                    "started_monotonic_ms": 137714,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Component.GetExtents",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/0b8fd612_776f_4cac_be87_c124352597c8"
+                    },
+                    "started_monotonic_ms": 137714,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetChildren",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/0b8fd612_776f_4cac_be87_c124352597c8"
+                    },
+                    "started_monotonic_ms": 137714,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 36
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.GetAll",
+                    "started_monotonic_ms": 137750,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/115b4fab_f49b_48a8_9cb0_29e9d085d184"
+                    },
+                    "elapsed_ms": 10
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetRole",
+                    "started_monotonic_ms": 137760,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/115b4fab_f49b_48a8_9cb0_29e9d085d184"
+                    },
+                    "elapsed_ms": 10
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetState",
+                    "started_monotonic_ms": 137770,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/115b4fab_f49b_48a8_9cb0_29e9d085d184"
+                    },
+                    "elapsed_ms": 10
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetChildren",
+                    "started_monotonic_ms": 137780,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/a11y/atspi/accessible/root"
+                    },
+                    "elapsed_ms": 10
+                },
+                {
+                    "operation": "org.freedesktop.DBus.GetConnectionUnixProcessID",
+                    "started_monotonic_ms": 137790,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": "org.freedesktop.DBus",
+                        "path": "/org/freedesktop/DBus"
+                    },
+                    "elapsed_ms": 0
+                }
+            ],
+            "elapsed_ms": 391
+        },
+        "layout": {
+            "observed": {
+                "seq": 8,
+                "type": "surface",
+                "time": 1651.312030000001,
+                "pid": 4693,
+                "session": 1,
+                "ticks": 1,
+                "jobs": 1,
+                "lines": 2,
+                "slot": 0,
+                "mapped": true,
+                "width": 760,
+                "height": 650,
+                "scaleFactor": 1,
+                "surface": "0:3727e0c0",
+                "frame": 0,
+                "presentationTime": 0,
+                "complete": false,
+                "backend": "GdkX11Display",
+                "bounds": {
+                    "input": {
+                        "x": 16,
+                        "y": 186,
+                        "width": 260,
+                        "height": 36
+                    },
+                    "run": {
+                        "x": 284,
+                        "y": 186,
+                        "width": 150,
+                        "height": 36
+                    },
+                    "drawing": {
+                        "x": 16,
+                        "y": 436,
+                        "width": 728,
+                        "height": 64
+                    },
+                    "log": {
+                        "x": 16,
+                        "y": 228,
+                        "width": 728,
+                        "height": 160
+                    }
+                }
+            },
+            "device": {
+                "input": [16, 186, 260, 36],
+                "run": [284, 186, 150, 36],
+                "log": [16, 228, 728, 160],
+                "drawing": [16, 436, 728, 64]
+            }
+        }
+    },
+    "wayland": {
+        "control-native": {
+            "seq": 9,
+            "type": "control-allocation",
+            "time": 327.06516199999896,
+            "pid": 4639,
+            "session": 1,
+            "ticks": 1,
+            "jobs": 1,
+            "lines": 2,
+            "slot": 0,
+            "surface": "0:13fc26b0",
+            "scaleFactor": 1,
+            "controls": {
+                "input": {
+                    "id": 2,
+                    "epoch": 1,
+                    "border": {
+                        "x": 16,
+                        "y": 223,
+                        "width": 260,
+                        "height": 36
+                    },
+                    "viewport": {
+                        "x": 16,
+                        "y": 223,
+                        "width": 260,
+                        "height": 36
+                    },
+                    "contentOrigin": {
+                        "x": 25,
+                        "y": 224
+                    }
+                },
+                "run": {
+                    "id": 3,
+                    "epoch": 1,
+                    "border": {
+                        "x": 284,
+                        "y": 223,
+                        "width": 150,
+                        "height": 36
+                    },
+                    "viewport": {
+                        "x": 284,
+                        "y": 223,
+                        "width": 150,
+                        "height": 36
+                    },
+                    "contentOrigin": {
+                        "x": 301,
+                        "y": 228
+                    }
+                }
+            }
+        },
+        "control-atspi": {
+            "input": {
+                "owned_pid": 4639,
+                "reference": [
+                    ":1.2",
+                    "/org/gtk/application/unknown/a11y/3b5c999b_8eec_44d2_94c4_ed3c58b03c63"
+                ],
+                "live_name": "Service name",
+                "live_role": "text",
+                "live_ancestry": [
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/3b5c999b_8eec_44d2_94c4_ed3c58b03c63"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/99b472e4_3d6a_41f5_9bd3_46230165c505"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/99b472e4_3d6a_41f5_9bd3_46230165c505"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/572a47a2_014d_4125_b8b1_9af67acd6095"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/572a47a2_014d_4125_b8b1_9af67acd6095"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b5fae8ca_ef09_4db1_867f_d9b8abd796cf"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b5fae8ca_ef09_4db1_867f_d9b8abd796cf"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b8185677_c547_451b_8e03_697b02fd61f9"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b8185677_c547_451b_8e03_697b02fd61f9"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/8cdfcf6b_36ef_42e7_816d_4bf98c5f23ee"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/8cdfcf6b_36ef_42e7_816d_4bf98c5f23ee"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/dbc78582_87bf_4dc2_996e_eea92ee7cf8b"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/dbc78582_87bf_4dc2_996e_eea92ee7cf8b"
+                        ],
+                        "parent": [":1.2", "/org/a11y/atspi/accessible/root"]
+                    }
+                ],
+                "validation": "live",
+                "window_bounds": [25, 224, 260, 36]
+            },
+            "run": {
+                "owned_pid": 4639,
+                "reference": [
+                    ":1.2",
+                    "/org/gtk/application/unknown/a11y/f291eae3_0882_4848_8926_db90ddd759ed"
+                ],
+                "live_name": "Run service",
+                "live_role": "push button",
+                "live_ancestry": [
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/f291eae3_0882_4848_8926_db90ddd759ed"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/d2cce868_da6f_45cc_ae52_9523d8dd618a"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/d2cce868_da6f_45cc_ae52_9523d8dd618a"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/6205f94c_8d61_4ff6_96c7_b8d40bc16882"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/6205f94c_8d61_4ff6_96c7_b8d40bc16882"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/461a3c75_9dc1_4f98_87a3_7c11700a6730"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/461a3c75_9dc1_4f98_87a3_7c11700a6730"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b8185677_c547_451b_8e03_697b02fd61f9"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b8185677_c547_451b_8e03_697b02fd61f9"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/8cdfcf6b_36ef_42e7_816d_4bf98c5f23ee"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/8cdfcf6b_36ef_42e7_816d_4bf98c5f23ee"
+                        ],
+                        "parent": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/dbc78582_87bf_4dc2_996e_eea92ee7cf8b"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/dbc78582_87bf_4dc2_996e_eea92ee7cf8b"
+                        ],
+                        "parent": [":1.2", "/org/a11y/atspi/accessible/root"]
+                    }
+                ],
+                "validation": "live",
+                "window_bounds": [301, 228, 150, 36]
+            }
+        },
+        "accessibility": {
+            "unix_ms": 1796005596700,
+            "monotonic_ms": 108613,
+            "owned_pid": 4639,
+            "complete": true,
+            "tree": [
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/dbc78582_87bf_4dc2_996e_eea92ee7cf8b"
+                    ],
+                    "name": "Nona desktop acceptance",
+                    "role": "frame",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/a11y/atspi/accessible/root"
+                        ],
+                        "name": "Unnamed",
+                        "role": "application"
+                    },
+                    "window_bounds": [0, 0, 760, 650]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/8cdfcf6b_36ef_42e7_816d_4bf98c5f23ee"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/dbc78582_87bf_4dc2_996e_eea92ee7cf8b"
+                        ],
+                        "name": "Nona desktop acceptance",
+                        "role": "frame"
+                    },
+                    "window_bounds": [0, 37, 760, 613]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/130261d3_b73d_49e8_8804_3b648bf28291"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/8cdfcf6b_36ef_42e7_816d_4bf98c5f23ee"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [0, 37, 760, 613]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/b8185677_c547_451b_8e03_697b02fd61f9"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/8cdfcf6b_36ef_42e7_816d_4bf98c5f23ee"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [0, 37, 760, 613]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/2d6528e2_28ca_4d2a_895e_8717a5a4683f"
+                    ],
+                    "name": "",
+                    "role": "scroll pane",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b8185677_c547_451b_8e03_697b02fd61f9"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [16, 109, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/dc7d2aa9_64d2_443c_8cfc_89d471f5d8ec"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/2d6528e2_28ca_4d2a_895e_8717a5a4683f"
+                        ],
+                        "name": "",
+                        "role": "scroll pane"
+                    },
+                    "window_bounds": [16, 109, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/9300057a_9a34_4758_a300_578a1c49f822"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/dc7d2aa9_64d2_443c_8cfc_89d471f5d8ec"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [16, 109, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/65c2f66a_146f_4d8b_8251_01b1be03de55"
+                    ],
+                    "name": "Services",
+                    "role": "push button",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/9300057a_9a34_4758_a300_578a1c49f822"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [33, 114, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/f1fc89c8_e425_49bb_9fb2_d146327115a9"
+                    ],
+                    "name": "Services",
+                    "role": "label",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/65c2f66a_146f_4d8b_8251_01b1be03de55"
+                        ],
+                        "name": "Services",
+                        "role": "push button"
+                    },
+                    "window_bounds": [33, 114, 116, 26]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/862ccb00_8162_412d_900f_032725ea2bf4"
+                    ],
+                    "name": "",
+                    "role": "scroll pane",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b8185677_c547_451b_8e03_697b02fd61f9"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [174, 109, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/6e7a6a64_1c1d_417b_8034_e7537e7c69ff"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/862ccb00_8162_412d_900f_032725ea2bf4"
+                        ],
+                        "name": "",
+                        "role": "scroll pane"
+                    },
+                    "window_bounds": [174, 109, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/332c1c45_1567_4a44_b287_698d0f17404d"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/6e7a6a64_1c1d_417b_8034_e7537e7c69ff"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [174, 109, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/b4bc3994_f851_4681_88e6_f1c95303be9e"
+                    ],
+                    "name": "Settings",
+                    "role": "push button",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/332c1c45_1567_4a44_b287_698d0f17404d"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [191, 114, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/1eabedf6_47d5_4462_bc69_b661bd2e2388"
+                    ],
+                    "name": "Settings",
+                    "role": "label",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b4bc3994_f851_4681_88e6_f1c95303be9e"
+                        ],
+                        "name": "Settings",
+                        "role": "push button"
+                    },
+                    "window_bounds": [191, 114, 116, 26]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/ad569c93_778d_48f8_b8eb_de7e70324da3"
+                    ],
+                    "name": "",
+                    "role": "scroll pane",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b8185677_c547_451b_8e03_697b02fd61f9"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [332, 109, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/2634ba94_379d_4c6a_8579_dd9e7112ae1a"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/ad569c93_778d_48f8_b8eb_de7e70324da3"
+                        ],
+                        "name": "",
+                        "role": "scroll pane"
+                    },
+                    "window_bounds": [332, 109, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/24063d16_7f1a_4ac6_9f7f_b31e3d6c1733"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/2634ba94_379d_4c6a_8579_dd9e7112ae1a"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [332, 109, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/ca1dc4aa_e407_4c95_9890_eea822bf8963"
+                    ],
+                    "name": "Finish demo",
+                    "role": "push button",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/24063d16_7f1a_4ac6_9f7f_b31e3d6c1733"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [349, 114, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/97c174d3_2a06_4c09_bcea_eb4170b34bc0"
+                    ],
+                    "name": "Finish demo",
+                    "role": "label",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/ca1dc4aa_e407_4c95_9890_eea822bf8963"
+                        ],
+                        "name": "Finish demo",
+                        "role": "push button"
+                    },
+                    "window_bounds": [349, 114, 116, 26]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/b5fae8ca_ef09_4db1_867f_d9b8abd796cf"
+                    ],
+                    "name": "",
+                    "role": "scroll pane",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b8185677_c547_451b_8e03_697b02fd61f9"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [16, 223, 260, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/572a47a2_014d_4125_b8b1_9af67acd6095"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b5fae8ca_ef09_4db1_867f_d9b8abd796cf"
+                        ],
+                        "name": "",
+                        "role": "scroll pane"
+                    },
+                    "window_bounds": [16, 223, 260, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/99b472e4_3d6a_41f5_9bd3_46230165c505"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/572a47a2_014d_4125_b8b1_9af67acd6095"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [16, 223, 260, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/3b5c999b_8eec_44d2_94c4_ed3c58b03c63"
+                    ],
+                    "name": "Service name",
+                    "role": "text",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/99b472e4_3d6a_41f5_9bd3_46230165c505"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [25, 224, 260, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/461a3c75_9dc1_4f98_87a3_7c11700a6730"
+                    ],
+                    "name": "",
+                    "role": "scroll pane",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b8185677_c547_451b_8e03_697b02fd61f9"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [284, 223, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/6205f94c_8d61_4ff6_96c7_b8d40bc16882"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/461a3c75_9dc1_4f98_87a3_7c11700a6730"
+                        ],
+                        "name": "",
+                        "role": "scroll pane"
+                    },
+                    "window_bounds": [284, 223, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/d2cce868_da6f_45cc_ae52_9523d8dd618a"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/6205f94c_8d61_4ff6_96c7_b8d40bc16882"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [284, 223, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/f291eae3_0882_4848_8926_db90ddd759ed"
+                    ],
+                    "name": "Run service",
+                    "role": "push button",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/d2cce868_da6f_45cc_ae52_9523d8dd618a"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [301, 228, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/fdc6e70b_0f95_4cb5_a3f2_ce9e4f8c3f76"
+                    ],
+                    "name": "Run service",
+                    "role": "label",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/f291eae3_0882_4848_8926_db90ddd759ed"
+                        ],
+                        "name": "Run service",
+                        "role": "push button"
+                    },
+                    "window_bounds": [301, 228, 116, 26]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/d418ea96_2308_4982_94da_133e7fd23e16"
+                    ],
+                    "name": "",
+                    "role": "scroll pane",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/b8185677_c547_451b_8e03_697b02fd61f9"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [16, 431, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/f85b58eb_1927_4441_a526_3b4f0d37ce45"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/d418ea96_2308_4982_94da_133e7fd23e16"
+                        ],
+                        "name": "",
+                        "role": "scroll pane"
+                    },
+                    "window_bounds": [16, 431, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/59de0bcf_eea7_45e6_951e_ad1abf5e447e"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/f85b58eb_1927_4441_a526_3b4f0d37ce45"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [16, 431, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/60cc626b_fb6e_4271_b2a1_81ab43c72c92"
+                    ],
+                    "name": "Scroll log",
+                    "role": "push button",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/59de0bcf_eea7_45e6_951e_ad1abf5e447e"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [33, 436, 150, 36]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/01d26698_f888_439c_8b84_68b484914ab3"
+                    ],
+                    "name": "Scroll log",
+                    "role": "label",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/60cc626b_fb6e_4271_b2a1_81ab43c72c92"
+                        ],
+                        "name": "Scroll log",
+                        "role": "push button"
+                    },
+                    "window_bounds": [33, 436, 116, 26]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/cc5cd3bb_7f1e_4b98_81c5_0f91c7bd8fc4"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/dbc78582_87bf_4dc2_996e_eea92ee7cf8b"
+                        ],
+                        "name": "Nona desktop acceptance",
+                        "role": "frame"
+                    },
+                    "window_bounds": [4, 4, 760, 37]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/704d3df7_5fbc_493c_9d6b_ea0662a88d6e"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/cc5cd3bb_7f1e_4b98_81c5_0f91c7bd8fc4"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [4, 4, 752, 28]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/9e67feaa_4fc6_412c_9cfc_abaf173a77e9"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/704d3df7_5fbc_493c_9d6b_ea0662a88d6e"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [4, 4, 752, 28]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/e3974d04_3154_4d25_9878_a3d73e7dc8bc"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/9e67feaa_4fc6_412c_9cfc_abaf173a77e9"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [4, 4, 0, 28]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/e85dc0ef_0cd2_42e0_baae_6f5f72528229"
+                    ],
+                    "name": "Nona desktop acceptance",
+                    "role": "label",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/9e67feaa_4fc6_412c_9cfc_abaf173a77e9"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [274, 9, 236, 18]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/0c62d420_9bd5_4961_82d8_3ffbc7c6a275"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/9e67feaa_4fc6_412c_9cfc_abaf173a77e9"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [721, 4, 35, 28]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/2af05a46_2e1e_473f_89e8_14c08d72200e"
+                    ],
+                    "name": "",
+                    "role": "panel",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/0c62d420_9bd5_4961_82d8_3ffbc7c6a275"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [728, 4, 28, 28]
+                },
+                {
+                    "reference": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/1eac5e2c_ee33_4c61_963d_97e81b784c13"
+                    ],
+                    "name": "Close",
+                    "role": "push button",
+                    "parent": {
+                        "reference": [
+                            ":1.2",
+                            "/org/gtk/application/unknown/a11y/2af05a46_2e1e_473f_89e8_14c08d72200e"
+                        ],
+                        "name": "",
+                        "role": "panel"
+                    },
+                    "window_bounds": [729, 5, 28, 28]
+                }
+            ],
+            "errors": [],
+            "query_count": 217,
+            "queries": [
+                {
+                    "operation": "org.a11y.atspi.Component.GetExtents",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/1eac5e2c_ee33_4c61_963d_97e81b784c13"
+                    },
+                    "started_monotonic_ms": 108982,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 50
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetChildren",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/1eac5e2c_ee33_4c61_963d_97e81b784c13"
+                    },
+                    "started_monotonic_ms": 108982,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 50
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.GetAll",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/f1fc89c8_e425_49bb_9fb2_d146327115a9"
+                    },
+                    "started_monotonic_ms": 109032,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetState",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/f1fc89c8_e425_49bb_9fb2_d146327115a9"
+                    },
+                    "started_monotonic_ms": 109032,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetRole",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/f1fc89c8_e425_49bb_9fb2_d146327115a9"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Component.GetExtents",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/f1fc89c8_e425_49bb_9fb2_d146327115a9"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetChildren",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/f1fc89c8_e425_49bb_9fb2_d146327115a9"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.GetAll",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/1eabedf6_47d5_4462_bc69_b661bd2e2388"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetState",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/1eabedf6_47d5_4462_bc69_b661bd2e2388"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetRole",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/1eabedf6_47d5_4462_bc69_b661bd2e2388"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Component.GetExtents",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/1eabedf6_47d5_4462_bc69_b661bd2e2388"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetChildren",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/1eabedf6_47d5_4462_bc69_b661bd2e2388"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.GetAll",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/97c174d3_2a06_4c09_bcea_eb4170b34bc0"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetState",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/97c174d3_2a06_4c09_bcea_eb4170b34bc0"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetRole",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/97c174d3_2a06_4c09_bcea_eb4170b34bc0"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Component.GetExtents",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/97c174d3_2a06_4c09_bcea_eb4170b34bc0"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetChildren",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/97c174d3_2a06_4c09_bcea_eb4170b34bc0"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.GetAll",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/fdc6e70b_0f95_4cb5_a3f2_ce9e4f8c3f76"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetState",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/fdc6e70b_0f95_4cb5_a3f2_ce9e4f8c3f76"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetRole",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/fdc6e70b_0f95_4cb5_a3f2_ce9e4f8c3f76"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Component.GetExtents",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/fdc6e70b_0f95_4cb5_a3f2_ce9e4f8c3f76"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetChildren",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/fdc6e70b_0f95_4cb5_a3f2_ce9e4f8c3f76"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.GetAll",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/01d26698_f888_439c_8b84_68b484914ab3"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetState",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/01d26698_f888_439c_8b84_68b484914ab3"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetRole",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/01d26698_f888_439c_8b84_68b484914ab3"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Component.GetExtents",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/01d26698_f888_439c_8b84_68b484914ab3"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetChildren",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/01d26698_f888_439c_8b84_68b484914ab3"
+                    },
+                    "started_monotonic_ms": 109033,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.freedesktop.DBus.Properties.GetAll",
+                    "started_monotonic_ms": 109037,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/dbc78582_87bf_4dc2_996e_eea92ee7cf8b"
+                    },
+                    "elapsed_ms": 10
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetRole",
+                    "started_monotonic_ms": 109047,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/dbc78582_87bf_4dc2_996e_eea92ee7cf8b"
+                    },
+                    "elapsed_ms": 3
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetState",
+                    "started_monotonic_ms": 109050,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/gtk/application/unknown/a11y/dbc78582_87bf_4dc2_996e_eea92ee7cf8b"
+                    },
+                    "elapsed_ms": 10
+                },
+                {
+                    "operation": "org.a11y.atspi.Accessible.GetChildren",
+                    "started_monotonic_ms": 109060,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": ":1.2",
+                        "path": "/org/a11y/atspi/accessible/root"
+                    },
+                    "elapsed_ms": 10
+                },
+                {
+                    "operation": "org.freedesktop.DBus.GetConnectionUnixProcessID",
+                    "started_monotonic_ms": 109071,
+                    "timeout_ms": 800,
+                    "request_limit": 1,
+                    "status": "ok",
+                    "endpoint": {
+                        "service": "org.freedesktop.DBus",
+                        "path": "/org/freedesktop/DBus"
+                    },
+                    "elapsed_ms": 0
+                }
+            ],
+            "elapsed_ms": 458
+        },
+        "layout": {
+            "observed": {
+                "seq": 8,
+                "type": "surface",
+                "time": 326.9856560000044,
+                "pid": 4639,
+                "session": 1,
+                "ticks": 1,
+                "jobs": 1,
+                "lines": 2,
+                "slot": 0,
+                "mapped": true,
+                "width": 788,
+                "height": 679,
+                "scaleFactor": 1,
+                "surface": "0:13fc26b0",
+                "frame": 1,
+                "presentationTime": 108029595,
+                "complete": true,
+                "backend": "GdkWaylandDisplay",
+                "bounds": {
+                    "input": {
+                        "x": 16,
+                        "y": 186,
+                        "width": 260,
+                        "height": 36
+                    },
+                    "run": {
+                        "x": 284,
+                        "y": 186,
+                        "width": 150,
+                        "height": 36
+                    },
+                    "drawing": {
+                        "x": 16,
+                        "y": 436,
+                        "width": 728,
+                        "height": 64
+                    },
+                    "log": {
+                        "x": 16,
+                        "y": 228,
+                        "width": 728,
+                        "height": 160
+                    }
+                }
+            },
+            "device": {
+                "input": [16, 186, 260, 36],
+                "run": [284, 186, 150, 36],
+                "log": [16, 228, 728, 160],
+                "drawing": [16, 436, 728, 64]
+            }
+        }
+    }
+}

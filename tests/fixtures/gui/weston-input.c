@@ -96,7 +96,7 @@ static int command(int fd, uint32_t mask, void *data) {
     struct driver *d = data;
     struct sockaddr_un peer;
     socklen_t length = sizeof(peer);
-    char line[256], reply[128] = "ok";
+    char line[256], reply[256] = "ok";
     ssize_t n = recvfrom(fd, line, sizeof(line)-1, 0, (struct sockaddr *)&peer, &length);
     if (n <= 0) return 0;
     line[n] = 0;
@@ -115,8 +115,17 @@ static int command(int fd, uint32_t mask, void *data) {
     } else if (sscanf(line, "move %lf %lf", &x, &y) == 2 && v) {
         struct weston_geometry g = weston_desktop_surface_get_geometry(weston_surface_get_desktop_surface(v->surface));
         struct weston_coord_surface local = weston_coord_surface(x + g.x, y + g.y, v->surface);
-        notify_motion_absolute(&d->seat, &now, weston_coord_surface_to_global(v, local));
+        struct weston_coord_global global = weston_coord_surface_to_global(v, local);
+        notify_motion_absolute(&d->seat, &now, global);
         notify_pointer_frame(&d->seat);
+        snprintf(reply, sizeof(reply), "ok {\"geometry\":[%d,%d,%d,%d],\"surface\":[%d,%d],"
+                 "\"surface_point\":[%.6f,%.6f],\"global_point\":[%.6f,%.6f]}",
+                 g.x, g.y, g.width, g.height, v->surface->width, v->surface->height,
+                 x + g.x, y + g.y, global.c.x, global.c.y);
+    } else if (strcmp(line, "geometry") == 0 && v) {
+        struct weston_geometry g = weston_desktop_surface_get_geometry(weston_surface_get_desktop_surface(v->surface));
+        snprintf(reply, sizeof(reply), "ok {\"geometry\":[%d,%d,%d,%d],\"surface\":[%d,%d]}",
+                 g.x, g.y, g.width, g.height, v->surface->width, v->surface->height);
     } else if (strcmp(line, "focus") == 0 && v) {
         weston_view_activate_input(v, &d->seat, WESTON_ACTIVATE_FLAG_CONFIGURE);
     } else if (strcmp(line, "close") == 0 && v) {

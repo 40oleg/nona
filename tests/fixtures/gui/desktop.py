@@ -91,6 +91,17 @@ def weston(command):
             Path(client).unlink(missing_ok=True)
 
 
+def wayland_click(bounds, weston):
+    # AT-SPI WINDOW coordinates and the Weston command are logical. The pinned
+    # compositor module adds the actual xdg window geometry, then maps to global
+    # seat coordinates. Keep its raw reply; do not subtract a content/header
+    # origin or multiply logical seat input by the buffer's device scale.
+    point = [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2]
+    reply = weston("move %f %f" % tuple(point))
+    weston("button 272 1"); weston("button 272 0")
+    return dict(window_logical_point=point, compositor_seat_reply=reply)
+
+
 def physical_keys(backend, names, run, weston, inputs):
     # Linux evdev codes go through the real Weston seat; X11 uses keysyms.
     keycodes = {"Tab": 15, "Return": 28, "space": 57, "Escape": 1, "ctrl": 29, "shift": 42,
@@ -284,8 +295,7 @@ def drive(args):
         if args.backend == "wayland":
             weston("focus")
             validate_input(node)
-            weston("move %f %f" % (bounds.x + bounds.width / 2, bounds.y + bounds.height / 2))
-            weston("button 272 1"); weston("button 272 0")
+            inputs.append(wayland_click(bounds, weston))
         else:
             wid = run(["xdotool", "search", "--all", "--pid", str(app.pid), "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()[-1]
             run(["xdotool", "windowfocus", "--sync", wid])
@@ -308,7 +318,9 @@ def drive(args):
         picture = destination / (name + ".png")
         def color_count():
             return int(run(["identify", "-format", "%k", picture], capture_output=True, text=True).stdout)
+        compositor = None
         if args.backend == "wayland":
+            compositor = weston("geometry")
             before = set(destination.glob("wayland-screenshot-*.png"))
             run(["weston-screenshooter"], cwd=destination, env=dict(os.environ, XDG_PICTURES_DIR=str(destination)))
             pictures = set(destination.glob("wayland-screenshot-*.png")) - before
@@ -327,6 +339,7 @@ def drive(args):
         width, height = struct.unpack_from(">II", data, 16)
         captures.append(dict(name=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest(), colors=colors,
                              width=width, height=height,
+                             compositor_geometry_reply=compositor,
                              **{k: surface[k] for k in ["surface", "slot", "session", "scaleFactor"]}))
     def failure(process, error):
         trace.emit("driver-failed", owned_pid=process.pid, process_status=process.poll(), error=repr(error))
