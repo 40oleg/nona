@@ -488,6 +488,9 @@ test("GUI packet span repairs preserve every effective operand across text sibli
         [1, { text: "café 🙂\n\n終わり\n" }, false],
         [0, { text: "\ud800\nwide 界\n" }, false],
         [2, { text: "é".repeat(50) }, false], // intrinsic height, same count
+        [2, { text: "é".repeat(16) }, false], // 32 UTF-8 bytes: bounded copy
+        [2, { text: "a" + "é".repeat(16) }, false], // 33 bytes: bulk copy
+        [2, { text: "\ud800 e\u0301 🐈" }, false], // encoded replacement/combining/astral
         [1, { text: "" }, false],
         [0, { text: "\n" }, false],
         [2, { text: "one\n\ntwo\n" }, true], // intrinsic height changes

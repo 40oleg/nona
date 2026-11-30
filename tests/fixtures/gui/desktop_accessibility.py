@@ -556,17 +556,20 @@ class WireNode:
 
     def clear_cache_single(self): pass  # only path hints survive; live replies never do
 
-    def live_parents(self, first_parent, *, pipeline=True):
+    def parent_links(self):
+        links, seen, child = {}, {reference(self)}, reference(self)
+        for ref in self.parent_hints[:25]:
+            wire_node(ref, self.application, self.scope)
+            parent = tuple(ref)
+            if parent in seen: raise RuntimeError("cyclic accessible ancestry hint")
+            seen.add(parent)
+            links[child], child = parent, parent
+        return links
+
+    def live_parents(self, first_parent, *, pipeline=True, prefetched=None):
         # Hints identify only this candidate's bounded path. Each edge still
         # comes from GetAll or a new live Parent reply, including repeat input.
-        links, seen, child = {}, {reference(self)}, reference(self)
-        if pipeline:
-            for ref in self.parent_hints[:25]:
-                wire_node(ref, self.application, self.scope)
-                parent = tuple(ref)
-                if parent in seen: raise RuntimeError("cyclic accessible ancestry hint")
-                seen.add(parent)
-                links[child], child = parent, parent
+        links = self.parent_links() if pipeline else {}
         wire_node(first_parent, self.application, self.scope)
         current = tuple(first_parent)
         if reference(self) in links and current != links[reference(self)]:
@@ -574,6 +577,15 @@ class WireNode:
         yield first_parent
         owner = reference(self.application)
         while current != owner:
+            if prefetched is not None and current in prefetched:
+                parent = prefetched[current]
+                wire_node(parent, self.application, self.scope)
+                parent = tuple(parent)
+                if current in links and parent != links[current]:
+                    raise RuntimeError("changed accessible ancestry hint")
+                yield parent
+                current = parent
+                continue
             if current not in links:
                 # Unknown identities keep the existing authoritative live path
                 # and the same deadline. Never speculate beyond a missing link.
@@ -608,6 +620,7 @@ class WireNode:
         # dependent Parent links live too; no discovery/cache hint proves them.
         accessible = "org.a11y.atspi.Accessible"
         state = None
+        prefetched = {}
         if pid_checked:
             # Snapshot's explicit start/end PID checks and serial root guard
             # surround its separately batched full-tree evidence. Keep that
@@ -624,10 +637,23 @@ class WireNode:
                     daemon = SimpleNamespace(app=SimpleNamespace(bus_name="org.freedesktop.DBus"), path="/org/freedesktop/DBus")
                     batch.add("pid", daemon, "org.freedesktop.DBus", "GetConnectionUnixProcessID",
                               GLib.Variant("(s)", (reference(self)[0],)), "(u)")
+                # Known references establish no evidence, but their independent
+                # live Parent reads can share the metadata service turn. Respect
+                # discovery's shared admission; unadmitted edges retain the
+                # four-slot pipeline below. Attachment stays last.
+                planned = []
+                for ref in self.parent_links():
+                    if ref in (reference(self), reference(self.application)): continue
+                    if len(_gio_outstanding) >= 32: break
+                    ancestor = wire_node(ref, self.application, self.scope)
+                    batch.add(("parent", ref), ancestor, "org.freedesktop.DBus.Properties", "Get",
+                              GLib.Variant("(ss)", (accessible, "Parent")), "(v)")
+                    planned.append(ref)
                 props, live_role = batch.take("properties"), wire_role(batch.take("role"))
                 state = WireState(batch.take("state"))
                 if expected_pid is not None and batch.take("pid") != expected_pid:
                     raise RuntimeError("unowned live control")
+                prefetched = {ref: batch.take(("parent", ref)) for ref in planned}
         if (not isinstance(props, dict) or not isinstance(props.get("Name"), str) or "Parent" not in props):
             raise RuntimeError("invalid GetAll validation reply")
         record.update(live_name=props["Name"], live_role=live_role)
@@ -644,7 +670,7 @@ class WireNode:
         owner, scope = reference(self.application), reference(self.scope)
         current, seen, scoped, top = reference(self), set(), False, None
         record["live_ancestry"] = []
-        with closing(self.live_parents(props["Parent"], pipeline=not pid_checked)) as parents:
+        with closing(self.live_parents(props["Parent"], pipeline=not pid_checked, prefetched=prefetched)) as parents:
             for _ in range(25):
                 scoped = scoped or current == scope
                 if current == owner: break

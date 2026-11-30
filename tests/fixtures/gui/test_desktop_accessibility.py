@@ -1678,6 +1678,125 @@ class WireDriver(unittest.TestCase):
             found.setTextContents("must not be delivered")
         self.assertEqual(self.text, "initial")
 
+    def test_known_parent_reads_overlap_identity_but_attachment_follows_ancestry(self):
+        self.delay = 0
+        self.captured_tree()
+        node = self.lookup()
+        self.assertIsNotNone(node)
+        self.calls.clear()
+        self.bus.latency = lambda path, method: 0.05
+        before = self.now
+        observation = {}
+        with access.budget(8), access.recording_queries(observation):
+            self.assertTrue(node.validate("Service name", "text", {}))
+        elapsed = self.now - before
+        parents = [q for q in observation["queries"] if q["operation"].endswith("Properties.Get")]
+        identity = next(q for q in observation["queries"] if q["operation"].endswith("Properties.GetAll"))
+        attachment = next(q for q in observation["queries"] if q["operation"].endswith("GetChildren"))
+        self.assertEqual(len(parents), len(node.parent_hints) - 1)
+        self.assertTrue(all(q["started_monotonic_ms"] == identity["started_monotonic_ms"] for q in parents))
+        self.assertGreaterEqual(attachment["started_monotonic_ms"], max(q["started_monotonic_ms"] + q["elapsed_ms"] for q in parents))
+        self.assertLessEqual(elapsed, 0.100001)
+        self.assertEqual(self.bus.active, 0)
+        self.assertEqual(len(access._gio_outstanding), 0)
+
+    def test_controls_startup_uses_complete_snapshot_for_presence_and_only_retains_hints(self):
+        import ast
+        self.delay = 0
+        expected, frame = self.captured_tree()
+        source = ast.parse(Path(__file__).with_name("drive-controls.py").read_text(encoding="utf-8"))
+        selected = [item for item in source.body if isinstance(item, ast.FunctionDef) and item.name == "initial_controls"]
+        self.assertTrue(selected, "startup must share its complete independently live snapshot")
+        with tempfile.TemporaryDirectory() as directory:
+            lookups = []
+            def accessible(name, role):
+                lookups.append((name, role))
+                self.assertEqual((name, role), (frame.identity[0], "frame"))
+                return frame
+            context = dict(accessible=accessible, write_snapshot=access.write_snapshot,
+                           tree_path=Path(directory) / "tree.json", pyatspi=SimpleNamespace(WINDOW_COORDS=1),
+                           app=SimpleNamespace(pid=42), accessibility_errors=[], trace=None, environment={},
+                           lookup_hints={}, wire_node=access.wire_node, reference=access.reference,
+                           wait=lambda check, description: self.assertTrue(check()))
+            exec(compile(ast.Module(body=selected, type_ignores=[]), "drive-controls.py", "exec"), context)
+            context["initial_controls"]()
+            self.assertEqual(lookups, [(frame.identity[0], "frame")])
+            snapshot = json.loads(context["tree_path"].read_text())
+        self.assertEqual(snapshot["tree"], expected)
+        self.assertTrue(snapshot["complete"])
+        self.assertEqual(snapshot["query_count"], 157)
+        hints = context["lookup_hints"]
+        self.assertEqual(set(hints), {("Service name", "text"), ("Run service", "push button"),
+                                     ("Enabled", "check box"), ("Choose folder", "push button")})
+        node = hints[("Service name", "text")]
+        self.assertEqual(len(node.parent_hints), 7)
+        self.calls.clear()
+        self.assertIsNotNone(self.lookup(hint=node))
+        self.assertFalse(any(method == "GetItems" for _, _, method, _ in self.calls))
+        self.nodes[node.path][0] = "Renamed after snapshot"
+        with self.assertRaisesRegex(RuntimeError, "stale"):
+            node.setTextContents("must not edit")
+        self.assertEqual(self.text, "initial")
+
+    def test_controls_startup_waits_for_required_names_in_complete_live_snapshots(self):
+        import ast
+        self.delay = 0
+        expected, frame = self.captured_tree()
+        entry = next(row["reference"][1] for row in expected if row["name"] == "Service name")
+        self.nodes[entry][0] = ""
+        parsed = ast.parse(Path(__file__).with_name("drive-controls.py").read_text(encoding="utf-8"))
+        selected = [item for item in parsed.body if isinstance(item, ast.FunctionDef) and item.name == "initial_controls"]
+        snapshots, hints = [], {}
+        def snapshot(*args, **kwargs):
+            result = access.write_snapshot(*args, **kwargs)
+            snapshots.append(result)
+            self.nodes[entry][0] = "Service name"
+            return result
+        def waiting(check, description):
+            with access.budget(8):
+                self.assertFalse(check(), "a complete early tree is not proof of required names")
+                self.assertEqual(hints, {}, "do not publish partial startup hints")
+                self.assertTrue(check())
+        with tempfile.TemporaryDirectory() as directory:
+            context = dict(accessible=lambda *args: frame, write_snapshot=snapshot,
+                           tree_path=Path(directory) / "tree.json", pyatspi=SimpleNamespace(WINDOW_COORDS=1),
+                           app=SimpleNamespace(pid=42), accessibility_errors=[], trace=None, environment={},
+                           lookup_hints=hints, wire_node=access.wire_node, reference=access.reference, wait=waiting)
+            exec(compile(ast.Module(body=selected, type_ignores=[]), "drive-controls.py", "exec"), context)
+            context["initial_controls"]()
+        self.assertEqual(len(snapshots), 2)
+        self.assertTrue(all(row["complete"] and len(row["tree"]) == 29 for row in snapshots))
+        self.assertEqual(json.loads(json.dumps(snapshots[-1]["tree"])), expected)
+        self.assertEqual(hints[("Service name", "text")].identity, ("Service name", "text"))
+
+    def test_controls_startup_keeps_one_deadline_and_never_retries_failed_snapshots(self):
+        import ast
+        self.delay = 0
+        expected, frame = self.captured_tree()
+        entry = next(row["reference"][1] for row in expected if row["name"] == "Service name")
+        self.nodes[entry][0] = ""
+        parsed = ast.parse(Path(__file__).with_name("drive-controls.py").read_text(encoding="utf-8"))
+        selected = [item for item in parsed.body if isinstance(item, ast.FunctionDef) and item.name == "initial_controls"]
+        with tempfile.TemporaryDirectory() as directory:
+            context = dict(accessible=lambda *args: frame, write_snapshot=access.write_snapshot,
+                           tree_path=Path(directory) / "tree.json", pyatspi=SimpleNamespace(WINDOW_COORDS=1),
+                           app=SimpleNamespace(pid=42), accessibility_errors=[], trace=None, environment={},
+                           lookup_hints={}, wire_node=access.wire_node, reference=access.reference,
+                           wait=lambda check, description: access.wait(check, description=description))
+            exec(compile(ast.Module(body=selected, type_ignores=[]), "drive-controls.py", "exec"), context)
+            def advance(seconds): self.now += seconds
+            with patch.object(access, "pump"), patch.object(access.time, "sleep", side_effect=advance), access.budget(0.2):
+                with self.assertRaisesRegex(TimeoutError, "complete initial controls snapshot"):
+                    context["initial_controls"]()
+            self.assertAlmostEqual(self.now, 0.2)
+            self.assertEqual(context["lookup_hints"], {})
+            self.assertTrue(all(timeout <= 200 for _, _, _, timeout in self.calls))
+            with patch.dict(context, write_snapshot=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("failed snapshot retained"))):
+                with self.assertRaisesRegex(AssertionError, "failed snapshot retained"):
+                    context["initial_controls"]()
+        self.assertEqual(self.bus.active, 0)
+        self.assertEqual(len(access._gio_outstanding), 0)
+
     def test_repeat_reference_failures_are_traced_and_discover_live_replacements(self):
         self.delay = 0
         original = {p: [n, r, parent, list(children)] for p, (n, r, parent, children) in self.nodes.items()}

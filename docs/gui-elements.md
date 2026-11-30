@@ -246,7 +246,16 @@ and one for recording-only replacement of an existing scene. The runtime validat
 that flag and recording, then commits the new Cairo recording without preparing,
 retiring or reconciling GTK controls. Entry/IME and accessibility identities,
 epochs, native text and queued input remain intact. Failure keeps the previous
-recording, packet, properties and controls. Text storage growth uses an independent
+recording, packet, properties and controls. The common single-line repaint keeps
+its candidate independent: allocate a packet of the committed length and bulk-copy it with
+`packet.set(previous)`, then write at most 32 encoded UTF-8 bytes with bounded
+stores; longer strings use a bulk copy. The bound applies only to label writes,
+never the whole packet. A typed-source constructor would instead take the
+compiled runtime's general per-word `Array.from` path. No committed buffer is
+recycled or mutated, and UTF-8 replacement semantics, getter reentrancy and
+immutable public properties are unchanged. The compiled
+[controls regression](../tests/gui-controls.test.ts) checks cumulative GC work,
+Unicode bytes and rollback in both modes. Text storage growth uses an independent
 candidate packet: the wrapper replaces only that element's command/string spans,
 copies unrelated encoded bytes and relocates string pointers. It keeps immutable
 span metadata rather than retaining a second command tree. Per-line native draws,

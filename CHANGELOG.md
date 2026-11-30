@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Reduce small native controls repaint work by bounding short UTF-8 label writes
+  while retaining the native whole-packet bulk copy into independent candidates.
+  Use the complete live startup snapshot for initial control presence and reference
+  hints, and overlap fresh known-ancestry reads with identity validation. Preserve
+  immutable snapshots, native rollback, full input/chooser coverage and deadlines;
+  hosted acceptance of these changes remains pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Repaint retained fixed-height text when its line count or UTF-8 storage grows,
   reusing committed geometry and unrelated encoded scene content. Keep per-line
   drawing order, controls, immutable transactions, limits and rollback; guard

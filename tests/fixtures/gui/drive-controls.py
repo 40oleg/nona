@@ -16,7 +16,7 @@ from service_trace import capture
 
 import pyatspi
 from desktop_accessibility import desktop, write_snapshot, validate_input, find as find_accessible, x11_point, wait as observe, assert_text, Trace, bus_diagnostics
-from desktop_accessibility import budget, query, recording_queries, reference, x11_click
+from desktop_accessibility import budget, query, recording_queries, reference, wire_node, x11_click
 
 desktop_root = desktop(pyatspi)
 
@@ -97,6 +97,40 @@ def find(name, role=None, within=None, *, required_state=None):
 
 def accessible(name, role=None, within=None):
     return wait(lambda: find(name, role, within), "accessible " + repr(name) + " role=" + str(role) + " in pid=" + str(app.pid))
+
+
+def initial_controls():
+    window = accessible("Nona controls probe", "frame")
+    def present():
+        try:
+            snapshot = write_snapshot(tree_path, window, pyatspi.WINDOW_COORDS, pid=app.pid, errors=accessibility_errors, trace=trace,
+                                      metadata={"backend": environment.get("GDK_BACKEND"), "scale": environment.get("GDK_SCALE")})
+        except RuntimeError as error:
+            # A failed complete-snapshot assertion is still a failure, not an
+            # observation that the generic accessibility wait may retry away.
+            raise AssertionError("initial controls snapshot failed: " + str(error)) from error
+        # Only a successful complete tree proves presence. GTK may publish a
+        # valid smaller tree first; retry missing names in this same 8 s budget.
+        records = {tuple(row["reference"]): row for row in snapshot["tree"]}
+        owner, hints = reference(window.application), {}
+        for name, role in [("Service name", "text"), ("Run service", "push button"),
+                           ("Enabled", "check box"), ("Choose folder", "push button")]:
+            matches = [row for row in snapshot["tree"] if (row["name"], row["role"]) == (name, role)]
+            if not matches: return None
+            assert len(matches) == 1, "initial control identity is ambiguous"
+            node = wire_node(matches[0]["reference"], window.application, window.scope)
+            node.identity, node.owned_pid = (name, role), app.pid
+            parents, current = [], reference(node)
+            while current != owner:
+                current = tuple(records[current]["parent"]["reference"])
+                parents.append(current)
+            node.parent_hints = tuple(parents)
+            hints[(name, role)] = node
+        # Only references survive. Every later observation/action validates
+        # fresh native name, role, state, PID, path and current attachment.
+        lookup_hints.update(hints)
+        return True
+    wait(present, "complete initial controls snapshot")
 
 
 def text(expected, stage):
@@ -180,13 +214,8 @@ with (capture(destination) if diagnostic else nullcontext()), log_path.open("w",
         # Startup under forced GC includes module and retained-scene allocation;
         # it is separate from each observation's bounded progress deadline.
         wait(lambda: logged("ready"), "application ready", seconds=60)
-        accessible("Service name", "text")
+        initial_controls()
         text("initial", "initial native entry")
-        for name, role in [("Run service", "push button"), ("Enabled", "check box"), ("Choose folder", "push button")]:
-            accessible(name, role)
-        window = accessible("Nona controls probe", "frame")
-        write_snapshot(tree_path, window, pyatspi.WINDOW_COORDS, pid=app.pid, errors=accessibility_errors, trace=trace,
-                       metadata={"backend": environment.get("GDK_BACKEND"), "scale": environment.get("GDK_SCALE")})
         edit_text("日本語 e\u0301 🐈", "Unicode edit")
         wait(lambda: logged("input 日本語 e\u0301 🐈"), "committed AT-SPI Japanese/combining/emoji edit")
         text("日本語 e\u0301 🐈", "AT-SPI Unicode edit")

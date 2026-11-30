@@ -343,6 +343,53 @@ test("GUI text update rebuilds after property access reenters rendering", () => 
     }
 });
 
+test("GUI repeated short label paints keep committed packets and roll back failed recordings", () => {
+    const m = managed(),
+        label = new m.Element("text", {
+            text: "Background progress",
+            height: 24,
+        }),
+        w = new m.Window().setRoot(label).open(),
+        original = w._scenePacket;
+    const snapshot = label.properties;
+    label.update({ text: "Background 1" });
+    const first = w._scenePacket,
+        firstBytes = first.slice();
+    label.update({ text: "Background 2" });
+    const current = w._scenePacket,
+        committed = current.slice();
+    assert.deepEqual(
+        first,
+        firstBytes,
+        "each successful candidate owns its bytes",
+    );
+    m.fail(-6);
+    assert.throws(
+        () => label.update({ text: "FAILED" }),
+        /scene update failed/,
+    );
+    assert.equal(w._scenePacket, current);
+    assert.deepEqual(
+        current,
+        committed,
+        "failure cannot mutate the committed packet",
+    );
+    assert.equal(label.properties.text, "Background 2");
+    assert.equal(snapshot.text, "Background progress");
+    label.update({ text: "Background 3" });
+    assert.notEqual(w._scenePacket, current);
+    assert.ok(
+        Buffer.from(w._scenePacket.buffer).includes(
+            Buffer.from("Background 3\0"),
+        ),
+    );
+    w.close();
+    w.open();
+    assert.notEqual(w._scenePacket, original, "reopen owns a new recording");
+    assert.notEqual(w._scenePacket, current);
+    w.dispose();
+});
+
 test("GUI native close releases cached scene before disposal or reopen", () => {
     const m = managed();
     let w: any;
@@ -743,6 +790,74 @@ test("GUI control viewport follows retained scroll/clip bounds without replacing
 });
 
 for (const gcStress of [false, true]) {
+    test(
+        `GUI controls label repaint bounds cumulative managed work (GC stress ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        (t) => {
+            const fixture = `
+globalThis.__nonaIoLoop=()=>{};
+const stat=globalThis.guiControlStat;
+const label=new Element('text',{text:'Background progress',height:24});
+const entry=new Element('entry',{text:'initial',accessibleName:'Service name',width:300});
+const run=new Element('button',{text:'Run service',width:180});
+const toggle=new Element('toggle',{text:'Enabled',width:180});
+const choose=new Element('button',{text:'Choose folder',width:180});
+const finish=new Element('button',{text:'Finish probe',width:180});
+const w=new Window({width:400,height:340}).setRoot(new Element('column',{padding:12,gap:8},[entry,run,toggle,choose,finish,label])).open();
+const snapshot=label.properties,n=stat(96),sets=stat(104),draws=globalThis.guiStat(14);
+for(let i=0;i<12;i++)label.update({text:'Background '+i});
+console.log('cost',stat(96)-n,stat(104)-sets,globalThis.guiStat(14)-draws);
+console.log('state',snapshot.text,label.properties.text,entry.properties.text,Object.isFrozen(snapshot));
+label.update({text:'日本語 é 🐈'});
+console.log('unicode',new TextDecoder().decode(new Uint8Array(w._scenePacket.buffer)).includes('日本語 é 🐈'));
+w.dispose();`;
+            // Isolate label writing: both variants keep the same full-packet
+            // bulk copy. A typed-source constructor's per-word path cannot be
+            // credited as a native copy from a small-packet GC count.
+            const bulkLabelWrapper = guiWrapper.replace(
+                /if \(encoded\.length <= 32\) \{[\s\S]*?\} else raw\.set\(encoded, offset\);/,
+                "raw.set(encoded, offset);",
+            );
+            assert.notEqual(bulkLabelWrapper, guiWrapper);
+            const source = guiWrapper + fixture;
+            const result = runGuiProbe(
+                guiControlProbe(source, gcStress, { fixedClock: true }),
+            );
+            assert.equal(result.error, undefined, result.stdout);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            const match = result.stdout.match(
+                /^cost (\d+) 0 12\nstate Background progress Background 11 initial true\nunicode true\n$/,
+            );
+            assert.ok(match, result.stdout);
+            t.diagnostic(result.stdout.trim());
+            if (gcStress) {
+                const baseline = runGuiProbe(
+                    guiControlProbe(bulkLabelWrapper + fixture, gcStress, {
+                        fixedClock: true,
+                    }),
+                );
+                assert.equal(baseline.error, undefined, baseline.stdout);
+                assert.equal(
+                    baseline.status,
+                    0,
+                    baseline.stderr + baseline.stdout,
+                );
+                const before = baseline.stdout.match(
+                    /^cost (\d+) 0 12\nstate Background progress Background 11 initial true\nunicode true\n$/,
+                );
+                assert.ok(before, baseline.stdout);
+                t.diagnostic("bulk label baseline: " + baseline.stdout.trim());
+                assert.ok(
+                    Number(match[1]) <= Number(before[1]) * 0.9,
+                    "bounded label writes must save at least 10% of cumulative collections with packet copying held fixed: " +
+                        JSON.stringify({
+                            before: baseline.stdout,
+                            after: result.stdout,
+                        }),
+                );
+            }
+        },
+    );
     test(
         `GUI buffered takes never repump GTK or sleep (GC stress ${gcStress})`,
         { skip: !canRunGuiProbe },

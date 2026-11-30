@@ -126,11 +126,18 @@ export function textScenePacket(result, previous, element, props) {
         !text.includes("\n") &&
         encoded.length + 1 <= record.capacity
     ) {
+        // Keep the whole-packet bulk copy. A typed-source constructor reaches
+        // Array.from and per-word conversion on the compiled runtime.
         const packet = new Uint32Array(previous.length),
             raw = new Uint8Array(packet.buffer),
             offset = record.start;
         packet.set(previous);
-        raw.set(encoded, offset);
+        // Only label writes bypass the general setter's preparation. Bound
+        // scalar stores to 32 UTF-8 bytes; longer strings retain bulk copying.
+        if (encoded.length <= 32) {
+            for (let i = 0; i < encoded.length; i++)
+                raw[offset + i] = encoded[i];
+        } else raw.set(encoded, offset);
         raw[offset + encoded.length] = 0;
         packet[12] = 1;
         return { packet, scene: result };

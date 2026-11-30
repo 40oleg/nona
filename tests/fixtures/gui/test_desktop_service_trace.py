@@ -35,6 +35,23 @@ def records(destination, stem="controls"):
 
 
 class ServiceTrace(unittest.TestCase):
+    def mock_initial_snapshot(self, access, node):
+        # Substitute a complete startup result at the external AT-SPI boundary;
+        # the wire-driver tests exercise real snapshot traversal and stale hints.
+        import desktop_accessibility as real_access
+        node.path, node.app = "/entry", SimpleNamespace(bus_name=":1.42")
+        node.application = SimpleNamespace(path="/root", app=node.app)
+        node.scope = node.application
+        access.reference = real_access.reference
+        access.wire_node.side_effect = lambda *args: node
+        access.write_snapshot.return_value = dict(complete=True, tree=[
+            dict(reference=[":1.42", path], name=name, role=role,
+                 parent=dict(reference=[":1.42", "/root"]))
+            for path, name, role in [("/entry", "Service name", "text"),
+                                     ("/run", "Run service", "push button"),
+                                     ("/enabled", "Enabled", "check box"),
+                                     ("/choose", "Choose folder", "push button")]])
+
     def test_actual_desktop_trace_uses_its_discovery_and_retains_first_query_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory)
@@ -97,6 +114,7 @@ class ServiceTrace(unittest.TestCase):
                 node.queryEditableText.return_value.setTextContents.side_effect = edit
                 import desktop_accessibility as real_access
                 access = Mock()
+                self.mock_initial_snapshot(access, node)
                 access.assert_text = Mock(side_effect=lambda node, expected, observations, stage: observations.append(dict(actual=expected)))
                 for name in ["budget", "query", "recording_queries", "timestamp", "reference", "Trace"]:
                     setattr(access, name, getattr(real_access, name))
@@ -259,6 +277,7 @@ class ServiceTrace(unittest.TestCase):
                 node.queryComponent.return_value.getExtents.return_value = SimpleNamespace(x=0,y=0,width=400,height=340)
                 node.queryAction.return_value.doAction.return_value = True
                 access = Mock()
+                self.mock_initial_snapshot(access, node)
                 access.assert_text = Mock()
                 access.wait.side_effect = TimeoutError("forced lookup failure") if failing else lambda *a, **k: node
                 access.walk.return_value = []

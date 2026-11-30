@@ -1,5 +1,16 @@
 # Retained GUI fixtures
 
+The small controls driver uses its complete independently live 29-node snapshot
+to prove startup control presence and retain only reference/ancestry hints.
+Normal observations and input still perform fresh native validation; known
+ancestor reads may overlap identity/state reads within the same 32-operation
+GIO admission cap, and final attachment follows ancestry. The 800 ms RPC,
+eight-second observation, startup and application deadlines are unchanged.
+The full chooser, child, IME, physical input and cleanup workloads remain in
+both GC modes. See the [d758a0ea cost receipt](../../../docs/gui.md#small-controls-cumulative-work-at-d758a0ea-664)
+for the original failed forced-GC outcome and controlled request/operation
+comparisons; native acceptance on the reduction remains hosted work.
+
 These fixtures belong to Nona and exercise #664. The two-screen interactive
 application is [`site/samples/gui.linux.mjs`](../../../site/samples/gui.linux.mjs).
 Stage 4's `desktop.py` owns the isolated display, D-Bus and application process

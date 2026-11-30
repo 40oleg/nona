@@ -1256,6 +1256,56 @@ Readiness did not imply immediate export or cheap discovery. The earlier
 `d396432c` stress run found the initial controls and failed later; neither run
 establishes a fixed failure stage.
 
+### Small controls cumulative work at d758a0ea (#664)
+
+[Production bridge run 46403557747, job 141795939088](https://github.com/40oleg/nona/actions/runs/46403557747/job/141795939088)
+at `d758a0ea` completed ordinary controls, all four choosers, close/reopen and
+normal exit with zero late events. Canonical ordinary completion was +7.85 s
+after ready. Canonical forced GC first found Service name at +6.49 s, found it
+again at +7.14 s, completed the other startup lookups by +10.20 s and captured
+all 29 nodes in 2.765 s. It completed real IME, Return/KP_Enter/Space and folder
+selection, opened chooser 2, and hit the original deadline at +81.33 s during
+Cancel lookup. Its 49 real background redraws had a 242 ms median and 11.90 s
+inclusive total. These are small-controls receipts, independent of the larger
+sample's growing-log layout repair. They do not support cross-machine timing
+comparisons. The independent diagnostic failed its snapshot; its 1,199 events
+had zero drops. Nine background turns consumed 3.044 s, child runs 2.079 s and
+child polls 829 ms; GTK calls totaled only 55 ms in that observed interval.
+
+The controls driver now finds the owned frame first and uses its complete live
+snapshot for initial name/role presence and exact references. Only reference and
+ancestry hints survive; the initial text read and all subsequent observations
+and actions still validate fresh native identity, state, PID and attachment.
+Valid early trees lacking a required name are retried within one eight-second
+observation budget; hints publish only when all required identities are present.
+A failed snapshot still fails immediately, with its original diagnostic receipt.
+Modal scopes retain their separate live checks. On the existing complete
+29-node deterministic fixture, startup takes 179 requests versus 231, including
+the same 157-request full snapshot. Equal-service-turn counts fall from 56 to 30.
+Replaying 26 subsequent ordinary reference lookups keeps all 262 requests but
+reduces serial turns from 96 to 52. Twelve fresh component reads keep all 144
+requests and reduce serial turns from 60 to 36. These are controlled operation
+counts, not a prediction of native elapsed time.
+
+Compiled phase counters identified general typed-array setter preparation as a
+large single-line packet preparation cost. Reusing two buffers did not materially
+reduce work and was discarded. The final change keeps independent candidates and
+the original whole-packet bulk copy: allocate by length, then `packet.set(previous)`.
+Only label writes change: at most 32 encoded UTF-8 bytes use bounded stores;
+longer strings retain the bulk setter. With packet copying held fixed, twelve
+actual label paints in the seven-element controls tree use 7,727 forced
+collections versus 8,925 (13.4% fewer), with 12 native recordings and zero GTK
+control setters in both variants. The regression requires at least a 10% saving
+against that isolated baseline. The earlier 8,925 to 5,375 comparison also changed
+packet construction and did not establish constructor performance. Compiling the
+actual wrapper shows that `new Uint32Array(previous)` uses `Array.from`, indexed
+reads and conversions, without a bulk-copy specialization. Its lower small-packet
+collection count cannot establish its cost for larger packets; that change was
+removed. Property validation and public immutable snapshots retain their existing
+semantics. Unicode, reentrant getters, failed native recording and rollback are checked
+locally. Both full real-GTK GC modes and full CI on this change remain hosted
+acceptance work; the earlier forced-GC failure remains a failure.
+
 Both shared drivers now use incremental bounded GIO requests for general wire
 search, repeated lookup and live validation as well as passive snapshots. The
 search admits up to eight metadata jobs and eight parent lists, preserves
@@ -1265,7 +1315,12 @@ siblings, defers modal filesystem containers, and retains lazy indexed and
 libatspi-only fallbacks. Name, numeric role, state and daemon PID are read fresh
 concurrently; every dependent ancestry link and the final current root attachment
 are still checked. Up to 25 ancestor identities from cache rows or the traversed
-live tree guide batches of at most four fresh Parent reads on the candidate path.
+live tree guide fresh Parent reads on the candidate path. When shared admission
+permits, known ancestor reads overlap the candidate's independent identity/state
+and PID reads in the same bounded GIO batch. The first Parent from GetAll and
+every hinted edge must still agree in chain order. With discovery occupying its
+28 slots, validation retains its four-slot ancestry batches; unknown links still
+require dependent live reads.
 Replies are assembled and checked in chain order; missing hints use authoritative
 serial reads, while stale, foreign and cyclic links fail closed. Repeat actions
 and focus observations read the entire path again. Final root GetChildren runs
