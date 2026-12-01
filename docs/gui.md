@@ -556,6 +556,68 @@ also starts its lifecycle watchdog after synchronous initialization. GTK 4.14
 checkboxes are activated through native pointer input because they do not expose
 an indexed AT-SPI action; their role and resulting checked state remain required.
 
+PR #671 has one separate hosted X11 1× forced-GC **full lifecycle diagnostic**.
+It follows the canonical row on the same provisioned runner only when that row
+fails with an owned application deadline after readiness. An observation timeout
+also requires a mapped native window and actual Run service state delivery;
+setup failures, early startup failures and canonical success do not start it.
+The driver verifies the same production ELF hash and forced-GC compiler flags,
+uses a fresh sibling output directory and repeats the complete original native
+input/IME, images, child stdout cadence, timer/Promise and four-chooser sequence.
+All original geometry, ownership, selection/cancellation, reopen, disposal,
+progress, child-reaping and pixel assertions still run. No service-trace binary
+or reduced workload participates.
+
+Only the explicit `--lifecycle-diagnostic --canonical-output ...` invocation
+selects 24-second observation waits, a 240-second application watchdog and hard
+cumulative driver budget after observed readiness, and a 360-second outer driver
+wait. Readiness stays at 60 seconds; lower-level eight-second native query bounds
+still apply. Canonical launch and direct drive clear the diagnostic environment
+token, independently enforcing their unchanged
+8/60/80/180-second bounds. The instrumented service diagnostic stays unchanged.
+
+The separate `gui-desktop-x11-1-on-lifecycle-diagnostic` artifact contains
+`LIFECYCLE-DIAGNOSTIC.json`, labeled `release_acceptance: false`, with
+`status: completed` or `failed`; it never contains a new `PASS.json`. Inspect
+its original/diagnostic deadlines, monotonic observation intervals and first
+canonical exceedances alongside actual application-clock lifecycle events,
+folder results, window sessions, timer/Promise/stdout counters, captures,
+source/binary hashes, exit codes and owned-group cleanup. The application records
+watchdog arming after initialization and disarming before child teardown;
+`application_watchdog` evaluates that interval in its own `performance.now()`
+clock. `first_app_event_beyond_canonical_lifetime` excludes events after disarm.
+Driver readiness and cleanup remain separate measurements, with no inferred
+80-second watchdog between them. `first_canonical_exceedance` orders driver
+observation and outer-wait deadlines in the driver's monotonic clock. Observation
+timing excludes trace writes around the wait; the outer wait ends when `wait()`
+returns or raises, before process-group cleanup. The
+application clock is reported independently, without ordering it against the
+driver's clock. The cumulative diagnostic driver timer retains its own arm/disarm
+edges. A deadline, failed assertion, abnormal exit, missing evidence
+or surviving owned group remains a diagnostic failure. Completion can expose
+later bugs but cannot pass #664 or replace the original failed row, traceback
+or receipts. The eight canonical rows and release gates remain authoritative;
+new native lifecycle evidence still requires the parent's hosted run.
+
+Each canonical desktop matrix job allows 35 minutes for authenticated native
+dependency installation, independently of the unchanged 20-minute physical
+regression step. Its conditional diagnostic has an eight-minute step envelope
+around the six-minute outer driver wait, leaving time for display startup and
+process cleanup. The finite 80-minute job cap covers all three allowances plus
+17 minutes for checkout, npm/build/fixture checks and both artifact uploads.
+Slow cold provisioning therefore does not consume the physical regression's
+allowance or the conditional diagnostic's allowance. Setup failure still cannot
+admit the diagnostic or count as a GUI result; dependencies, verified APT
+downloads, scoped mirror fallback and all eight matrix rows remain unchanged.
+
+The independent GTK/XTest job allows 20 minutes for authenticated dependency
+setup and 28 minutes overall, including checkout and artifact upload. Its actual
+stationary/moving, identity, geometry and focus regression retains an explicit
+five-minute step limit, X11 and both scales. This repairs setup cancellation;
+it changes no product responsiveness limit. Focused display-free checks live in
+[test_desktop_diagnostic.py](../tests/fixtures/gui/test_desktop_diagnostic.py)
+and [gui-desktop-diagnostic.test.ts](../tests/gui-desktop-diagnostic.test.ts).
+
 The polling drivers keep libatspi's names/roles cache, but explicitly request a
 fresh application-owned
 [Cache.GetItems snapshot](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Cache.html)

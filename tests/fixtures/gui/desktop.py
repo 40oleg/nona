@@ -16,6 +16,7 @@ import struct
 import time
 import traceback
 from types import SimpleNamespace
+import desktop_lifecycle as lifecycle
 from service_trace import capture as service_capture
 from desktop_receipts import observed_surface, reopened_progress, validate, validate_control_allocations, validate_allocation_negative, live_scale_transition
 from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics, budget, check_deadline, remaining_ms
@@ -85,11 +86,14 @@ def collect_failed_event(event_path, app, trace, description, after_seq, failed_
 
 
 def observe_desktop(check, description, seconds=8, *, app, trace, observation, errors,
-                    service_diagnostic=False, event_path=None, after_seq=None):
+                    service_diagnostic=False, event_path=None, after_seq=None, timing=None):
     observation["waiting"] = description
     trace.emit("awaiting", description=description, owned_pid=app.pid, process_status=app.poll())
     try:
-        value = wait(check, description=description, seconds=seconds, process=app, errors=errors)
+        # Measure the wait itself; trace writes before/after are not observation
+        # time and must not manufacture a canonical deadline exceedance.
+        with (timing.observing(description, seconds) if timing else contextlib.nullcontext(seconds)) as limit:
+            value = wait(check, description=description, seconds=limit, process=app, errors=errors)
     except Exception as error:
         failed_at = time.monotonic()
         try:
@@ -267,6 +271,7 @@ def x11_window_manager(environment, destination):
          (destination / "window-manager.stderr.txt").open("w") as errors, \
          owned(["openbox", "--sm-disable", "--config-file", "/etc/xdg/openbox/rc.xml"],
                env=environment, stdout=output, stderr=errors) as manager:
+        (destination / "window-manager.pid").write_text(str(manager.pid))
         def ready():
             try:
                 result = run(["wmctrl", "-m"], env=environment, capture_output=True, text=True)
@@ -361,7 +366,7 @@ def launch(args):
     runtime.chmod(0o700)
     # Unix socket paths have a small fixed limit; use a short checkout-relative
     # path by changing cwd while keeping every artifact inside this checkout.
-    environment = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), GTK_A11Y="atspi",
+    environment = dict(lifecycle.environment(args.lifecycle_diagnostic, os.environ), XDG_RUNTIME_DIR=str(runtime), GTK_A11Y="atspi",
                        GTK_IM_MODULE="gtk-im-context-simple", GSK_RENDERER="cairo",
                        LC_ALL="C.UTF-8", NONA_GUI_FOLDER=str(destination), NONA_GUI_ACCEPTANCE="1")
     for key in ["DISPLAY", "WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE"]:
@@ -378,6 +383,12 @@ def launch(args):
                                     for p in [ROOT / "tests/fixtures/gui/desktop-layout.json",
                                               ROOT / "tests/fixtures/gui/layout.json", ROOT / "tests/fixtures/gui/pixels.json",
                                               ROOT / "site/samples/gui-assets/pixels.png", ROOT / "site/samples/gui-assets/Abel-Regular.ttf"]}
+    if args.lifecycle_diagnostic:
+        metadata["source_sha256"] = {str(p.resolve().relative_to(ROOT)): lifecycle.sha256(p) for p in [
+            ROOT / "site/samples/gui.linux.mjs", Path(__file__), ROOT / "tests/fixtures/gui/desktop_lifecycle.py",
+            ROOT / "tests/fixtures/gui/desktop_receipts.py", ROOT / "tests/fixtures/gui/desktop_accessibility.py"]}
+        metadata["canonical_deadline"] = json.loads(Path(args.canonical_output, "APPLICATION-DEADLINE.json").read_text())
+        metadata["compiler"] = json.loads(Path(args.binary).with_name("compiler.json").read_text())
     (destination / "environment.json").write_text(json.dumps(metadata, indent=2))
     with (destination / "display.stdout.txt").open("w") as output, (destination / "display.stderr.txt").open("w") as errors, contextlib.ExitStack() as startup:
         display_options, display_number = {}, None
@@ -403,6 +414,7 @@ def launch(args):
                        "--log=" + str(destination / "weston.log")]
             readiness = ["wayland-info"]
         with owned(command, env=environment, stdout=output, stderr=errors, **display_options) as display:
+            (destination / "display.pid").write_text(str(display.pid))
             wait_display(readiness, environment, destination, display, display_number=display_number)
             def drive_once(binary, evidence, fault=None):
                 evidence.mkdir(parents=True, exist_ok=True)
@@ -412,13 +424,33 @@ def launch(args):
                 if fault: driver += ["--expect-allocation-failure", fault]
                 elif args.live_scale: driver.append("--live-scale")
                 if getattr(args, "service_diagnostic", False): driver.append("--service-diagnostic")
+                if args.lifecycle_diagnostic:
+                    driver += ["--lifecycle-diagnostic", "--canonical-output", args.canonical_output]
                 with (evidence / "driver.stdout.txt").open("w") as driver_out, (evidence / "driver.stderr.txt").open("w") as driver_err:
+                    driver_process = None
+                    driver_started = driver_wait_ended = None
                     try:
                         with owned(driver, env=environment, stdout=driver_out, stderr=driver_err) as driver_process:
-                            assert driver_process.wait(timeout=180) == 0, "desktop driver failed; see artifacts"
+                            (evidence / "driver.pid").write_text(str(driver_process.pid))
+                            driver_started = time.monotonic()
+                            try:
+                                status = driver_process.wait(timeout=360 if args.lifecycle_diagnostic else 180)
+                            finally:
+                                if args.lifecycle_diagnostic: driver_wait_ended = time.monotonic()
+                            assert status == 0, "desktop driver failed; see artifacts"
                     finally:
                         pid_file = evidence / "application.pid"
                         if pid_file.exists(): stop_group(int(pid_file.read_text()))
+                        if args.lifecycle_diagnostic:
+                            (evidence / "driver-exit.json").write_text(json.dumps(driver_process.returncode if driver_process else None))
+                            if driver_started is not None and driver_wait_ended is not None:
+                                (evidence / "driver-budget.json").write_text(json.dumps(dict(
+                                    description="outer driver wait", started_monotonic_ms=round(driver_started*1000),
+                                    canonical_deadline_monotonic_ms=round((driver_started+180)*1000),
+                                    diagnostic_deadline_monotonic_ms=round((driver_started+360)*1000),
+                                    ended_monotonic_ms=round(driver_wait_ended*1000),
+                                    canonical_exceeded=driver_wait_ended > driver_started+180,
+                                    cleanup_finished_monotonic_ms=round(time.monotonic()*1000)), indent=2))
             with (x11_window_manager(environment, destination) if args.backend == "x11" else contextlib.nullcontext()):
                 drive_once(args.binary, destination, args.expect_allocation_failure)
     if args.allocation_negatives:
@@ -453,6 +485,7 @@ def drive(args):
     entry = None
     entry_reference = None
     failure_error = None
+    timing = lifecycle.Timing() if args.lifecycle_diagnostic else None
     def events():
         result = []
         for line in trace_path.read_text().splitlines():
@@ -464,7 +497,7 @@ def drive(args):
     def observe(check, description, seconds=8, *, after_seq=None):
         return observe_desktop(check, description, seconds, app=app, trace=trace, observation=observation,
                                errors=accessibility_errors, service_diagnostic=getattr(args, "service_diagnostic", False),
-                               event_path=trace_path, after_seq=after_seq)
+                               event_path=trace_path, after_seq=after_seq, timing=timing)
     def find(name, role=None, within=None):
         return find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors, trace=trace, within=within)
     def accessible(name, role=None, within=None):
@@ -538,8 +571,14 @@ def drive(args):
                              **{k: surface[k] for k in ["surface", "slot", "session", "scaleFactor"]}))
     def failure(process, error):
         nonlocal failure_error
+        if timing: timing.cleanup_started = time.monotonic()
         # Retain the application failure before any teardown receipt can fail.
         failure_error = error
+        if not (args.lifecycle_diagnostic or args.service_diagnostic or args.expect_allocation_failure):
+            try:
+                lifecycle.record_deadline(destination, args.binary, error, events(), observation, process)
+            except Exception:
+                pass  # admission failure can only skip the extra diagnostic
         trace.emit("driver-failed", owned_pid=process.pid, process_status=process.poll(), error=repr(error))
         if process.poll() is None: bus_diagnostics(trace, process.pid)
         trace.emit("cleanup", owned_pid=process.pid, process_status=process.poll())
@@ -560,6 +599,11 @@ def drive(args):
                 # Forced collections during synchronous module/scene setup can
                 # take tens of seconds before the first ready trace exists.
                 observe(lambda: seen("ready"), "application ready", seconds=60)
+                if timing:
+                    # Hard cumulative driver cap, independent of a busy JS
+                    # event loop's delivery of the real application watchdog.
+                    timing.driver_budget_armed = time.monotonic()
+                    signal.setitimer(signal.ITIMER_REAL, 240)
                 observe(lambda: any(observed_surface(e, args.backend) for e in events()), "initial mapped " + args.backend + " surface")
                 first = next(e for e in events() if observed_surface(e, args.backend))
                 original_wid = x11_parent(app.pid, run) if args.backend == "x11" else None
@@ -702,7 +746,9 @@ def drive(args):
                 assert len(list(destination.glob("*.png"))) >= 2
                 assert any(i.get("transport") == ("weston-seat" if args.backend == "wayland" else "XTest")
                            and "pointer" in i for i in inputs)
-                (destination / ("DIAGNOSTIC.json" if getattr(args, "service_diagnostic", False) else "PASS.json")).write_text(json.dumps(result, indent=2))
+                if not args.lifecycle_diagnostic:
+                    (destination / ("DIAGNOSTIC.json" if getattr(args, "service_diagnostic", False) else "PASS.json")).write_text(json.dumps(result, indent=2))
+                if timing: timing.cleanup_started = time.monotonic()
     except BaseException as error:
         # owned() still cleans up if its callback fails; service_capture can also
         # fail while decoding/writing. Neither may replace the original error.
@@ -711,8 +757,16 @@ def drive(args):
             raise failure_error from None
         raise
     finally:
+        pending = [("observations.json", observation), ("input.json", inputs), ("captures.json", captures)]
+        if timing:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            timing.driver_budget_disarmed = time.monotonic()
+            timing.ended = time.monotonic()
+            pending += [("diagnostic-timing.json", dict(observations=timing.records,
+                lifetime=timing.lifetime(), first_exceedance=timing.first_exceedance())),
+                ("application-exit.json", app.returncode if app else None)]
         observation["accessibility_errors"] = accessibility_errors
-        for name, value in [("observations.json", observation), ("input.json", inputs), ("captures.json", captures)]:
+        for name, value in pending:
             try:
                 (destination / name).write_text(json.dumps(value, ensure_ascii=False, indent=2))
             except BaseException:
@@ -730,8 +784,18 @@ def main():
     parser.add_argument("--live-scale", action="store_true")
     parser.add_argument("--allocation-negatives", action="store_true")
     parser.add_argument("--service-diagnostic", action="store_true")
+    parser.add_argument("--lifecycle-diagnostic", action="store_true")
+    parser.add_argument("--canonical-output")
     parser.add_argument("--expect-allocation-failure", choices=["input-move", "input-shrink", "run-move", "run-shrink"])
     args = parser.parse_args()
+    if args.lifecycle_diagnostic:
+        assert args.canonical_output, "diagnostic requires canonical deadline evidence"
+        lifecycle.check_invocation(args, os.environ)
+    else:
+        assert not args.canonical_output, "canonical run cannot consume diagnostic options"
+    # Explicit invocation is the only budget switch, including direct drive.
+    os.environ.pop(lifecycle.TOKEN, None)
+    os.environ.update(lifecycle.environment(args.lifecycle_diagnostic, os.environ))
     assert not args.service_diagnostic or not (args.allocation_negatives or args.expect_allocation_failure), "diagnostics and allocation negatives need separate runs"
     os.umask(0o077)
     # Adopt and reap descendants if an app/driver dies before waiting its child.
@@ -742,15 +806,30 @@ def main():
         raise OSError(ctypes.get_errno(), "cannot enable desktop test subreaper")
     def terminated(*_): raise TimeoutError("desktop driver terminated")
     signal.signal(signal.SIGTERM, terminated)
+    if args.lifecycle_diagnostic and args.mode == "drive":
+        def cumulative_deadline(*_): raise TimeoutError("diagnostic cumulative 240s deadline after readiness")
+        signal.signal(signal.SIGALRM, cumulative_deadline)
+    completed = False
+    launch_error = None
     try:
         (launch if args.mode == "launch" else drive)(args)
-    except BaseException:
+        completed = True
+    except BaseException as error:
+        launch_error = repr(error)
         try:
             Path(args.output).mkdir(parents=True, exist_ok=True)
             Path(args.output, "FAIL.txt").write_text(traceback.format_exc())
         except BaseException:
             pass  # failure reporting must preserve the exception/exit status
         raise
+    finally:
+        if args.lifecycle_diagnostic and args.mode == "launch" and Path(args.output).exists():
+            try:
+                result = lifecycle.write_receipt(Path(args.output), launch_error)
+                if completed:
+                    assert result["status"] == "completed", "failed lifecycle diagnostic; see LIFECYCLE-DIAGNOSTIC.json"
+            except Exception:
+                if completed: raise  # preserve an existing failed launch result
 
 
 if __name__ == "__main__": main()

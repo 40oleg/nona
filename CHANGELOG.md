@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add a separate hosted full-lifecycle X11 forced-GC diagnostic after a canonical
+  application deadline on PR #671, retaining the production ELF, workload,
+  ownership checks and failed acceptance receipts. Keep all release limits
+  unchanged. Measure watchdog and driver-wait edges separately from teardown.
+  Bound cold matrix dependency setup separately from the physical regression
+  and conditional diagnostic, with room for build and artifact uploads.
+  Give XTest dependency setup its own bounded allowance while
+  preserving the five-minute native test limit
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce executed scene-transaction work by avoiding unused argument defaults,
   repeated private property reads and per-descendant prefix resolution. Keep
   reflow cursors local and retain the existing geometry, packet ownership,

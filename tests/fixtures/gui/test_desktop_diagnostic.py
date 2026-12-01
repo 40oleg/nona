@@ -1,0 +1,360 @@
+"""Display-free diagnostic isolation, deadline admission and lifecycle evidence."""
+import json
+from contextlib import contextmanager, nullcontext
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import desktop_lifecycle as diagnostic
+import desktop
+from test_desktop_receipts import receipt
+
+
+class Diagnostic(unittest.TestCase):
+    def test_canonical_entrypoints_clear_leaked_token_before_launch_or_drive(self):
+        for mode in ["launch", "drive"]:
+            env = dict(NONA_GUI_LIFECYCLE_DIAGNOSTIC="x11-1-forced")
+            with patch.dict(desktop.os.environ, env, clear=True), \
+                 patch("sys.argv", ["desktop.py", mode, "--backend", "x11", "--scale", "1", "--binary", "desktop", "--output", "work/canonical"]), \
+                 patch("ctypes.CDLL") as libc, patch.object(desktop.signal, "signal"), \
+                 patch.object(desktop, mode) as entry, patch.object(desktop.os, "umask"):
+                libc.return_value.prctl.return_value = 0
+                def inspect(args):
+                    self.assertFalse(args.lifecycle_diagnostic)
+                    self.assertNotIn(diagnostic.TOKEN, desktop.os.environ)
+                    self.assertEqual(desktop.os.environ["NONA_GUI_ACCEPTANCE"], "1")
+                entry.side_effect = inspect
+                desktop.main()
+                entry.assert_called_once()
+
+    def test_canonical_environment_discards_leaked_diagnostic_token(self):
+        inherited = dict(NONA_GUI_LIFECYCLE_DIAGNOSTIC="x11-1-forced", NONA_GUI_ACCEPTANCE="0")
+        self.assertEqual(diagnostic.environment(False, inherited), dict(NONA_GUI_ACCEPTANCE="1"))
+        self.assertEqual(diagnostic.environment(True, inherited)["NONA_GUI_LIFECYCLE_DIAGNOSTIC"], "x11-1-forced")
+        self.assertEqual(inherited["NONA_GUI_ACCEPTANCE"], "0")
+
+    def canonical(self, destination, *, error=None, status=None, ready=True, watchdog=False, native=True):
+        binary = destination.parent / "desktop"
+        binary.write_bytes(b"production forced ELF fixture")
+        events = [dict(type="ready", pid=42)] if ready else []
+        if native:
+            events += [dict(type="surface", pid=42, mapped=True, width=760, height=650), dict(type="state", pid=42)]
+        if watchdog: events.append(dict(type="deadline", pid=42))
+        diagnostic.record_deadline(destination, binary, error or TimeoutError(
+            "observation deadline awaiting chooser result 2; recent accessibility errors: []"),
+            events, dict(waiting="chooser result 2"), SimpleNamespace(pid=42, poll=lambda: status))
+        return binary
+
+    def test_only_owned_post_ready_application_deadline_admits_followup(self):
+        cases = [(dict(), True), (dict(status=91, watchdog=True), True),
+                 (dict(watchdog=True, error=RuntimeError("control disposed during watchdog drain")), True),
+                 (dict(status=17, watchdog=True), False),
+                 (dict(ready=False), False), (dict(status=17), False),
+                 (dict(error=TimeoutError("desktop driver terminated")), False),
+                 (dict(native=False), False),
+                 (dict(error=OSError("D-Bus setup failed")), False)]
+        for options, expected in cases:
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory) / "canonical"
+                destination.mkdir()
+                binary = self.canonical(destination, **options)
+                self.assertEqual(diagnostic.eligible(destination, binary), expected)
+                if expected:
+                    (destination / "PASS.json").write_text("{}")
+                    self.assertFalse(diagnostic.eligible(destination, binary))
+                    (destination / "PASS.json").unlink()
+                    binary.write_bytes(b"different ELF")
+                    self.assertFalse(diagnostic.eligible(destination, binary))
+
+    def test_diagnostic_requires_hosted_forced_production_and_fresh_sibling_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            canonical = root / "canonical"
+            canonical.mkdir()
+            binary = self.canonical(canonical)
+            (root / "compiler.json").write_text(json.dumps(dict(target="linux-x64", gcStress=True)))
+            args = SimpleNamespace(lifecycle_diagnostic=True, canonical_output=str(canonical),
+                output=str(root / "diagnostic"), binary=str(binary), backend="x11", scale=1,
+                live_scale=False, allocation_negatives=False, expect_allocation_failure=None, service_diagnostic=False)
+            hosted = dict(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted")
+            diagnostic.check_invocation(args, hosted)
+            for changes, env in [({}, {}), ({"backend": "wayland"}, hosted),
+                                  ({"service_diagnostic": True}, hosted), ({"scale": 2}, hosted),
+                                  ({"output": str(canonical)}, hosted),
+                                  ({"live_scale": True}, hosted), ({"expect_allocation_failure": "input-move"}, hosted),
+                                  ({"allocation_negatives": True}, hosted)]:
+                with self.subTest(changes=changes), self.assertRaises(AssertionError):
+                    diagnostic.check_invocation(SimpleNamespace(**(vars(args) | changes)), env)
+            (root / "diagnostic").mkdir()
+            with self.assertRaisesRegex(AssertionError, "fresh"): diagnostic.check_invocation(args, hosted)
+            (root / "compiler.json").write_text(json.dumps(dict(target="linux-x64", gcStress=False)))
+            with self.assertRaises(AssertionError): diagnostic.check_invocation(args, hosted)
+
+    def test_observations_keep_original_deadlines_and_bound_total_diagnostic_time(self):
+        timing = diagnostic.Timing()
+        with patch.object(diagnostic.time, "monotonic", return_value=100):
+            with timing.observing("application ready", 60) as seconds: self.assertEqual(seconds, 60)
+        with patch.object(diagnostic.time, "monotonic", side_effect=[170, 181]):
+            with timing.observing("chooser result 2", 8) as seconds: self.assertEqual(seconds, 24)
+        with patch.object(diagnostic.time, "monotonic", side_effect=[339, 340]):
+            with timing.observing("chooser result 4", 8) as seconds: self.assertEqual(seconds, 1)
+        self.assertEqual(timing.first_exceedance()["canonical_deadline_monotonic_ms"], 178000)
+        self.assertEqual(timing.records[1]["actual_elapsed_ms"], 11000)
+        self.assertEqual(timing.lifetime()["ready_observed_monotonic_ms"], 100000)
+        with patch.object(diagnostic.time, "monotonic", side_effect=[341, 342]):
+            with self.assertRaisesRegex(TimeoutError, "diagnostic cap"):
+                with timing.observing("no remaining cumulative time", 8) as seconds:
+                    self.assertEqual(seconds, 0)
+                    raise TimeoutError("diagnostic cap")
+        self.assertEqual(timing.records[-1]["status"], "failed")
+
+    def test_on_time_observations_do_not_charge_slow_cleanup_to_app_watchdog(self):
+        timing = diagnostic.Timing()
+        for description, seconds, started, ended in [("application ready", 60, 1, 2),
+                                                     ("chooser result 4", 8, 70, 78)]:
+            with patch.object(diagnostic.time, "monotonic", side_effect=[started, ended]):
+                with timing.observing(description, seconds): pass
+        timing.ended = 250  # Cleanup is unrelated to the app's watchdog.
+        self.assertIsNone(timing.first_exceedance())
+        self.assertEqual(timing.lifetime()["cleanup_finished_monotonic_ms"], 250000)
+
+    def test_observation_boundaries_use_wait_edges(self):
+        for ended, exceeded in [(18, False), (18.000001, True), (18.001, True)]:
+            with self.subTest(ended=ended):
+                timing = diagnostic.Timing()
+                with patch.object(diagnostic.time, "monotonic", side_effect=[10, ended]):
+                    with timing.observing("native action", 8): pass
+                self.assertEqual(timing.first_exceedance() is not None, exceeded)
+
+    def test_observation_wait_edges_exclude_slow_trace_writes_on_return_and_raise(self):
+        for description, seconds, elapsed, raises in [("application ready", 60, 60, False),
+                                                      ("native action", 8, 8, False),
+                                                      ("native action", 8, 8.000001, False),
+                                                      ("native action", 8, 24, True)]:
+            with self.subTest(description=description, elapsed=elapsed, raises=raises):
+                timing = diagnostic.Timing()
+                if description != "application ready": timing.ready = 0
+                clock = [10]
+                def emit(*args, **kwargs): clock[0] += 100
+                def wait(*args, **kwargs):
+                    self.assertEqual(kwargs["seconds"], 60 if description == "application ready" else 24)
+                    clock[0] += elapsed
+                    if raises: raise TimeoutError("controlled observation timeout")
+                    return "observed"
+                with patch.object(desktop, "wait", wait), \
+                     patch.object(desktop.time, "monotonic", side_effect=lambda: clock[0]):
+                    def observe():
+                        return desktop.observe_desktop(lambda: True, description, seconds,
+                            app=SimpleNamespace(pid=42, poll=lambda: None), trace=SimpleNamespace(emit=emit),
+                            observation={}, errors=[], timing=timing)
+                    if raises:
+                        with self.assertRaisesRegex(TimeoutError, "controlled observation timeout"): observe()
+                    else: self.assertEqual(observe(), "observed")
+                self.assertEqual(timing.records[0]["started_monotonic_ms"], 110000)
+                self.assertEqual(timing.records[0]["ended_monotonic_ms"], round((110+elapsed)*1000))
+                self.assertEqual(timing.first_exceedance() is not None, elapsed > seconds)
+
+    def test_app_watchdog_uses_arm_disarm_instead_of_ready_or_late_teardown(self):
+        for elapsed, exceeded in [(79999, False), (80000, False), (80000.001, True), (80001, True)]:
+            with self.subTest(elapsed=elapsed), tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory)
+                events = [e for e in self.evidence(destination) if e["type"] != "watchdog-disarmed"]
+                # Ready logging is later than arming; child reaping is much later
+                # than disarming. Neither is a watchdog edge.
+                events[0].update(time=20000, lifecycleArmedAtMs=10000)
+                for i, event in enumerate(events[1:-1], 1):
+                    event["time"] = 20000 + i * 1000
+                disarmed = dict(events[-3], type="watchdog-disarmed", time=200000,
+                                lifecycleDisarmedAtMs=10000+elapsed)
+                events.insert(-2, disarmed)
+                events[-2]["time"], events[-1]["time"] = 300000, 310000
+                for i, event in enumerate(events, 1): event["seq"] = i
+                (destination / "events.jsonl").write_text("".join(json.dumps(e)+"\n" for e in events))
+                with patch.object(diagnostic, "cleanup", return_value=dict(application=False)):
+                    result = diagnostic.write_receipt(destination)
+                self.assertEqual(result["status"], "completed")
+                self.assertEqual(result["canonical_lifetime_crossed_in_app_events"], exceeded)
+                self.assertAlmostEqual(result["application_watchdog"]["actual_elapsed_ms"], elapsed)
+                first = result["first_app_event_beyond_canonical_lifetime"]
+                self.assertEqual(first["type"] if first else None, "watchdog-disarmed" if exceeded else None)
+                self.assertIsNone(result["first_canonical_exceedance"])
+
+    def test_outer_wait_records_return_or_raise_before_owned_cleanup(self):
+        desktop.ROOT.joinpath("work").mkdir(exist_ok=True)
+        for elapsed, raises in [(179.999, False), (180, False), (180.000001, False), (180.001, False), (360, True)]:
+            with self.subTest(elapsed=elapsed, raises=raises), tempfile.TemporaryDirectory(dir=desktop.ROOT / "work") as directory:
+                root = Path(directory)
+                canonical, output = root / "canonical", root / "diagnostic"
+                canonical.mkdir()
+                binary = self.canonical(canonical)
+                (root / "compiler.json").write_text("{}")
+                clock = [100.0]
+                @contextmanager
+                def owned(command, **kwargs):
+                    if command[0] == "dbus-run-session":
+                        def wait(timeout):
+                            self.assertEqual(timeout, 360)
+                            clock[0] += elapsed
+                            if raises: raise subprocess.TimeoutExpired(command, timeout)
+                            return 0
+                        try: yield SimpleNamespace(pid=42, wait=wait, returncode=1 if raises else 0)
+                        finally: clock[0] += 200  # Process group teardown after wait.
+                    else:
+                        yield SimpleNamespace(pid=41)
+                original_read = Path.read_text
+                def read(path, *args, **kwargs):
+                    if path.as_posix().endswith("/etc/os-release"): return "display-free OS"
+                    return original_read(path, *args, **kwargs)
+                args = SimpleNamespace(output=str(output), backend="x11", scale=1, binary=str(binary),
+                    lifecycle_diagnostic=True, canonical_output=str(canonical), live_scale=False,
+                    allocation_negatives=False, expect_allocation_failure=None)
+                with patch.object(desktop, "owned", owned), \
+                     patch.object(desktop, "x11_window_manager", return_value=nullcontext()), \
+                     patch.object(desktop, "wait_display"), \
+                     patch.object(desktop, "run", return_value=SimpleNamespace(stdout="fixture")), \
+                     patch.object(desktop.os, "uname", return_value=SimpleNamespace(machine="x86_64"), create=True), \
+                     patch.object(Path, "read_text", read), \
+                     patch.object(desktop.time, "monotonic", side_effect=lambda: clock[0]):
+                    if raises:
+                        with self.assertRaises(subprocess.TimeoutExpired): desktop.launch(args)
+                    else: desktop.launch(args)
+                budget = json.loads((output / "driver-budget.json").read_text())
+                self.assertEqual(budget["ended_monotonic_ms"], round((100+elapsed)*1000))
+                self.assertEqual(budget["cleanup_finished_monotonic_ms"], round((300+elapsed)*1000))
+                self.evidence(output)
+                with patch.object(diagnostic, "cleanup", return_value=dict(application=False)):
+                    result = diagnostic.write_receipt(output)
+                self.assertEqual(result["first_canonical_exceedance"] is not None, elapsed > 180)
+
+    def evidence(self, destination):
+        events = receipt("x11")
+        for i, event in enumerate(events): event["time"] = i * 2000
+        events[0]["lifecycleArmedAtMs"] = 0
+        disarmed = dict(events[-3], type="watchdog-disarmed", lifecycleDisarmedAtMs=events[-3]["time"])
+        events.insert(-2, disarmed)
+        for i, event in enumerate(events, 1): event["seq"] = i
+        captures = [dict(surface="1:2", slot=0, session=1, scaleFactor=1,
+                         sha256="a"*64, bytes=1024, width=760, height=650, colors=16),
+                    dict(surface="1:3", slot=1, session=2, scaleFactor=1,
+                         sha256="b"*64, bytes=1024, width=760, height=650, colors=16)]
+        for name, data in [("captures.json", captures), ("application-exit.json", 0),
+                           ("driver-exit.json", 0), ("diagnostic-timing.json", dict(observations=[], lifetime={}, first_exceedance=None))]:
+            (destination / name).write_text(json.dumps(data))
+        (destination / "events.jsonl").write_text("".join(json.dumps(e)+"\n" for e in events))
+        return events
+
+    def test_diagnostic_completion_requires_real_validator_exit_and_cleanup_and_never_writes_pass(self):
+        for defect in [None, "reopen", "chooser-result", "watchdog-arm", "watchdog-disarmed", "deadline", "exit", "driver-exit", "cleanup", "pixels", "folder", "ownership", "launcher"]:
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory)
+                events = self.evidence(destination)
+                if defect in ["reopen", "chooser-result", "watchdog-disarmed"]:
+                    events = [e for e in events if e["type"] != defect]
+                if defect == "watchdog-arm": events[0].pop("lifecycleArmedAtMs")
+                if defect == "deadline": events.append(dict(type="deadline", pid=42, seq=len(events)+1, time=240000))
+                if defect == "folder": next(e for e in events if e["type"] == "chooser-result")["folder"] = None
+                if defect == "ownership": events[-1]["pid"] = 99
+                for i, event in enumerate(events, 1): event["seq"] = i
+                (destination / "events.jsonl").write_text("".join(json.dumps(e)+"\n" for e in events))
+                if defect == "exit": (destination / "application-exit.json").write_text("91")
+                if defect == "driver-exit": (destination / "driver-exit.json").write_text("1")
+                if defect == "pixels": (destination / "captures.json").write_text("[]")
+                with patch.object(diagnostic, "cleanup", return_value={"app": defect == "cleanup"}):
+                    diagnostic.write_receipt(destination, "launcher cleanup failed" if defect == "launcher" else None)
+                result = json.loads((destination / "LIFECYCLE-DIAGNOSTIC.json").read_text())
+                self.assertEqual(result["status"], "completed" if defect is None else "failed")
+                self.assertIs(result["release_acceptance"], False)
+                self.assertFalse((destination / "PASS.json").exists())
+                if defect != "watchdog-arm": self.assertTrue(result["canonical_lifetime_crossed_in_app_events"])
+                self.assertEqual(result["original_deadlines_seconds"], dict(action=8, ready=60, application=80, outer=180))
+
+    def test_diagnostic_does_not_modify_original_failed_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            canonical = root / "canonical"
+            canonical.mkdir()
+            self.canonical(canonical)
+            (canonical / "FAIL.txt").write_text("original application deadline")
+            before = {p.name: p.read_bytes() for p in canonical.iterdir()}
+            output = root / "diagnostic"
+            output.mkdir()
+            self.evidence(output)
+            with patch.object(diagnostic, "cleanup", return_value=dict(application=False)):
+                diagnostic.write_receipt(output)
+            self.assertEqual({p.name: p.read_bytes() for p in canonical.iterdir()}, before)
+
+    def test_failed_diagnostic_receipt_or_launcher_cannot_return_success(self):
+        for launch_fails in [False, True]:
+            with self.subTest(launch_fails=launch_fails), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                canonical, output = root / "canonical", root / "diagnostic"
+                canonical.mkdir()
+                binary = self.canonical(canonical)
+                (root / "compiler.json").write_text(json.dumps(dict(target="linux-x64", gcStress=True)))
+                def launch(args):
+                    output.mkdir()
+                    self.evidence(output)
+                    if launch_fails: raise RuntimeError("original launcher failure")
+                    (output / "captures.json").write_text("[]")
+                with patch.dict(desktop.os.environ, dict(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted"), clear=True), \
+                     patch("sys.argv", ["desktop.py", "launch", "--backend", "x11", "--scale", "1", "--binary", str(binary),
+                         "--output", str(output), "--lifecycle-diagnostic", "--canonical-output", str(canonical)]), \
+                     patch("ctypes.CDLL") as libc, patch.object(desktop.signal, "signal"), \
+                     patch.object(desktop, "launch", launch), patch.object(desktop.os, "umask"), \
+                     patch.object(diagnostic, "cleanup", return_value=dict(application=False)):
+                    libc.return_value.prctl.return_value = 0
+                    with self.assertRaisesRegex(RuntimeError if launch_fails else AssertionError,
+                                                "original launcher failure" if launch_fails else "failed lifecycle diagnostic"):
+                        desktop.main()
+                result = json.loads((output / "LIFECYCLE-DIAGNOSTIC.json").read_text())
+                self.assertEqual(result["status"], "failed")
+                self.assertFalse((output / "PASS.json").exists())
+
+
+class Workflow(unittest.TestCase):
+    def test_matrix_setup_and_regression_and_diagnostic_have_independent_bounded_allowances(self):
+        source = (Path(__file__).resolve().parents[3] / ".github/workflows/gui-desktop.yml").read_text()
+        job = source.split("    desktop:\n")[1].split("    xtest-input:")[0]
+        job_minutes = int(re.search(r"^        timeout-minutes: (\d+)$", job, re.M)[1])
+        steps = re.split(r"(?=^            - )", job, flags=re.M)[1:]
+        def allowance(name):
+            step = next(s for s in steps if name in s.splitlines()[0])
+            return int(re.search(r"^              timeout-minutes: (\d+)$", step, re.M)[1])
+        setup = allowance("Install native desktop and test-only automation")
+        physical = allowance("Isolated native window, input, chooser, progress and lifecycle receipts")
+        diagnostic_minutes = allowance("Separate full lifecycle diagnostic")
+        self.assertEqual((setup, physical, diagnostic_minutes, job_minutes), (35, 20, 8, 80))
+        # Setup may consume its entire cold-download allowance. Even a failed
+        # full physical run still leaves the six-minute driver diagnostic plus
+        # startup/cleanup and 17 minutes for checkout/build and both uploads.
+        self.assertGreater(setup, 20)
+        self.assertGreaterEqual(diagnostic_minutes * 60, diagnostic.DIAGNOSTIC["outer"] + 120)
+        self.assertGreaterEqual(job_minutes - setup - physical - diagnostic_minutes, 17)
+        self.assertEqual(diagnostic.ORIGINAL, dict(action=8, ready=60, application=80, outer=180))
+
+    def test_diagnostic_artifact_cannot_supply_canonical_acceptance_or_hide_failure(self):
+        source = (Path(__file__).resolve().parents[3] / ".github/workflows/gui-desktop.yml").read_text()
+        job = source.split("    desktop:\n")[1].split("    xtest-input:")[0]
+        self.assertNotIn("continue-on-error", job)
+        self.assertIn("timeout-minutes: 20", job)
+        self.assertIn("name: gui-desktop-x11-1-on-lifecycle-diagnostic", job)
+        self.assertIn("!work/gui-evidence/x11-1-on-lifecycle-diagnostic/**", job)
+        self.assertIn("--allocation-negatives", job)
+        self.assertIn("matrix.gc == 'on'", job)
+        self.assertEqual(job.count("--lifecycle-diagnostic --canonical-output"), 1)
+
+    def test_xtest_setup_has_separate_allowance_and_real_test_remains_five_minutes(self):
+        source = (Path(__file__).resolve().parents[3] / ".github/workflows/gui-desktop.yml").read_text()
+        job = source.split("    xtest-input:\n")[1].split("    desktop-service-diagnostic:")[0]
+        self.assertIn("        timeout-minutes: 28", job)
+        install, test = job.split("            - name: Stationary, moving, identity and focus delivery at both scales\n")
+        self.assertIn("              timeout-minutes: 20", install)
+        self.assertIn("              timeout-minutes: 5", test)
+        self.assertIn("xtest_click.py work/gui-evidence/xtest-input/receipts.json", test)
+
+
+if __name__ == "__main__": unittest.main()

@@ -288,6 +288,8 @@ function finishDemo() {
         clearInterval(timer);
         clearInterval(observations);
         clearTimeout(deadline);
+        const lifecycleDisarmedAtMs = performance.now();
+        trace("watchdog-disarmed", { lifecycleDisarmedAtMs });
         child.kill();
         Promise.resolve().then(() => trace("normal-exit"));
     }, 400);
@@ -419,9 +421,17 @@ const observations = setInterval(() => {
         }
     }
 }, 150);
+// Only the separately identified hosted diagnostic sets this token. Canonical
+// runners clear it explicitly; the default and release watchdog stay at 80 s.
+const lifecycleBudgetMs =
+    process.env.NONA_GUI_ACCEPTANCE === "1" &&
+    process.env.NONA_GUI_LIFECYCLE_DIAGNOSTIC === "x11-1-forced"
+        ? 240000
+        : 80000;
+const lifecycleArmedAtMs = performance.now();
 const deadline = setTimeout(() => {
     trace("deadline");
     process.exitCode = 91;
     finishDemo();
-}, 80000);
-trace("ready", { child: child.pid });
+}, lifecycleBudgetMs);
+trace("ready", { child: child.pid, lifecycleBudgetMs, lifecycleArmedAtMs });

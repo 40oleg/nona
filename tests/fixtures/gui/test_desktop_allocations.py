@@ -361,7 +361,7 @@ class NativeLaunch(unittest.TestCase):
                     active.append(token)
                     displays.append(token)
                     scale[0] = 1  # Fresh --scale=1 compositor
-                    try: yield SimpleNamespace()
+                    try: yield SimpleNamespace(pid=100 + len(displays))
                     finally: active.remove(token)
                 else:
                     commands.append(command)
@@ -377,7 +377,7 @@ class NativeLaunch(unittest.TestCase):
                     def wait(timeout):
                         self.assertEqual(timeout, 180)
                         return 1 if fail_production and fault is None else 0
-                    yield SimpleNamespace(wait=wait)
+                    yield SimpleNamespace(pid=200 + len(commands), wait=wait)
             original_read = Path.read_text
             def read(path, *args, **kwargs):
                 if path.as_posix().endswith("/etc/os-release"): return "controlled display-free OS"
@@ -391,7 +391,7 @@ class NativeLaunch(unittest.TestCase):
                  patch.object(Path, "read_text", read):
                 args = SimpleNamespace(output=directory, backend="wayland", scale=1, binary="work/app/desktop",
                                        module="work/weston-input.so", live_scale=True, allocation_negatives=True,
-                                       expect_allocation_failure=None)
+                                       expect_allocation_failure=None, lifecycle_diagnostic=False)
                 if fail_production:
                     with self.assertRaisesRegex(AssertionError, "desktop driver failed"): driver.launch(args)
                 else: driver.launch(args)
