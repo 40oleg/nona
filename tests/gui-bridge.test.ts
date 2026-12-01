@@ -506,6 +506,14 @@ console.log(Object.freeze(proxy)===proxy,calls.join(','));
 const d=Object.getOwnPropertyDescriptor(target,'value');
 let rejected=false;try{proxy.value=2;}catch(e){rejected=e instanceof TypeError;}
 console.log(d.value,d.writable,d.enumerable,d.configurable,Object.isFrozen(target),rejected);
+let reads=0;
+Object.defineProperty(globalThis,'__nonaGuiCopy',{configurable:true,get(){reads++;return 17;}});
+function readPrivateName(){return __nonaGuiCopy;}
+console.log(readPrivateName(),readPrivateName(),reads);
+delete globalThis.__nonaGuiCopy;
+console.log(typeof __nonaGuiCopy);
+try{readPrivateName();}catch(e){console.log(e instanceof ReferenceError);}
+{const __nonaGuiFreeze=23;console.log(__nonaGuiFreeze);}
 `;
         const result = runGuiProbe(probeProgram(text, false));
         assert.equal(result.error, undefined);

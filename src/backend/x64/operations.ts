@@ -33,6 +33,7 @@ import {
 import { emitSwitchTable } from "./switch-table.js";
 import { emitFastSite, type SiteFrame } from "./method-sites.js";
 import { emitNameCheck } from "./name-checks.js";
+import { emitGlobalRead } from "./global-reads.js";
 import { emitStringIndexSite } from "./string-index-site.js";
 import type { Assembler, Mem, Condition, Reg, Xmm } from "./assembler.js";
 import type { NamedFragment, UnwindFunction } from "../machine/model.js";
@@ -1567,39 +1568,15 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     break;
                 }
                 case "readGlobalProperty": {
-                    const primitive = context.privateGlobal;
-                    if (primitive?.name === op.name) {
-                        a.mov("rax", 5);
-                        a.store(value(op.dest), "rax");
-                        a.lea("rax", { rip: primitive.target });
-                        a.store(payload(op.dest), "rax");
-                        break;
-                    }
-                    // Prelude code is shared by every program and cannot know which
-                    // names a script declares, so only user code gets the fast path.
-                    const prelude = fn.id.startsWith("js.regexpVm."),
-                        notBinding =
-                            !prelude &&
-                            !globalProperties.some((p) => p.name === op.name);
-                    pointer("rcx", op.dest);
-                    a.lea("rdx", { rip: literal(op.name) });
-                    a.mov(
-                        "r8",
-                        (op.allowMissing ? 1 : 0) | (notBinding ? 2 : 0),
+                    emitGlobalRead(
+                        a,
+                        op,
+                        context,
+                        fn.id,
+                        value,
+                        payload,
+                        pointer,
                     );
-                    if (notBinding) {
-                        const cache = "gc." + fragments.length;
-                        fragments.push({
-                            name: cache,
-                            section: ".data",
-                            alignment: 8,
-                            bytes: new Uint8Array(16),
-                            fixups: [],
-                            symbols: {},
-                        });
-                        a.lea("r9", { rip: cache });
-                        a.call("rt.readGlobalCached");
-                    } else a.call("rt.readGlobalProperty");
                     break;
                 }
                 case "realmFunction": {

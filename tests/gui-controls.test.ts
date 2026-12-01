@@ -942,6 +942,85 @@ test("GUI control viewport follows retained scroll/clip bounds without replacing
     w.dispose();
 });
 
+function constructionPublicationSource(publicFreeze = false, overhead = false) {
+    assert.equal(
+        guiWrapper.split("globalThis.guiFreezeProperties").length - 1,
+        2,
+    );
+    const wrapper = publicFreeze
+        ? guiWrapper.replaceAll("globalThis.guiFreezeProperties", "undefined")
+        : guiWrapper;
+    return `${wrapper}
+const stat=globalThis.guiControlStat;
+${overhead ? "const emptyBefore=stat(96);console.log('counter-overhead',stat(96)-emptyBefore);" : ""}
+const before=stat(96);
+let reads='';
+const a=new Element('entry',{get text(){reads+='a';return 'Run';}});
+const b=new Element('text',{get text(){reads+='b';return 'Status';},font:'gui-assets/Abel-Regular.ttf',fontFamily:'Abel',fontSize:20,lineHeight:26});
+console.log('construction',stat(96)-before,reads);
+const snapshot=a.properties,other=b.properties;
+a.update({text:'Start'});
+console.log('snapshots',Object.isFrozen(snapshot),Object.isFrozen(other),snapshot.text,a.properties.text,other.text,snapshot!==other,snapshot.padding===a.properties.padding);
+const nativeBefore=stat(96);
+acceptControlState(a,{code:5,text:''});const empty=state(a).props.text;
+acceptControlState(a,{code:5,text:'日本語 é 🐈'});
+const nativeWork=stat(96)-nativeBefore,publicationBefore=stat(96),published=a.properties;
+console.log('publication',stat(96)-publicationBefore);
+console.log('native',nativeWork,empty==='',snapshot.text==='Run',published.text==='日本語 é 🐈',Object.isFrozen(published));
+`;
+}
+
+function constructionPublicationResult(stdout: string) {
+    const match = stdout.match(
+        /^construction (\d+) ab\nsnapshots true true Run Start Status true true\npublication (\d+)\nnative (\d+) true true true true\n$/,
+    );
+    assert.ok(match, stdout);
+    const counts = [Number(match[1]), Number(match[2]), Number(match[3])];
+    assert.ok(counts.every(Number.isSafeInteger), stdout);
+    return counts;
+}
+
+test(
+    "GUI snapshot publication bounds ordinary allocated blocks against public freeze",
+    { skip: !canRunGuiProbe },
+    (t) => {
+        const allocations: number[][] = [];
+        for (const publicFreeze of [false, true]) {
+            const program = guiControlProbe(
+                    constructionPublicationSource(publicFreeze, true),
+                    false,
+                ),
+                counter = program.fragments
+                    .find((f) => f.name === "gui.controlStat.code")!
+                    .fixups.find((f) => f.target === "rt.gcEpoch")!;
+            let blocks: number[] = [];
+            for (const target of ["rt.blocks", "rt.gcEpoch"]) {
+                counter.target = target;
+                const result = runGuiProbe(program);
+                assert.equal(result.error, undefined, result.stdout);
+                assert.equal(result.status, 0, result.stderr + result.stdout);
+                assert.match(result.stdout, /^counter-overhead 0\n/);
+                const counts = constructionPublicationResult(
+                    result.stdout.replace(/^counter-overhead 0\n/, ""),
+                );
+                t.diagnostic(
+                    JSON.stringify({ publicFreeze, counter: target, counts }),
+                );
+                if (target === "rt.blocks") blocks = counts;
+                else assert.deepEqual(counts, [0, 0, 0]);
+            }
+            allocations.push(blocks);
+        }
+        const bound = (counts: number[]) =>
+            assert.ok(
+                counts[1]! < 80,
+                "allocated blocks per snapshot publication: " + counts[1],
+            );
+        bound(allocations[0]!);
+        assert.throws(() => bound(allocations[1]!), assert.AssertionError);
+    },
+);
+
 for (const gcStress of [false, true]) {
     test(
         `GUI controls label repaint bounds cumulative managed work (GC stress ${gcStress})`,
@@ -1108,41 +1187,24 @@ const before=stat(96);`;
         `GUI construction defers snapshot work until publication (GC stress ${gcStress})`,
         { skip: !canRunGuiProbe },
         (t) => {
-            const source = `${guiWrapper}
-const stat=globalThis.guiControlStat,before=stat(96);
-let reads='';
-const a=new Element('entry',{get text(){reads+='a';return 'Run';}});
-const b=new Element('text',{get text(){reads+='b';return 'Status';},font:'gui-assets/Abel-Regular.ttf',fontFamily:'Abel',fontSize:20,lineHeight:26});
-console.log('construction',stat(96)-before,reads);
-const snapshot=a.properties,other=b.properties;
-a.update({text:'Start'});
-console.log('snapshots',Object.isFrozen(snapshot),Object.isFrozen(other),snapshot.text,a.properties.text,other.text,snapshot!==other,snapshot.padding===a.properties.padding);
-const nativeBefore=stat(96);
-acceptControlState(a,{code:5,text:''});const empty=state(a).props.text;
-acceptControlState(a,{code:5,text:'日本語 é 🐈'});
-const nativeWork=stat(96)-nativeBefore,publicationBefore=stat(96),published=a.properties;
-console.log('publication',stat(96)-publicationBefore);
-console.log('native',nativeWork,empty==='',snapshot.text==='Run',published.text==='日本語 é 🐈',Object.isFrozen(published));
-`;
+            const source = constructionPublicationSource();
             const result = runGuiProbe(guiControlProbe(source, gcStress));
             assert.equal(result.error, undefined, result.stdout);
             assert.equal(result.status, 0, result.stderr + result.stdout);
-            const match = result.stdout.match(
-                /^construction (\d+) ab\nsnapshots true true Run Start Status true true\npublication (\d+)\nnative (\d+) true true true true\n$/,
-            );
-            assert.ok(match, result.stdout);
+            const [construction, publication, native] =
+                constructionPublicationResult(result.stdout);
             t.diagnostic(result.stdout.trim());
             // Two real property bags, including the sample's font fields.
             // Eagerly freezing unobserved constructor state used 7330 GCs.
-            assert.ok(Number(match[1]) < 4000, result.stdout);
+            assert.ok(construction! < 4000, result.stdout);
             assert.ok(
-                Number(match[3]) < 400,
+                native! < 400,
                 "unpublished native edits must not freeze every property: " +
                     result.stdout,
             );
             assert.ok(
-                Number(match[2]) < 80,
-                "publishing the private plain bag must avoid public descriptor objects: " +
+                publication! < 80,
+                "GC epochs for publishing the private plain bag must avoid public descriptor objects: " +
                     result.stdout,
             );
         },

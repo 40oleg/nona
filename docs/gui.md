@@ -2339,6 +2339,74 @@ GC-epoch runs collected zero times in those intervals. These are allocation
 and CPU probes, not Linux GTK or physical-input latency results. The original
 forced-GC desktop and full matrix deadlines remain hosted acceptance gates.
 
+#### Packet and publication regression units
+
+The [Linux check for `5ee576f6`](https://github.com/40oleg/nona/actions/runs/46544789962/job/142292622125)
+failed two independent checks: `src/backend/x64/operations.ts` was 128,126 bytes
+against its unchanged 127,598-byte allowance, and the packet regression applied
+allocation-sized limits to GC epochs. Global-read emission now lives in the
+focused `global-reads.ts` emitter; trusted module provenance is still established
+in `codegen.ts`, while ordinary reads retain JS global lookup and cache semantics.
+
+The packet CPU fixture flattens `gui-elements`, `gui-layout`, `gui-scene` and
+`gui` on **both** hosts. `guiProbe` attaches `guiCopySceneBytes` directly to
+`rt.arrayBufferCopy.fn.code`; `guiControlStat(96)` reads `rt.gcEpoch`, including
+on Linux. It does not read an allocation counter. That hosted forced-GC run
+recorded 2,559 epochs for `log-matched`, 2,533 for `log-shifted` and 10,010 for
+the count mismatch. Its ordinary run recorded zero epochs. The
+[earlier `537cca67` check](https://github.com/40oleg/nona/actions/runs/46530906718/job/142244401624)
+recorded 10,329 epochs for its pre-existing `log-line-count` scenario. The extra
+retained updates change the later scenario's starting state, so these two
+mismatch counts are not a matched before/after measurement. All epoch and elapsed
+observations remain separate from the allocation guard; both GC modes still run
+hosted, with their full packet byte receipts.
+
+The ordinary regression uses the existing resize probe's measurement pattern:
+compile without forced GC, run the same executable with the test-only counter
+reference targeting `rt.blocks`, then retarget that reference to `rt.gcEpoch`
+and require **every measured interval** to have zero epochs. Sweep replaces
+`rt.blocks` with `rt.markedBlocks`; a stressed live-block delta therefore cannot
+count all allocations. An empty callback checks measurement overhead separately.
+The fixture clock is fixed for this allocation comparison only, as in the resize
+probe; it supplies no elapsed-time or physical-input evidence.
+
+Windows x64 measurements on the six-update desktop packet fixture are allocated
+blocks **per complete `element.update` operation**, including publication:
+
+| Operation                                                       | Former `.set` path | Private copy | Bound |
+| --------------------------------------------------------------- | -----------------: | -----------: | ----: |
+| `log-matched`                                                   |                 47 |           25 |   <40 |
+| `log-shifted`                                                   |                 47 |           25 |   <40 |
+| `log-line-count`, including discarded reuse and full relocation |                181 |          159 |  <175 |
+
+Each corresponding epoch interval is zero; the empty measurement allocates zero
+blocks. The test-only old path restores exactly `packet.set(previous)` and
+`raw.set(encoded, record.start)` in the retained branch. Each original numeric
+bound passes the private copy and independently rejects the same operation with
+that optimization disabled. All six resulting packets must also match the old
+path byte for byte. These totals belong to this fixture, not the separate
+38 → 16 and 198 → 176 workloads above. Source tests separately retain shifted LF
+and Unicode offsets, count mismatch, fallback, rollback and snapshot/FIFO checks.
+
+The contemporaneous publication `<80` check already measures **epochs** correctly:
+the hosted Linux run recorded 36, so that check and the existing construction
+`<4000` and native-edit `<400` epoch budgets remain unchanged. A separate ordinary
+comparison on that same construction/edit/publication fixture measures 392 → 31
+allocated blocks per snapshot publication, with zero epochs and zero empty-counter
+overhead. Disabling the private freeze selects the existing public `Object.freeze`
+fallback and fails a separate `<80` **allocated-block** guard. This is distinct
+from the sample listener's 418 → 33 snapshot workload above.
+
+Local compiled verification selects one exact ordinary test name (or an explicit
+`GC false` / `GC stress false` variant), with concurrency 1. Shared-prefix selectors
+can admit forced or native variants and are unsuitable for these local claims,
+including during review. Additional source-only cases likewise use exact names.
+This repair has Windows ordinary CPU evidence and Linux compile/attachment and
+historical hosted evidence; new Linux allocation and forced-GC acceptance results
+remain hosted gates. The earlier broad-controls reflow invocation is excluded
+from these measurements. Physical deadlines, real loads, queue ordering and
+stress settings are unchanged.
+
 The `5ee576f6` [desktop run](https://github.com/40oleg/nona/actions/runs/46544790042)
 passes the 187-test bridge, including real chooser and exit paths, but both
 canonical X11 forced-GC scale rows and the independent diagnostic fail their

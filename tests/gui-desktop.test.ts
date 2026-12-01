@@ -31,18 +31,31 @@ packetApp.data(Buffer.from(history + "\n"));
 const desktopPackets = [initialPacket, packetApp.packet];
 const packetInputs = desktopPackets.map((p) => new Uint8Array(p.buffer));
 
-function desktopPacketSource() {
+function desktopPacketSource(legacyCopy = false, allocationProbe = false) {
     // One compiled process observes both sizes and all six retained updates.
     // Binary fixture reads and correctness receipts are outside the intervals.
     // The retained scene has the sample's fixed-height status and 28-line log;
     // the full application's setup/cold callbacks/desktop checks stay separate.
+    let wrapper = guiWrapper;
+    if (legacyCopy) {
+        // Exact pre-5ee576f6 operations, in the same retained branch. Keep the
+        // candidate, scans, Unicode offsets, fallback and publication unchanged.
+        const copies =
+            /copySceneBytes\(\s*previous.buffer,\s*packet.buffer,\s*previous.byteOffset,\s*previous.byteLength,\s*0,?\s*\);\s*copySceneBytes\(\s*encoded.buffer,\s*packet.buffer,\s*encoded.byteOffset,\s*encoded.length,\s*record.start,?\s*\);/g;
+        assert.equal([...wrapper.matchAll(copies)].length, 1);
+        wrapper = wrapper.replace(
+            copies,
+            "packet.set(previous); raw.set(encoded, record.start);",
+        );
+    }
     return `import {readFileSync} from 'node:fs';
 import {Buffer} from 'node:buffer';
-${guiWrapper}
+${wrapper}
 globalThis.__nonaIoLoop=()=>{};
 const stat=globalThis.guiControlStat;
 let sink;
-function measure(name,fn){const n=stat(96),at=performance.now();fn();const elapsed=performance.now()-at,collections=stat(96)-n;console.log('packet-cost',name,'collections',collections,'elapsed-ms',elapsed);}
+function measure(name,fn){const n=stat(96),at=performance.now();fn();const elapsed=performance.now()-at,delta=stat(96)-n;console.log('packet-cost',name,'${allocationProbe ? "counter-delta" : "collections"}',delta,'elapsed-ms',elapsed);}
+${allocationProbe ? "measure('counter-overhead',()=>{});" : ""}
 function hex(view){return Buffer.from(view.buffer,view.byteOffset,view.byteLength).toString('hex');}
 function checkCopy(name,copy,previous){console.log('packet-copy',name,copy.byteLength===previous.byteLength,copy.buffer!==previous.buffer,hex(copy));}
 function inspectPacket(index){
@@ -112,7 +125,7 @@ test("GUI desktop packet fixture retains real initial and 28-line scene contents
     );
 });
 
-function assertPacketResult(stdout: string, gcStress = false) {
+function assertPacketResult(stdout: string, allocationProbe = false) {
     const hexPackets = packetInputs.map((p) => Buffer.from(p).toString("hex"));
     const sizes = [...stdout.matchAll(/^packet-bytes (\d+)$/gm)].map((row) =>
         Number(row[1]),
@@ -212,9 +225,15 @@ function assertPacketResult(stdout: string, gcStress = false) {
     }
     const costs = [
         ...stdout.matchAll(
-            /^packet-cost (\S+) collections (\d+) elapsed-ms (\S+)$/gm,
+            /^packet-cost (\S+) (collections|counter-delta) (\d+) elapsed-ms (\S+)$/gm,
         ),
     ];
+    assert.equal(
+        costs.length,
+        stdout.split("\n").filter((line) => line.startsWith("packet-cost "))
+            .length,
+        "reject malformed or unexpected counter receipts",
+    );
     const operations = [
         "numeric-constructor",
         "buffer-view-constructor",
@@ -227,6 +246,7 @@ function assertPacketResult(stdout: string, gcStress = false) {
     assert.deepEqual(
         costs.map((row) => row[1]),
         [
+            ...(allocationProbe ? ["counter-overhead"] : []),
             ...operations,
             ...operations,
             "status-growth",
@@ -239,24 +259,14 @@ function assertPacketResult(stdout: string, gcStress = false) {
         stdout,
     );
     for (const row of costs) {
-        assert.ok(Number.isSafeInteger(Number(row[2])), stdout);
+        assert.equal(row[2], allocationProbe ? "counter-delta" : "collections");
+        assert.ok(Number.isSafeInteger(Number(row[3])), stdout);
         assert.ok(
-            Number.isFinite(Number(row[3])) && Number(row[3]) >= 0,
+            Number.isFinite(Number(row[4])) && Number(row[4]) >= 0,
             stdout,
         );
-        if (gcStress && ["log-matched", "log-shifted"].includes(row[1]!))
-            assert.ok(
-                Number(row[2]) < 40,
-                "packed copy must bypass general typed-set preparation: " +
-                    row[0],
-            );
-        if (gcStress && row[1] === "log-line-count")
-            assert.ok(
-                Number(row[2]) < 175,
-                "count mismatch includes the discarded candidate and complete relocation: " +
-                    row[0],
-            );
     }
+    return costs.map((row) => ({ name: row[1]!, count: Number(row[3]) }));
 }
 
 test("GUI desktop packet cost source preserves complete bytes and retained updates", () => {
@@ -283,7 +293,14 @@ test("GUI desktop packet cost source preserves complete bytes and retained updat
             return 0;
         },
     });
-    assertPacketResult(output.join("\n"));
+    const stdout = output.join("\n");
+    assertPacketResult(stdout);
+    for (const invalid of [
+        stdout.replace("collections 0 elapsed-ms", "collections -1 elapsed-ms"),
+        stdout.replace("elapsed-ms 0", "elapsed-ms NaN"),
+        stdout + "\npacket-cost unexpected collections 0 elapsed-ms 0",
+    ])
+        assert.throws(() => assertPacketResult(invalid), assert.AssertionError);
 });
 
 test("GUI window fixture starts its lifecycle deadline after synchronous initialization", () => {
@@ -550,11 +567,88 @@ window.dispose();`;
     },
 );
 
+test(
+    "GUI desktop packet copies bound ordinary allocated blocks against the old path",
+    { skip: !canRunGuiProbe },
+    (t) => {
+        const allocations: Map<string, number>[] = [];
+        let packetReceipts: string[] | undefined;
+        for (const legacyCopy of [false, true]) {
+            const program = guiControlProbe(
+                    desktopPacketSource(legacyCopy, true),
+                    false,
+                    { fixedClock: true },
+                ),
+                counter = program.fragments
+                    .find((f) => f.name === "gui.controlStat.code")!
+                    .fixups.find((f) => f.target === "rt.gcEpoch")!;
+            let blocks: ReturnType<typeof assertPacketResult> = [];
+            // Like the captured resize probe: retarget just the counter in the
+            // identical ordinary executable. Never interpret a stressed live
+            // block delta as allocations; sweep resets blocks to survivors.
+            for (const target of ["rt.blocks", "rt.gcEpoch"]) {
+                counter.target = target;
+                const result = runGuiProbe(program, packetInputs);
+                assert.equal(result.error, undefined, result.stdout);
+                assert.equal(result.status, 0, result.stderr + result.stdout);
+                const rows = assertPacketResult(result.stdout, true);
+                const receipts = result.stdout
+                    .split("\n")
+                    .filter((line) => line.startsWith("packet-update "));
+                if (packetReceipts) assert.deepEqual(receipts, packetReceipts);
+                else packetReceipts = receipts;
+                t.diagnostic(
+                    JSON.stringify({ legacyCopy, counter: target, rows }),
+                );
+                if (target === "rt.blocks") blocks = rows;
+                else
+                    assert.ok(
+                        rows.every((r) => r.count === 0),
+                        "every matched ordinary interval must be collection-free",
+                    );
+            }
+            const counts = new Map(blocks.map((r) => [r.name, r.count]));
+            assert.equal(counts.get("counter-overhead"), 0);
+            allocations.push(counts);
+        }
+        for (const [name, limit] of [
+            ["log-matched", 40],
+            ["log-shifted", 40],
+            ["log-line-count", 175],
+        ] as const) {
+            const bound = (counts: Map<string, number>) =>
+                assert.ok(
+                    counts.get(name)! < limit,
+                    name +
+                        " allocated blocks per complete update: " +
+                        counts.get(name),
+                );
+            bound(allocations[0]!);
+            // Each bound rejects the same operation with the optimization
+            // disabled, including discarded reuse plus mismatch relocation.
+            assert.throws(() => bound(allocations[1]!), assert.AssertionError);
+            assert.ok(allocations[0]!.get(name)! < allocations[1]!.get(name)!);
+        }
+    },
+);
+
 for (const gcStress of [false, true]) {
     test(`GUI desktop packet cost source compiles without execution (GC ${gcStress})`, () => {
         // Compile/link the very same composition used for native measurements.
         // No local executable, timing substitute or second measurement matrix.
         const program = guiControlProbe(desktopPacketSource(), gcStress);
+        assert.ok(
+            program.fragments
+                .find((f) => f.name === "gui.test.guiCopySceneBytes")!
+                .fixups.some((f) => f.target === "rt.arrayBufferCopy.fn.code"),
+            "the flattened fixture must attach the production byte-copy primitive on both hosts",
+        );
+        assert.ok(
+            program.fragments
+                .find((f) => f.name === "gui.controlStat.code")!
+                .fixups.some((f) => f.target === "rt.gcEpoch"),
+            "the hosted forced-GC observation must remain the epoch counter",
+        );
         assert.ok(
             program.fragments.some((f) => f.name === "rt.hexEncode.code"),
             "full-byte receipts need the native encoder, avoiding managed per-byte GC work",
@@ -671,7 +765,9 @@ for (const gcStress of [false, true]) {
                     .filter((s) => /^(packet-cost|packet-bytes) /.test(s))
                     .join("\n"),
             );
-            assertPacketResult(result.stdout, gcStress);
+            // Epochs remain an independent hosted observation in both modes;
+            // forced safepoints are not allocated blocks or byte-copy work.
+            assertPacketResult(result.stdout);
         },
     );
     test(
