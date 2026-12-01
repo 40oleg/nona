@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Recover repeated temporary Pages link failures with up to five delayed
+  full-site Lychee passes within a ten-minute recovery deadline, retaining
+  verified same-job successes and every report. Require matching occurrence
+  totals and a genuine successful verdict; propagate cancellation, invalid
+  reports, hard failures and exhausted recovery limits.
+  ([#685](https://github.com/40oleg/nona/issues/685))
+
 - Recover transient Pages link-check HTTP 502/503/504 failures with one delayed
   full-site Lychee replay using only fresh same-job cache successes. Retain both
   reports and require a complete successful pass before publication.
