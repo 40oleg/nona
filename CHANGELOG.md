@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Restore the captured WeakMap lookup through `Reflect.apply` in the shared
+  stream prelude, using the exact tested `stream.js` from `e5d9bcdf` while keeping
+  readable/writable state threading and the GUI and child-process fixes.
+  The [same-host Linux comparison](https://github.com/40oleg/nona/actions/runs/46746313449/artifacts/15540671325)
+  reduced canonical fetch discard RSS growth from 8,764 KiB (fail) to 6,460 KiB
+  (pass), against the unchanged 8,192 KiB allowance; all retain-all controls
+  discriminated. Remove the temporary comparison workflow now that its evidence
+  is pinned. Canonical hosted fetch acceptance, full forced-GC desktop timing
+  and the other release requirements remain outstanding
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Keep the desktop example's real stdout child alive through reopen, pending
   chooser disposal and drain at its unchanged flushed 100 ms cadence. Replace
   its 900-record cutoff with owner-PID and broken-pipe exit safeguards, retaining

@@ -347,13 +347,26 @@ Stream constructors and process standard I/O are initialized on first use. Readi
 Internal stream work reuses the stream's private state object across helper calls
 and queued callbacks. Flow, pressure and destruction flags are still read when
 used, including after user callbacks; public `read`, `push` and event delivery
-retain their normal dispatch. The private lookup uses the captured WeakMap
-intrinsic even if application code replaces its prototype methods. Reentrancy
+retain their normal dispatch. The private lookup invokes the startup-captured
+`WeakMap.prototype.get` through the captured `Reflect.apply`, even if application
+code replaces those methods. Reentrancy
 and ordering coverage lives in
 [`tests/stream-source.test.ts`](../tests/stream-source.test.ts); the ordinary
 compiled mixed-pipe control in
 [`tests/child-process-work.test.ts`](../tests/child-process-work.test.ts) counts
 complete allocations through callback, tick, Promise and timer work.
+
+The [same-host Linux fetch comparison for PR #671](https://github.com/40oleg/nona/actions/runs/46746313449/artifacts/15540671325)
+isolated the private own-property/direct WeakMap lookup change in `stream.js`:
+RSS growth was 8,764 KiB unchanged (fail), 6,460 KiB restoring only `stream.js`
+(pass), 8,676 KiB restoring only readable/writable helpers (fail), and 6,596 KiB
+restoring all three (pass), against the unchanged 8,192 KiB allowance. All four
+retain-all controls discriminated. The repair restores the exact `stream.js`
+blob from `e5d9bcdf0b6699269f763e05d48d7fb0643fa9e1`, including its original
+end of file, while preserving readable/writable state threading, initialized
+state rules, callback dispatch and the GUI and child-process fixes. The
+canonical [hosted fetch acceptance](../tests/fetch.test.ts) remains required;
+full forced-GC desktop timing and the other release requirements remain open.
 
 Private Web-stream rejection bookkeeping marks owned Promises handled without constructing discarded species Promises. Piping without an abort signal does not allocate an unused cancellation Promise.
 
