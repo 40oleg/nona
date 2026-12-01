@@ -461,7 +461,8 @@ export class Window {
         const prepared =
             result.attachments && result.attachmentsSource === this._attached;
         const attached = prepared ? result.attachments : new Map();
-        result.controls = result.packet ? result.controlBounds : [];
+        result.controls =
+            result.packet || result.writer ? result.controlBounds : [];
         if (!prepared)
             for (let i = 0; i < result.controlBounds.length; i++) {
                 serviceScene();
@@ -515,27 +516,37 @@ export class Window {
                             clip.y + clip.height,
                         ) - y,
                     );
-                result.controls.push({
-                    op: 10 + kind,
-                    args: [
-                        s.id,
-                        epoch,
-                        bounds.x,
-                        bounds.y,
-                        bounds.width,
-                        bounds.height,
-                        p.checked ? 1 : 0,
-                        p.enabled ? 1 : 0,
-                        s.revision,
-                        x,
-                        y,
-                        width,
-                        height,
-                    ],
-                    text: p.text,
-                    family: p.accessibleName || p.text,
-                    font: "",
-                });
+                const args = [
+                    s.id,
+                    epoch,
+                    bounds.x,
+                    bounds.y,
+                    bounds.width,
+                    bounds.height,
+                    p.checked ? 1 : 0,
+                    p.enabled ? 1 : 0,
+                    s.revision,
+                    x,
+                    y,
+                    width,
+                    height,
+                ];
+                if (result.writer)
+                    result.writer.push(
+                        10 + kind,
+                        args,
+                        p.text,
+                        p.accessibleName || p.text,
+                        "",
+                    );
+                else
+                    result.controls.push({
+                        op: 10 + kind,
+                        args,
+                        text: p.text,
+                        family: p.accessibleName || p.text,
+                        font: "",
+                    });
             }
         let candidate =
             result.packet &&

@@ -482,7 +482,7 @@ export function emitGc(
         a.call("rt.elementsTrace");
         a.load("rcx", slot(40));
         a.load("rcx", { base: "rcx", disp: O.properties });
-        a.call("rt.gcMarkPointer");
+        a.call("rt.gcMarkProperty");
         // A shaped object (shapes.ts): its inline slots, and the out-of-line
         // value list in ObjectLayout.keys (traced as a value list).
         {
@@ -703,10 +703,9 @@ export function emitGc(
         a.jmp(loop);
         a.label(done);
     });
-    b.fn("rt.gcTraceProperty", 56, (a) => {
-        a.store(slot(40), "rcx");
-        a.load("rcx", { base: "rcx", disp: P.next });
-        a.call("rt.gcMarkPointer");
+    const tracePropertyValues = (
+        a: import("../backend/machine/context.js").Assembler,
+    ) => {
         a.load("rcx", slot(40));
         a.load("rcx", { base: "rcx", disp: P.key });
         a.call("rt.gcMarkPointer");
@@ -727,6 +726,81 @@ export function emitGc(
             a.call("rt.gcMarkPointer");
             a.label(skip);
         }
+    };
+    // Static builtin nodes have no heap header. Their successors can include
+    // managed nodes, which enter the normal grey list through gcMarkPointer.
+    b.fn("rt.gcTraceProperty", 56, (a) => {
+        a.store(slot(40), "rcx");
+        a.load("rcx", { base: "rcx", disp: P.next });
+        a.call("rt.gcMarkPointer");
+        tracePropertyValues(a);
+    });
+    const markProperty = (
+        a: import("../backend/machine/context.js").Assembler,
+        done: string,
+    ) => {
+        a.load("r10", { base: "rax", disp: H.marked });
+        a.load("r11", { rip: "rt.gcEpoch" });
+        a.cmp("r10", "r11");
+        a.jcc("e", done);
+        a.store({ base: "rax", disp: H.marked }, "r11");
+        // Charge the allocator's exact size, as gcMarkPointer does. Property
+        // metadata cannot be a WeakMap/WeakSet key, so it needs no pending wake.
+        a.load("r10", { base: "rax", disp: H.bytes });
+        a.add("r10", H.size + 15);
+        a.and("r10", -16);
+        a.load("r11", { rip: "rt.markedBytes" });
+        a.add("r11", "r10");
+        a.store({ rip: "rt.markedBytes" }, "r11");
+        a.load("r11", { rip: "rt.markedBlocks" });
+        a.add("r11", 1);
+        a.store({ rip: "rt.markedBlocks" }, "r11");
+    };
+    // ObjectLayout.properties is also an exact property payload or a static
+    // builtin node. No JS/allocator entry occurs during this bounded traversal.
+    b.fn("rt.gcMarkProperty", 56, (a) => {
+        const done = a.unique("done");
+        a.store(slot(40), "rcx");
+        a.call("rt.propertyHeader");
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        markProperty(a, done);
+        a.load("rcx", slot(40));
+        a.call("rt.gcTracePropertyChain");
+        a.label(done);
+    });
+    // Only the managed grey-list dispatcher enters here. A next link in the
+    // same 64 KiB granule necessarily belongs to the same managed mapping:
+    // mappings occupy whole aligned granules and cannot share one with static
+    // builtin storage. Cross-granule links still prove mapping membership.
+    b.fn("rt.gcTracePropertyChain", 56, (a) => {
+        const trace = a.unique("trace"),
+            done = a.unique("done"),
+            boundary = a.unique("boundary"),
+            header = a.unique("header");
+        a.store(slot(40), "rcx");
+        a.label(trace);
+        tracePropertyValues(a);
+        // An already marked successor is already traced or queued elsewhere.
+        a.load("rcx", slot(40));
+        a.load("rcx", { base: "rcx", disp: P.next });
+        a.test("rcx", "rcx");
+        a.jcc("e", done);
+        a.load("rax", slot(40));
+        a.xor("rax", "rcx");
+        a.shr("rax", 16);
+        a.store(slot(40), "rcx");
+        a.jcc("ne", boundary);
+        a.lea("rax", { base: "rcx", disp: -H.size });
+        a.jmp(header);
+        a.label(boundary);
+        a.call("rt.propertyHeader");
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        a.label(header);
+        markProperty(a, done);
+        a.jmp(trace);
+        a.label(done);
     });
     // A rope (strings.ts) points at its two halves; the right one is 0 once
     // the rope has been flattened.
@@ -1515,7 +1589,7 @@ export function emitGc(
             environment = a.unique("environment");
         a.cmp("r10", HeapKind.property);
         a.jcc("ne", cell);
-        a.call("rt.gcTraceProperty");
+        a.call("rt.gcTracePropertyChain");
         a.jmp(mark);
         a.label(cell);
         a.cmp("r10", HeapKind.cell);

@@ -2731,6 +2731,83 @@ ordinary replay records zero collections across all eleven intervals. The fixtur
 thresholds and zero-collection checks for all eleven intervals remain unchanged. These
 ordinary checks establish correctness and work bounds, not forced-GC latency.
 
+### First Settings at the 674-line physical boundary
+
+The `6ceeca56` X11 2× forced diagnostic (job `142679885332`) reached ready in
+31.477 s, scroll in 3.399 s and resize in 7.054 s, then missed the unchanged
+8 s Settings deadline. The shortcut reached managed code at 674 stdout lines.
+Relative to the Settings wait, delivery began at +1.616 s, render at +1.909 s,
+and scene construction ran from +1.982 to +7.559 s. That scene interval contains
+17,282 collections taking 5.571 of its 5.577 s, about 322 µs per collection.
+These are enclosing spans; they must not be added to their nested operations.
+
+The [separate exact replay](../tests/helpers/gui-desktop-replay.ts) preserves
+161 observations and 26 stdout callbacks from that diagnostic. It includes the
+actual first subtree replacement, return, resize, subsequent stdout and cold
+initialization. The previous 152-observation/24-callback replay remains a separate
+calibration. Executed-function profiling finds ten scene visits on first Settings,
+18 extent calls and ten `fullSceneSpan` calls. Visit's 642 exclusive statement
+steps are part of its 5,435 inclusive steps; the two counts are not additive.
+Command writing, geometry and span lookup still execute for this actual scene.
+
+First visits now avoid entering closure factories for constant leaf/aggregate
+sizes, keep fixed placement arrays directly, and give simple variable placement
+only the captured inputs it needs. Only the exact default numeric constraints
+and positive-zero padding share stateless sizing functions. Other constraints,
+signed zero, intrinsic dimensions and generic container kinds keep their exact
+arithmetic and independently valid rules. The cache lifetime remains the private
+immutable plan. When replacement children have identical private sizing rules,
+an unchanged parent may reuse its aggregate sizing rules. This comparison
+distinguishes signed zero without calling a replaceable public comparator;
+the replacement plan retains current children and rebuilds placement. Edits
+still invalidate ancestor certificates, and failed candidates cannot mutate
+old plans, frames or submitted packets.
+
+The isolated ordinary allocator regression with private sizing-rule reuse measures
+first Settings at 580→449 completed allocations and cold setup at 2396→2161.
+Total runtime/module initialization through cold open falls from 9965 to 9790
+allocations, excluding a transfer of work before the setup snapshot. The
+[regression](../tests/gui-first-settings.test.ts) requires at most 450 first-Settings
+allocations and retains the baseline cold/setup bounds.
+
+A separate operation-boundary profile of the preceding layout revision records
+20908→20808 executed IR operations and 21158→21054 possible forced collection
+boundaries on first Settings. That revision, before private sizing-rule reuse,
+recorded 470 first-Settings, 2178 cold-setup and 9795 startup allocations. These
+IR/boundary counts have not been remeasured for the sizing-rule reuse revision.
+The repair reduces collection and allocation work; these profiles do not establish
+physical latency. The unchanged 683-line acceptance replay retains all effects
+and fresh-layout oracles. On that preceding revision it recorded 542 invalidation
+allocations, 461 first-Settings allocations, 462 return allocations and zero
+collections across all eleven intervals on ordinary Windows.
+Linux job `142679884863` previously collected once at invalidation on `6ceeca56`;
+positive Linux proof remains pending, since collection phase timing can differ.
+
+One explicit collection immediately before first-Settings scene construction
+isolates the collector's work with counters read both immediately before and
+after the call. On the same graph, the original tracer and direct property-chain
+tracer each mark 8,712 blocks / 1,160,912 bytes. Dynamic assembler-operation counts
+fall 1,778,899→1,440,348 (19.0%); general block lookups fall 12,105→7,684 (36.5%).
+These units count executed assembler API operations, not elapsed time or CPU
+instructions. Property metadata cannot be a weak key; its key and all tagged
+fields still use the ordinary strong/ephemeron tracing. The narrower pointer
+provenance and unchanged accounting are specified in
+[runtime memory](runtime-memory.md) and [property tracing](object-model.md#property-tracing).
+Startup-inclusive counters are not isolated collection measurements.
+This CPU replay replaces the OS child/GTK edges; its root graph and operation
+counts do not measure Linux's physical per-collection latency.
+
+The [focused checks](../tests/gui-first-settings.test.ts) compare every compiled
+scene/control receipt with an independent ordinary result, retain old submitted
+packets, and compare survivor accounting with the original collector. Existing
+rollback, Unicode, intrinsic/fractional, unknown-kind and root-replacement checks
+remain in force. Actual 1×/2× X11 and Wayland acceptance, forced validation and
+the exact Linux zero-collection gate remain hosted requirements. The canonical
+Wayland Settings observations at 7.703/7.259 s ended at the watchdog before the
+folder result; they do not establish complete desktop acceptance. Workload,
+startup-to-second-dialog deadline, collection/service schedules and notification
+ordering are unchanged.
+
 ### Integrated controls failure and allocator attribution
 
 The original [integrated `e5d9bcdf` bridge job](https://github.com/40oleg/nona/actions/runs/46619015864/job/142543517493),

@@ -5,7 +5,7 @@ import { Assembler } from "../src/backend/x64/assembler.js";
 import { linkHost } from "./helpers/program.js";
 import { emitRuntime } from "../src/runtime/index.js";
 import { runNative } from "./helpers/native.js";
-import { lex } from "../src/frontend/lexer.js";
+import { lex, collectSourceUsage } from "../src/frontend/lexer.js";
 import { parse } from "../src/frontend/parser.js";
 import { bind } from "../src/frontend/binder.js";
 import { lower } from "../src/ir/lower.js";
@@ -19,6 +19,14 @@ import {
     ArrayBufferKind,
     ArrayBufferLayout as B,
 } from "../src/runtime/array-buffer-layout.js";
+import {
+    ObjectLayout as O,
+    PropertyLayout as P,
+} from "../src/runtime/object-layout.js";
+import { CellTag } from "../src/runtime/environment-layout.js";
+import { prependFunctionBuiltin } from "../src/runtime/function-builtin.js";
+import { compileModuleToIR } from "../src/compiler.js";
+import { resolve } from "node:path";
 
 function native(body: (a: Assembler) => void): void {
     const r = emitRuntime(),
@@ -362,6 +370,200 @@ test("static prototypes retain dynamic properties after all Value roots disappea
         a.call("rt.collect");
         equal(a, "rt.blocks", 0);
     }));
+
+test("property chains retain every edge across granules, queued aliases, static tails and collection epochs", () =>
+    native((a) => {
+        a.lea("rcx", { rip: "test.roots" });
+        a.mov("rdx", 0);
+        a.mov("r8", 0);
+        a.call("rt.newObject");
+        // Separate interior string allocations are retained only through
+        // value/key/getter/setter edges. The tracer must visit all three Values,
+        // regardless of whether JS could invoke the tagged fields as accessors.
+        for (const offset of [48, 72, 80, 88]) {
+            a.mov("rcx", 256);
+            a.call("rt.alloc");
+            a.add("rax", 80);
+            a.store({ base: "rsp", disp: offset }, "rax");
+        }
+        a.lea("rax", { rip: "rt.functionPrototype.name" });
+        a.store({ base: "rsp", disp: 56 }, "rax");
+        a.mov("rax", 0);
+        a.store({ base: "rsp", disp: 64 }, "rax");
+        const build = a.unique("build");
+        a.label(build);
+        a.mov("rcx", P.size);
+        a.call("rt.alloc");
+        a.mov("r10", HeapKind.property);
+        a.store({ base: "rax", disp: H.kind - H.size }, "r10");
+        a.load("r10", { base: "rsp", disp: 56 });
+        a.store({ base: "rax", disp: P.next }, "r10");
+        a.store({ base: "rsp", disp: 56 }, "rax");
+        a.load("r10", { base: "rsp", disp: 48 });
+        a.store({ base: "rax", disp: P.key }, "r10");
+        for (const [i, offset] of [P.value, P.getter, P.setter].entries()) {
+            a.load("r10", { base: "rsp", disp: 72 + i * 8 });
+            a.mov("r11", 4);
+            a.store({ base: "rax", disp: offset }, "r11");
+            a.store({ base: "rax", disp: offset + 8 }, "r10");
+        }
+        a.load("r10", { base: "rsp", disp: 64 });
+        a.add("r10", 1);
+        a.store({ base: "rsp", disp: 64 }, "r10");
+        const noAlias = a.unique("noAlias");
+        a.cmp("r10", 600);
+        a.jcc("ne", noAlias);
+        a.store({ rip: "test.roots", addend: 24 }, "rax");
+        a.mov("r11", CellTag);
+        a.store({ rip: "test.roots", addend: 16 }, "r11");
+        a.label(noAlias);
+        a.cmp("r10", 1200);
+        a.jcc("b", build);
+        a.load("r10", { rip: "test.roots", addend: 8 });
+        a.store({ base: "r10", disp: O.properties }, "rax");
+        for (let epoch = 0; epoch < 2; epoch++) {
+            a.call("rt.collect");
+            equal(a, "rt.blocks", 1205);
+            equal(a, "rt.markedBlocks", 1205);
+            // 1200 property cells + one object (112 bytes each), and four
+            // 256-byte raw payloads charged as 304 bytes including headers.
+            equal(a, "rt.markedBytes", 1201 * 112 + 4 * 304);
+            equal(a, "rt.liveBytes", 1201 * 112 + 4 * 304);
+            a.load("rax", { base: "rsp", disp: 56 });
+            a.mov("r9", 1200);
+            const check = a.unique("check");
+            a.label(check);
+            a.load("r10", { base: "rax", disp: H.marked - H.size });
+            a.load("r11", { rip: "rt.gcEpoch" });
+            a.cmp("r10", "r11");
+            a.jcc("ne", "test.fail");
+            a.load("rax", { base: "rax", disp: P.next });
+            a.sub("r9", 1);
+            a.jcc("ne", check);
+            a.lea("r10", { rip: "rt.functionPrototype.name" });
+            a.cmp("rax", "r10");
+            a.jcc("ne", "test.fail");
+        }
+        a.mov("rax", 0);
+        a.store({ rip: "test.roots" }, "rax");
+        a.store({ rip: "test.roots", addend: 16 }, "rax");
+        a.call("rt.collect");
+        equal(a, "rt.blocks", 0);
+    }));
+
+test("typed property header lookup crosses a page-map tombstone and excludes static nodes", () =>
+    native((a) => {
+        a.mov("rcx", P.size);
+        a.call("rt.alloc");
+        a.mov("r10", HeapKind.property);
+        a.store({ base: "rax", disp: H.kind - H.size }, "r10");
+        a.store({ base: "rsp", disp: 48 }, "rax");
+        a.mov("rdx", "rax");
+        a.shr("rdx", 16);
+        a.shl("rdx", 16);
+        a.load("r8", { rip: "rt.chunkTable" });
+        a.load("r9", { rip: "rt.chunkCapacity" });
+        a.sub("r9", 1);
+        a.mov("r10", 0);
+        const find = a.unique("find"),
+            found = a.unique("found"),
+            empty = a.unique("empty"),
+            moved = a.unique("moved");
+        a.label(find);
+        a.mov("rax", "r10");
+        a.mov("r11", 24);
+        a.imul("rax", "r11");
+        a.add("rax", "r8");
+        a.load("r11", { base: "rax" });
+        a.cmp("r11", "rdx");
+        a.jcc("e", found);
+        a.add("r10", 1);
+        a.cmp("r10", "r9");
+        a.jcc("be", find);
+        a.jmp("test.fail");
+        a.label(found);
+        a.store({ base: "rsp", disp: 56 }, "rax");
+        // Move this valid entry to the first empty probe slot after it and
+        // leave a tombstone in its former slot. Its lookup must pass that slot.
+        a.label(empty);
+        a.add("r10", 1);
+        a.and("r10", "r9");
+        a.mov("rax", "r10");
+        a.mov("r11", 24);
+        a.imul("rax", "r11");
+        a.add("rax", "r8");
+        a.load("r11", { base: "rax" });
+        a.test("r11", "r11");
+        a.jcc("e", moved);
+        a.jmp(empty);
+        a.label(moved);
+        a.load("rdx", { base: "rsp", disp: 56 });
+        for (const offset of [0, 8, 16]) {
+            a.load("r11", { base: "rdx", disp: offset });
+            a.store({ base: "rax", disp: offset }, "r11");
+        }
+        a.mov("r11", -1);
+        a.store({ base: "rdx" }, "r11");
+        a.incrementMemory({ rip: "rt.chunkUsed" });
+        a.load("rcx", { base: "rsp", disp: 48 });
+        a.call("rt.propertyHeader");
+        a.load("r10", { base: "rsp", disp: 48 });
+        a.sub("r10", H.size);
+        a.cmp("rax", "r10");
+        a.jcc("ne", "test.fail");
+        for (const name of ["rt.functionPrototype.name", null]) {
+            if (name) a.lea("rcx", { rip: name });
+            else a.mov("rcx", 0);
+            a.call("rt.propertyHeader");
+            a.test("rax", "rax");
+            a.jcc("ne", "test.fail");
+        }
+    }));
+
+test("dictionary property edges preserve object and symbol weak keys and typed storage across explicit collections", () => {
+    const source = `
+const table=new WeakMap(), members=new WeakSet(), holder={};
+let object={key:1}, getter=function(){return 17;}, setter=function(v){}, symbol=Symbol('only property key');
+for(const [key,label] of [[object,'object'],[getter,'getter'],[setter,'setter'],[symbol,'symbol']]){table.set(key,{label});members.add(key);}
+Object.defineProperty(holder,'value',{value:object,configurable:true});
+Object.defineProperty(holder,'accessor',{get:getter,set:setter,configurable:true});
+holder[symbol]='symbol property';holder.typed=new Uint8Array([197,23]);
+object=null;getter=null;setter=null;symbol=null;
+for(let i=0;i<2;i++){
+ globalThis.collectProperties();
+ const d=Object.getOwnPropertyDescriptor(holder,'accessor'),s=Reflect.ownKeys(holder).find(k=>typeof k==='symbol');
+ for(const key of [holder.value,d.get,d.set,s])console.log(table.get(key).label,members.has(key));
+ console.log(holder.typed[0],holder.typed[1],holder[s],holder.accessor);
+}
+`;
+    const { result: ir, usage } = collectSourceUsage(() =>
+        compileModuleToIR(source, resolve("property-probe.mjs")),
+    );
+    const program = generate(ir, { link: usage }),
+        b = new RuntimeBuilder();
+    b.bundle = program;
+    prependFunctionBuiltin(
+        b,
+        "test.collectProperties",
+        "collectProperties",
+        0,
+        "rt.globalObject",
+    );
+    b.fn("test.collectProperties.code", 56, (a) => {
+        a.store({ base: "rsp", disp: 40 }, "rcx");
+        a.call("rt.collect");
+        a.load("rcx", { base: "rsp", disp: 40 });
+        a.mov("rax", 0);
+        a.store({ base: "rcx" }, "rax");
+    });
+    const result = runNative(linkHost(program));
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(
+        result.stdout.toString(),
+        runOracle(source.replace("globalThis.collectProperties();", "")).stdout,
+    );
+});
 
 for (const source of [
     'function build(n){let a={x:""+n};if(n){a.next=build(n-1);}return a;}let a=build(20);let sum=0;while(a){sum+=+a.x;a=a.next;}console.log(sum);',

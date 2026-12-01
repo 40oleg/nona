@@ -1,0 +1,1070 @@
+[
+    {
+        "seq": 1,
+        "type": "ready",
+        "lines": 0
+    },
+    {
+        "seq": 2,
+        "type": "timer",
+        "lines": 0
+    },
+    {
+        "seq": 3,
+        "type": "promise",
+        "lines": 0
+    },
+    {
+        "seq": 4,
+        "type": "surface",
+        "lines": 0,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 5,
+        "type": "control-allocation",
+        "lines": 0,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 6,
+        "type": "resize",
+        "lines": 0,
+        "width": 760,
+        "height": 650
+    },
+    {
+        "seq": 7,
+        "type": "scale",
+        "lines": 0,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 8,
+        "type": "stdout",
+        "lines": 24
+    },
+    {
+        "seq": 9,
+        "type": "timer",
+        "lines": 24
+    },
+    {
+        "seq": 10,
+        "type": "promise",
+        "lines": 24
+    },
+    {
+        "seq": 11,
+        "type": "surface",
+        "lines": 24,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 12,
+        "type": "pointerdown",
+        "lines": 24,
+        "name": "Run service",
+        "keyval": 1,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 13,
+        "type": "focus",
+        "lines": 24,
+        "name": "Run service",
+        "keyval": 0,
+        "text": "",
+        "checked": false
+    },
+    {
+        "seq": 14,
+        "type": "pointerup",
+        "lines": 24,
+        "name": "Run service"
+    },
+    {
+        "seq": 15,
+        "type": "activate",
+        "lines": 24,
+        "name": "Run service",
+        "keyval": 0,
+        "text": "",
+        "checked": false
+    },
+    {
+        "seq": 16,
+        "type": "state",
+        "lines": 24,
+        "text": "Actions: 1 · gateway"
+    },
+    {
+        "seq": 17,
+        "type": "stdout",
+        "lines": 74
+    },
+    {
+        "seq": 18,
+        "type": "timer",
+        "lines": 74
+    },
+    {
+        "seq": 19,
+        "type": "promise",
+        "lines": 74
+    },
+    {
+        "seq": 20,
+        "type": "surface",
+        "lines": 74,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 21,
+        "type": "focus",
+        "lines": 74,
+        "name": "Service name",
+        "keyval": 0,
+        "text": "",
+        "checked": false
+    },
+    {
+        "seq": 22,
+        "type": "stdout",
+        "lines": 124
+    },
+    {
+        "seq": 23,
+        "type": "timer",
+        "lines": 124
+    },
+    {
+        "seq": 24,
+        "type": "promise",
+        "lines": 124
+    },
+    {
+        "seq": 25,
+        "type": "surface",
+        "lines": 124,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 26,
+        "type": "keydown",
+        "lines": 124,
+        "name": "Service name",
+        "keyval": 65289,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 27,
+        "type": "focus",
+        "lines": 124,
+        "name": "Run service",
+        "keyval": 0,
+        "text": "",
+        "checked": false
+    },
+    {
+        "seq": 28,
+        "type": "keydown",
+        "lines": 124,
+        "name": "Run service",
+        "keyval": 65293,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 29,
+        "type": "stdout",
+        "lines": 149
+    },
+    {
+        "seq": 30,
+        "type": "timer",
+        "lines": 149
+    },
+    {
+        "seq": 31,
+        "type": "promise",
+        "lines": 149
+    },
+    {
+        "seq": 32,
+        "type": "surface",
+        "lines": 149,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 33,
+        "type": "activate",
+        "lines": 149,
+        "name": "Run service",
+        "keyval": 0,
+        "text": "",
+        "checked": false
+    },
+    {
+        "seq": 34,
+        "type": "state",
+        "lines": 149,
+        "text": "Actions: 2 · gateway"
+    },
+    {
+        "seq": 35,
+        "type": "stdout",
+        "lines": 169
+    },
+    {
+        "seq": 36,
+        "type": "timer",
+        "lines": 169
+    },
+    {
+        "seq": 37,
+        "type": "promise",
+        "lines": 169
+    },
+    {
+        "seq": 38,
+        "type": "surface",
+        "lines": 169,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 39,
+        "type": "keydown",
+        "lines": 169,
+        "name": "Run service",
+        "keyval": 32,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 40,
+        "type": "activate",
+        "lines": 169,
+        "name": "Run service",
+        "keyval": 0,
+        "text": "",
+        "checked": false
+    },
+    {
+        "seq": 41,
+        "type": "state",
+        "lines": 169,
+        "text": "Actions: 3 · gateway"
+    },
+    {
+        "seq": 42,
+        "type": "stdout",
+        "lines": 192
+    },
+    {
+        "seq": 43,
+        "type": "timer",
+        "lines": 192
+    },
+    {
+        "seq": 44,
+        "type": "promise",
+        "lines": 192
+    },
+    {
+        "seq": 45,
+        "type": "surface",
+        "lines": 192,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 46,
+        "type": "keydown",
+        "lines": 192,
+        "name": "Run service",
+        "keyval": 65505,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 47,
+        "type": "keydown",
+        "lines": 192,
+        "name": "Run service",
+        "keyval": 65056,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 48,
+        "type": "focus",
+        "lines": 192,
+        "name": "Service name",
+        "keyval": 0,
+        "text": "",
+        "checked": false
+    },
+    {
+        "seq": 49,
+        "type": "stdout",
+        "lines": 218
+    },
+    {
+        "seq": 50,
+        "type": "timer",
+        "lines": 218
+    },
+    {
+        "seq": 51,
+        "type": "promise",
+        "lines": 218
+    },
+    {
+        "seq": 52,
+        "type": "surface",
+        "lines": 218,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 53,
+        "type": "keydown",
+        "lines": 218,
+        "name": "Service name",
+        "keyval": 65367,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 54,
+        "type": "stdout",
+        "lines": 237
+    },
+    {
+        "seq": 55,
+        "type": "timer",
+        "lines": 237
+    },
+    {
+        "seq": 56,
+        "type": "promise",
+        "lines": 237
+    },
+    {
+        "seq": 57,
+        "type": "surface",
+        "lines": 237,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 58,
+        "type": "keydown",
+        "lines": 237,
+        "name": "Service name",
+        "keyval": 65507,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 59,
+        "type": "keydown",
+        "lines": 237,
+        "name": "Service name",
+        "keyval": 65505,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 60,
+        "type": "keydown",
+        "lines": 237,
+        "name": "Service name",
+        "keyval": 85,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 61,
+        "type": "keydown",
+        "lines": 237,
+        "name": "Service name",
+        "keyval": 49,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 62,
+        "type": "stdout",
+        "lines": 266
+    },
+    {
+        "seq": 63,
+        "type": "timer",
+        "lines": 266
+    },
+    {
+        "seq": 64,
+        "type": "promise",
+        "lines": 266
+    },
+    {
+        "seq": 65,
+        "type": "surface",
+        "lines": 266,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 66,
+        "type": "keydown",
+        "lines": 266,
+        "name": "Service name",
+        "keyval": 102,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 67,
+        "type": "keydown",
+        "lines": 266,
+        "name": "Service name",
+        "keyval": 52,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 68,
+        "type": "keydown",
+        "lines": 266,
+        "name": "Service name",
+        "keyval": 48,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 69,
+        "type": "keydown",
+        "lines": 266,
+        "name": "Service name",
+        "keyval": 56,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 70,
+        "type": "stdout",
+        "lines": 295
+    },
+    {
+        "seq": 71,
+        "type": "timer",
+        "lines": 295
+    },
+    {
+        "seq": 72,
+        "type": "promise",
+        "lines": 295
+    },
+    {
+        "seq": 73,
+        "type": "surface",
+        "lines": 295,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 74,
+        "type": "keydown",
+        "lines": 295,
+        "name": "Service name",
+        "keyval": 65293,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 75,
+        "type": "input",
+        "lines": 295,
+        "name": "Service name",
+        "keyval": 0,
+        "text": "gateway🐈",
+        "checked": false
+    },
+    {
+        "seq": 76,
+        "type": "stdout",
+        "lines": 317
+    },
+    {
+        "seq": 77,
+        "type": "timer",
+        "lines": 317
+    },
+    {
+        "seq": 78,
+        "type": "promise",
+        "lines": 317
+    },
+    {
+        "seq": 79,
+        "type": "surface",
+        "lines": 317,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 80,
+        "type": "keydown",
+        "lines": 317,
+        "name": "Service name",
+        "keyval": 65507,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 81,
+        "type": "keydown",
+        "lines": 317,
+        "name": "Service name",
+        "keyval": 65505,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 82,
+        "type": "keydown",
+        "lines": 317,
+        "name": "Service name",
+        "keyval": 85,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 83,
+        "type": "keydown",
+        "lines": 317,
+        "name": "Service name",
+        "keyval": 49,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 84,
+        "type": "stdout",
+        "lines": 346
+    },
+    {
+        "seq": 85,
+        "type": "timer",
+        "lines": 346
+    },
+    {
+        "seq": 86,
+        "type": "promise",
+        "lines": 346
+    },
+    {
+        "seq": 87,
+        "type": "surface",
+        "lines": 346,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 88,
+        "type": "stdout",
+        "lines": 362
+    },
+    {
+        "seq": 89,
+        "type": "timer",
+        "lines": 362
+    },
+    {
+        "seq": 90,
+        "type": "promise",
+        "lines": 362
+    },
+    {
+        "seq": 91,
+        "type": "surface",
+        "lines": 362,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 92,
+        "type": "keydown",
+        "lines": 362,
+        "name": "Service name",
+        "keyval": 65307,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 93,
+        "type": "stdout",
+        "lines": 381
+    },
+    {
+        "seq": 94,
+        "type": "timer",
+        "lines": 381
+    },
+    {
+        "seq": 95,
+        "type": "promise",
+        "lines": 381
+    },
+    {
+        "seq": 96,
+        "type": "surface",
+        "lines": 381,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 97,
+        "type": "keydown",
+        "lines": 381,
+        "name": "Service name",
+        "keyval": 120,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 98,
+        "type": "input",
+        "lines": 381,
+        "name": "Service name",
+        "keyval": 0,
+        "text": "gateway🐈x",
+        "checked": false
+    },
+    {
+        "seq": 99,
+        "type": "stdout",
+        "lines": 403
+    },
+    {
+        "seq": 100,
+        "type": "timer",
+        "lines": 403
+    },
+    {
+        "seq": 101,
+        "type": "promise",
+        "lines": 403
+    },
+    {
+        "seq": 102,
+        "type": "surface",
+        "lines": 403,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 103,
+        "type": "stdout",
+        "lines": 419
+    },
+    {
+        "seq": 104,
+        "type": "timer",
+        "lines": 419
+    },
+    {
+        "seq": 105,
+        "type": "promise",
+        "lines": 419
+    },
+    {
+        "seq": 106,
+        "type": "surface",
+        "lines": 419,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 107,
+        "type": "keydown",
+        "lines": 419,
+        "name": "Service name",
+        "keyval": 65361,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 108,
+        "type": "stdout",
+        "lines": 438
+    },
+    {
+        "seq": 109,
+        "type": "timer",
+        "lines": 438
+    },
+    {
+        "seq": 110,
+        "type": "promise",
+        "lines": 438
+    },
+    {
+        "seq": 111,
+        "type": "surface",
+        "lines": 438,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 112,
+        "type": "keydown",
+        "lines": 438,
+        "name": "Service name",
+        "keyval": 65505,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 113,
+        "type": "keydown",
+        "lines": 438,
+        "name": "Service name",
+        "keyval": 65363,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 114,
+        "type": "stdout",
+        "lines": 461
+    },
+    {
+        "seq": 115,
+        "type": "timer",
+        "lines": 461
+    },
+    {
+        "seq": 116,
+        "type": "promise",
+        "lines": 461
+    },
+    {
+        "seq": 117,
+        "type": "surface",
+        "lines": 461,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 118,
+        "type": "keydown",
+        "lines": 461,
+        "name": "Service name",
+        "keyval": 65507,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 119,
+        "type": "keydown",
+        "lines": 461,
+        "name": "Service name",
+        "keyval": 65505,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 120,
+        "type": "keydown",
+        "lines": 461,
+        "name": "Service name",
+        "keyval": 85,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 121,
+        "type": "input",
+        "lines": 461,
+        "name": "Service name",
+        "keyval": 0,
+        "text": "gateway🐈",
+        "checked": false
+    },
+    {
+        "seq": 122,
+        "type": "keydown",
+        "lines": 461,
+        "name": "Service name",
+        "keyval": 55,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 123,
+        "type": "stdout",
+        "lines": 491
+    },
+    {
+        "seq": 124,
+        "type": "timer",
+        "lines": 491
+    },
+    {
+        "seq": 125,
+        "type": "promise",
+        "lines": 491
+    },
+    {
+        "seq": 126,
+        "type": "surface",
+        "lines": 491,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 127,
+        "type": "keydown",
+        "lines": 491,
+        "name": "Service name",
+        "keyval": 56,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 128,
+        "type": "stdout",
+        "lines": 511
+    },
+    {
+        "seq": 129,
+        "type": "timer",
+        "lines": 511
+    },
+    {
+        "seq": 130,
+        "type": "promise",
+        "lines": 511
+    },
+    {
+        "seq": 131,
+        "type": "surface",
+        "lines": 511,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 132,
+        "type": "keydown",
+        "lines": 511,
+        "name": "Service name",
+        "keyval": 65293,
+        "text": "",
+        "checked": true
+    },
+    {
+        "seq": 133,
+        "type": "input",
+        "lines": 511,
+        "name": "Service name",
+        "keyval": 0,
+        "text": "gateway🐈x",
+        "checked": false
+    },
+    {
+        "seq": 134,
+        "type": "stdout",
+        "lines": 533
+    },
+    {
+        "seq": 135,
+        "type": "timer",
+        "lines": 533
+    },
+    {
+        "seq": 136,
+        "type": "promise",
+        "lines": 533
+    },
+    {
+        "seq": 137,
+        "type": "surface",
+        "lines": 533,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 138,
+        "type": "stdout",
+        "lines": 549
+    },
+    {
+        "seq": 139,
+        "type": "timer",
+        "lines": 549
+    },
+    {
+        "seq": 140,
+        "type": "promise",
+        "lines": 549
+    },
+    {
+        "seq": 141,
+        "type": "surface",
+        "lines": 549,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 142,
+        "type": "stdout",
+        "lines": 565
+    },
+    {
+        "seq": 143,
+        "type": "timer",
+        "lines": 565
+    },
+    {
+        "seq": 144,
+        "type": "promise",
+        "lines": 565
+    },
+    {
+        "seq": 145,
+        "type": "surface",
+        "lines": 565,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 146,
+        "type": "activate",
+        "lines": 565,
+        "name": "Scroll log",
+        "keyval": 0,
+        "text": "",
+        "checked": false
+    },
+    {
+        "seq": 147,
+        "type": "scroll",
+        "lines": 565
+    },
+    {
+        "seq": 148,
+        "type": "stdout",
+        "lines": 603
+    },
+    {
+        "seq": 149,
+        "type": "timer",
+        "lines": 603
+    },
+    {
+        "seq": 150,
+        "type": "promise",
+        "lines": 603
+    },
+    {
+        "seq": 151,
+        "type": "surface",
+        "lines": 603,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 152,
+        "type": "stdout",
+        "lines": 623
+    },
+    {
+        "seq": 153,
+        "type": "timer",
+        "lines": 623
+    },
+    {
+        "seq": 154,
+        "type": "promise",
+        "lines": 623
+    },
+    {
+        "seq": 155,
+        "type": "surface",
+        "lines": 623,
+        "width": 820,
+        "height": 700,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 156,
+        "type": "resize",
+        "lines": 623,
+        "width": 820,
+        "height": 700
+    },
+    {
+        "seq": 157,
+        "type": "stdout",
+        "lines": 674
+    },
+    {
+        "seq": 158,
+        "type": "timer",
+        "lines": 674
+    },
+    {
+        "seq": 159,
+        "type": "promise",
+        "lines": 674
+    },
+    {
+        "seq": 160,
+        "type": "surface",
+        "lines": 674,
+        "width": 820,
+        "height": 700,
+        "scaleFactor": 2
+    },
+    {
+        "seq": 161,
+        "type": "shortcut",
+        "lines": 674
+    }
+]

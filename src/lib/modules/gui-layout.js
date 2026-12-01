@@ -83,57 +83,101 @@ function measureRule(s, children, axis, lines) {
     // Keep fixed rules outside the closure-producing function. The managed
     // compiler allocates captured bindings on entry, even for an early return.
     const p = s.props,
-        value = p[axis === 0 ? "width" : "height"];
+        value = p[axis === 0 ? "width" : "height"],
+        min = p[axis === 0 ? "minWidth" : "minHeight"],
+        max = p[axis === 0 ? "maxWidth" : "maxHeight"];
     if (typeof value === "number" || value === "fill") {
-        const min = p[axis === 0 ? "minWidth" : "minHeight"],
-            max = p[axis === 0 ? "maxWidth" : "maxHeight"];
         return value === "fill"
             ? fillMeasureRule(min, max)
             : clamp(value, min, max);
     }
-    return variableMeasureRule(s, children, axis, lines);
-}
-function fillMeasureRule(min, max) {
-    return (available) => clamp(available, min, max);
-}
-function variableMeasureRule(s, children, axis, lines) {
-    const p = s.props,
-        value = p[axis === 0 ? "width" : "height"],
-        min = p[axis === 0 ? "minWidth" : "minHeight"],
-        max = p[axis === 0 ? "maxWidth" : "maxHeight"];
-    if (value === "fill") return (available) => clamp(available, min, max);
     const before = p.padding[axis === 0 ? "3" : "0"],
         after = p.padding[axis === 0 ? "1" : "2"];
     if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle") {
         if (axis === 1) return clamp(36 + (before + after), min, max);
-        const limit = s.kind === "entry" ? 240 : 120;
-        return (available) =>
-            clamp(Math.min(available, limit) + (before + after), min, max);
+        return controlMeasureRule(
+            s.kind === "entry" ? 240 : 120,
+            before + after,
+            min,
+            max,
+        );
     }
     if (s.kind === "text")
         return axis === 0
-            ? (available) =>
-                  clamp(
-                      Math.max(0, available - before - after) +
-                          (before + after),
-                      min,
-                      max,
-                  )
+            ? textMeasureRule(before, after, min, max)
             : clamp(lines * p.lineHeight + (before + after), min, max);
     if (s.kind === "image" || s.kind === "drawing")
         return clamp(0 + (before + after), min, max);
+    return containerMeasureRule(s, children, axis, before, after, min, max);
+}
+// Share only a rule with no captured inputs or mutable state. Constrained fill
+// and intrinsic rules retain their exact private numeric inputs per plan.
+function defaultFill(available) {
+    return clamp(available, 0, 1048576);
+}
+function fillMeasureRule(min, max) {
+    return min === 0 && 1 / min === Infinity && max === 1048576
+        ? defaultFill
+        : constrainedFillMeasureRule(min, max);
+}
+function constrainedFillMeasureRule(min, max) {
+    return (available) => clamp(available, min, max);
+}
+function controlMeasureRule(limit, padding, min, max) {
+    return (available) => clamp(Math.min(available, limit) + padding, min, max);
+}
+function textMeasureRule(before, after, min, max) {
+    return before === 0 &&
+        1 / before === Infinity &&
+        after === 0 &&
+        1 / after === Infinity &&
+        min === 0 &&
+        1 / min === Infinity &&
+        max === 1048576
+        ? defaultTextWidth
+        : paddedTextMeasureRule(before, after, min, max);
+}
+function defaultTextWidth(available) {
+    return clamp(Math.max(0, available - 0 - 0) + (0 + 0), 0, 1048576);
+}
+function paddedTextMeasureRule(before, after, min, max) {
+    return (available) =>
+        clamp(
+            Math.max(0, available - before - after) + (before + after),
+            min,
+            max,
+        );
+}
+function containerMeasureRule(s, children, axis, before, after, min, max) {
     let variable = false;
-    const rules = children.map((c) => {
-            serviceScene();
-            const rule = axis === 0 ? c.width : c.height;
-            if (typeof rule !== "number") variable = true;
-            return rule;
-        }),
+    const rules = [],
         along =
             (axis === 0 && s.kind === "row") ||
             (axis === 1 && s.kind === "column"),
-        gap = Math.max(0, children.length - 1) * p.gap;
-    const evaluate = (available) => {
+        gap = Math.max(0, children.length - 1) * s.props.gap;
+    for (let i = 0; i < children.length; i++) {
+        serviceScene();
+        const c = children[i],
+            rule = axis === 0 ? c.width : c.height;
+        if (typeof rule !== "number") variable = true;
+        rules.push(rule);
+    }
+    // Do not enter a closure factory for a constant aggregate: the compiler
+    // creates captured cells on entry even when no closure escapes.
+    if (!variable) {
+        let size = 0;
+        for (let i = 0; i < rules.length; i++) {
+            serviceScene();
+            const rule = rules[i];
+            size = along ? size + rule : Math.max(size, rule);
+        }
+        if (along) size += gap;
+        return clamp(size + (before + after), min, max);
+    }
+    return variableMeasureRule(rules, along, gap, before, after, min, max);
+}
+function variableMeasureRule(rules, along, gap, before, after, min, max) {
+    return (available) => {
         let size = 0;
         for (let i = 0; i < rules.length; i++) {
             serviceScene();
@@ -147,7 +191,6 @@ function variableMeasureRule(s, children, axis, lines) {
         if (along) size += gap;
         return clamp(size + (before + after), min, max);
     };
-    return variable ? evaluate : evaluate(0);
 }
 
 // Cache the normal layout's exact size/offset pairs. An axis independent of
@@ -197,12 +240,54 @@ function placementRule(s, children, axis, initial, available) {
               rules,
               fills,
           )
-        : fixedPlacementRule(initial);
-}
-function fixedPlacementRule(initial) {
-    return () => initial;
+        : initial;
 }
 function variablePlacementRule(
+    s,
+    children,
+    axis,
+    initial,
+    available,
+    rules,
+    fills,
+) {
+    const p = s.props,
+        along = axis === 0 ? s.kind === "row" : s.kind === "column";
+    if (!fills && (!along || p.justify === "start"))
+        return simplePlacementRule(p, along, initial, available, rules);
+    return filledPlacementRule(
+        s,
+        children,
+        axis,
+        initial,
+        available,
+        rules,
+        fills,
+    );
+}
+function simplePlacementRule(p, along, initial, available, rules) {
+    return (space) => {
+        if (space === available) return initial;
+        const values = [];
+        let cursor = 0;
+        for (let i = 0; i < rules.length; i++) {
+            serviceScene();
+            const rule = rules[i],
+                size = typeof rule === "number" ? rule : rule(space),
+                offset = along
+                    ? cursor
+                    : p.align === "center"
+                      ? Math.max(0, space - size) / 2
+                      : p.align === "end"
+                        ? Math.max(0, space - size)
+                        : 0;
+            values.push(size, offset);
+            if (along) cursor += size + p.gap;
+        }
+        return values;
+    };
+}
+function filledPlacementRule(
     s,
     children,
     axis,
@@ -216,27 +301,6 @@ function variablePlacementRule(
         minName = axis === 0 ? "minWidth" : "minHeight",
         maxName = axis === 0 ? "maxWidth" : "maxHeight",
         gap = Math.max(0, children.length - 1) * p.gap;
-    if (!fills && (!along || p.justify === "start"))
-        return (space) => {
-            if (space === available) return initial;
-            const values = [];
-            let cursor = 0;
-            for (let i = 0; i < rules.length; i++) {
-                serviceScene();
-                const rule = rules[i],
-                    size = typeof rule === "number" ? rule : rule(space),
-                    offset = along
-                        ? cursor
-                        : p.align === "center"
-                          ? Math.max(0, space - size) / 2
-                          : p.align === "end"
-                            ? Math.max(0, space - size)
-                            : 0;
-                values.push(size, offset);
-                if (along) cursor += size + p.gap;
-            }
-            return values;
-        };
     return (space) => {
         if (space === available) return initial;
         const values = [];
@@ -290,6 +354,21 @@ function variablePlacementRule(
         return values;
     };
 }
+function sameMeasureRule(a, b) {
+    return a === b && (a !== 0 || 1 / a === 1 / b);
+}
+function sameMeasureRules(prior, children) {
+    if (prior.length !== children.length) return false;
+    for (let i = 0; i < children.length; i++) {
+        serviceScene();
+        if (
+            !sameMeasureRule(prior[i].width, children[i].width) ||
+            !sameMeasureRule(prior[i].height, children[i].height)
+        )
+            return false;
+    }
+    return true;
+}
 function layoutNode(
     element,
     s,
@@ -307,6 +386,16 @@ function layoutNode(
     // still match. This cache owns no bounds, packet spans or control state;
     // even a failed candidate may safely retain its independently valid rules.
     if (reusable && s.layout && s.layout.props === p) return s.layout;
+    // A replacement child plan may have exactly the same sizing rules. The
+    // parent's aggregate reads only those rules and its own immutable props;
+    // it owns no child frames or child-plan identity. Placement still rebuilds
+    // from current children/constraints, and the new plan keeps those children.
+    const measures =
+        s.layout &&
+        s.layout.props === p &&
+        sameMeasureRules(s.layout.children, children)
+            ? s.layout
+            : null;
     const clipped =
         p.clip ||
         p.scroll ||
@@ -326,8 +415,8 @@ function layoutNode(
         version: s.version,
         children,
         rects,
-        width: measureRule(s, children, 0, lines),
-        height: measureRule(s, children, 1, lines),
+        width: measures ? measures.width : measureRule(s, children, 0, lines),
+        height: measures ? measures.height : measureRule(s, children, 1, lines),
         xs: children.length ? placementRule(s, children, 0, xs, cw) : null,
         ys: children.length ? placementRule(s, children, 1, ys, ch) : null,
     });
@@ -471,8 +560,8 @@ function plannedScene(root, width, height, retained, previous) {
                     );
             }
         if (node.children.length) {
-            const xs = node.xs(cw),
-                ys = node.ys(ch);
+            const xs = typeof node.xs === "function" ? node.xs(cw) : node.xs,
+                ys = typeof node.ys === "function" ? node.ys(ch) : node.ys;
             for (let i = 0; i < node.children.length; i++) {
                 const child = node.children[i],
                     dx = xs[i * 2 + 1],

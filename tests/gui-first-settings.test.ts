@@ -1,0 +1,393 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { runInNewContext } from "node:vm";
+import { StringDecoder } from "node:string_decoder";
+import { firstSettingsReplay } from "./helpers/gui-desktop-replay.js";
+import {
+    guiWrapper,
+    canRunGuiProbe,
+    runGuiProbe,
+} from "./helpers/gui-native.js";
+import { guiControlProbe } from "./helpers/gui-controls-native.js";
+import { RuntimeBuilder, slot } from "../src/runtime/abi.js";
+import { prependFunctionBuiltin } from "../src/runtime/function-builtin.js";
+import { PropertyLayout as P } from "../src/runtime/object-layout.js";
+import { CellTag } from "../src/runtime/environment-layout.js";
+import { runNative } from "./helpers/native.js";
+import { linkHost } from "./helpers/program.js";
+import {
+    countGuiAllocations,
+    guiAllocationCounter,
+} from "./helpers/gui-allocation-counter.js";
+
+function ordinaryReplay(wrapper: string) {
+    const rows: string[] = [],
+        submitted: { packet: Uint32Array; bytes: Buffer }[] = [];
+    const transactions: string[] = [];
+    const replay = firstSettingsReplay(wrapper);
+    const context = {
+        Buffer,
+        StringDecoder,
+        TextEncoder,
+        TextDecoder,
+        process: {
+            execPath: "/home/runner/work/nona/nona/work/gui-probe-FIXED0/probe",
+            pid: 42,
+        },
+        performance: { now: () => 0 },
+        console: { log: (...args: unknown[]) => rows.push(args.join(" ")) },
+        guiNative(p: Uint32Array) {
+            for (const old of submitted)
+                assert.deepEqual(
+                    Buffer.from(old.packet.buffer),
+                    old.bytes,
+                    "old submitted packet changed",
+                );
+            if (p[0] === 1) {
+                p[1] = 0;
+                p[2] = 1;
+            }
+            const header = Buffer.from(
+                new Uint8Array(p.buffer, p.byteOffset, 640),
+            );
+            // Owned string reservations may differ in the fresh interpreter.
+            // Keep every other header byte, including the transaction mode.
+            if (p[0] === 6) header.writeUInt32LE(0, 44);
+            transactions.push(header.toString("hex"));
+            if (p[0] === 6)
+                submitted.push({
+                    packet: p,
+                    bytes: Buffer.from(new Uint8Array(p.buffer)),
+                });
+            return 0;
+        },
+    };
+    runInNewContext(replay.source.replace(/^import .*;\r?\n/gm, ""), context);
+    return {
+        ...replay,
+        transactions,
+        rows: rows.filter((s) => /^(receipt|result)/.test(s)),
+    };
+}
+
+test("GUI exact 674-line first Settings and complete return cycle match independent ordinary construction byte for byte", () => {
+    const current = ordinaryReplay(guiWrapper);
+    // Force the original command interpreter on every transaction, with fresh
+    // layout rules. It cannot copy retained spans or use the packet writer.
+    const reference = ordinaryReplay(
+        guiWrapper.replace(
+            "    _renderCandidate(geometryOnly, fresh) {",
+            `    _renderCandidate(geometryOnly, fresh) {
+        fresh=true;
+        const clear=e=>{state(e).layout=null;for(const c of state(e).children)clear(c);};
+        if(this._root)clear(this._root);`,
+        ),
+    );
+    assert.deepEqual(
+        current.transactions,
+        reference.transactions,
+        "native command order, count and transaction headers",
+    );
+    assert.equal(current.rows.length, reference.rows.length);
+    for (let i = 0; i < current.rows.length; i++) {
+        const a = current.rows[i]!,
+            b = reference.rows[i]!;
+        let at = 0;
+        while (at < a.length && a[at] === b[at]) at++;
+        assert.equal(
+            a === b,
+            true,
+            `receipt ${i} differs at ${at}: ${a.slice(Math.max(0, at - 40), at + 80)} / ${b.slice(Math.max(0, at - 40), at + 80)}`,
+        );
+    }
+    assert.equal(current.observations, 161);
+    assert.equal(current.callbacks, 26);
+    assert.equal(
+        current.rows.filter((s) => s.startsWith("receipt")).length,
+        current.receipts,
+    );
+    assert.equal(
+        current.rows.at(-1),
+        "result 676 28 27 27 4 820 700 788 gateway🐈x 104 88 19",
+    );
+    // The complete numeric record bytes preserve -0, unused operands and exact
+    // UTF-8 payloads; only owned string addresses are normalized per record.
+    assert.equal(
+        createHash("sha256").update(current.rows.join("\n")).digest("hex"),
+        "d4afab7daa265b8711c8fadcfc323cef5e557db075d57e75108a45325c582ada",
+    );
+});
+
+test("GUI first-visit leaf sizing rules preserve signed zero, constraints and detached invalidation", () => {
+    const context: any = {
+        TextEncoder,
+        TextDecoder,
+        performance: { now: () => 0 },
+        guiNative: () => 0,
+    };
+    runInNewContext(
+        guiWrapper +
+            `
+const values=[-0,0,1/3,137.25,1048577];let checks=0;
+for(const kind of ['button','entry','toggle','text','image','drawing'])
+ for(const padding of [0,-0,[0.1,0.2,0.3,0.4]])
+  for(const min of [0,-0,7.125])
+   for(const maximum of [1048576,137.25])
+    for(const size of ['auto','fill',-0,31.125]){
+     const props={padding,minWidth:min,minHeight:min,maxWidth:maximum,maxHeight:maximum,width:size,height:size};if(kind==='text')props.text='one\\ntwo\\n三';
+     const e=new Element(kind,props),s=state(e),rules=[measureRule(s,[],0,3),measureRule(s,[],1,3)];
+     const expected=values.map(space=>[extent(s,0,space),extent(s,1,space)]);
+     e.update({width:'fill',height:'auto',padding:1.25,minWidth:2,maxWidth:199.25});
+     for(let i=0;i<values.length;i++)for(let axis=0;axis<2;axis++){
+      const rule=rules[axis],actual=typeof rule==='number'?rule:rule(values[i]);
+      if(!Object.is(actual,expected[i][axis]))throw Error('sizing '+kind+' '+i+' '+axis);checks++;
+     }
+    }
+globalThis.checks=checks;
+`,
+        context,
+    );
+    assert.equal(context.checks, 4320);
+});
+
+test("GUI private sizing equivalence does not invoke a replaced public comparator", () => {
+    const replay = ordinaryReplay(
+        guiWrapper +
+            "\nObject.is=()=>{throw Error('public comparator entered');};",
+    );
+    assert.equal(
+        replay.rows.at(-1),
+        "result 676 28 27 27 4 820 700 788 gateway🐈x 104 88 19",
+    );
+});
+
+test(
+    "GUI exact ordinary compiled cycle preserves every independent scene and control receipt",
+    { skip: !canRunGuiProbe },
+    () => {
+        const expected = ordinaryReplay(guiWrapper);
+        const program = guiControlProbe(expected.source, false, {
+            fixedClock: true,
+        });
+        // Full byte receipts exceed spawnSync's pipe buffer. Redirect output,
+        // without dropping receipts or changing the executed application cycle.
+        const result = runNative(linkHost(program), 60000, true);
+        assert.equal(result.error, undefined);
+        assert.equal(result.status, 0, result.stderr.toString());
+        const actual = result.stdout
+            .toString()
+            .split("\n")
+            .filter((s) => /^(receipt|result)/.test(s));
+        assert.deepEqual(actual, expected.rows);
+    },
+);
+
+test(
+    "GUI exact first Settings reduces first-visit construction without moving allocations into cold open",
+    { skip: !canRunGuiProbe },
+    (t) => {
+        const source = firstSettingsReplay()
+            .source.replace(
+                "function receipt(name){",
+                "function receipt(name){return;",
+            )
+            .replace(
+                "let sequence = 0,",
+                "const cold=globalThis.guiControlStat(96);let sequence = 0,",
+            )
+            .replace(
+                "receipt('initialization');",
+                "console.log('construction','open',globalThis.guiControlStat(96)-cold);console.log('construction','startup',globalThis.guiControlStat(96));receipt('initialization');",
+            )
+            .replace(
+                "globalThis.firstSettings=true;deliverEvent({session:window._session,code:12,value:1});globalThis.firstSettings=false;",
+                "const first=globalThis.guiControlStat(96);globalThis.firstSettings=true;deliverEvent({session:window._session,code:12,value:1});globalThis.firstSettings=false;console.log('construction','settings',globalThis.guiControlStat(96)-first);",
+            );
+        const program = guiControlProbe(source, false, { fixedClock: true });
+        countGuiAllocations(program);
+        program.fragments
+            .find((f) => f.name === "gui.controlStat.code")!
+            .fixups.find((f) => f.target === "rt.gcEpoch")!.target =
+            guiAllocationCounter;
+        const result = runGuiProbe(program);
+        assert.equal(result.error, undefined);
+        assert.equal(
+            result.status,
+            0,
+            result.stderr + result.stdout.slice(-1000),
+        );
+        const costs = Object.fromEntries(
+            [...result.stdout.matchAll(/^construction (\w+) (\d+)$/gm)].map(
+                (m) => [m[1], Number(m[2])],
+            ),
+        );
+        t.diagnostic(JSON.stringify(costs));
+        assert.equal(Object.keys(costs).length, 3);
+        assert.ok(costs.open! <= 2396, "no extra cold construction");
+        assert.ok(
+            costs.startup! <= 9965,
+            "include module and runtime initialization",
+        );
+        assert.ok(
+            costs.settings! <= 450,
+            "reduce the actual first subtree replacement",
+        );
+        assert.match(
+            result.stdout,
+            /^result 676 28 27 27 4 820 700 788 gateway🐈x 104 88 19$/m,
+        );
+    },
+);
+
+// Keep the pre-repair collector as an independent mark oracle in this probe.
+// It discovers every successor through the general interior-pointer lookup.
+function originalPropertyTrace(b: RuntimeBuilder) {
+    for (const name of ["rt.gcTraceProperty", "rt.gcTracePropertyChain"]) {
+        b.bundle.fragments = b.bundle.fragments.filter((f) => f.name !== name);
+        b.bundle.functions = b.bundle.functions.filter((f) => f.begin !== name);
+        b.fn(name, 56, (a) => {
+            a.store(slot(40), "rcx");
+            for (const offset of [P.next, P.key]) {
+                a.load("rcx", slot(40));
+                a.load("rcx", { base: "rcx", disp: offset });
+                a.call("rt.gcMarkPointer");
+            }
+            for (const offset of [P.value, P.getter, P.setter]) {
+                const skip = a.unique("skip"),
+                    mark = a.unique("mark");
+                a.load("rcx", slot(40));
+                a.load("rax", { base: "rcx", disp: offset });
+                a.cmp("rax", CellTag);
+                a.jcc("e", mark);
+                a.sub("rax", 4);
+                a.cmp("rax", 3);
+                a.jcc("a", skip);
+                a.label(mark);
+                a.load("rcx", { base: "rcx", disp: offset + 8 });
+                a.call("rt.gcMarkPointer");
+                a.label(skip);
+            }
+        });
+    }
+    b.bundle.fragments = b.bundle.fragments.filter(
+        (f) => f.name !== "rt.gcMarkProperty",
+    );
+    b.bundle.functions = b.bundle.functions.filter(
+        (f) => f.begin !== "rt.gcMarkProperty",
+    );
+    b.fn("rt.gcMarkProperty", 40, (a) => a.call("rt.gcMarkPointer"));
+}
+
+test(
+    "GUI first Settings marks the same live data with substantially fewer general block lookups",
+    { skip: !canRunGuiProbe },
+    (t) => {
+        const wrapper = guiWrapper.replace(
+            "        const prepared =",
+            "        if(globalThis.firstSettings)globalThis.guiMarkSnapshot();\n        const prepared =",
+        );
+        const source =
+            firstSettingsReplay(wrapper).source.replace(
+                "function receipt(name){",
+                "function receipt(name){if(!['initialization','156:resize','161:shortcut','return','status','stdout'].includes(name))return;",
+            ) +
+            "console.log('mark',globalThis.guiMarkStat(0),globalThis.guiMarkStat(1),globalThis.guiMarkStat(2),globalThis.guiMarkStat(3));";
+        const program = guiControlProbe(source, false, { fixedClock: true });
+        const b = new RuntimeBuilder();
+        b.bundle = program;
+        b.data("gui.mark.lookups", new Uint8Array(8), ".data");
+        b.data("gui.mark.stats", new Uint8Array(32), ".data");
+        // Count general pointer resolution without touching its inputs/result.
+        for (const fragment of program.fragments)
+            for (const fixup of fragment.fixups)
+                if (fixup.target === "rt.blockOf")
+                    fixup.target = "gui.mark.blockOf";
+        b.fn("gui.mark.blockOf", 40, (a) => {
+            a.incrementMemory({ rip: "gui.mark.lookups" });
+            a.call("rt.blockOf");
+        });
+        prependFunctionBuiltin(
+            b,
+            "gui.mark.snapshot",
+            "guiMarkSnapshot",
+            0,
+            "rt.globalObject",
+        );
+        b.fn("gui.mark.snapshot.code", 72, (a) => {
+            a.store(slot(40), "rcx");
+            a.load("rax", { rip: "rt.gcEpoch" });
+            a.store(slot(48), "rax");
+            a.mov("rax", 0);
+            a.store({ rip: "gui.mark.lookups" }, "rax");
+            a.call("rt.collect");
+            for (const [i, name] of [
+                "gui.mark.lookups",
+                "rt.markedBlocks",
+                "rt.markedBytes",
+                "rt.gcEpoch",
+            ].entries()) {
+                a.load("rax", { rip: name });
+                if (i === 3) a.subMemory("rax", slot(48));
+                a.store({ rip: "gui.mark.stats", addend: i * 8 }, "rax");
+            }
+            a.load("rcx", slot(40));
+            a.mov("rax", 0);
+            a.store({ base: "rcx" }, "rax");
+        });
+        prependFunctionBuiltin(
+            b,
+            "gui.mark.stat",
+            "guiMarkStat",
+            1,
+            "rt.globalObject",
+        );
+        b.fn("gui.mark.stat.code", 8, (a) => {
+            a.movsd("xmm0", { base: "r8", disp: 8 });
+            a.cvttsd2si("rax", "xmm0");
+            a.shl("rax", 3);
+            a.lea("r10", { rip: "gui.mark.stats" });
+            a.add("r10", "rax");
+            a.load("rax", { base: "r10" });
+            a.cvtsi2sd("xmm0", "rax");
+            a.mov("rax", 3);
+            a.store({ base: "rcx" }, "rax");
+            a.storesd({ base: "rcx", disp: 8 }, "xmm0");
+        });
+        const current = runGuiProbe(program);
+        originalPropertyTrace(b);
+        const reference = runGuiProbe(program);
+        for (const result of [current, reference]) {
+            assert.equal(result.error, undefined);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+        }
+        const stats = (s: string) => {
+            const match = s.match(/^mark (\d+) (\d+) (\d+) (\d+)$/m);
+            assert.ok(match, s.slice(-300));
+            return match.slice(1).map(Number);
+        };
+        const actual = stats(current.stdout),
+            old = stats(reference.stdout);
+        assert.deepEqual(
+            current.stdout
+                .split("\n")
+                .filter((s) => /^(receipt|result)/.test(s))
+                .map((s) => createHash("sha256").update(s).digest("hex")),
+            reference.stdout
+                .split("\n")
+                .filter((s) => /^(receipt|result)/.test(s))
+                .map((s) => createHash("sha256").update(s).digest("hex")),
+        );
+        assert.deepEqual(
+            actual.slice(1),
+            old.slice(1),
+            "same marked blocks, bytes and one collection",
+        );
+        assert.equal(actual[3], 1);
+        t.diagnostic(JSON.stringify({ actual, old }));
+        assert.ok(
+            actual[0]! < old[0]! * 0.75,
+            "property successors must avoid repeated general pointer lookup",
+        );
+    },
+);

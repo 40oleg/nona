@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Reduce repeated collection work during the native desktop's first Settings
+  presentation by tracing dictionary property chains directly, with checked
+  mapping boundaries and unchanged collection policy, roots and survivor accounting.
+  Avoid unused captured sizing environments on first visits, share exact default
+  sizing rules and retain fixed placement arrays directly. Add the exact
+  674-line ordinary replay, complete scene/control byte receipts,
+  an independent old-collector comparison and cross-mapping GC controls.
+  Physical desktop deadline validation remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Return the target's native status from low-level `ChildProcess.spawn()` (`0`
   on success, mapped negative errno on asynchronous start failure), preserving
   synchronous throws, event order and exported `spawn()`'s child return value.

@@ -433,8 +433,11 @@ export function createSceneWriter(
         range(index + shift, 1);
     };
     const finish = (result, session) => {
-        for (const c of result.controls || [])
-            push(c.op, c.args, c.text, c.family, c.font);
+        // Full writers serialize each freshly reconciled control directly.
+        // The original command interpreter still supplies separate commands.
+        if (result.controls !== result.controlBounds)
+            for (const c of result.controls || [])
+                push(c.op, c.args, c.text, c.family, c.font);
         const recordsEnd = 640 + count * 128,
             bytes = recordsEnd + used;
         if (bytes > 8388608) throw fullSceneLimit;

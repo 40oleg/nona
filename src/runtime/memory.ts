@@ -508,6 +508,52 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.ret();
     });
 
+    // Property-list links are exact PropertyLayout payloads or static builtin
+    // nodes. Establish mapping membership before reading the preceding header;
+    // unlike arbitrary Values, they need no interior-pointer cell division.
+    // Collector-only, read-only, and valid only for those typed internal links.
+    b.raw("rt.propertyHeader", (a) => {
+        const miss = a.unique("miss"),
+            probe = a.unique("probe"),
+            found = a.unique("found");
+        a.load("r10", { rip: "rt.heapLow" });
+        a.cmp("rcx", "r10");
+        a.jcc("b", miss);
+        a.load("r10", { rip: "rt.heapHigh" });
+        a.cmp("rcx", "r10");
+        a.jcc("ae", miss);
+        a.load("r8", { rip: "rt.chunkTable" });
+        a.test("r8", "r8");
+        a.jcc("e", miss);
+        a.mov("rdx", "rcx");
+        a.shr("rdx", 16);
+        a.shl("rdx", 16);
+        hashGranule(a, "rcx");
+        a.load("r9", { rip: "rt.chunkCapacity" });
+        a.sub("r9", 1);
+        a.and("rax", "r9");
+        a.label(probe);
+        times24(a, "r10", "rax");
+        a.add("r10", "r8");
+        a.load("r11", { base: "r10", disp: T.key });
+        a.test("r11", "r11");
+        a.jcc("e", miss);
+        a.cmp("r11", "rdx");
+        a.jcc("e", found);
+        a.add("rax", 1);
+        a.and("rax", "r9");
+        a.jmp(probe);
+        a.label(found);
+        a.lea("rax", { base: "rcx", disp: -H.size });
+        a.load("r10", { base: "rax", disp: H.kind });
+        a.cmp("r10", HeapKind.property);
+        a.jcc("ne", miss);
+        a.ret();
+        a.label(miss);
+        a.mov("rax", 0);
+        a.ret();
+    });
+
     // RCX class index: maps a chunk for the class and makes it current.
     b.fn("rt.newChunk", 72, (a) => {
         a.store(slot(40), "rcx");

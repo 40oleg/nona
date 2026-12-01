@@ -262,10 +262,16 @@ it does not rescan the old tree's clean/dirty membership or scan every text
 override at each copied descendant. The numeric index is bounded by the existing
 4096-element tree limit and is published only when complete. Immutable geometry
 and unchanged span metadata can be shared; native control staging frames remain
-fresh. Fixed numeric/fill sizing rules avoid allocating the general rule's
-captured bindings. Fixed placement rules retain only their immutable coordinate
-array; variable placement captures its rules separately, without changing sizing
-arithmetic or service opportunities.
+fresh. Constant leaf and aggregate sizing stays outside closure factories.
+Only exact default constraints with positive-zero inputs share stateless sizing
+functions; all other inputs retain their own rules. Fixed placement uses its
+immutable coordinate array directly; simple and filled variable placement
+capture their inputs separately. Sizing arithmetic and service opportunities
+are preserved. An unchanged parent may reuse aggregate sizing rules when its
+replacement children's private sizing rules match, distinguishing signed zero
+without a replaceable public comparator. The replacement plan retains current
+children and rebuilds placement. The [first Settings regression](../tests/gui-first-settings.test.ts)
+checks complete construction, signed zero, detached edits and the exact replay.
 Reorder/reparent/replace, detached edits, viewport/clipping changes and a changed
 executable asset base must pass these same checks or use fresh construction.
 

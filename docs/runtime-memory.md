@@ -31,6 +31,17 @@ Object.defineProperty/getOwnPropertyDescriptor реализованы. Native ac
 методы после удаления самого свойства.
 Attributes не содержат heap edges.
 
+Dictionary property links have a narrower provenance than arbitrary Value
+payloads: current property allocators produce exact, separate managed payloads,
+while builtin emitters may link static nodes. The collector uses that guarantee
+to mark and trace managed chains without repeating interior-pointer division
+for every successor. It still traces keys and all three tagged fields, performs
+the same survivor accounting, and lets object/symbol edges wake pending weak
+entries. It does not change collection thresholds or safepoints. Static nodes
+still require explicit realm roots; arbitrary/interior pointers, including typed
+storage, retain the general lookup. See [property tracing](object-model.md#property-tracing)
+and the explicit-collection weak-key/storage checks in [GC tests](../tests/gc.test.ts).
+
 Callable object использует тот же object prefix и trace kind; адрес нативного
 кода не является heap edge. Поле environment указывает на массив выбранных
 captured cells; каждая cell содержит один tagged Value. Callee остаётся tagged
