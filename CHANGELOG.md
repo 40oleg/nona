@@ -5,7 +5,7 @@
 - Restore the captured WeakMap lookup through `Reflect.apply` in the shared
   stream prelude, using the exact tested `stream.js` from `e5d9bcdf` while keeping
   readable/writable state threading and the GUI and child-process fixes.
-  The [same-host Linux comparison](https://github.com/40oleg/nona/actions/runs/46746313449/artifacts/15540671325)
+  The [same-host Linux comparison](https://github.com/40oleg/nona/issues/664#issuecomment-7326738231)
   reduced canonical fetch discard RSS growth from 8,764 KiB (fail) to 6,460 KiB
   (pass), against the unchanged 8,192 KiB allowance; all retain-all controls
   discriminated. Remove the temporary comparison workflow now that its evidence

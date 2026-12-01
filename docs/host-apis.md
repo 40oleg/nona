@@ -356,7 +356,7 @@ compiled mixed-pipe control in
 [`tests/child-process-work.test.ts`](../tests/child-process-work.test.ts) counts
 complete allocations through callback, tick, Promise and timer work.
 
-The [same-host Linux fetch comparison for PR #671](https://github.com/40oleg/nona/actions/runs/46746313449/artifacts/15540671325)
+The [same-host Linux fetch comparison for PR #671](https://github.com/40oleg/nona/issues/664#issuecomment-7326738231)
 isolated the private own-property/direct WeakMap lookup change in `stream.js`:
 RSS growth was 8,764 KiB unchanged (fail), 6,460 KiB restoring only `stream.js`
 (pass), 8,676 KiB restoring only readable/writable helpers (fail), and 6,596 KiB
