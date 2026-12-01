@@ -1,0 +1,204 @@
+name: GUI fetch discard comparison (diagnostic only)
+
+# Disposable investigation for #664 / #671. Remove after collecting results.
+# This is neither a merge gate nor release evidence; canonical CI is unchanged.
+on:
+    pull_request:
+        types: [synchronize]
+
+permissions:
+    contents: read
+
+concurrency:
+    group: gui-fetch-discard-comparison-671
+    cancel-in-progress: false
+
+jobs:
+    comparison:
+        if: >-
+            github.repository == '40oleg/nona' &&
+            github.event.pull_request.number == 671 &&
+            github.event.pull_request.head.repo.full_name == '40oleg/nona' &&
+            github.run_attempt == 1
+        runs-on: ubuntu-latest
+        timeout-minutes: 60
+        defaults:
+            run:
+                shell: bash
+        env:
+            COMPARISON_HEAD: ${{ github.event.pull_request.head.sha }}
+            REPORTS: ${{ github.workspace }}/work/gui-fetch-discard-comparison/reports
+            TEST_NAME: "fetch: native discard memory stays bounded as responses grow (hosted Linux x64)"
+            TEST_PATTERN: '^fetch: native discard memory stays bounded as responses grow \(hosted Linux x64\)$'
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  repository: 40oleg/nona
+                  ref: ${{ env.COMPARISON_HEAD }}
+                  path: reviewed-head
+                  persist-credentials: false
+            - name: Admit only the reviewed comparison commit
+              id: admit
+              run: |
+                  set -u
+                  # The coordinator must use this exact subject for the comparison commit.
+                  [[ "$COMPARISON_HEAD" =~ ^[0-9a-f]{40}$ ]]
+                  [[ "$(git -C reviewed-head rev-parse HEAD)" == "$COMPARISON_HEAD" ]]
+                  subject=$(git -C reviewed-head show -s --format=%s "$COMPARISON_HEAD")
+                  if [[ "$subject" != 'Compare native fetch discard memory for PR #671' ]]; then
+                      echo 'Comparison not admitted: head subject differs; no evidence collected.' >> "$GITHUB_STEP_SUMMARY"
+                      exit 0
+                  fi
+                  mkdir -p "$REPORTS"
+                  cat > "$REPORTS/revisions.tsv" <<'REVISIONS'
+                  main 7a88be219ef1b7e29a1bfcce1e369276ff11d5db
+                  before-collector 8606473c71b0ea8429fa6287a5fe36a1edaeee41
+                  candidate f207c6e7d769dfef25b58cf2bcb4a371e7afa64c
+                  REVISIONS
+                  {
+                      cat /etc/os-release
+                      uname -a
+                      printf 'runner=%s environment=%s image=%s/%s\n' "$RUNNER_NAME" "$RUNNER_ENVIRONMENT" "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+                      printf 'comparison_head=%s run=%s attempt=%s\n' "$COMPARISON_HEAD" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+                      git -C reviewed-head show -s --format='head=%H tree=%T subject=%s' "$COMPARISON_HEAD"
+                  } > "$REPORTS/machine.txt"
+                  [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -m)" == x86_64 ]]
+                  echo 'run=true' >> "$GITHUB_OUTPUT"
+            - uses: actions/setup-node@v4
+              if: steps.admit.outputs.run == 'true'
+              with:
+                  # Same pin as check.yml at all three source revisions.
+                  node-version: "26.9.0"
+            - name: Collect three immutable revisions sequentially on this VM
+              if: steps.admit.outputs.run == 'true'
+              run: |
+                  set -u
+                  { node --version; npm --version; node -p 'JSON.stringify(process.versions)'; } >> "$REPORTS/machine.txt"
+                  [[ "$(node --version)" == v26.9.0 ]]
+                  # Record the original command status, including timeout (124), without
+                  # stopping the other variants. No pipeline may replace the reporter status.
+                  capture() {
+                      local log="$1" code=0
+                      shift
+                      "$@" > "$log" 2>&1 || code=$?
+                      printf '%s\n' "$code" > "$log.exit"
+                      cat "$log"
+                      return "$code"
+                  }
+                  overall=0
+                  while read -r name sha; do
+                      out="$REPORTS/$name"
+                      root="$GITHUB_WORKSPACE/work/gui-fetch-discard-comparison/sources/$name"
+                      mkdir -p "$out"
+                      echo 'INVALID: source checkout incomplete' > "$out/status.txt"
+                      # Fetch only fixed public revisions, with no persisted checkout credentials.
+                      if ! capture "$out/fetch.log" timeout --kill-after=10s 1m git -C reviewed-head fetch --no-tags --depth=1 https://github.com/40oleg/nona.git "$sha" ||
+                         ! capture "$out/checkout.log" git -C reviewed-head worktree add --detach "$root" "$sha"; then
+                          overall=1; continue
+                      fi
+                      cd "$root"
+                      git show -s --format='head=%H tree=%T subject=%s' HEAD > "$out/identity.txt"
+                      git ls-tree HEAD tests/fetch.test.ts tests/fixtures/fetch-server.mjs tests/helpers/native.ts package.json package-lock.json scripts/build.mjs .github/workflows/check.yml >> "$out/identity.txt"
+                      sha256sum tests/fetch.test.ts tests/fixtures/fetch-server.mjs tests/helpers/native.ts >> "$out/identity.txt"
+                      # Verify unchanged canonical inputs before installation or execution.
+                      if [[ "$(git rev-parse HEAD)" != "$sha" || -e dist || -e node_modules ||
+                            "$(git rev-parse HEAD:tests/fetch.test.ts)" != e684583102cd5d2133d90316359dfa8b14f91479 ||
+                            "$(git rev-parse HEAD:tests/fixtures/fetch-server.mjs)" != b8a46240f20547c5983e5f38b9bc5e535c4fec50 ||
+                            "$(git rev-parse HEAD:tests/helpers/native.ts)" != f1aff1c572749c9c77c40099e7893b4d44a6147c ]]; then
+                          echo 'INVALID: revision, canonical input or clean-directory mismatch' > "$out/status.txt"
+                          overall=1; cd "$GITHUB_WORKSPACE"; continue
+                      fi
+                      echo 'INVALID: npm ci incomplete or failed' > "$out/status.txt"
+                      if ! capture "$out/install.log" timeout --kill-after=10s 3m npm ci; then
+                          overall=1; cd "$GITHUB_WORKSPACE"; continue
+                      fi
+                      echo 'INVALID: normal build incomplete or failed' > "$out/status.txt"
+                      if ! capture "$out/build.log" timeout --kill-after=10s 4m npm run build; then
+                          overall=1; cd "$GITHUB_WORKSPACE"; continue
+                      fi
+                      sha256sum dist/tests/fetch.test.js >> "$out/identity.txt"
+                      echo 'INVALID: canonical invocation incomplete' > "$out/status.txt"
+                      if capture "$out/test.tap" timeout --kill-after=30s 10m node --test --test-concurrency=1 --test-reporter=tap --test-name-pattern="$TEST_PATTERN" dist/tests/fetch.test.js; then
+                          :
+                      else
+                          overall=$(cat "$out/test.tap.exit")
+                      fi
+                      echo 'Invocation finished; evidence validity and canonical status are in report.json' > "$out/status.txt"
+                      cd "$GITHUB_WORKSPACE"
+                  done < "$REPORTS/revisions.tsv"
+                  exit "$overall"
+            - name: Classify evidence without replacing canonical acceptance
+              if: always() && steps.admit.outputs.run == 'true'
+              run: |
+                  node --input-type=module <<'JS'
+                  import { existsSync, readFileSync, writeFileSync, appendFileSync, mkdirSync } from 'node:fs';
+                  const reports = process.env.REPORTS;
+                  const read = path => existsSync(path) ? readFileSync(path, 'utf8') : '';
+                  let failed = false;
+                  let summary = 'Diagnostic comparison only; neither release success nor approval of canonical CI.\n\n';
+                  summary += 'Same VM, sequential revisions; numerical differences alone do not establish a GC cause.\n\n';
+                  for (const row of read(`${reports}/revisions.tsv`).trim().split('\n')) {
+                      const [name, revision] = row.split(/\s+/);
+                      const dir = `${reports}/${name}`;
+                      mkdirSync(dir, { recursive: true });
+                      const exits = Object.fromEntries(['fetch.log', 'checkout.log', 'install.log', 'build.log', 'test.tap'].map(file => {
+                          const text = read(`${dir}/${file}.exit`).trim();
+                          return [file, /^\d+$/.test(text) ? Number(text) : null];
+                      }));
+                      const problems = [];
+                      const check = (ok, why) => { if (!ok) problems.push(why); };
+                      check(['fetch.log', 'checkout.log', 'install.log', 'build.log'].every(file => exits[file] === 0), 'Checkout, install or build failed/missing');
+                      const tap = read(`${dir}/test.tap`);
+                      const results = [...tap.matchAll(/^(ok|not ok) \d+ - (.+)$/gm)];
+                      const selected = results.filter(m => m[2] === process.env.TEST_NAME || m[2].startsWith(`${process.env.TEST_NAME} #`));
+                      check(selected.length === 1, 'Expected exactly one selected canonical test');
+                      check(selected.length === 1 && !/ # (SKIP|TODO)\b/i.test(selected[0][2]), 'Selected test missing, skipped or TODO');
+                      const canonical = selected.length !== 1 ? 'missing' : / # (SKIP|TODO)\b/i.test(selected[0][2]) ? 'skipped/TODO' : selected[0][1];
+                      for (const [key, expected] of Object.entries({tests: 1, cancelled: 0, skipped: 0, todo: 0, pass: canonical === 'ok' ? 1 : 0, fail: canonical === 'not ok' ? 1 : 0})) {
+                          check(new RegExp(`^# ${key} ${expected}$`, 'm').test(tap), `Missing/mismatched TAP count: ${key}`);
+                      }
+                      check(/^1\.\.1$/m.test(tap), 'Missing single-test TAP completion plan');
+                      check(exits['test.tap'] === (canonical === 'ok' ? 0 : 1), 'Missing/mismatched reporter exit (timeout or incomplete run is invalid)');
+                      const diagnostics = [...tap.matchAll(/^\s*# (\{"small":.*\})$/gm)];
+                      let samples = null;
+                      try { if (diagnostics.length === 1) samples = JSON.parse(diagnostics[0][1]); } catch {}
+                      check(samples !== null, 'Missing or ambiguous raw sample diagnostic');
+                      const metrics = {};
+                      if (samples) {
+                          for (const group of ['small', 'large', 'retained']) {
+                              const bytes = (group === 'small' ? 2 : 24) * 1024 * 1024 + 37;
+                              check(Array.isArray(samples[group]) && samples[group].length === 3 && samples[group].every(s =>
+                                  s && s.total === bytes && s.retained === (group === 'retained' ? bytes : 0) &&
+                                  ['rssKiB', 'backingBytes'].every(key => Number.isSafeInteger(s[key]) && s[key] > 0) &&
+                                  (group !== 'retained' || s.backingBytes >= bytes)), `Missing/invalid ${group} samples (need three)`);
+                          }
+                          if (problems.length === 0) {
+                              for (const [key, unit] of [['rssKiB', 1024], ['backingBytes', 1]]) {
+                                  const median = group => samples[group].map(s => s[key]).sort((a, b) => a - b)[1];
+                                  const small = median('small'), large = median('large'), retained = median('retained');
+                                  metrics[key] = { small, large, retained, growth: large - small, controlGrowth: retained - small };
+                                  // Same retain-all discrimination rule as the unchanged test.
+                                  check((retained - small) * unit >= 11 * 1024 * 1024, `${key} control did not discriminate`);
+                              }
+                          }
+                      }
+                      const valid = problems.length === 0;
+                      const report = { revision, stage: read(`${dir}/status.txt`).trim(), exits, canonical, valid, problems, metrics, samples };
+                      writeFileSync(`${dir}/report.json`, JSON.stringify(report, null, 2) + '\n');
+                      summary += `${name} (${revision}): ${valid ? 'complete evidence' : 'INVALID evidence'}; canonical=${canonical}; reporter exit=${exits['test.tap']}\n\n`;
+                      if (problems.length) summary += problems.join('; ') + '\n\n';
+                      summary += '```json\n' + JSON.stringify(metrics, null, 2) + '\n```\n\n';
+                      failed ||= !valid || canonical !== 'ok';
+                  }
+                  writeFileSync(`${reports}/summary.md`, summary);
+                  appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+                  process.exitCode = failed ? 1 : 0;
+                  JS
+            - name: Upload complete and partial reports, including failing variants
+              if: always() && steps.admit.outputs.run == 'true'
+              uses: actions/upload-artifact@v4
+              with:
+                  name: gui-fetch-discard-comparison-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: work/gui-fetch-discard-comparison/reports/
+                  if-no-files-found: error
+                  retention-days: 14
