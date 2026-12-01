@@ -203,7 +203,18 @@ in the original floating-point order, including adding the summed padding to
 intrinsic extents. Reflow still materializes new bounds and inherited clips and
 re-records the scene before notifying listeners; it does not return old bounds.
 
-Full property, content and topology transactions replace the plan. Retained
+Full property, content and topology transactions establish a candidate plan during
+normal paint/layout traversal. A node can reuse immutable sizing and placement
+rules only when its exact private property snapshot and every child rule identity
+match. The same useful child traversal proves the match; there is no additional
+whole-tree pass or deferred first-resize construction. Changed descendants,
+reordered/replaced children or changed properties reconstruct the affected rules.
+Structurally equal child arrays can reuse rules after validation and traversal,
+while the structure index still records the actual new array. The rules own no
+packet indices, bounds or control attachment/state. A failed candidate may retain
+its independently valid private rules, but only the committed scene supplies the
+geometry plan; rollback, intervening resize and retry preserve that distinction.
+Disposal releases each element's rule cache. Retained
 text edits can preserve it because their existing proof requires an unchanged
 line count for intrinsic height; numeric/fill height does not depend on text.
 Reflow reads current text spans, so relocated and added line records never use
@@ -223,7 +234,16 @@ pixel output and forced-GC deadline acceptance remain hosted checks.
 Ordinary full construction parses each text element's color once, omits
 intrinsic measurements superseded by fill/stretch allocation, and serializes a
 leaf's UTF-8 text/font span once. Distinct per-line native draws retain their
-exact positions; bounded record replication copies identical line styles.
+exact positions; bounded record replication copies identical line styles. Full
+construction materializes one complete style record per text leaf and only the
+exact Y coordinate for subsequent lines. Serialization seeds every complete native
+record from that first line and patches its text pointer and Y; all scalars, fonts,
+empty/trailing lines and draw ordering remain identical. New zero-filled aligned
+packet records need string-offset stores only when strings exist. Full payload
+writes use the existing checked byte-copy primitive with the encoding's actual
+byte offset and length, including offset views. Construction still checks service
+opportunities per line, command and payload, and native submission/control
+settlement precede public bounds or page/resize notification.
 Short label edits use the same checked private byte copy as larger payloads,
 avoiding per-byte managed stores and general typed-set preparation. The
 [focused render tests](../tests/gui-render-service.test.ts) compare full and

@@ -116,8 +116,7 @@ export function scenePacket(result, session) {
     packet[2] = session.generation;
     packet[10] = result.commands.length;
     packet[11] = packet.byteLength;
-    const view = new DataView(packet.buffer),
-        raw = new Uint8Array(packet.buffer),
+    const raw = new Uint8Array(packet.buffer),
         stringRanges = [],
         // The private backend is little-endian x64; the record area is aligned
         // independently of the variable-length string tail.
@@ -130,10 +129,14 @@ export function scenePacket(result, session) {
         serviceScene();
         const c = result.commands[i],
             start = 640 + i * 128;
-        view.setUint32(start, c.op, true);
-        view.setUint32(start + 4, c.offsets[0], true);
-        view.setUint32(start + 120, c.offsets[1], true);
-        view.setUint32(start + 124, c.offsets[2], true);
+        // Fresh zero-filled aligned records need no stores for absent strings.
+        const word = 160 + i * 32;
+        packet[word] = c.op;
+        if (c.offsets !== noSceneStrings) {
+            packet[word + 1] = c.offsets[0];
+            packet[word + 30] = c.offsets[1];
+            packet[word + 31] = c.offsets[2];
+        }
         // At most fourteen scalars: avoid general array-source .set validation
         // and conversion on every short command in the managed runtime.
         for (let j = 0; j < c.args.length; j++)
@@ -148,7 +151,7 @@ export function scenePacket(result, session) {
                 serviceScene();
                 const line = result.commands[i + j];
                 packet[161 + (i + j) * 32] = line.offsets[0];
-                scalars[(i + j) * 16 + 2] = line.args[1];
+                scalars[(i + j) * 16 + 2] = line.y;
             }
         }
         if (c.offsets !== noSceneStrings) {
@@ -160,10 +163,16 @@ export function scenePacket(result, session) {
     }
     for (const s of strings) {
         serviceScene();
-        if (s.encoded.length <= 32) {
-            for (let i = 0; i < s.encoded.length; i++)
-                raw[s.offset + i] = s.encoded[i];
-        } else raw.set(s.encoded, s.offset);
+        // Encodings and their spans are private and checked above. Copy the
+        // actual view range, including offset encodings, without a managed
+        // per-byte loop or the general typed-array setter's preparation.
+        copySceneBytes(
+            s.encoded.buffer,
+            packet.buffer,
+            s.encoded.byteOffset,
+            s.encoded.byteLength,
+            s.offset,
+        );
     }
     const textRecords = new Map();
     for (const [element, text] of result.textRecords) {

@@ -2493,6 +2493,84 @@ The separate real forced-GC chooser processes at `0a6051da` both reached the
 80-second exit before chooser 4, while both ordinary processes completed. This
 fixture repair does not resolve those native failures or change their deadlines.
 
+The official geometry head `a6cd0811` subsequently passed real X11 2x forced-GC
+resize in two independent runs, but neither published Settings within the unchanged
+8 seconds after physical Ctrl+S. Canonical artifact `15449299707` records resize
+at +6.692 s with 532 lines/PID 4870 and shortcut seq161 at 582 lines. Diagnostic
+artifact `15449622434` records +7.820 s with 619 lines/PID 4765 and shortcut seq161
+at 678 lines, with 14778 markers and zero drops. In its navigation capture,
+managed full scene construction runs from +1.839 to +7.631 s; serialization starts
+at +7.981 s before capture ends at +8.026 s, without completed scene submission.
+This is full rendering, not geometry-only reflow. It establishes no post-capture
+completion. Separately, canonical X11 1x forced-GC artifact `15450251580` has a
+live PID 5158 at the 60-second readiness deadline, empty events and no screenshots
+or application-ready event; neither crash nor precise cause is established.
+The separate successful instrumented 2x startup takes 43.610 s, including
+13.953 s in managed render, 5.145 s in full scene construction and 8.304 s in
+serialization, versus 13 ms in native scene submission. Cross-run startup elapsed
+times at earlier heads are not causal comparisons.
+
+Authenticated current-head receipts in [run `46571245551`](https://github.com/40oleg/nona/actions/runs/46571245551)
+confirm `208ebcc2` changes tests/docs only. Its canonical X11 2x forced-GC
+artifact `15449464685` stops at resize: the last observed 820x700 surface still
+has old 728-wide drawing/log bounds at 760 lines/PID 5092. Its independent diagnostic
+artifact `15450664515` passes resize in 6.163 s, then misses Settings after shortcut
+seq165 at 548 lines/PID 4682. That capture has 14350 markers, zero drops, full scene
+construction +1.467..6.010 s and serialization entry +6.295 s, with no completed
+scene submission before capture ends. The current canonical 1x forced-GC run
+(`15451221416`) reaches startup and resize but also ends at Settings; this does
+not erase the independent geometry-head startup failure. The geometry head's
+separate real chooser acceptance passed all four sequences with normal exit in
+all four processes. Those acceptances and all original workloads/deadlines remain
+unchanged.
+
+The next full-render repair shares immutable rules for unchanged nodes during
+useful existing layout work, uses checked native copies for encoded payloads, and
+constructs each text leaf's style once. A small ordinary compiled replay of the
+actual `navigate("settings") -> page.setChildren` path retains the diagnostic's
+separate stdout deliveries, Unicode edits, 104-pixel scroll, first resize at
+619 lines, previous scene, controls and unchanged siblings before navigation at
+678 lines, then returns to Services. On the same fixture:
+
+| Complete CPU work (executed IR operation sites)   | Pre-plan `0a6051da` | Geometry/current product | Repair |
+| ------------------------------------------------- | ------------------: | -----------------------: | -----: |
+| Module initialization plus cold sample setup/open |              128122 |                   137004 | 131788 |
+| First resize                                      |               16925 |                    11791 |  11791 |
+| Switch to Settings                                |               28262 |                    35227 |  27957 |
+| Return to Services                                |               41674 |                    50548 |  39816 |
+| Steady activation                                 |                1412 |                     1412 |   1412 |
+| Steady two-line stdout callback                   |                1315 |                     1315 |   1315 |
+
+Thus complete cold work falls 3.8% and both switches fall about 21% against the
+geometry product while preserving its resize improvement. Cold work remains 2.9%
+above the pre-plan product: constructing geometry metadata still has a cost, and
+these figures include it rather than moving it to the next deadline. On Settings,
+layout/plan body work falls 15398->13557 and packet/asset/service body work
+14985->9857; validation/ownership stays 1180 and control/commit wrapper work stays 1410. On Services those pairs are 23264->18367 and 20415->15074, with validation/
+ownership 1567 and control/commit wrapper work 1683 unchanged. These module-body
+attributions include bounds construction/publication and their service calls;
+native copying/GTK commit have no managed IR sites and are not assigned timings.
+
+A separate ordinary allocation replay checks complete decoded records, all 14
+scalars, strings and public bounds against an independently freshly rebuilt scene
+on both switches, structurally equal replacement and intrinsic/fractional
+invalidation. All ten resulting packets/bounds also match the independent
+geometry-head implementation. Sample setup/open uses 4009->3935 allocated blocks
+and 547728->540336 allocated block bytes; Settings 1232->900 and 152096->120224;
+Services 1707->1114 and 219104->160384. Measured intervals have zero collections,
+so block/byte deltas are allocation work, not survivor counts under stress.
+First resize remains 168 blocks/55952 bytes; steady activation remains 163 blocks.
+The focused [ordinary compiled replay](../tests/helpers/gui-full-render.ts) and
+[render regressions](../tests/gui-render-service.test.ts) also cover failed native
+submission, partial construction/service failure, intervening resize and retry,
+old packets/metadata/snapshots, clips and live control attachments. Rule reuse
+avoids rebuilding per-node sizing/placement closures; lightweight later text
+lines avoid repeated style/spread allocations. GC stress insertion and policy are
+unchanged. These ordinary work proxies cannot establish a physical timing bound.
+No forced executable or full/long/native GTK suite was run locally; fresh hosted
+cold-open, page-switch and complete desktop acceptance remain required, with the
+60-second ready-after-start requirement and every existing acceptance/deadline intact.
+
 Issue #664 acceptance criteria remain open until their native receipts pass:
 
 - [ ] The documented command builds a Linux ELF that opens a native window, lays

@@ -13,6 +13,7 @@ import {
     runGuiProbe,
 } from "./helpers/gui-native.js";
 import { guiControlProbe } from "./helpers/gui-controls-native.js";
+import { fullDesktopSource } from "./helpers/gui-full-render.js";
 import { coldDesktopSource } from "./helpers/gui-cold-desktop.js";
 import { guiThroughput } from "./helpers/gui-throughput.js";
 import { linkHost } from "./helpers/program.js";
@@ -875,3 +876,61 @@ window.dispose();`;
         }
     });
 }
+
+test(
+    "GUI complete cold open and live page switches preserve ordinary compiled records and allocation bounds",
+    { skip: !canRunGuiProbe },
+    (t) => {
+        const program = guiControlProbe(fullDesktopSource(), false, {
+                fixedClock: true,
+            }),
+            counter = program.fragments
+                .find((f) => f.name === "gui.controlStat.code")!
+                .fixups.find((f) => f.target === "rt.gcEpoch")!;
+        let receipts: string[] | undefined;
+        for (const target of ["rt.blocks", "rt.gcEpoch"]) {
+            counter.target = target;
+            const result = runGuiProbe(program);
+            assert.equal(result.error, undefined, result.stdout);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            assert.match(
+                result.stdout,
+                /^full-result 680 28 gateway🐈x 104 820 788$/m,
+            );
+            const next = result.stdout
+                .split("\n")
+                .filter((s) => s.startsWith("full-receipt "));
+            assert.equal(next.length, 10);
+            if (receipts) assert.deepEqual(next, receipts);
+            else receipts = next;
+            const costs = [
+                ...result.stdout.matchAll(/^full-cost (\S+) (\d+)$/gm),
+            ].map((r) => [r[1]!, Number(r[2])] as const);
+            t.diagnostic(JSON.stringify({ target, costs }));
+            assert.equal(costs.length, 11);
+            if (target === "rt.gcEpoch")
+                for (const [, n] of costs)
+                    assert.equal(n, 0, "ordinary measured interval collected");
+            else {
+                const bounds: Record<string, number> = {
+                    open: 4000,
+                    initial: 1,
+                    resize: 200,
+                    settings: 1000,
+                    services: 1200,
+                    "equal-children": 900,
+                    invalidation: 1200,
+                    "changed-settings": 850,
+                    "changed-services": 1000,
+                    status: 200,
+                    stdout: 1300,
+                };
+                for (const [name, n] of costs)
+                    assert.ok(
+                        n < bounds[name]!,
+                        "bounded complete allocation work: " + name + " " + n,
+                    );
+            }
+        }
+    },
+);

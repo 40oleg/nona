@@ -232,6 +232,7 @@ function placementRule(s, children, axis, initial, available) {
 function layoutNode(
     element,
     s,
+    reusable,
     children = [],
     xs = [],
     ys = [],
@@ -239,8 +240,13 @@ function layoutNode(
     ch = 0,
     lines = 0,
 ) {
-    const p = s.props,
-        rects = [];
+    const p = s.props;
+    // Full layout already visits every child for paint and current geometry.
+    // Reuse only immutable rules whose exact property snapshot and child rules
+    // still match. This cache owns no bounds, packet spans or control state;
+    // even a failed candidate may safely retain its independently valid rules.
+    if (reusable && s.layout && s.layout.props === p) return s.layout;
+    const rects = [];
     if (p.background !== "#00000000") rects.push(4);
     if (p.borderWidth) rects.push(5);
     if (
@@ -251,16 +257,17 @@ function layoutNode(
         s.kind === "text"
     )
         rects.push(3);
-    return {
+    return (s.layout = {
         element,
         s,
+        props: p,
         children,
         rects,
         width: measureRule(s, children, 0, lines),
         height: measureRule(s, children, 1, lines),
         xs: children.length ? placementRule(s, children, 0, xs, cw) : null,
         ys: children.length ? placementRule(s, children, 1, ys, ch) : null,
-    };
+    });
 }
 
 function plannedScene(root, width, height, retained, previous) {
@@ -479,7 +486,9 @@ export function scene(root, width, height, retained = null, previous = null) {
         }
     };
     const visit = (element, x, y, w, h, inheritedClip, s) => {
-        const p = s.props;
+        const p = s.props,
+            prior = s.layout;
+        let reusable = prior && prior.children.length === s.children.length;
         if (retained && retained.structure.get(element) !== s.children)
             throw mismatch;
         if (!retained) structure.set(element, s.children);
@@ -531,7 +540,7 @@ export function scene(root, width, height, retained = null, previous = null) {
             s.kind !== "drawing"
         ) {
             push(2);
-            return retained ? null : layoutNode(element, s);
+            return retained ? null : layoutNode(element, s, reusable);
         }
         const cx = x + p.padding["3"],
             cy = y + p.padding["0"];
@@ -572,25 +581,38 @@ export function scene(root, width, height, retained = null, previous = null) {
                     inheritedClip,
                     props: p,
                 });
-                for (let i = 0; i < lines.length; i++)
-                    records.push(
-                        push(
-                            6,
-                            [
-                                cx,
-                                cy + i * p.lineHeight,
-                                cw,
-                                ch,
-                                p.fontSize,
-                                p.lineHeight,
-                                p.fontWeight,
-                                ...color,
-                            ],
-                            lines[i],
-                            p.fontFamily,
-                            p.font || "",
-                        ),
-                    );
+                // The packet seeds all records from the first complete line.
+                // Later entries need only their exact Y; keep per-line command
+                // order, capacity checks and construction service opportunities.
+                records.push(
+                    push(
+                        6,
+                        [
+                            cx,
+                            cy,
+                            cw,
+                            ch,
+                            p.fontSize,
+                            p.lineHeight,
+                            p.fontWeight,
+                            ...color,
+                        ],
+                        lines[0],
+                        p.fontFamily,
+                        p.font || "",
+                    ),
+                );
+                for (let i = 1; i < lines.length; i++) {
+                    serviceScene();
+                    if (count >= 16384)
+                        throw new RangeError(
+                            "GUI scene command capacity exceeded",
+                        );
+                    const line = { op: 6, y: cy + i * p.lineHeight };
+                    records.push(line);
+                    commands.push(line);
+                    count++;
+                }
             }
         }
         if (s.kind === "image" && p.src) {
@@ -745,6 +767,8 @@ export function scene(root, width, height, retained = null, previous = null) {
                     childState,
                 );
                 if (!retained) {
+                    if (reusable && childPlan !== prior.children[i])
+                        reusable = false;
                     childPlans.push(childPlan);
                     xs.push(sw, dx);
                     ys.push(sh, dy);
@@ -782,6 +806,7 @@ export function scene(root, width, height, retained = null, previous = null) {
             : layoutNode(
                   element,
                   s,
+                  reusable,
                   childPlans,
                   xs,
                   ys,

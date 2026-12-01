@@ -445,7 +445,7 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
             instrument(decoder, "decoder") +
             "\n" +
             instrument(sample, "sample") +
-            "\nglobalThis.app = {window,logText,log,run,input,status,root,scrollButton:scroll,scrollLog,state,deviceBounds,Element,activate,get lines(){return lines;}};",
+            "\nglobalThis.app = {window,logText,log,run,input,status,root,page,servicePage,settingsPage,enabled,navigate,scrollButton:scroll,scrollLog,state,deviceBounds,Element,activate,get lines(){return lines;}};",
         Object.assign(context, {
             isMeasuring: () => measuring,
             forceFullLayout: () => forceFull,
@@ -513,6 +513,22 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
             measuring = true;
             try {
                 context.app.scrollLog();
+            } finally {
+                measuring = false;
+            }
+        },
+        navigate(next: string) {
+            measuring = true;
+            try {
+                context.app.navigate(next);
+            } finally {
+                measuring = false;
+            }
+        },
+        children(element: any, children: any[]) {
+            measuring = true;
+            try {
+                element.setChildren(children);
             } finally {
                 measuring = false;
             }
@@ -3353,4 +3369,222 @@ test("GUI render service preserves committed scene, scratch, ready order and rol
     assert.equal(app.poller.poll(0), 1);
     app.poller.run(0);
     assert.deepEqual(delivered, ["input:first", "activate", "focus"]);
+});
+
+// Removing immutable rule reuse or restoring managed byte-at-a-time payload
+// copying must exceed these complete-work budgets, even if resize still passes.
+test("GUI full desktop open and actual page switches bound complete work with fresh scene parity", (t) => {
+    const app = application(0, false, true, true),
+        reference = application(0, true, true, true);
+    const fresh = () => {
+        const clear = (element: any) => {
+            reference.state(element).layout = null;
+            for (const child of element.children) clear(child);
+        };
+        clear(reference.root);
+        clear(reference.servicePage);
+        clear(reference.settingsPage);
+    };
+    const work = (a: typeof app) =>
+        a.receipt().ticks + a.receipt().copies.runtimeStatements;
+    for (const a of [app, reference]) {
+        let first = 0;
+        for (const end of [
+            24, 71, 118, 134, 163, 185, 211, 230, 258, 287, 308, 337, 353, 372,
+            394, 410, 429, 451, 481, 502, 523, 539, 555, 599, 619, 678,
+        ]) {
+            a.data(
+                Array.from(
+                    { length: end - first },
+                    (_, i) => "service stdout " + (first + i),
+                ).join("\n") + "\n",
+            );
+            if ([24, 134, 163].includes(end)) a.activate();
+            if ([287, 372, 451, 502].includes(end)) {
+                a.queue.push({
+                    code: 5,
+                    id: a.input.id,
+                    text: [287, 451].includes(end) ? "gateway🐈" : "gateway🐈x",
+                });
+                a.deliver();
+            }
+            if (end === 555) a.scroll();
+            if (end === 619) {
+                a.window._scaleFactor = 2;
+                a.queue.push({ code: 2, id: 0, width: 820, height: 700 });
+                a.deliver();
+            }
+            first = end;
+        }
+    }
+    assert.equal(
+        app.events.filter((e: any) => e.type === "stdout").at(-1).lines,
+        678,
+    );
+    assert.equal(app.input.properties.text, "gateway🐈x");
+    assert.equal(app.log.properties.scrollY, 104);
+    const costs: number[] = [];
+    for (const next of ["settings", "services"]) {
+        fresh();
+        const before = work(app);
+        app.navigate(next);
+        costs.push(work(app) - before);
+        reference.navigate(next);
+        sameGeometry(app, reference);
+        checkPacketSpans(app);
+    }
+    for (const next of ["settings", "services"]) {
+        const packet = app.window._scenePacket,
+            bytes = packet.slice(),
+            scene = app.window._scene,
+            metadata = JSON.stringify([...scene.textRecords]),
+            props = app.input.properties,
+            bounds = app.root.bounds,
+            attached = app.window._attached;
+        fresh();
+        app.fail(true);
+        assert.throws(() => app.navigate(next), /GUI scene update failed/);
+        assert.equal(app.window._scenePacket, packet);
+        assert.equal(app.window._scene, scene);
+        assert.equal(app.window._attached, attached);
+        assert.equal(app.input.properties, props);
+        assert.deepEqual(app.root.bounds, bounds);
+        assert.deepEqual(packet, bytes);
+        assert.equal(JSON.stringify([...scene.textRecords]), metadata);
+        app.fail(false);
+        // A failed full candidate may have populated private rule caches. The
+        // committed geometry plan must still work before that candidate retries.
+        app.render(true);
+        reference.render();
+        sameGeometry(app, reference);
+        app.navigate(next);
+        reference.navigate(next);
+        sameGeometry(app, reference);
+        checkPacketSpans(app);
+        assert.deepEqual(packet, bytes);
+        assert.equal(JSON.stringify([...scene.textRecords]), metadata);
+        assert.equal(app.events.at(-1).screen, next);
+        assert.equal(app.input.properties.text, "gateway🐈x");
+    }
+    // Structurally equal replacements and changed descendants may never reuse
+    // stale intrinsic height, padding, paint, strings or command order.
+    for (const a of [app, reference])
+        a.children(a.servicePage, a.servicePage.children);
+    sameGeometry(app, reference);
+    for (const a of [app, reference])
+        a.edit(a.logText, {
+            height: "auto",
+            text: "one\ntwo\n三",
+            padding: [0.1, 0.2, 0.3, 0.4],
+            color: "#12345678",
+        });
+    fresh();
+    reference.render();
+    sameGeometry(app, reference);
+    app.render(true);
+    reference.render();
+    sameGeometry(app, reference);
+    t.diagnostic(
+        JSON.stringify({
+            initial: app.receipt().initialTicks + app.receipt().initialBuiltin,
+            costs,
+        }),
+    );
+    assert.ok(
+        app.receipt().initialTicks + app.receipt().initialBuiltin < 8300,
+        "complete cold open work",
+    );
+    assert.ok(
+        costs[0]! < 4000 && costs[1]! < 6000,
+        "complete page-switch work: " + costs,
+    );
+});
+
+test("GUI partially built full rules remain isolated after service failure and resize", () => {
+    const app = application(1 / 50),
+        reference = application(1 / 50, true);
+    const packet = app.window._scenePacket,
+        bytes = packet.slice(),
+        scene = app.window._scene,
+        attached = app.window._attached,
+        props = app.input.properties,
+        bounds = app.root.bounds,
+        metadata = JSON.stringify([...scene.textRecords]);
+    const child = app.settingsPage.children[0];
+    assert.equal(app.state(child).layout, null);
+    let partial = false;
+    app.check(() => {
+        assert.equal(app.window._scenePacket, packet);
+        assert.equal(app.window._scene, scene);
+        if (app.state(child).layout) {
+            partial = true;
+            app.fail("service");
+        }
+    });
+    assert.throws(() => app.navigate("settings"), /GUI native service failed/);
+    assert.equal(
+        partial,
+        true,
+        "fail after useful full construction populated a child cache",
+    );
+    assert.equal(app.window._scenePacket, packet);
+    assert.equal(app.window._scene, scene);
+    assert.equal(app.window._attached, attached);
+    assert.equal(app.input.properties, props);
+    assert.deepEqual(app.root.bounds, bounds);
+    assert.deepEqual(packet, bytes);
+    assert.equal(JSON.stringify([...scene.textRecords]), metadata);
+    assert.equal(
+        app.events.some((e: any) => e.type === "screen"),
+        false,
+    );
+    app.check(() => {});
+    app.fail(false);
+    for (const a of [app, reference]) {
+        a.window._width = 831.125;
+        a.window._height = 713.625;
+    }
+    app.render(true);
+    reference.render();
+    sameGeometry(app, reference);
+    app.navigate("settings");
+    reference.navigate("settings");
+    sameGeometry(app, reference);
+    app.navigate("services");
+    reference.navigate("services");
+    sameGeometry(app, reference);
+});
+
+test("GUI empty topology replacement keeps its next geometry render on the proven plan", () => {
+    const app = application(0),
+        reference = application(0, true);
+    for (const kind of ["row", "column", "stack"]) {
+        const branches = [app, reference].map(
+            (a) =>
+                new a.Element(kind, { width: "fill" }, [
+                    new a.Element("text", { text: "removed\nchild" }),
+                ]),
+        );
+        for (const [i, a] of [app, reference].entries()) {
+            a.children(a.page, [branches[i]]);
+            a.children(branches[i], []);
+        }
+        sameGeometry(app, reference);
+        const packet = app.window._scenePacket,
+            bytes = packet.slice(),
+            before = app.receipt().scopes["gui-layout:extent"] || 0;
+        for (const a of [app, reference]) {
+            a.window._width += 0.125;
+            a.window._height += 1.25;
+        }
+        app.render(true);
+        reference.render();
+        sameGeometry(app, reference);
+        assert.deepEqual(packet, bytes);
+        assert.equal(
+            app.receipt().scopes["gui-layout:extent"] || 0,
+            before,
+            "empty replacement must not fall back to repeated sizing",
+        );
+    }
 });

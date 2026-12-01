@@ -381,6 +381,7 @@ export function disposeWindowElements(window) {
         s.disposed = true;
         s.children = [];
         s.props = null;
+        s.layout = null;
         s.parent = null;
         s.owner = null;
         s.root = null;
@@ -406,6 +407,7 @@ export class Element {
             root: null,
             disposed: false,
             bounds: null,
+            layout: null,
             listeners: new Map(),
             epoch: 0,
             revision: 1,
@@ -555,6 +557,7 @@ export class Element {
             if (c.owner) c.owner._elements.delete(element);
             c.disposed = true;
             c.props = null;
+            c.layout = null;
             c.children = [];
             c.parent = null;
             c.root = null;

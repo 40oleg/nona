@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Reduce complete GUI full-render work by reusing exactly matching immutable
+  layout rules, copying checked encoded payload spans and materializing multiline
+  style records once per leaf. Preserve first resize, native controls, service
+  opportunities, rollback and publication order; full desktop acceptance and
+  startup/navigation deadlines still require fresh hosted evidence
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Repair the GUI label-repaint cost control to replace exactly one single-line
   private byte copy with the general typed-array setter, preserving full-packet
   copying and the forced-collection saving requirement
