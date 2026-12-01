@@ -1296,9 +1296,9 @@ test("GUI captured 579-line resize shares immutable indices and publishes materi
     assert.equal(app.input.properties.text, "gateway🐈x");
     const structureSnapshot = (index: any) =>
             JSON.stringify(
-                Array.from(index, ([element, children]: any) => [
+                Array.from(index, ([element, span]: any) => [
                     element.id,
-                    children.map((child: any) => child.id),
+                    span.children.map((child: any) => child.id),
                 ]),
             ),
         scrollSnapshot = (index: any) =>
@@ -3552,6 +3552,45 @@ test("GUI partially built full rules remain isolated after service failure and r
     sameGeometry(app, reference);
     app.navigate("services");
     reference.navigate("services");
+    sameGeometry(app, reference);
+});
+
+test("GUI retained text shift lookup bounds whole-tree metadata work", () => {
+    const app = application(0),
+        reference = application(0, true);
+    for (const a of [app, reference]) {
+        const labels = Array.from(
+            { length: 96 },
+            () => new a.Element("text", { text: "one", height: 1 }),
+        );
+        a.children(a.servicePage, labels);
+        for (const [i, label] of labels.entries())
+            a.edit(label, { text: i === 0 ? "two\nlines" : "changed" });
+    }
+    const before = app.receipt().scopes["gui-layout:fullSceneShift"] || 0;
+    app.edit(app.root, { background: "#abcdef" });
+    reference.edit(reference.root, { background: "#abcdef" });
+    sameGeometry(app, reference);
+    assert.ok(
+        (app.receipt().scopes["gui-layout:fullSceneShift"] || 0) - before <
+            12000,
+        "prefix lookup must avoid scanning overrides for every descendant",
+    );
+});
+
+test("GUI committed scroll never certifies a later changed descendant", () => {
+    const app = application(0),
+        reference = application(0, true);
+    for (const a of [app, reference]) {
+        a.data("one\ntwo\nthree\n");
+        a.scroll();
+        a.edit(a.logText, { color: "#abcdef", text: "new\npaint" });
+    }
+    sameGeometry(app, reference);
+    for (const a of [app, reference]) {
+        a.scroll();
+        a.children(a.log, [new a.Element("text", { text: "replacement" })]);
+    }
     sameGeometry(app, reference);
 });
 

@@ -339,6 +339,15 @@ export function state(element) {
     if (s.disposed) throw new Error("GUI Element is disposed");
     return s;
 }
+// Invalidate the edited subtree and its private ancestor certificates. The
+// immutable sizing rules stay usable when their exact inputs still match.
+export function invalidateLayout(s) {
+    for (;;) {
+        s.version = s.version === Number.MAX_SAFE_INTEGER ? NaN : s.version + 1;
+        if (!s.parent) break;
+        s = state(s.parent);
+    }
+}
 function inspect(element, owner, seen, depth) {
     const s = state(element);
     if (seen.has(element) || depth > 64 || seen.size >= 4096)
@@ -382,6 +391,7 @@ export function disposeWindowElements(window) {
         s.children = [];
         s.props = null;
         s.layout = null;
+        s.bounds = null;
         s.parent = null;
         s.owner = null;
         s.root = null;
@@ -408,6 +418,7 @@ export class Element {
             disposed: false,
             bounds: null,
             layout: null,
+            version: 0,
             listeners: new Map(),
             epoch: 0,
             revision: 1,
@@ -479,12 +490,16 @@ export class Element {
                     owner._scenePacket === packet
                 )
                     s.owner._renderScroll(this);
-                else s.owner._render();
-            }
+                else {
+                    invalidateLayout(s);
+                    s.owner._render();
+                }
+            } else invalidateLayout(s);
         } catch (error) {
             s.props = old;
             s.propsFrozen = frozen;
             s.revision = revision;
+            invalidateLayout(s);
             throw error;
         }
         return this;
@@ -525,6 +540,7 @@ export class Element {
         }
         const old = s.children;
         s.children = children.slice();
+        invalidateLayout(s);
         try {
             // Validate the candidate once, including ancestors: this catches
             // duplicate/cyclic children, ownership, whole-tree depth/capacity.
@@ -534,6 +550,7 @@ export class Element {
             if (s.owner) s.owner._render();
         } catch (error) {
             s.children = old;
+            invalidateLayout(s);
             throw error;
         }
         for (const child of old) state(child).parent = null;

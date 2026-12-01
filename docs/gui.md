@@ -2659,6 +2659,78 @@ native timing was run locally. Fresh hosted forced-GC readiness, resize and
 Services→Settings→Services receipts remain required with unchanged workload,
 stress policy, chooser, input driver, comparator and deadlines.
 
+The next hosted run on product `b1149d6a` still failed first navigation. In
+[canonical X11 2×](https://github.com/40oleg/nona/actions/runs/46583323188/job/142433195293),
+artifact `15459798091`, resize completed in 6.913 s but Settings missed 8 s.
+[The separate diagnostic job](https://github.com/40oleg/nona/actions/runs/46583323188/job/142433195246),
+artifact `15460645001`, records startup 41.230 s, resize 7.761 s and Ctrl+S
+consumed at sequence 161 with 675 stdout lines. Rendering began at +1.833 s;
+managed scene construction occupied +1.900..7.755 s (5.855 s). The 101 native
+iterations inside that phase total under 1 ms. Final packet work had not begun
+when capture ended at +8.028 s; 14365 markers had zero drops. These observations
+identify managed construction, without assigning a guessed post-capture event.
+
+[Canonical Wayland 1×](https://github.com/40oleg/nona/actions/runs/46583323188/job/142433195241),
+artifact `15460289072`, reached Settings in 7.915 s and confirmed the toggle in
+3.615 s. The application's unchanged watchdog fired at +80.968 s after ready,
+before any chooser-open receipt. [Wayland 2×](https://github.com/40oleg/nona/actions/runs/46583323188/job/142433195367),
+artifact `15461750868`, missed Settings. Whole-lifetime headroom remains required.
+
+The follow-up construction repair replaces eager recursive membership discovery
+with private ancestor versions and lazy span lookup. A bounded numeric prefix
+index handles retained text growth without a quadratic scan of overrides.
+Private immutable bounds, span entries and small layout metadata are shared;
+control staging stays fresh. Ordinary allocation attribution identified captured
+bindings allocated on entry to the general sizing helper, including numeric
+early returns. Numeric/fill sizing now creates only the bindings it needs.
+Placement-rule construction had the same issue: fixed placement now captures
+only its immutable coordinate array, while variable placement captures its own
+rules. Against the retained version this removes 76 allocations and 158 IR
+operations from first Settings, 47 allocations and 79 IR operations from the
+return, and 188 allocations and 462 IR operations from cold construction.
+
+The retained nonzero `fresh-b114` counters and the final replay use byte-identical
+fixture tails (SHA-256 `7edb55e2d36ddb33665ca7d064b7221b9839bbb51c0ac70089d0168b47259373`)
+and the same fixed asset paths. This existing replay navigates at **683 lines**;
+it is not the 675-line physical diagnostic. No completed baseline was rerun.
+
+| Ordinary interval | IR, b114 → follow-up | Scene/preparation IR | Allocated blocks, b114 → follow-up |
+| ----------------- | -------------------: | -------------------: | ---------------------------------: |
+| Cold construction |        90962 → 91673 |        85779 → 86490 |                        4478 → 4026 |
+| First resize      |        11721 → 11765 |          8503 → 8547 |                          167 → 165 |
+| First Settings    |        22778 → 20802 |        18229 → 16253 |                          789 → 571 |
+| Return Services   |        23887 → 20062 |        16993 → 13168 |                          683 → 520 |
+
+First Settings construction decreases 10.8% and its complete transaction 8.7%;
+return construction decreases 22.5% and its transaction 16.0%. Settings scene
+allocations fall 690→472; return scene allocations fall 569→406. Their charged
+scene bytes fall 97072→74368 and 113744→91152 respectively. All four segmented
+ordinary collection deltas are zero, so retained-graph pressure under forced collection
+is still unmeasured. Cold IR grows 0.8% and resize IR 0.4%; lower allocation
+counts do not establish a physical latency saving. Packet/control/native/
+publication phase counts remain separately measured, including payload copies
+and relocation. The existing checkpoints, clock, GTK work and deadlines stay
+unchanged. A wide retained-text regression bounds index work; first-visit fresh
+packet/asset/string, geometry, clip, scroll, control identity/epoch, detached edit,
+multiple-window, failure/retry and disposal checks remain in the focused suites.
+First-scene work is still 428 operations above the earlier 15825-operation
+baseline on its separate replay; these results do not establish enough headroom.
+
+The retained longer fresh-oracle replay's later intrinsic-text invalidation
+triggered one ordinary collection. Its `rt.blocks` delta (`-36921`) measured live-block loss,
+not allocation work. The desktop regression now instruments successful allocator
+calls only in its CPU test executable, counting the raw allocator's fallback
+once and leaving production accounting and collection unchanged. An exact native
+check covers small, large and recycled raw allocations across collection. All
+eleven complete intervals satisfy their allocation bounds; invalidation now
+allocates 672 blocks against its unchanged 1200-block bound. All ten packet
+receipts match the independent collection-counter run. First Settings and return
+allocate 571 and 520 blocks against tightened 620 and existing 650-block bounds.
+The earlier 647-allocation Settings construction fails the new bound. This final
+ordinary replay records zero collections across all eleven intervals. The fixture, collector
+thresholds and first-transition zero-collection checks remain unchanged. These
+ordinary checks establish correctness and work bounds, not forced-GC latency.
+
 Issue #664 acceptance criteria remain open until their native receipts pass:
 
 - [ ] The documented command builds a Linux ELF that opens a native window, lays

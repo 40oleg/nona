@@ -4,6 +4,7 @@ import {
     disposeWindowElements,
     state,
     acceptControlState,
+    invalidateLayout,
     deliverElementEvent,
 } from "nona:internal/gui-elements";
 import { scene, publishBounds } from "nona:internal/gui-layout";
@@ -584,6 +585,7 @@ export class Window {
             this._sceneHeight !== this._height ||
             this._sceneScaleFactor !== this._scaleFactor
         ) {
+            invalidateLayout(state(element));
             this._render();
             return;
         }
@@ -592,6 +594,7 @@ export class Window {
                 this._scene &&
                 textScenePacket(this._scene, this._scenePacket, element, props);
         if (!candidate) {
+            invalidateLayout(state(element));
             this._render();
             return;
         }
@@ -621,6 +624,7 @@ export class Window {
                     props,
                 );
         if (!candidate) {
+            invalidateLayout(state(element));
             this._render();
             return;
         }

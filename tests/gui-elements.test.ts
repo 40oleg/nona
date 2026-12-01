@@ -297,6 +297,30 @@ test("GUI ownership, cycles, IDs, explicit subtree disposal and window disposal 
     assert.throws(() => a.setRoot(null), /disposed/);
 });
 
+test("GUI window disposal releases published topology for attached and detached descendants", () => {
+    for (const detached of [false, true]) {
+        const m = managed(),
+            grandchild = new m.Element("text", { text: "retained descendant" }),
+            child = new m.Element("column", {}, [grandchild]),
+            root = new m.Element("column", {}, [child]),
+            window = new m.Window().setRoot(root).open();
+        const states = [root, child, grandchild].map((element) =>
+            m.state(element),
+        );
+        assert.ok(states.every((s) => s.bounds));
+        if (detached) root.setChildren([]);
+        window.dispose();
+        for (const s of states) {
+            assert.equal(s.disposed, true);
+            assert.equal(s.bounds, null);
+            assert.equal(s.layout, null);
+            assert.equal(s.children.length, 0);
+            assert.equal(s.parent, null);
+            assert.equal(s.owner, null);
+        }
+    }
+});
+
 test("GUI native failure rolls back property, child, root and disposal transactions", () => {
     const m = managed(),
         E = m.Element,
@@ -411,10 +435,15 @@ test("GUI deterministic layout, scrolling, clipping, resize and device coverage 
         [240, 160],
     ]) {
         const result = m.scene(root, width, height);
-        const bounds = result.bounds.map(({ element, ...rect }: any) => ({
-            kind: element.kind,
-            ...rect,
-        }));
+        const bounds = result.bounds.map(
+            ({ element, x, y, width, height }: any) => ({
+                kind: element.kind,
+                x,
+                y,
+                width,
+                height,
+            }),
+        );
         assert.deepEqual(json(bounds), expected[width!]);
         const clips = result.commands
             .filter((c: any) => c.op === 3)

@@ -17,6 +17,13 @@ import { fullDesktopSource } from "./helpers/gui-full-render.js";
 import { coldDesktopSource } from "./helpers/gui-cold-desktop.js";
 import { guiThroughput } from "./helpers/gui-throughput.js";
 import { linkHost } from "./helpers/program.js";
+import {
+    countGuiAllocations,
+    guiAllocationCounter,
+} from "./helpers/gui-allocation-counter.js";
+import { RuntimeBuilder, slot, failIf } from "../src/runtime/abi.js";
+import { prependFunctionBuiltin } from "../src/runtime/function-builtin.js";
+import { HeapLayout as H } from "../src/runtime/heap-layout.js";
 
 // Reuse the full source/render fixture for opaque inputs, never for timings.
 // Pin the hosted executable directory's width so the genuine asset strings
@@ -878,6 +885,73 @@ window.dispose();`;
 }
 
 test(
+    "GUI test allocation counter counts raw fallback, recycled and large blocks across collection",
+    { skip: !canRunGuiProbe },
+    () => {
+        const program = guiControlProbe(
+            `
+const epoch=globalThis.guiControlStat(96);
+console.log('allocations',globalThis.guiAllocationCalibration(),globalThis.guiControlStat(96)-epoch);
+`,
+            false,
+        );
+        const b = new RuntimeBuilder();
+        b.bundle = program;
+        prependFunctionBuiltin(
+            b,
+            "gui.test.calibrateAllocations",
+            "guiAllocationCalibration",
+            0,
+            "rt.globalObject",
+        );
+        b.fn("gui.test.calibrateAllocations.code", 72, (a) => {
+            a.store(slot(40), "rcx");
+            a.load("rax", { rip: guiAllocationCounter });
+            a.store(slot(48), "rax");
+            // Exercise zeroed small, raw slow, large, then recycled raw paths.
+            for (const [allocator, bytes] of [
+                ["rt.alloc", 32],
+                ["rt.allocRaw", 128],
+                ["rt.allocRaw", 65536],
+            ] as const) {
+                a.mov("rcx", bytes);
+                a.call(allocator);
+            }
+            a.call("rt.collect");
+            a.load("rax", { rip: "rt.blocks" });
+            a.store(slot(56), "rax");
+            a.mov("rcx", 128);
+            a.call("rt.allocRaw");
+            // Put this exact cell on its free list, guaranteeing that the next
+            // raw call takes the fast recycled path rather than its fallback.
+            a.mov("rcx", "rax");
+            a.sub("rcx", H.size);
+            a.mov("rdx", (128 + H.size + 15) & ~15);
+            a.call("rt.freeCell");
+            a.mov("rcx", 128);
+            a.call("rt.allocRaw");
+            // Live accounting still belongs to the collector/allocator.
+            a.load("rax", { rip: "rt.blocks" });
+            a.subMemory("rax", slot(56));
+            a.cmp("rax", 1);
+            failIf(a, "ne");
+            a.load("rax", { rip: guiAllocationCounter });
+            a.subMemory("rax", slot(48));
+            a.cvtsi2sd("xmm0", "rax");
+            a.load("rcx", slot(40));
+            a.mov("rax", 3);
+            a.store({ base: "rcx" }, "rax");
+            a.storesd({ base: "rcx", disp: 8 }, "xmm0");
+        });
+        countGuiAllocations(program);
+        const result = runGuiProbe(program);
+        assert.equal(result.error, undefined);
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(result.stdout, "allocations 5 1\n");
+    },
+);
+
+test(
     "GUI complete cold open and live page switches preserve ordinary compiled records and allocation bounds",
     { skip: !canRunGuiProbe },
     (t) => {
@@ -887,8 +961,9 @@ test(
             counter = program.fragments
                 .find((f) => f.name === "gui.controlStat.code")!
                 .fixups.find((f) => f.target === "rt.gcEpoch")!;
+        countGuiAllocations(program);
         let receipts: string[] | undefined;
-        for (const target of ["rt.blocks", "rt.gcEpoch"]) {
+        for (const target of [guiAllocationCounter, "rt.gcEpoch"]) {
             counter.target = target;
             const result = runGuiProbe(program);
             assert.equal(result.error, undefined, result.stdout);
@@ -909,8 +984,20 @@ test(
             t.diagnostic(JSON.stringify({ target, costs }));
             assert.equal(costs.length, 11);
             if (target === "rt.gcEpoch")
-                for (const [, n] of costs)
-                    assert.equal(n, 0, "ordinary measured interval collected");
+                for (const [name, n] of costs) {
+                    // Keep first-visit collection observations independent of
+                    // allocation work. Later intervals may naturally collect.
+                    if (
+                        [
+                            "open",
+                            "initial",
+                            "resize",
+                            "settings",
+                            "services",
+                        ].includes(name)
+                    )
+                        assert.equal(n, 0, "first ordinary interval collected");
+                }
             else {
                 const bounds: Record<string, number> = {
                     open: 4000,
@@ -918,8 +1005,8 @@ test(
                     resize: 200,
                     // Actual 683-line f21 baseline: 922 and 1202. Include the
                     // complete first visits, proof/copies and publication.
-                    settings: 850,
-                    services: 800,
+                    settings: 620,
+                    services: 650,
                     "equal-children": 900,
                     invalidation: 1200,
                     "changed-settings": 850,

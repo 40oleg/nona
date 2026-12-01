@@ -6,7 +6,15 @@ import {
 } from "nona:internal/gui-scene";
 
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+// Private immutable metadata, shared by leaves and the eight rectangle shapes.
+const emptyLayoutValues = [];
+const layoutRectangles = [[], [4], [5], [4, 5], [3], [4, 3], [5, 3], [4, 5, 3]];
 function extent(s, axis, available) {
+    const plan = s.layout;
+    if (plan && plan.props === s.props && plan.version === s.version) {
+        const rule = axis === 0 ? plan.width : plan.height;
+        return typeof rule === "number" ? rule : rule(available);
+    }
     const p = s.props,
         name = axis === 0 ? "width" : "height";
     let value = p[name];
@@ -70,11 +78,27 @@ function rgba(value) {
 // can change line count only when height is numeric/fill; native control edits
 // do not affect intrinsic sizing. Other property/tree edits build a new plan.
 function measureRule(s, children, axis, lines) {
+    // Keep fixed rules outside the closure-producing function. The managed
+    // compiler allocates captured bindings on entry, even for an early return.
+    const p = s.props,
+        value = p[axis === 0 ? "width" : "height"];
+    if (typeof value === "number" || value === "fill") {
+        const min = p[axis === 0 ? "minWidth" : "minHeight"],
+            max = p[axis === 0 ? "maxWidth" : "maxHeight"];
+        return value === "fill"
+            ? fillMeasureRule(min, max)
+            : clamp(value, min, max);
+    }
+    return variableMeasureRule(s, children, axis, lines);
+}
+function fillMeasureRule(min, max) {
+    return (available) => clamp(available, min, max);
+}
+function variableMeasureRule(s, children, axis, lines) {
     const p = s.props,
         value = p[axis === 0 ? "width" : "height"],
         min = p[axis === 0 ? "minWidth" : "minHeight"],
         max = p[axis === 0 ? "maxWidth" : "maxHeight"];
-    if (typeof value === "number") return clamp(value, min, max);
     if (value === "fill") return (available) => clamp(available, min, max);
     const before = p.padding[axis === 0 ? "3" : "0"],
         after = p.padding[axis === 0 ? "1" : "2"];
@@ -133,32 +157,63 @@ function placementRule(s, children, axis, initial, available) {
         along = axis === 0 ? s.kind === "row" : s.kind === "column",
         name = axis === 0 ? "width" : "height",
         minName = axis === 0 ? "minWidth" : "minHeight",
-        maxName = axis === 0 ? "maxWidth" : "maxHeight",
-        gap = Math.max(0, children.length - 1) * p.gap;
+        maxName = axis === 0 ? "maxWidth" : "maxHeight";
     let fills = 0,
         variable = along
             ? p.justify !== "start"
             : p.align === "center" || p.align === "end";
-    const rules = children.map((c) => {
+    const rules = [];
+    for (const c of children) {
         serviceScene();
         const q = c.s.props;
         if (along && q[name] === "fill") {
             fills++;
             variable = true;
-            return null;
+            rules.push(null);
+            continue;
         }
         const rule =
             !along &&
             p.align === "stretch" &&
             (q[name] === undefined || q[name] === "auto")
-                ? (n) => clamp(n, q[minName], q[maxName])
+                ? fillMeasureRule(q[minName], q[maxName])
                 : axis === 0
                   ? c.width
                   : c.height;
         if (typeof rule !== "number") variable = true;
-        return rule;
-    });
-    if (!variable) return () => initial;
+        rules.push(rule);
+    }
+    // Only variable placement needs the larger captured environment. Fixed
+    // placement retains one immutable array, without boxing traversal locals.
+    return variable
+        ? variablePlacementRule(
+              s,
+              children,
+              axis,
+              initial,
+              available,
+              rules,
+              fills,
+          )
+        : fixedPlacementRule(initial);
+}
+function fixedPlacementRule(initial) {
+    return () => initial;
+}
+function variablePlacementRule(
+    s,
+    children,
+    axis,
+    initial,
+    available,
+    rules,
+    fills,
+) {
+    const p = s.props,
+        along = axis === 0 ? s.kind === "row" : s.kind === "column",
+        minName = axis === 0 ? "minWidth" : "minHeight",
+        maxName = axis === 0 ? "maxWidth" : "maxHeight",
+        gap = Math.max(0, children.length - 1) * p.gap;
     if (!fills && (!along || p.justify === "start"))
         return (space) => {
             if (space === available) return initial;
@@ -237,9 +292,9 @@ function layoutNode(
     element,
     s,
     reusable,
-    children = [],
-    xs = [],
-    ys = [],
+    children = emptyLayoutValues,
+    xs = emptyLayoutValues,
+    ys = emptyLayoutValues,
     cw = 0,
     ch = 0,
     lines = 0,
@@ -250,21 +305,23 @@ function layoutNode(
     // still match. This cache owns no bounds, packet spans or control state;
     // even a failed candidate may safely retain its independently valid rules.
     if (reusable && s.layout && s.layout.props === p) return s.layout;
-    const rects = [];
-    if (p.background !== "#00000000") rects.push(4);
-    if (p.borderWidth) rects.push(5);
-    if (
+    const clipped =
         p.clip ||
         p.scroll ||
         s.kind === "drawing" ||
         s.kind === "image" ||
-        s.kind === "text"
-    )
-        rects.push(3);
+        s.kind === "text";
+    const rects =
+        layoutRectangles[
+            (p.background !== "#00000000" ? 1 : 0) +
+                (p.borderWidth ? 2 : 0) +
+                (clipped ? 4 : 0)
+        ];
     return (s.layout = {
         element,
         s,
         props: p,
+        version: s.version,
         children,
         rects,
         width: measureRule(s, children, 0, lines),
@@ -303,14 +360,15 @@ function plannedScene(root, width, height, retained, previous) {
         const s = node.s,
             p = s.props,
             element = node.element;
-        if (retained.structure.get(element) !== s.children) throw mismatch;
+        const topology = retained.structure.get(element);
+        if (!topology || topology.children !== s.children) throw mismatch;
         x += p.x;
         y += p.y;
         const clip =
                 p.clip || p.scroll
                     ? sceneClip(inheritedClip, x, y, w, h)
                     : inheritedClip,
-            frame = { element, x, y, width: w, height: h },
+            frame = { element, x, y, width: w, height: h, inheritedClip },
             first = count;
         bounds.push(frame);
         if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle") {
@@ -434,87 +492,59 @@ function plannedScene(root, width, height, retained, previous) {
         layoutPlan: plan,
     };
 }
-// Reconstruct current record indices from immutable topology and current text
-// spans. Retained text may have changed counts/offsets since the plan was made.
-// This runs only for full transactions, never on each stdout/text update.
-// Every descendant must still have its exact privately owned properties and
-// child-array identity. The current scene's successful text/scroll overrides
-// are distinct from the immutable overrides archived with the preceding scene.
-// Native control input is reconciled separately, using live state and epochs.
-function fullSceneSpans(source, assets) {
-    const old = source.retained;
-    if (
-        !old ||
-        !old.layoutPlan ||
-        !old.bounds ||
-        (old.executable !== null && old.executable !== sceneAssetBase(assets))
-    )
+// Membership is established by construction, not rediscovered on each edit.
+// A still-current immutable plan certifies every descendant. Retained text can
+// shift later records; its committed metadata gives the exact prefix shift.
+function fullSceneSpan(source, element, s, assets) {
+    const old = source && source.retained,
+        span = old && old.structure.get(element);
+    if (!span || !s.layout) return null;
+    if (span.version !== s.version) return null;
+    if (old.executable !== null && old.executable !== sceneAssetBase(assets))
         return null;
-    const entries = [],
-        byElement = new Map();
-    let count = 0,
-        at = 0;
-    const visit = (node, inheritedClip) => {
-        serviceScene();
-        const text = old.textRecords.get(node.element),
-            frame = text ? text.bounds : old.bounds[at],
-            p = node.props,
-            clip =
-                p.clip || p.scroll
-                    ? sceneClip(
-                          inheritedClip,
-                          frame.x,
-                          frame.y,
-                          frame.width,
-                          frame.height,
-                      )
-                    : inheritedClip,
-            control =
-                frame.control &&
-                old.attachments &&
-                old.attachments.get(frame.control.id),
-            props =
-                (source.props && source.props.get(node.element)) ||
-                (text ? text.props : control ? control.props : p),
-            entry = {
-                node,
-                frame,
-                inheritedClip,
-                clip,
-                props,
-                first: count,
-                start: at++,
-                after: 0,
-                end: 0,
-                clean:
-                    node.s.props === props &&
-                    node.s.children === old.structure.get(node.element),
-            };
-        entries.push(entry);
-        byElement.set(node.element, entry);
-        count += 1 + node.rects.length;
-        if (text) count += text.count;
-        else if (node.s.kind === "image" && p.src) count++;
-        else if (node.s.kind === "drawing") count += p.commands.length;
-        for (const child of node.children)
-            if (!visit(child, clip)) entry.clean = false;
-        count++;
-        entry.after = count;
-        entry.end = at;
-        return entry.clean;
+    const text = old.textRecords.get(element),
+        frame = text ? text.bounds : old.bounds[span.start];
+    return {
+        span,
+        frame,
+        first: span.first + fullSceneShift(source, span.start),
+        after: span.after + fullSceneShift(source, span.end),
     };
-    visit(old.layoutPlan, {
-        x: 0,
-        y: 0,
-        width: source.width,
-        height: source.height,
-    });
-    if (
-        count !== source.previous[10] - old.controlCount ||
-        at !== old.bounds.length
-    )
-        return null;
-    return { entries, byElement };
+}
+function fullSceneShift(source, position) {
+    if (!source.shifts) {
+        const shifts = new Int32Array(source.retained.bounds.length + 1);
+        let first = Infinity;
+        if (source.props)
+            for (const [key] of source.props) {
+                serviceScene();
+                const text = source.retained.textRecords.get(key);
+                if (text) {
+                    const original = source.retained.structure.get(key);
+                    const delta = text.after - original.after;
+                    // Nonzero marker distinguishes a zero cumulative shift
+                    // from no override. Draw counts are bounded by 16384.
+                    shifts[original.start] = delta + 32768;
+                    if (delta) first = Math.min(first, original.start);
+                }
+            }
+        source.shifts = shifts;
+        source.shiftStart = first;
+    }
+    if (position <= source.shiftStart) return 0;
+    if (!source.prefixShifts) {
+        const prefix = new Int32Array(source.shifts.length);
+        let shift = 0;
+        for (let i = 0; i < prefix.length; i++) {
+            serviceScene();
+            prefix[i] = shift;
+            const marker = source.shifts[i];
+            if (marker) shift = marker - 32768;
+        }
+        // Publish only a complete index: service failure can retain a spare.
+        source.prefixShifts = prefix;
+    }
+    return source.prefixShifts[position];
 }
 export function scene(
     root,
@@ -534,8 +564,6 @@ export function scene(
     const textRecords = new Map(),
         scrollRecords = retained ? retained.scrollRecords : new Map(),
         structure = retained ? retained.structure : new Map();
-    const spans = writer && fullSceneSpans(writer, writer.assets);
-    let spareSpans;
     const committedProps = writer ? new Map() : null;
     let count = 0,
         elements = 0,
@@ -590,79 +618,119 @@ export function scene(
         const p = s.props,
             prior = s.layout;
         let reusable = prior && prior.children.length === s.children.length;
-        if (retained && retained.structure.get(element) !== s.children)
-            throw mismatch;
-        if (!retained) structure.set(element, s.children);
+        if (retained) {
+            const topology = retained.structure.get(element);
+            if (!topology || topology.children !== s.children) throw mismatch;
+        }
         elements++;
         x += p.x;
         y += p.y;
         let clip = inheritedClip;
         if (p.clip || p.scroll) clip = sceneClip(clip, x, y, w, h);
         let source = writer,
-            index = spans,
-            old = spans && spans.byElement.get(element);
-        if ((!old || !old.clean) && writer && writer.spare) {
-            if (spareSpans === undefined)
-                spareSpans = fullSceneSpans(writer.spare, writer.assets);
-            const candidate = spareSpans && spareSpans.byElement.get(element);
-            if (candidate && candidate.clean) {
-                source = writer.spare;
-                index = spareSpans;
-                old = candidate;
-            }
+            old = writer && fullSceneSpan(writer, element, s, writer.assets);
+        if (!old && writer && writer.spare) {
+            old = fullSceneSpan(writer.spare, element, s, writer.assets);
+            if (old) source = writer.spare;
         }
         if (
             old &&
-            old.clean &&
             old.frame.x === x &&
             old.frame.y === y &&
             old.frame.width === w &&
             old.frame.height === h &&
-            old.inheritedClip.x === inheritedClip.x &&
-            old.inheritedClip.y === inheritedClip.y &&
-            old.inheritedClip.width === inheritedClip.width &&
-            old.inheritedClip.height === inheritedClip.height
+            old.frame.inheritedClip.x === inheritedClip.x &&
+            old.frame.inheritedClip.y === inheritedClip.y &&
+            old.frame.inheritedClip.width === inheritedClip.width &&
+            old.frame.inheritedClip.height === inheritedClip.height
         ) {
-            // Geometry and inherited clipping match at the subtree root. With
-            // unchanged private inputs, all descendant allocations and paint
-            // records are certified by the source transaction. Relocate only
-            // owned string spans; never copy its GTK control suffix/epochs.
-            const shift = count - old.first;
+            // Copy body records only. Control reconciliation still uses live
+            // properties and attachment epochs, including native input changes.
+            const span = old.span,
+                shift = count - old.first,
+                boundShift = bounds.length - span.start;
             writer.copyRecords(source.previous, old.first, old.after);
-            for (let i = old.start; i < old.end; i++) {
+            for (let i = span.start; i < span.end; i++) {
                 serviceScene();
-                const entry = index.entries[i],
-                    key = entry.node.element,
-                    frame = entry.frame,
-                    text = source.retained.textRecords.get(key);
-                structure.set(key, source.retained.structure.get(key));
-                if (entry.node.props !== entry.props)
-                    committedProps.set(key, entry.props);
+                const geometry = source.retained.bounds[i],
+                    key = geometry.element,
+                    entry = source.retained.structure.get(key),
+                    text = source.retained.textRecords.get(key),
+                    current = text ? text.bounds : geometry,
+                    first =
+                        entry.first +
+                        fullSceneShift(source, entry.start) +
+                        shift,
+                    after =
+                        entry.after + fullSceneShift(source, entry.end) + shift,
+                    // Geometry is immutable after publication. Only native
+                    // control frames receive per-transaction staging fields.
+                    frame = current.control
+                        ? {
+                              element: key,
+                              x: current.x,
+                              y: current.y,
+                              width: current.width,
+                              height: current.height,
+                              inheritedClip: current.inheritedClip,
+                              control: current.control,
+                              clip: current.clip,
+                          }
+                        : current;
+                structure.set(
+                    key,
+                    !boundShift &&
+                        first === entry.first &&
+                        after === entry.after
+                        ? entry
+                        : {
+                              children: entry.children,
+                              version: entry.version,
+                              first,
+                              after,
+                              start: entry.start + boundShift,
+                              end: entry.end + boundShift,
+                          },
+                );
+                if (source.props && source.props.has(key))
+                    committedProps.set(key, source.props.get(key));
                 const region = source.retained.scrollRecords.get(key);
                 if (region) scrollRecords.set(key, region);
-                if (frame.control) {
-                    const fresh = { ...frame };
-                    bounds.push(fresh);
-                    controlBounds.push(fresh);
-                } else bounds.push(frame);
+                bounds.push(frame);
+                if (frame.control) controlBounds.push(frame);
                 if (text)
                     textRecords.set(
                         key,
                         writer.copyText(source.previous, text, shift),
                     );
-                else if (entry.node.s.kind === "image" && entry.node.props.src)
+                else if (state(key).kind === "image" && state(key).props.src)
                     writer.copyImage(
                         source.previous,
-                        entry.first + 1 + entry.node.rects.length,
+                        entry.first +
+                            fullSceneShift(source, entry.start) +
+                            1 +
+                            state(key).layout.rects.length,
                         shift,
                     );
             }
             count += old.after - old.first;
-            return old.node;
+            return s.layout;
         }
-        const frame = { element, x, y, width: w, height: h },
+        const frame = {
+                element,
+                x,
+                y,
+                width: w,
+                height: h,
+                inheritedClip,
+                first: count,
+                start: bounds.length,
+                children: s.children,
+                version: s.version,
+            },
             first = count;
         bounds.push(frame);
+        if (!retained) structure.set(element, frame);
         if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle") {
             frame.control = s;
             frame.clip = clip;
@@ -703,7 +771,10 @@ export function scene(
             s.kind !== "drawing"
         ) {
             push(2);
-            return retained ? null : layoutNode(element, s, reusable);
+            if (retained) return null;
+            frame.after = count;
+            frame.end = bounds.length;
+            return layoutNode(element, s, reusable);
         }
         const cx = x + p.padding["3"],
             cy = y + p.padding["0"];
@@ -859,9 +930,9 @@ export function scene(
                         ]);
                 }
             }
-        const childPlans = [],
-            xs = [],
-            ys = [];
+        const childPlans = s.children.length ? [] : emptyLayoutValues,
+            xs = s.children.length ? [] : emptyLayoutValues,
+            ys = s.children.length ? [] : emptyLayoutValues;
         if (s.children.length) {
             const row = s.kind === "row",
                 column = s.kind === "column";
@@ -985,19 +1056,20 @@ export function scene(
             scrollRecords.set(element, {
                 children: s.children.slice(),
             });
-        return retained
-            ? null
-            : layoutNode(
-                  element,
-                  s,
-                  reusable,
-                  childPlans,
-                  xs,
-                  ys,
-                  cw,
-                  ch,
-                  text ? (writer ? text.count : text.records.length) : 0,
-              );
+        if (retained) return null;
+        frame.after = count;
+        frame.end = bounds.length;
+        return layoutNode(
+            element,
+            s,
+            reusable,
+            childPlans,
+            xs,
+            ys,
+            cw,
+            ch,
+            text ? (writer ? text.count : text.records.length) : 0,
+        );
     };
     try {
         if (root) {

@@ -75,8 +75,10 @@ cannot transfer to a different window. Construct new elements for another
 window. `setRoot(null)` and `setChildren` detach without disposal; the owner
 keeps detached elements reachable. `Element.dispose()` permanently disposes
 its subtree and removes it from its parent/root. `Window.dispose()` closes
-and disposes every owned element, including detached subtrees. Disposal is
-idempotent; later element updates or attachment throw. There is no finalizer
+and disposes every owned element, including detached subtrees. It clears private
+bounds, topology and layout references, so retaining a disposed root does not
+retain its descendants through published geometry. Disposal is idempotent;
+later element updates or attachment throw. There is no finalizer
 resource-release contract.
 
 Each visible change builds a candidate Cairo recording offscreen. Only success
@@ -236,13 +238,26 @@ Full transactions may splice complete draw spans from the window's current
 committed scene or one preceding committed scene. This is a bounded, per-window
 history, released on close/disposal; it never renders an unseen subtree. The
 managed layout/writer establishes the proof relied on by the native packet
-reader: every descendant has exactly the same privately owned property snapshot
-and child-array identity, and the subtree root has exactly the same allocation
-and inherited clip. Successful retained text/scroll overrides are recorded
+reader: private subtree versions certify unchanged descendant inputs and
+child-array identities, and the subtree root has exactly the same allocation
+and inherited clip. General property/tree edits invalidate the element and its
+private ancestors, including detached edits and rollback. Version exhaustion
+disables reuse rather than wrapping. Successful proven text/scroll edits keep
+those certificates; their full-layout fallbacks invalidate before construction.
+Successful retained text/scroll overrides are recorded
 separately from immutable published metadata. Full success archives that override
 map and starts an independent current map; failure changes neither map. The
 source's latest text counts, spans and bounds reconstruct record indices, so
 line growth, string relocation and scrolling cannot leave stale cached offsets.
+Lookup indexes cumulative record shifts once, lazily, with service checkpoints;
+it does not rescan the old tree's clean/dirty membership or scan every text
+override at each copied descendant. The numeric index is bounded by the existing
+4096-element tree limit and is published only when complete. Immutable geometry
+and unchanged span metadata can be shared; native control staging frames remain
+fresh. Fixed numeric/fill sizing rules avoid allocating the general rule's
+captured bindings. Fixed placement rules retain only their immutable coordinate
+array; variable placement captures its rules separately, without changing sizing
+arithmetic or service opportunities.
 Reorder/reparent/replace, detached edits, viewport/clipping changes and a changed
 executable asset base must pass these same checks or use fresh construction.
 

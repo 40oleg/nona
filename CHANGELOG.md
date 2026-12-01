@@ -7,6 +7,11 @@
   Relocate owned strings, reconcile live controls and preserve fresh-render
   equivalence, rollback, assets and service checkpoints. The actual 683-line
   first-navigation replay demonstrates lower complete CPU/allocation work;
+  lazy versioned lookup removes eager old-tree membership scans, with bounded
+  text-shift indexing and shared immutable layout metadata. Retained scroll
+  cannot certify a later changed descendant; fixed sizing avoids unused
+  captured-binding allocations in sizing and placement. Window disposal clears
+  published geometry's descendant references. Cold/resize IR remains slightly higher, and
   forced-GC physical readiness, resize and page deadlines remain hosted
   acceptance requirements ([#664](https://github.com/40oleg/nona/issues/664)).
 

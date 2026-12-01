@@ -36,14 +36,15 @@ function decoded(p){
  return JSON.stringify(rows);
 }
 function frames(e){return [e.bounds,...e.children.flatMap(frames)];}
+function staging(scene){return JSON.stringify(scene.bounds.map(b=>[b.x,b.y,b.width,b.height,b.epoch,b.previousProps]));}
 function check(action){
  const old=window._scenePacket,before=hex(old),metadata=JSON.stringify([...window._scene.textRecords]);
- const prior=window._scene;
+ const prior=window._scene,priorFrames=staging(prior);
  action();
  const packet=window._scenePacket,scene=window._scene,spare=window._spareScene,props=window._sceneProps,attached=window._attached;
  const actual=decoded(packet),bounds=JSON.stringify(frames(root)),controls=JSON.stringify([...attached]);
  window._render(false,true);
- if(actual!==decoded(window._scenePacket)||bounds!==JSON.stringify(frames(root))||controls!==JSON.stringify([...window._attached])||before!==hex(old)||metadata!==JSON.stringify([...prior.textRecords]))throw Error('structural oracle '+checks);
+ if(actual!==decoded(window._scenePacket)||bounds!==JSON.stringify(frames(root))||controls!==JSON.stringify([...window._attached])||before!==hex(old)||metadata!==JSON.stringify([...prior.textRecords])||priorFrames!==staging(prior))throw Error('structural oracle '+checks);
  window._scenePacket=packet;window._scene=scene;window._spareScene=spare;window._sceneProps=props;window._attached=attached;
  checks++;
 }
@@ -51,6 +52,9 @@ check(()=>{});
 check(()=>{window._width=623.25;window._height=702.3;window._render(true);});
 check(()=>text.update({text:'short\\n\\n尾\\n'}));
 check(()=>scroll.update({scrollY:13.3,scrollX:0.1}));
+check(()=>scrolled.update({color:'#abcdef',text:'changed\\npaint'}));
+check(()=>scroll.update({scrollY:15.5}));
+check(()=>scroll.setChildren([leaf('replacement\\nclip')]));
 const focusedEpoch=state(entry).epoch;
 entry.focus();
 check(()=>page.setChildren([unvisited]));
@@ -102,7 +106,7 @@ test("GUI structural spans match fresh construction through cold navigation and 
             return 0;
         },
     });
-    assert.deepEqual(output, ["structural 26"]);
+    assert.deepEqual(output, ["structural 29"]);
 });
 
 test(
@@ -114,7 +118,7 @@ test(
         );
         assert.equal(result.error, undefined);
         assert.equal(result.status, 0, result.stderr + result.stdout);
-        assert.equal(result.stdout, "structural 26\n");
+        assert.equal(result.stdout, "structural 29\n");
     },
 );
 
