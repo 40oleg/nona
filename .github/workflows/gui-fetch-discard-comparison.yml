@@ -45,15 +45,16 @@ jobs:
                   [[ "$COMPARISON_HEAD" =~ ^[0-9a-f]{40}$ ]]
                   [[ "$(git -C reviewed-head rev-parse HEAD)" == "$COMPARISON_HEAD" ]]
                   subject=$(git -C reviewed-head show -s --format=%s "$COMPARISON_HEAD")
-                  if [[ "$subject" != 'Compare native fetch discard memory for PR #671' ]]; then
+                  if [[ "$subject" != 'Locate the native fetch RSS regression in the desktop branch' ]]; then
                       echo 'Comparison not admitted: head subject differs; no evidence collected.' >> "$GITHUB_STEP_SUMMARY"
                       exit 0
                   fi
                   mkdir -p "$REPORTS"
                   cat > "$REPORTS/revisions.tsv" <<'REVISIONS'
                   main 7a88be219ef1b7e29a1bfcce1e369276ff11d5db
-                  before-collector 8606473c71b0ea8429fa6287a5fe36a1edaeee41
-                  candidate f207c6e7d769dfef25b58cf2bcb4a371e7afa64c
+                  desktop-at-integration e5d9bcdf0b6699269f763e05d48d7fb0643fa9e1
+                  desktop-after-streams 6ceeca565c62f45293e71241a298a52f6171acef
+                  desktop-after-property-tracing 8606473c71b0ea8429fa6287a5fe36a1edaeee41
                   REVISIONS
                   {
                       cat /etc/os-release

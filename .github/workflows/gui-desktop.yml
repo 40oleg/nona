@@ -154,7 +154,9 @@ jobs:
             github.head_ref == 'nona/issue-664' && github.event.pull_request.head.repo.full_name == github.repository)
         needs: metadata
         runs-on: ubuntu-24.04
-        timeout-minutes: 20
+        # 35m authenticated setup + 10m diagnostic build/180s launcher;
+        # retain 15m for checkout, npm/build and upload.
+        timeout-minutes: 60
         steps:
             - uses: actions/checkout@v4
             - uses: actions/setup-node@v4
@@ -162,12 +164,14 @@ jobs:
                   node-version: "26.9.0"
                   cache: npm
             - name: Install X11 desktop dependencies
+              timeout-minutes: 35
               run: |
                   test '${{ runner.environment }}' = github-hosted
                   sudo python3 tests/fixtures/gui/install_ubuntu_deps.py libgtk-4-1 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core imagemagick weston
             - run: npm ci
             - run: npm run build
             - name: Trace desktop service under forced GC
+              timeout-minutes: 10
               run: |
                   node tests/fixtures/gui/build-service-diagnostic.mjs work/gui-evidence/desktop-service-diagnostic on
                   python3 tests/fixtures/gui/desktop.py launch --backend x11 --scale 2 --binary work/gui-evidence/desktop-service-diagnostic/desktop --output work/gui-evidence/desktop-service-diagnostic --service-diagnostic
