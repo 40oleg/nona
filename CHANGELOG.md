@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Return the target's native status from low-level `ChildProcess.spawn()` (`0`
+  on success, mapped negative errno on asynchronous start failure), preserving
+  synchronous throws, event order and exported `spawn()`'s child return value.
+  Reduce complete GUI render work with bounded hexadecimal color validation,
+  certified geometry/attachment traversal and owned ASCII multiline packet
+  encoding; retain full UTF-8/layout fallbacks and transactional publication.
+  Ordinary packet/source parity and allocation controls cover the repair;
+  forced-GC physical desktop deadlines and Linux native acceptance remain hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce recurring child-pipe stream work by reusing private state across internal
   calls, retaining owning Buffer copies, delivery turns and live reentrancy flags.
   Pack Linux child arguments, environment and search paths with one UTF-8 payload

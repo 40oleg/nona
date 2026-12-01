@@ -588,8 +588,7 @@ export function reflowScenePacket(result, retained, previous, session) {
     }
     if (bytes > 8388608) return null;
     if (bytes > packet.byteLength) {
-        packet = new Uint32Array(Math.ceil(bytes / 4));
-        packet.set(result.packet);
+        packet = copyScenePacket(result.packet, Math.ceil(bytes / 4));
     }
     let stringRanges = retained.stringRanges;
     if (rangesChanged) {
@@ -649,8 +648,7 @@ export function scrollScenePacket(result, previous, element, props) {
     const region = result.scrollRecords.get(element);
     if (!region) return null;
     serviceScene();
-    const packet = new Uint32Array(previous.length);
-    packet.set(previous);
+    const packet = copyScenePacket(previous);
     const view = new DataView(packet.buffer),
         textRecords = new Map(result.textRecords),
         bounds = [];
@@ -677,6 +675,23 @@ export function scrollScenePacket(result, previous, element, props) {
             const at = 640 + i * 128,
                 op = packet[160 + i * 32];
             if (op === 1 || op === 2) continue;
+            if (
+                op === 6 &&
+                i === record.index &&
+                writeSceneTextGeometry(
+                    packet,
+                    record.index,
+                    record.count,
+                    x + p.padding[3],
+                    y + p.padding[0],
+                    view.getFloat64(at + 24, true),
+                    view.getFloat64(at + 32, true),
+                    p.lineHeight,
+                )
+            ) {
+                i += record.count - 1;
+                continue;
+            }
             // Text leaves have only save/restore, background/border, clip and
             // per-line text commands. Reconstruct coordinates in layout order.
             view.setFloat64(at + 8, op === 6 ? x + p.padding[3] : x, true);
@@ -709,10 +724,48 @@ const copySceneBytes =
                   new Uint8Array(source, start, length),
                   offset,
               );
+export function copyScenePacket(previous, length = previous.length) {
+    const packet = new Uint32Array(length);
+    copySceneBytes(
+        previous.buffer,
+        packet.buffer,
+        previous.byteOffset,
+        previous.byteLength,
+        0,
+    );
+    return packet;
+}
 const packSceneLines =
     typeof __nonaGuiPackLines === "function" ? __nonaGuiPackLines : null;
 const writeSceneRecord =
     typeof __nonaGuiWriteRecord === "function" ? __nonaGuiWriteRecord : null;
+export function writeSceneTextGeometry(
+    packet,
+    index,
+    count,
+    x,
+    y,
+    width,
+    height,
+    lineHeight,
+) {
+    // Share the compact writer's checked numeric-prefix kernel. The header is
+    // five record widths; very large leaves keep the serviced interpreter.
+    return (
+        writeSceneRecord &&
+        count > 1 &&
+        count <= 32 &&
+        index + count + 5 <= 16384 &&
+        writeSceneRecord(
+            packet,
+            index + 5,
+            6,
+            [x, y, width, height],
+            count,
+            lineHeight,
+        )
+    );
+}
 function copySceneRange(raw, buffer, first, end, target) {
     if (first === end) return;
     serviceScene();
@@ -741,6 +794,46 @@ export function textScenePacket(result, previous, element, props) {
     const record = result.textRecords.get(element),
         text = props.text;
     if (!record) return null;
+    if (
+        packSceneLines &&
+        record.packed &&
+        record.count > 1 &&
+        record.count <= 32 &&
+        record.capacity <= 4097 &&
+        text.length < record.capacity &&
+        packSceneLines(
+            previous,
+            record.index,
+            record.count,
+            record.start,
+            record.capacity - 1,
+            text,
+            true,
+        )
+    ) {
+        // The read-only query proves ASCII, exact LF count and owned capacity.
+        // Encode directly into independently owned storage; Unicode and count
+        // changes keep the full UTF-8/relocation path without a discarded copy.
+        serviceScene();
+        const packet = new Uint32Array(previous.length);
+        copySceneBytes(
+            previous.buffer,
+            packet.buffer,
+            previous.byteOffset,
+            previous.byteLength,
+            0,
+        );
+        packSceneLines(
+            packet,
+            record.index,
+            record.count,
+            record.start,
+            record.capacity - 1,
+            text,
+        );
+        packet[12] = 1;
+        return { packet, scene: result };
+    }
     // A candidate always owns its bytes; earlier recordings and their metadata
     // remain immutable even when native recording fails.
     const encoded = sceneEncoder.encode(text);

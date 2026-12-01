@@ -3,6 +3,8 @@ import {
     serviceScene,
     sceneClip,
     sceneAssetBase,
+    writeSceneTextGeometry,
+    copyScenePacket,
 } from "nona:internal/gui-scene";
 
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
@@ -334,19 +336,21 @@ function layoutNode(
 function plannedScene(root, width, height, retained, previous) {
     const plan = retained.layoutPlan;
     if (plan.element !== root) return null;
-    const packet = new Uint32Array(previous.length);
-    packet.set(previous);
+    const certificate = retained.structure.get(root),
+        certified = certificate && certificate.version === plan.s.version;
+    const packet = copyScenePacket(previous);
     const scalars = new Float64Array(packet.buffer, 640, previous[10] * 16),
         bounds = [],
         controlBounds = [],
         textRecords = new Map(),
-        mismatch = {};
+        mismatch = {},
+        attachments = certified && retained.attachments ? new Map() : null;
     let count = 0;
     const skip = (op) => {
         if (previous[160 + count++ * 32] !== op) throw mismatch;
     };
     const move = (op, x, y, w, h) => {
-        if (previous[160 + count * 32] !== op) throw mismatch;
+        if (!certified && previous[160 + count * 32] !== op) throw mismatch;
         const at = 1 + count++ * 16;
         scalars[at] = x;
         scalars[at + 1] = y;
@@ -360,8 +364,10 @@ function plannedScene(root, width, height, retained, previous) {
         const s = node.s,
             p = s.props,
             element = node.element;
-        const topology = retained.structure.get(element);
-        if (!topology || topology.children !== s.children) throw mismatch;
+        if (!certified) {
+            const topology = retained.structure.get(element);
+            if (!topology || topology.children !== s.children) throw mismatch;
+        }
         x += p.x;
         y += p.y;
         const clip =
@@ -375,8 +381,25 @@ function plannedScene(root, width, height, retained, previous) {
             frame.control = s;
             frame.clip = clip;
             controlBounds.push(frame);
+            if (attachments) {
+                const old = retained.attachments.get(s.id);
+                if (!old || old.element !== element) throw mismatch;
+                frame.epoch = old.epoch;
+                frame.previousProps = old.props;
+                attachments.set(
+                    s.id,
+                    old.props === p
+                        ? old
+                        : {
+                              element,
+                              epoch: old.epoch,
+                              props: p,
+                          },
+                );
+            }
         }
-        skip(1);
+        if (certified) count++;
+        else skip(1);
         for (let i = 0; i < node.rects.length; i++)
             move(node.rects[i], x, y, w, h);
         if (
@@ -385,7 +408,8 @@ function plannedScene(root, width, height, retained, previous) {
             s.kind !== "image" &&
             s.kind !== "drawing"
         ) {
-            skip(2);
+            if (certified) count++;
+            else skip(2);
             return;
         }
         const cx = x + p.padding["3"],
@@ -394,16 +418,33 @@ function plannedScene(root, width, height, retained, previous) {
             ch = Math.max(0, h - p.padding["0"] - p.padding["2"]);
         if (s.kind === "text") {
             const old = retained.textRecords.get(element);
-            if (!old || old.index !== count || old.first !== first)
+            if (
+                !old ||
+                (!certified && (old.index !== count || old.first !== first))
+            )
                 throw mismatch;
-            for (let i = 0; i < old.count; i++) {
-                serviceScene();
-                const at = 1 + count++ * 16;
-                scalars[at] = cx;
-                scalars[at + 1] = cy + i * p.lineHeight;
-                scalars[at + 2] = cw;
-                scalars[at + 3] = ch;
-            }
+            if (
+                writeSceneTextGeometry(
+                    packet,
+                    count,
+                    old.count,
+                    cx,
+                    cy,
+                    cw,
+                    ch,
+                    p.lineHeight,
+                )
+            )
+                count += old.count;
+            else
+                for (let i = 0; i < old.count; i++) {
+                    serviceScene();
+                    const at = 1 + count++ * 16;
+                    scalars[at] = cx;
+                    scalars[at + 1] = cy + i * p.lineHeight;
+                    scalars[at + 2] = cw;
+                    scalars[at + 3] = ch;
+                }
             textRecords.set(element, {
                 ...old,
                 bounds: frame,
@@ -452,7 +493,8 @@ function plannedScene(root, width, height, retained, previous) {
                 }
             }
         }
-        skip(2);
+        if (certified) count++;
+        else skip(2);
     };
     try {
         const p = plan.s.props;
@@ -490,6 +532,8 @@ function plannedScene(root, width, height, retained, previous) {
         scrollRecords: retained.scrollRecords,
         structure: retained.structure,
         layoutPlan: plan,
+        attachments,
+        attachmentsSource: retained.attachments,
     };
 }
 // Membership is established by construction, not rediscovered on each edit.
@@ -785,14 +829,26 @@ export function scene(
                 const old = retained.textRecords.get(element),
                     index = count;
                 if (!old || old.index !== index) throw mismatch;
-                for (let i = 0; i < old.count; i++) {
-                    serviceScene();
-                    const at = 1 + (index + i) * 16;
-                    scalars[at] = cx;
-                    scalars[at + 1] = cy + i * p.lineHeight;
-                    scalars[at + 2] = cw;
-                    scalars[at + 3] = ch;
-                }
+                if (
+                    !writeSceneTextGeometry(
+                        packet,
+                        index,
+                        old.count,
+                        cx,
+                        cy,
+                        cw,
+                        ch,
+                        p.lineHeight,
+                    )
+                )
+                    for (let i = 0; i < old.count; i++) {
+                        serviceScene();
+                        const at = 1 + (index + i) * 16;
+                        scalars[at] = cx;
+                        scalars[at + 1] = cy + i * p.lineHeight;
+                        scalars[at + 2] = cw;
+                        scalars[at + 3] = ch;
+                    }
                 count += old.count;
                 textRecords.set(element, {
                     ...old,

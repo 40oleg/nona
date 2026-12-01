@@ -458,78 +458,85 @@ export class Window {
                           this._sceneProps,
                       ),
             );
-        const attached = new Map();
+        const prepared =
+            result.attachments && result.attachmentsSource === this._attached;
+        const attached = prepared ? result.attachments : new Map();
         result.controls = result.packet ? result.controlBounds : [];
-        for (let i = 0; i < result.controlBounds.length; i++) {
-            serviceScene();
-            const bounds = result.controlBounds[i],
-                element = bounds.element,
-                s = bounds.control,
-                p = s.props;
-            const kind = s.kind === "button" ? 0 : s.kind === "entry" ? 1 : 2;
-            if (
-                attached.size >= 128 ||
-                s.id > 2147483647 ||
-                s.revision > 2147483647
-            )
-                throw new RangeError("GUI control capacity exceeded");
-            const old = this._attached.get(s.id),
-                epoch = old ? old.epoch : s.epoch + 1;
-            if (epoch > 2147483647)
-                throw new RangeError("GUI control generations exhausted");
-            // Props are immutable snapshots of what this attachment committed,
-            // unlike current state which native input can already have changed.
-            attached.set(
-                s.id,
-                old &&
-                    old.element === element &&
-                    old.epoch === epoch &&
-                    old.props === p
-                    ? old
-                    : { element, epoch, props: p },
-            );
-            if (result.packet) {
-                bounds.epoch = epoch;
-                bounds.previousProps =
-                    old && old.element === element && old.epoch === epoch
-                        ? old.props
-                        : null;
-                continue;
-            }
-            const clip = bounds.clip,
-                x = Math.max(bounds.x, clip.x),
-                y = Math.max(bounds.y, clip.y);
-            const width = Math.max(
-                    0,
-                    Math.min(bounds.x + bounds.width, clip.x + clip.width) - x,
-                ),
-                height = Math.max(
-                    0,
-                    Math.min(bounds.y + bounds.height, clip.y + clip.height) -
-                        y,
-                );
-            result.controls.push({
-                op: 10 + kind,
-                args: [
+        if (!prepared)
+            for (let i = 0; i < result.controlBounds.length; i++) {
+                serviceScene();
+                const bounds = result.controlBounds[i],
+                    element = bounds.element,
+                    s = bounds.control,
+                    p = s.props;
+                const kind =
+                    s.kind === "button" ? 0 : s.kind === "entry" ? 1 : 2;
+                if (
+                    attached.size >= 128 ||
+                    s.id > 2147483647 ||
+                    s.revision > 2147483647
+                )
+                    throw new RangeError("GUI control capacity exceeded");
+                const old = this._attached.get(s.id),
+                    epoch = old ? old.epoch : s.epoch + 1;
+                if (epoch > 2147483647)
+                    throw new RangeError("GUI control generations exhausted");
+                // Props are immutable snapshots of what this attachment committed,
+                // unlike current state which native input can already have changed.
+                attached.set(
                     s.id,
-                    epoch,
-                    bounds.x,
-                    bounds.y,
-                    bounds.width,
-                    bounds.height,
-                    p.checked ? 1 : 0,
-                    p.enabled ? 1 : 0,
-                    s.revision,
-                    x,
-                    y,
-                    width,
-                    height,
-                ],
-                text: p.text,
-                family: p.accessibleName || p.text,
-                font: "",
-            });
-        }
+                    old &&
+                        old.element === element &&
+                        old.epoch === epoch &&
+                        old.props === p
+                        ? old
+                        : { element, epoch, props: p },
+                );
+                if (result.packet) {
+                    bounds.epoch = epoch;
+                    bounds.previousProps =
+                        old && old.element === element && old.epoch === epoch
+                            ? old.props
+                            : null;
+                    continue;
+                }
+                const clip = bounds.clip,
+                    x = Math.max(bounds.x, clip.x),
+                    y = Math.max(bounds.y, clip.y);
+                const width = Math.max(
+                        0,
+                        Math.min(bounds.x + bounds.width, clip.x + clip.width) -
+                            x,
+                    ),
+                    height = Math.max(
+                        0,
+                        Math.min(
+                            bounds.y + bounds.height,
+                            clip.y + clip.height,
+                        ) - y,
+                    );
+                result.controls.push({
+                    op: 10 + kind,
+                    args: [
+                        s.id,
+                        epoch,
+                        bounds.x,
+                        bounds.y,
+                        bounds.width,
+                        bounds.height,
+                        p.checked ? 1 : 0,
+                        p.enabled ? 1 : 0,
+                        s.revision,
+                        x,
+                        y,
+                        width,
+                        height,
+                    ],
+                    text: p.text,
+                    family: p.accessibleName || p.text,
+                    font: "",
+                });
+            }
         let candidate =
             result.packet &&
             reflowScenePacket(
@@ -549,10 +556,11 @@ export class Window {
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         publishBounds(result);
-        for (let i = 0; i < result.controlBounds.length; i++) {
-            const s = result.controlBounds[i].control;
-            s.epoch = attached.get(s.id).epoch;
-        }
+        if (!prepared)
+            for (let i = 0; i < result.controlBounds.length; i++) {
+                const s = result.controlBounds[i].control;
+                s.epoch = attached.get(s.id).epoch;
+            }
         this._attached = attached;
         this._hasScene = true;
         // A bounded second snapshot permits returning to a detached subtree.

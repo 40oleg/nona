@@ -47,6 +47,11 @@ function desktopPacketSource(legacyCopy = false, allocationProbe = false) {
     // the full application's setup/cold callbacks/desktop checks stay separate.
     let wrapper = guiWrapper;
     if (legacyCopy) {
+        // The counterfactual must also bypass direct string packing, which
+        // otherwise avoids the encoded-byte branch being replaced below.
+        const fused = /packSceneLines &&\s*record.packed &&/g;
+        assert.equal([...wrapper.matchAll(fused)].length, 1);
+        wrapper = wrapper.replace(fused, "false && record.packed &&");
         // Exact pre-5ee576f6 operations, in the same retained branch. Keep the
         // candidate, scans, Unicode offsets, fallback and publication unchanged.
         const copies =

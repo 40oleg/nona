@@ -13,6 +13,59 @@ import {
 import { guiControlProbe } from "./helpers/gui-controls-native.js";
 
 test(
+    "GUI fused ASCII line encoding queries without mutation and preserves the UTF-8 fallback",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `import {Buffer} from 'node:buffer';
+const pack=globalThis.guiPackLines,encoder=new TextEncoder(),hex=p=>Buffer.from(p.buffer,p.byteOffset,p.byteLength).toString('hex');
+let checked=0;
+for(const text of ['', '\\n', 'a\\n\\n', 'ab\\nc', 'a'.repeat(4096),'a\\n'.repeat(31)]){
+ const encoded=encoder.encode(text),count=text.split('\\n').length,start=640+count*128,words=Math.ceil((start+encoded.length+1)/4),buffer=new ArrayBuffer(words*4+128),packet=new Uint32Array(buffer,64,words);
+ const raw=new Uint8Array(buffer);raw.fill(193);const saved=hex(packet);
+ if(!pack(packet,0,count,start,encoded.length,text,true)||hex(packet)!==saved)throw Error('query');
+ const expected=new Uint32Array(words);expected.set(packet);new Uint8Array(expected.buffer).set(encoded,start);new Uint8Array(expected.buffer)[start+encoded.length]=0;
+ if(!pack(expected,0,count,start,encoded.length)||!pack(packet,0,count,start,encoded.length,text)||hex(expected)!==hex(packet)||raw[0]!==193||raw[raw.length-1]!==193)throw Error('ASCII bytes');checked++;
+}
+const packet=new Uint32Array(2048),saved=hex(packet);let fallback=0;
+for(const [text,count,max]of [['é',1,4],['🐈',1,4],['é',1,4],['\\ud800',1,4],['\\udc00',1,4],['a\\nb',1,4],['abc',2,4],['abc',1,2],['a\\0b',1,4]]){
+ if(pack(packet,0,count,640+count*128,max,text)||hex(packet)!==saved)throw Error('fallback mutation');fallback++;
+}
+console.log('ASCII',checked,fallback);`;
+        const result = runGuiProbe(guiControlProbe(source, false));
+        assert.equal(result.error, undefined);
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(result.stdout, "ASCII 6 9\n");
+    },
+);
+
+test(
+    "GUI bounded repeated records preserve untouched fields and exact fractional line positions",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `import {Buffer} from 'node:buffer';
+const write=globalThis.guiWriteRecord;
+const hex=p=>Buffer.from(p.buffer,p.byteOffset,p.byteLength).toString('hex');
+let cases=0;
+for(const count of [1,2,28,32])for(const step of [0,0.1,26,1048576])for(const baseY of [0.3,-0]){
+ const buffer=new ArrayBuffer(64+4096+64),p=new Uint32Array(buffer,64,1024),all=new Uint8Array(buffer);all.fill(193);
+ const expected=new Uint8Array(buffer.slice(0)),v=new DataView(expected.buffer,64,4096),args=[-0.125,baseY,7.7,99.9];
+ for(let i=0;i<count;i++){v.setUint32(i*128,6,true);for(let j=0;j<4;j++)v.setFloat64(i*128+8+j*8,j===1?args[1]+i*step:args[j],true);}
+ if(!write(p,0,6,args,count,step)||hex(all)!==hex(expected))throw Error('repeated record parity');cases++;
+}
+let rejected=0;const p=new Uint32Array(4096),saved=hex(p);
+for(const args of [[p,0,6,[1,2],33,1],[p,0,6,[1,2],-1,1],[p,0,6,[1,2],0.5,1],[p,0,6,[1,2],2,NaN],[p,0,6,[1,2],2,Infinity],[p,127,6,[1,2],2,1]]){
+ try{write(...args);}catch(e){if(e instanceof RangeError||e instanceof TypeError)rejected++;}
+ if(hex(p)!==saved)throw Error('rejected write mutated packet');
+}
+console.log('repeated',cases,rejected);`;
+        const result = runGuiProbe(guiControlProbe(source, false));
+        assert.equal(result.error, undefined);
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(result.stdout, "repeated 32 6\n");
+    },
+);
+
+test(
     "GUI bounded LF packing preserves complete records and offset views in ordinary compiled code",
     { skip: !canRunGuiProbe },
     () => {

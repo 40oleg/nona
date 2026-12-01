@@ -80,6 +80,44 @@ function managed() {
 }
 const json = (value: unknown) => JSON.parse(JSON.stringify(value));
 
+test("GUI colors accept exactly six or eight ASCII hexadecimal digits", () => {
+    const { Element } = managed();
+    for (const length of [6, 8])
+        for (let code = 0; code < 256; code++) {
+            const value = "#" + String.fromCharCode(code).repeat(length);
+            const valid =
+                (code >= 48 && code <= 57) ||
+                (code >= 65 && code <= 70) ||
+                (code >= 97 && code <= 102);
+            if (valid)
+                assert.equal(
+                    new Element("text", { color: value }).properties.color,
+                    value,
+                );
+            else
+                assert.throws(
+                    () => new Element("text", { color: value }),
+                    /GUI color/,
+                );
+        }
+    for (const value of [
+        null,
+        123,
+        new String("#abcdef"),
+        "abcdef",
+        "#abc",
+        "#abcdefg",
+        "#abcdef\n",
+        "#abcdé0",
+        "#ＡＢＣＤＥＦ",
+    ])
+        assert.throws(() => new Element("text", { color: value }), /GUI color/);
+    assert.equal(
+        new Element("text", { color: "#aB09cF80" }).properties.color,
+        "#aB09cF80",
+    );
+});
+
 test("GUI element defaults remain immutable own properties and updates are isolated", () => {
     const m = managed(),
         a = new m.Element("button"),

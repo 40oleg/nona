@@ -184,8 +184,16 @@ the previous scene and skip the resize listener. No old viewport geometry or
 device scale is used to calculate new geometry.
 
 The geometry path shares the committed structure and text-leaf scroller indices
-only after checking every element's exact child-array identity and the visited
-element/command counts. Neither index contains viewport geometry. Full content,
+after proving tree identity and checking the visited element/command counts.
+An unchanged root version certifies the plan's descendants: content, style and
+topology mutations invalidate ancestor versions before full construction, while
+retained text/scroll edits preserve membership and repair their current spans.
+Without that certificate, reflow checks each element's exact child-array identity
+and command opcodes. A certified traversal may also prepare control attachments
+from the same committed attachment map; the wrapper accepts them only while
+that source map is still current. The packet pass still checks session, control
+identity/order/epoch and writes live native state, strings and clipping. Neither
+index contains viewport geometry. Full content,
 style and topology transactions establish new indices, sharing only independently
 certified clean spans; retained text and scroll writers never mutate them.
 Thus changing viewport, inherited clipping, text or native
@@ -323,6 +331,22 @@ font pointers, draw operands and earlier packets remain untouched. The
 [ordinary compiled comparisons](../tests/gui-packet.test.ts) check complete
 scrolled desktop packets against the fallback and fresh rendering, offset views,
 UTF-8 geometry, range rejection and native recording rollback.
+
+For unchanged multiline membership and sufficient owned capacity, the same leaf
+can first query a primitive string without writing. It proves at most 4096 ASCII
+code units, no NUL and the exact LF count. Only after that proof does the managed
+writer allocate/copy an independent packet and encode directly into its owned
+span. Unicode, different line counts, insufficient capacity and larger inputs
+keep the ordinary UTF-8 encoding/relocation path. The committed metadata remains
+unchanged; failure discards only the candidate. Geometry/scroll reflow can write
+at most 32 text records' numeric prefixes per call, evaluating each line's Y as
+`baseY + i * lineHeight`, including the first line and signed zero. It preserves
+string pointers, style fields and the original operation order; larger leaves
+retain the serviced scalar loop. Both bounded leaves borrow storage without
+allocation, callbacks or service; managed construction keeps its surrounding
+service checkpoints and submission still precedes bounds/listener publication.
+The packet regressions above compare independent byte writes, offset views,
+fractional/signed-zero geometry, negative queries and failed submissions/retry.
 
 Both layout paths pass validated child state through sizing and placement, using
 one flat size/state array per nonleaf instead of per-child pairs and repeated

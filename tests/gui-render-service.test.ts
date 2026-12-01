@@ -1226,7 +1226,11 @@ test("GUI completed 550-line resize reuses its working packet and committed cont
             JSON.stringify({
                 turn,
                 work,
-                sets: after.copies.sets - before.copies.sets,
+                copies:
+                    after.copies.sets +
+                    after.copies.bulkCopies -
+                    before.copies.sets -
+                    before.copies.bulkCopies,
                 encodes: after.encodes - before.encodes,
             }),
         );
@@ -1237,7 +1241,12 @@ test("GUI completed 550-line resize reuses its working packet and committed cont
         assert.equal(app.events.at(-1).type, "resize");
         assert.equal(app.window._scenePacket[12], 0);
         assert.equal(
-            after.copies.sets - before.copies.sets,
+            // Reflow's private native bulk copy has the same ownership work
+            // as the general setter; count both without changing the bound.
+            after.copies.sets +
+                after.copies.bulkCopies -
+                before.copies.sets -
+                before.copies.bulkCopies,
             turn === 0 ? 2 : 1,
             "copy again only when the native edit grows past packet storage",
         );
@@ -1426,7 +1435,7 @@ test("GUI reflow commits control string snapshots only after success and repairs
         }
         const before = app.receipt();
         const encodes = before.encodes,
-            sets = before.copies.sets;
+            copies = before.copies.sets + before.copies.bulkCopies;
         app.queue.push({ code: 2, id: 0, width, height: 700 });
         app.deliver();
         reference.window._width = width++;
@@ -1441,7 +1450,9 @@ test("GUI reflow commits control string snapshots only after success and repairs
         );
         if (text === "é🐈")
             assert.equal(
-                app.receipt().copies.sets - sets,
+                app.receipt().copies.sets +
+                    app.receipt().copies.bulkCopies -
+                    copies,
                 1,
                 "changed UTF-8 within capacity needs only layout's copy",
             );

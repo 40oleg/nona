@@ -90,6 +90,47 @@ child.stdout.on('data',chunk=>output+=chunk);
 );
 
 test(
+    "ChildProcess.spawn returns platform status while spawn returns the child and failures stay asynchronous",
+    { skip },
+    () =>
+        expectNode(String.raw`import {ChildProcess,spawn} from 'node:child_process';
+for(const options of [null,{}]){
+  try{new ChildProcess().spawn(options);console.log('unexpected return');}
+  catch(e){console.log('throws',e instanceof TypeError,e.code);}
+}
+const child=new ChildProcess(),events=[];
+child.on('error',e=>{throw e;});
+child.on('spawn',()=>events.push('spawn'));
+child.on('exit',(code,signal)=>events.push('exit '+code+' '+signal));
+child.on('close',(code,signal)=>{
+  events.push('close '+code+' '+signal);console.log(JSON.stringify(events));
+  const missing=new ChildProcess(),failed=[];
+  const errno=process.platform==='win32'?-4058:-2;
+  missing.on('spawn',()=>failed.push('unexpected spawn'));
+  missing.on('exit',()=>failed.push('unexpected exit'));
+  missing.on('error',e=>failed.push('error '+e.code+' '+(e.errno===errno)));
+  missing.on('close',(code,signal)=>{
+    failed.push('close '+(code===errno)+' '+signal);console.log(JSON.stringify(failed));
+    const high=spawn(node,['-e',''],{stdio:'ignore',windowsHide:true});
+    console.log('high success',high instanceof ChildProcess);
+    high.on('error',e=>{throw e;});
+    high.on('close',(code,signal)=>{
+      console.log('high close',code,signal);
+      const highMissing=spawn('nona-missing-spawn-status',[],{stdio:'ignore'});
+      console.log('high missing',highMissing instanceof ChildProcess);
+      highMissing.on('error',e=>console.log('high error',e.code,e.errno===errno));
+      highMissing.on('close',(code,signal)=>console.log('high missing close',code===errno,signal));
+    });
+  });
+  console.log('missing status',missing.spawn({file:'nona-missing-spawn-status',args:['nona-missing-spawn-status'],stdio:'ignore'})===errno);
+  failed.push('returned');
+});
+console.log('success status',child.spawn({file:node,args:[node,'-e',''],stdio:'ignore',windowsHide:true}));
+events.push('returned');
+`),
+);
+
+test(
     "child_process kills children and reports signals, cwd, env and ENOENT",
     { skip },
     () =>

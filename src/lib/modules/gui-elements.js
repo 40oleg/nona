@@ -103,9 +103,17 @@ function string(value) {
 function color(value) {
     if (
         typeof value !== "string" ||
-        !/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(value)
+        (value.length !== 7 && value.length !== 9) ||
+        value[0] !== "#"
     )
         throw new TypeError("GUI color must be #RRGGBB or #RRGGBBAA");
+    // The checked lengths contain complete two-digit color channels.
+    for (let i = 1; i < value.length; i += 2)
+        if (
+            "0123456789abcdefABCDEF".indexOf(value[i]) < 0 ||
+            "0123456789abcdefABCDEF".indexOf(value[i + 1]) < 0
+        )
+            throw new TypeError("GUI color must be #RRGGBB or #RRGGBBAA");
     return value;
 }
 function drawing(value) {

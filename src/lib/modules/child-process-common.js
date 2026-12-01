@@ -526,7 +526,9 @@ export class ChildProcess extends EventEmitter {
         this.stdin = this.stdio[0];
         this.stdout = this.stdio[1];
         this.stderr = this.stdio[2];
-        return undefined;
+        return typeof result === "number"
+            ? sys.errno(-result, codes[-result])
+            : 0;
     }
     _ready() {
         const status = sys.reap(this._handle);

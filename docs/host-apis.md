@@ -603,6 +603,16 @@ stderr)`; `util.promisify` resolves to `{stdout, stderr}`),
   The synchronous variants return or throw as in Node.js (`error`, `status`,
   `signal`, `stdout`, `stderr`; `execSync` and `execFileSync` throw on a
   non-zero status).
+- **Low-level spawn status.** `ChildProcess.spawn(options)` returns `0` when
+  the native process starts, or the target adapter's negative libuv errno for
+  an asynchronous start failure (`ENOENT`: `-2` on Linux, `-4058` on Windows).
+  That immediate status does not replace the later `error`/`close` events or
+  turn synchronous validation/native exceptions into events. The common wrapper
+  maps the native status with the same adapter mapping used for event errors;
+  callers of exported `spawn(file, args, options)` still receive a `ChildProcess`.
+  The platform Node oracle in
+  [`tests/child-process.test.ts`](../tests/child-process.test.ts) checks both
+  statuses, synchronous throws, event order and the high-level return values.
 - **Signals.** On Linux `kill(signal)` delivers any signal; `exit` reports
   `signal` for a child killed by one. Windows has no signals: `SIGINT`,
   `SIGQUIT`, `SIGKILL` and `SIGTERM` terminate the process (as in libuv),
