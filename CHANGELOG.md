@@ -20,10 +20,16 @@
   Add fast serial producer regressions
   ([#664](https://github.com/40oleg/nona/issues/664)).
 
-- Add a separate hosted full-lifecycle X11 forced-GC diagnostic after a canonical
-  application deadline on PR #671, retaining the production ELF, workload,
+- Add separate hosted full-lifecycle diagnostics for X11 and Wayland at both
+  integer scales after a matching canonical forced-GC application deadline on
+  PR #671, retaining the production ELF, workload,
   ownership checks and failed acceptance receipts. Keep all release limits
   unchanged. Measure watchdog and driver-wait edges separately from teardown.
+  Verify backend, initial/live scale, production hash and launcher health before
+  admission; retain the observed same-surface Wayland 1×-to-2× transition and
+  partition diagnostic artifacts from canonical archives. Aggregate stress timing
+  calibration still requires the other three combinations; no acceptance budget
+  changes.
   Bound cold matrix dependency setup separately from the physical regression
   and conditional diagnostic, with room for build and artifact uploads.
   Give XTest dependency setup its own bounded allowance while

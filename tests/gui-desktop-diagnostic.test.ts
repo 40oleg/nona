@@ -81,7 +81,7 @@ test("GUI lifecycle diagnostic preserves the default watchdog and cannot suppres
     }
 });
 
-test("GUI lifecycle followup runs only for the trusted failing forced X11 1x PR row", () => {
+test("GUI lifecycle followup runs only for trusted failing forced physical PR rows", () => {
     const workflow = readFileSync(".github/workflows/gui-desktop.yml", "utf8");
     const expression = workflow.match(
         /Separate full lifecycle diagnostic[^\n]*\r?\n\s+id: lifecycle_diagnostic[\s\S]*?\r?\n\s+if: >-\r?\n\s+\$\{\{ ([\s\S]*?) \}\}/,
@@ -96,6 +96,7 @@ test("GUI lifecycle followup runs only for the trusted failing forced X11 1x PR 
         { owner: "fork/nona" },
         { backend: "wayland" },
         { scale: 2 },
+        { backend: "wayland", scale: 2 },
         { gc: "off" },
         { event: "workflow_dispatch" },
     ]) {
@@ -128,7 +129,9 @@ test("GUI lifecycle followup runs only for the trusted failing forced X11 1x PR 
                     },
                 },
             }),
-            Object.keys(changes).length === 0,
+            !Object.keys(changes).some(
+                (key) => !["backend", "scale"].includes(key),
+            ),
             JSON.stringify(changes),
         );
     }

@@ -4,6 +4,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -37,38 +38,137 @@ class Diagnostic(unittest.TestCase):
         self.assertEqual(diagnostic.environment(True, inherited)["NONA_GUI_LIFECYCLE_DIAGNOSTIC"], "x11-1-forced")
         self.assertEqual(inherited["NONA_GUI_ACCEPTANCE"], "0")
 
-    def canonical(self, destination, *, error=None, status=None, ready=True, watchdog=False, native=True):
+    def canonical(self, destination, *, error=None, status=None, ready=True, watchdog=False, native=True,
+                  backend="x11", scale=1, live_scale=False, ordinary=False, foreign=False, surface_changes=None, build="production", fault=None, confirmed=True):
         binary = destination.parent / "desktop"
         binary.write_bytes(b"production forced ELF fixture")
-        events = [dict(type="ready", pid=42)] if ready else []
+        (binary.with_name("compiler.json")).write_text(json.dumps(dict(target="linux-x64", gcStress=not ordinary)))
+        (destination / "image.json").write_text(json.dumps(dict(sha256=diagnostic.sha256(binary), build=build, allocation_fault=fault)))
+        events = [dict(type="ready", pid=42, lifecycleBudgetMs=80000)] if ready else []
         if native:
-            events += [dict(type="surface", pid=42, mapped=True, width=760, height=650), dict(type="state", pid=42)]
+            events += [dict(type="surface", pid=42, mapped=True, width=760, height=650, scaleFactor=scale,
+                           backend="GdkX11Display" if backend == "x11" else "GdkWaylandDisplay",
+                           complete=True, presentationTime=100), dict(type="state", pid=42)]
+            events[-2].update(surface_changes or {})
         if watchdog: events.append(dict(type="deadline", pid=42))
+        if foreign: events[-1]["pid"] = 99
         diagnostic.record_deadline(destination, binary, error or TimeoutError(
             "observation deadline awaiting chooser result 2; recent accessibility errors: []"),
-            events, dict(waiting="chooser result 2"), SimpleNamespace(pid=42, poll=lambda: status))
+            events, dict(waiting="chooser result 2"), SimpleNamespace(pid=42, poll=lambda: status),
+            backend=backend, scale=scale, live_scale=live_scale)
+        if confirmed and (destination / "APPLICATION-DEADLINE.json").exists():
+            result = json.loads((destination / "APPLICATION-DEADLINE.json").read_text())
+            result["launcher_confirmed"] = True
+            (destination / "APPLICATION-DEADLINE.json").write_text(json.dumps(result))
         return binary
 
     def test_only_owned_post_ready_application_deadline_admits_followup(self):
-        cases = [(dict(), True), (dict(status=91, watchdog=True), True),
-                 (dict(watchdog=True, error=RuntimeError("control disposed during watchdog drain")), True),
+        cases = [(dict(), True), (dict(status=91, watchdog=True, error=AssertionError("owned process exited while awaiting chooser result 2: 91")), True),
+                 (dict(watchdog=True, error=RuntimeError("control disposed during watchdog drain")), False),
+                 (dict(watchdog=True, error=AssertionError("unrelated assertion")), False),
                  (dict(status=17, watchdog=True), False),
                  (dict(ready=False), False), (dict(status=17), False),
                  (dict(error=TimeoutError("desktop driver terminated")), False),
-                 (dict(native=False), False),
+                 (dict(native=False), False), (dict(native=False, watchdog=True), False),
+                 (dict(ordinary=True), False), (dict(foreign=True), False),
+                 (dict(build="service-diagnostic"), False), (dict(fault="input-move"), False),
+                 (dict(surface_changes=dict(backend="GdkWaylandDisplay")), False),
+                 (dict(surface_changes=dict(scaleFactor=2)), False),
+                 (dict(confirmed=False), False),
                  (dict(error=OSError("D-Bus setup failed")), False)]
         for options, expected in cases:
             with self.subTest(options=options), tempfile.TemporaryDirectory() as directory:
                 destination = Path(directory) / "canonical"
                 destination.mkdir()
                 binary = self.canonical(destination, **options)
-                self.assertEqual(diagnostic.eligible(destination, binary), expected)
+                self.assertEqual(diagnostic.eligible(destination, binary, "x11", 1, False), expected)
                 if expected:
                     (destination / "PASS.json").write_text("{}")
-                    self.assertFalse(diagnostic.eligible(destination, binary))
+                    self.assertFalse(diagnostic.eligible(destination, binary, "x11", 1, False))
                     (destination / "PASS.json").unlink()
                     binary.write_bytes(b"different ELF")
-                    self.assertFalse(diagnostic.eligible(destination, binary))
+                    self.assertFalse(diagnostic.eligible(destination, binary, "x11", 1, False))
+
+    def test_deadline_identity_must_match_backend_initial_scale_live_setting_and_binary(self):
+        for backend, scale, live in [("x11", 1, False), ("x11", 2, False), ("wayland", 1, True), ("wayland", 2, False)]:
+            with self.subTest(backend=backend, scale=scale), tempfile.TemporaryDirectory() as directory:
+                canonical = Path(directory) / "canonical"
+                canonical.mkdir()
+                binary = self.canonical(canonical, backend=backend, scale=scale, live_scale=live)
+                evidence = json.loads((canonical / "APPLICATION-DEADLINE.json").read_text())
+                self.assertEqual((evidence["backend"], evidence["scale"], evidence["live_scale"]), (backend, scale, live))
+                self.assertTrue(diagnostic.eligible(canonical, binary, backend, scale, live))
+                for wanted in [("wayland" if backend == "x11" else "x11", scale, live),
+                               (backend, 3-scale, live), (backend, scale, not live)]:
+                    self.assertFalse(diagnostic.eligible(canonical, binary, *wanted))
+                image = json.loads((canonical / "image.json").read_text())
+                (canonical / "image.json").write_text(json.dumps(dict(image, sha256="f"*64)))
+                self.assertFalse(diagnostic.eligible(canonical, binary, backend, scale, live))
+
+    def test_all_four_matching_forced_rows_can_launch_the_same_production_image(self):
+        for backend, scale, live in [("x11", 1, False), ("x11", 2, False), ("wayland", 1, True), ("wayland", 2, False)]:
+            with self.subTest(backend=backend, scale=scale), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                canonical = root / "canonical"
+                canonical.mkdir()
+                binary = self.canonical(canonical, backend=backend, scale=scale, live_scale=live)
+                args = SimpleNamespace(lifecycle_diagnostic=True, canonical_output=str(canonical),
+                    output=str(root / "diagnostic"), binary=str(binary), backend=backend, scale=scale,
+                    live_scale=live, allocation_negatives=False, expect_allocation_failure=None, service_diagnostic=False)
+                diagnostic.check_invocation(args, dict(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted"))
+
+    def test_workflow_admission_cli_requires_the_matching_matrix_identity(self):
+        for backend, scale, live in [("x11", 1, False), ("x11", 2, False), ("wayland", 1, True), ("wayland", 2, False)]:
+            with self.subTest(backend=backend, scale=scale), tempfile.TemporaryDirectory() as directory:
+                canonical = Path(directory) / "canonical"
+                canonical.mkdir()
+                binary = self.canonical(canonical, backend=backend, scale=scale, live_scale=live)
+                command = [sys.executable, "-B", diagnostic.__file__, str(canonical), str(binary), "--backend", backend, "--scale", str(scale)]
+                if live: command.append("--live-scale")
+                self.assertEqual(subprocess.run(command, capture_output=True, timeout=5).returncode, 0)
+                command[command.index("--scale")+1] = str(3-scale)
+                self.assertEqual(subprocess.run(command, capture_output=True, timeout=5).returncode, 1)
+
+    def test_launcher_must_reap_failed_driver_with_live_display_and_manager_and_clean_teardown(self):
+        desktop.ROOT.joinpath("work").mkdir(exist_ok=True)
+        for status, display_status, manager_status, cleanup_fails, timed_out, deadline, expected in [
+                (1, None, None, False, False, True, True), (2, None, None, False, False, True, False),
+                (1, 17, None, False, False, True, False), (1, None, 17, False, False, True, False),
+                (1, None, None, True, False, True, False), (1, None, None, False, True, True, False),
+                (1, None, None, False, False, False, False)]:
+            with self.subTest(status=status, display_status=display_status, manager_status=manager_status, cleanup_fails=cleanup_fails, timed_out=timed_out), \
+                 tempfile.TemporaryDirectory(dir=desktop.ROOT / "work") as directory:
+                root = Path(directory)
+                canonical = root / "canonical"
+                canonical.mkdir()
+                binary = self.canonical(canonical)  # Stale earlier deadline must not admit this attempt.
+                @contextmanager
+                def owned(command, **kwargs):
+                    if command[0] == "dbus-run-session":
+                        def wait(timeout):
+                            if timed_out: raise subprocess.TimeoutExpired(command, timeout)
+                            if deadline: self.canonical(canonical, confirmed=False)
+                            return status
+                        yield SimpleNamespace(pid=42, wait=wait, returncode=status)
+                    else:
+                        try: yield SimpleNamespace(pid=41, poll=lambda: display_status)
+                        finally:
+                            if cleanup_fails: raise RuntimeError("launcher cleanup failed")
+                original_read = Path.read_text
+                def read(path, *args, **kwargs):
+                    if path.as_posix().endswith("/etc/os-release"): return "display-free OS"
+                    return original_read(path, *args, **kwargs)
+                with patch.dict(desktop.os.environ, {}, clear=True), \
+                     patch("sys.argv", ["desktop.py", "launch", "--backend", "x11", "--scale", "1", "--binary", str(binary), "--output", str(canonical)]), \
+                     patch("ctypes.CDLL") as libc, patch.object(desktop.signal, "signal"), patch.object(desktop.os, "umask"), \
+                     patch.object(desktop, "owned", owned), patch.object(desktop, "wait_display"), \
+                     patch.object(desktop, "x11_window_manager", return_value=nullcontext(SimpleNamespace(poll=lambda: manager_status))), \
+                     patch.object(desktop, "run", return_value=SimpleNamespace(stdout="fixture")), \
+                     patch.object(desktop.os, "uname", return_value=SimpleNamespace(machine="x86_64"), create=True), \
+                     patch.object(Path, "read_text", read):
+                    libc.return_value.prctl.return_value = 0
+                    with self.assertRaises(Exception): desktop.main()
+                self.assertEqual(diagnostic.eligible(canonical, binary, "x11", 1, False), expected)
 
     def test_diagnostic_requires_hosted_forced_production_and_fresh_sibling_output(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -230,22 +330,62 @@ class Diagnostic(unittest.TestCase):
                     result = diagnostic.write_receipt(output)
                 self.assertEqual(result["first_canonical_exceedance"] is not None, elapsed > 180)
 
-    def evidence(self, destination):
-        events = receipt("x11")
+    def evidence(self, destination, backend="x11", scale=1, live=False):
+        events = receipt(backend)
+        if not live:
+            events = [e for e in events if e["type"] != "scale"]
+            for event in events:
+                if event["type"] == "surface": event["scaleFactor"] = scale
         for i, event in enumerate(events): event["time"] = i * 2000
         events[0]["lifecycleArmedAtMs"] = 0
         disarmed = dict(events[-3], type="watchdog-disarmed", lifecycleDisarmedAtMs=events[-3]["time"])
         events.insert(-2, disarmed)
         for i, event in enumerate(events, 1): event["seq"] = i
-        captures = [dict(surface="1:2", slot=0, session=1, scaleFactor=1,
-                         sha256="a"*64, bytes=1024, width=760, height=650, colors=16),
-                    dict(surface="1:3", slot=1, session=2, scaleFactor=1,
-                         sha256="b"*64, bytes=1024, width=760, height=650, colors=16)]
+        captures = [dict(surface="1:2", slot=0, session=1, scaleFactor=scale,
+                         sha256="a"*64, bytes=1024, width=760*scale, height=650*scale, colors=16),
+                    dict(surface="1:3", slot=1, session=2, scaleFactor=scale,
+                         sha256="b"*64, bytes=1024, width=760*scale, height=650*scale, colors=16)]
+        identity = dict(backend=backend, scale=scale, live_scale=live, sha256="a"*64)
         for name, data in [("captures.json", captures), ("application-exit.json", 0),
-                           ("driver-exit.json", 0), ("diagnostic-timing.json", dict(observations=[], lifetime={}, first_exceedance=None))]:
+                           ("driver-exit.json", 0), ("diagnostic-timing.json", dict(observations=[], lifetime={}, first_exceedance=None)),
+                           ("image.json", dict(sha256="a"*64, build="production", allocation_fault=None)),
+                           ("environment.json", dict(requested_backend=backend, requested_scale=scale, requested_live_scale=live,
+                                canonical_deadline=identity, compiler=dict(target="linux-x64", gcStress=True)))]:
             (destination / name).write_text(json.dumps(data))
         (destination / "events.jsonl").write_text("".join(json.dumps(e)+"\n" for e in events))
         return events
+
+    def test_completion_validates_each_matrix_row_and_observed_wayland_transition(self):
+        for backend, scale, live in [("x11", 1, False), ("x11", 2, False), ("wayland", 1, True), ("wayland", 2, False)]:
+            defects = [None, "backend", "scale", "binary", "ordinary"] + (["transition", "replacement", "presentation"] if live else [])
+            for defect in defects:
+                with self.subTest(backend=backend, scale=scale, defect=defect), tempfile.TemporaryDirectory() as directory:
+                    destination = Path(directory)
+                    events = self.evidence(destination, backend, scale, live)
+                    if defect == "backend":
+                        for e in events:
+                            if e["type"] == "surface": e["backend"] = "GdkX11Display" if backend == "wayland" else "GdkWaylandDisplay"
+                    if defect == "scale": next(e for e in events if e["type"] == "surface")["scaleFactor"] = 3-scale
+                    if defect == "transition": events = [e for e in events if e["type"] != "scale"]
+                    if defect in ["replacement", "presentation"]:
+                        for e in events:
+                            if e["type"] == "surface" and e["scaleFactor"] == 2:
+                                if defect == "replacement": e["surface"] = "other"
+                                else: e["presentationTime"] = 100
+                    if defect == "binary":
+                        (destination / "image.json").write_text(json.dumps(dict(sha256="b"*64, build="production", allocation_fault=None)))
+                    if defect == "ordinary":
+                        env = json.loads((destination / "environment.json").read_text())
+                        env["compiler"]["gcStress"] = False
+                        (destination / "environment.json").write_text(json.dumps(env))
+                    for i, event in enumerate(events, 1): event["seq"] = i
+                    (destination / "events.jsonl").write_text("".join(json.dumps(e)+"\n" for e in events))
+                    with patch.object(diagnostic, "cleanup", return_value=dict(application=False)):
+                        result = diagnostic.write_receipt(destination)
+                    self.assertEqual(result["status"], "completed" if defect is None else "failed")
+                    self.assertFalse((destination / "PASS.json").exists())
+                    if defect is None:
+                        self.assertEqual((result["validation"]["initial_scale"], result["validation"]["live_scale"]), (scale, live))
 
     def test_diagnostic_completion_requires_real_validator_exit_and_cleanup_and_never_writes_pass(self):
         for defect in [None, "reopen", "chooser-result", "watchdog-arm", "watchdog-disarmed", "deadline", "exit", "driver-exit", "cleanup", "pixels", "folder", "ownership", "launcher"]:
@@ -341,11 +481,28 @@ class Workflow(unittest.TestCase):
         job = source.split("    desktop:\n")[1].split("    xtest-input:")[0]
         self.assertNotIn("continue-on-error", job)
         self.assertIn("timeout-minutes: 20", job)
-        self.assertIn("name: gui-desktop-x11-1-on-lifecycle-diagnostic", job)
-        self.assertIn("!work/gui-evidence/x11-1-on-lifecycle-diagnostic/**", job)
+        self.assertIn("name: gui-desktop-${{ matrix.backend }}-${{ matrix.scale }}-on-lifecycle-diagnostic", job)
+        self.assertIn("!work/gui-evidence/*-ld/**", job)
         self.assertIn("--allocation-negatives", job)
         self.assertIn("matrix.gc == 'on'", job)
         self.assertEqual(job.count("--lifecycle-diagnostic --canonical-output"), 1)
+
+    def test_hosted_shell_paths_fit_compositor_and_seat_sockets(self):
+        # Linux sockaddr_un.sun_path has 108 bytes including the terminating NUL.
+        source = (Path(__file__).resolve().parents[3] / ".github/workflows/gui-desktop.yml").read_text()
+        step = source.split("            - name: Separate full lifecycle diagnostic")[1].split("            - name: Archive separate")[0]
+        canonical_template = re.search(r"canonical='([^']+)'", step)[1]
+        diagnostic_template = re.search(r'--output "([^"]+)"', step)[1]
+        prefix = "/home/runner/work/nona/nona/"
+        for backend in ["x11", "wayland"]:
+            for scale in [1, 2]:
+                for gc in ["off", "on"]:
+                    canonical = canonical_template.replace("${{ matrix.backend }}", backend).replace("${{ matrix.scale }}", str(scale))
+                    diagnostic_path = diagnostic_template.replace("${canonical}", canonical)
+                    row = f"work/gui-evidence/{backend}-{scale}-{gc}"
+                    for directory in [row, diagnostic_path] + [row+"/"+fault for fault in ["input-move", "input-shrink", "run-move", "run-shrink"]]:
+                        for socket in ["nona-wayland", "nona-wayland.lock", "input.sock", "input-2147483647"]:
+                            self.assertLess(len((prefix+directory+"/runtime/"+socket).encode()), 108)
 
     def test_xtest_setup_has_separate_allowance_and_real_test_remains_five_minutes(self):
         source = (Path(__file__).resolve().parents[3] / ".github/workflows/gui-desktop.yml").read_text()

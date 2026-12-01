@@ -361,6 +361,8 @@ def launch(args):
     destination = Path(args.output).resolve()
     assert destination.is_relative_to(ROOT / "work"), destination
     destination.mkdir(parents=True, exist_ok=True)
+    if not args.lifecycle_diagnostic:
+        (destination / "APPLICATION-DEADLINE.json").unlink(missing_ok=True)
     runtime = destination / "runtime"
     runtime.mkdir(mode=0o700, exist_ok=True)
     runtime.chmod(0o700)
@@ -372,7 +374,7 @@ def launch(args):
     for key in ["DISPLAY", "WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE"]:
         environment.pop(key, None)
     environment["GDK_BACKEND"] = args.backend
-    metadata = {"requested_backend": args.backend, "requested_scale": args.scale,
+    metadata = {"requested_backend": args.backend, "requested_scale": args.scale, "requested_live_scale": args.live_scale,
                 "source": run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
                 "architecture": os.uname().machine, "os_release": Path("/etc/os-release").read_text()}
     metadata["libraries"] = run(["dpkg-query", "-W", "libgtk-4-1", "libglib2.0-0t64", "libcairo2",
@@ -437,6 +439,9 @@ def launch(args):
                                 status = driver_process.wait(timeout=360 if args.lifecycle_diagnostic else 180)
                             finally:
                                 if args.lifecycle_diagnostic: driver_wait_ended = time.monotonic()
+                            if (status == 1 and not (args.lifecycle_diagnostic or getattr(args, "service_diagnostic", False) or fault)
+                                    and display.poll() is None and (manager is None or manager.poll() is None)):
+                                raise lifecycle.CanonicalApplicationDeadline("desktop driver failed; see artifacts")
                             assert status == 0, "desktop driver failed; see artifacts"
                     finally:
                         pid_file = evidence / "application.pid"
@@ -451,7 +456,7 @@ def launch(args):
                                     ended_monotonic_ms=round(driver_wait_ended*1000),
                                     canonical_exceeded=driver_wait_ended > driver_started+180,
                                     cleanup_finished_monotonic_ms=round(time.monotonic()*1000)), indent=2))
-            with (x11_window_manager(environment, destination) if args.backend == "x11" else contextlib.nullcontext()):
+            with (x11_window_manager(environment, destination) if args.backend == "x11" else contextlib.nullcontext()) as manager:
                 drive_once(args.binary, destination, args.expect_allocation_failure)
     if args.allocation_negatives:
         # Production must pass completely, then release its display. In the
@@ -473,6 +478,8 @@ def drive(args):
     import pyatspi
     desktop_root = desktop(pyatspi)
     destination = Path(args.output).resolve()
+    if not args.lifecycle_diagnostic:
+        (destination / "APPLICATION-DEADLINE.json").unlink(missing_ok=True)
     trace_path = destination / "events.jsonl"
     inputs = []
     captures = []
@@ -576,7 +583,8 @@ def drive(args):
         failure_error = error
         if not (args.lifecycle_diagnostic or args.service_diagnostic or args.expect_allocation_failure):
             try:
-                lifecycle.record_deadline(destination, args.binary, error, events(), observation, process)
+                lifecycle.record_deadline(destination, args.binary, error, events(), observation, process,
+                                          backend=args.backend, scale=args.scale, live_scale=args.live_scale)
             except Exception:
                 pass  # admission failure can only skip the extra diagnostic
         trace.emit("driver-failed", owned_pid=process.pid, process_status=process.poll(), error=repr(error))
@@ -817,6 +825,8 @@ def main():
     except BaseException as error:
         launch_error = repr(error)
         try:
+            if args.mode == "launch" and isinstance(error, lifecycle.CanonicalApplicationDeadline):
+                lifecycle.confirm_deadline(Path(args.output))
             Path(args.output).mkdir(parents=True, exist_ok=True)
             Path(args.output, "FAIL.txt").write_text(traceback.format_exc())
         except BaseException:

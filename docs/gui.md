@@ -564,14 +564,25 @@ also starts its lifecycle watchdog after synchronous initialization. GTK 4.14
 checkboxes are activated through native pointer input because they do not expose
 an indexed AT-SPI action; their role and resulting checked state remain required.
 
-PR #671 has one separate hosted X11 1× forced-GC **full lifecycle diagnostic**.
-It follows the canonical row on the same provisioned runner only when that row
-fails with an owned application deadline after readiness. An observation timeout
-also requires a mapped native window and actual Run service state delivery;
-setup failures, early startup failures and canonical success do not start it.
-The driver verifies the same production ELF hash and forced-GC compiler flags,
-uses a fresh sibling output directory and repeats the complete original native
-input/IME, images, child stdout cadence, timer/Promise and four-chooser sequence.
+PR #671 has separate hosted **full lifecycle diagnostics** for the four forced-GC
+physical rows: X11 and Wayland at initial integer scales 1× and 2×. Each follows
+its own canonical row on the same provisioned runner only when that row fails
+with an owned application deadline after readiness. Admission requires a mapped
+native window on the matching backend and initial scale, actual Run service
+state delivery, and a genuine observation deadline or application watchdog exit.
+The canonical `APPLICATION-DEADLINE.json` records backend, initial scale,
+live-scale setting, production ELF hash and forced-GC compiler flags. The launcher
+confirms it only after reaping the failed driver with live owned display/window
+manager and successfully unwinding owned cleanup. Setup/compositor/launcher
+failures, foreign PIDs, unrelated assertions, ordinary or instrumented images,
+mismatched evidence and a canonical `PASS.json` cannot admit a diagnostic.
+The shell gate and both diagnostic launch and drive verify the identity. Each
+diagnostic uses a fresh sibling output directory and repeats the complete
+original native input/IME, images, child stdout cadence, timer/Promise and
+four-chooser sequence. Wayland 1× retains the observed live 1×-to-2× transition
+on the same surface and session, completed presentation frames, compositor
+output membership/input receipts and live-scale PNG; an independent 2× launch
+cannot stand in for it.
 All original geometry, ownership, selection/cancellation, reopen, disposal,
 progress, child-reaping and pixel assertions still run. No service-trace binary
 or reduced workload participates.
@@ -584,7 +595,7 @@ still apply. Canonical launch and direct drive clear the diagnostic environment
 token, independently enforcing their unchanged
 8/60/80/180-second bounds. The instrumented service diagnostic stays unchanged.
 
-The separate `gui-desktop-x11-1-on-lifecycle-diagnostic` artifact contains
+Each separate `gui-desktop-<backend>-<initial-scale>-on-lifecycle-diagnostic` artifact contains
 `LIFECYCLE-DIAGNOSTIC.json`, labeled `release_acceptance: false`, with
 `status: completed` or `failed`; it never contains a new `PASS.json`. Inspect
 its original/diagnostic deadlines, monotonic observation intervals and first
@@ -606,6 +617,24 @@ or surviving owned group remains a diagnostic failure. Completion can expose
 later bugs but cannot pass #664 or replace the original failed row, traceback
 or receipts. The eight canonical rows and release gates remain authoritative;
 new native lifecycle evidence still requires the parent's hosted run.
+
+Canonical evidence stays in `work/gui-evidence/<backend>-<initial-scale>-on/`;
+the private diagnostic sibling uses the short `-ld` suffix to leave room for
+Weston's display, lock and seat socket paths. Canonical archives explicitly
+exclude every `*-ld` tree, so the separately named diagnostic cannot also appear
+as nested canonical evidence. Both directories keep the same private ownership
+and process-group cleanup rules. This route remains restricted to the trusted
+PR #671; the ordinary rows, manual reuse scope and service diagnostic are unchanged.
+
+Three independent X11 1× diagnostic runs completed the full forced-GC lifecycle
+with matching canonical/diagnostic ELF hashes and zero exits. Their application
+watchdog intervals were 90.072–155.629 seconds and outer waits 107.509–186.336
+seconds; every individual observation fit its original limit. The
+[third hosted artifact](https://github.com/40oleg/nona/actions/runs/46746312997/artifacts/15541807524)
+retains one complete receipt. These measurements do not establish an aggregate
+stress budget: bounded same-binary X11 2× and both Wayland scale results,
+including the live Wayland transition, remain necessary. The canonical
+80-second watchdog and all acceptance gates stay unchanged.
 
 Each canonical desktop matrix job allows 35 minutes for authenticated native
 dependency installation, independently of the unchanged 20-minute physical

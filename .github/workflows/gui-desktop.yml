@@ -104,20 +104,24 @@ jobs:
                   ${{ failure() && steps.canonical.outcome == 'failure' &&
                   github.event_name == 'pull_request' && github.event.pull_request.number == 671 &&
                   github.head_ref == 'nona/issue-664' && github.event.pull_request.head.repo.full_name == github.repository &&
-                  matrix.backend == 'x11' && matrix.scale == 1 && matrix.gc == 'on' }}
+                  matrix.gc == 'on' }}
               shell: bash
               run: |
-                  if python3 tests/fixtures/gui/desktop_lifecycle.py work/gui-evidence/x11-1-on work/gui-evidence/app/desktop; then
-                    python3 tests/fixtures/gui/desktop.py launch --backend x11 --scale 1 --binary work/gui-evidence/app/desktop --output work/gui-evidence/x11-1-on-lifecycle-diagnostic --lifecycle-diagnostic --canonical-output work/gui-evidence/x11-1-on
+                  live=()
+                  if test '${{ matrix.backend }}-${{ matrix.scale }}' = wayland-1; then live=(--live-scale); fi
+                  canonical='work/gui-evidence/${{ matrix.backend }}-${{ matrix.scale }}-on'
+                  # Short sibling paths leave room for compositor/seat Unix sockets.
+                  if python3 tests/fixtures/gui/desktop_lifecycle.py "$canonical" work/gui-evidence/app/desktop --backend '${{ matrix.backend }}' --scale '${{ matrix.scale }}' "${live[@]}"; then
+                    python3 tests/fixtures/gui/desktop.py launch --backend '${{ matrix.backend }}' --scale '${{ matrix.scale }}' --binary work/gui-evidence/app/desktop --output "${canonical}-ld" --lifecycle-diagnostic --canonical-output "$canonical" "${live[@]}"
                   else
                     echo 'No matching application deadline; lifecycle diagnostic not started.'
                   fi
             - name: Archive separate lifecycle diagnostic (not acceptance)
               uses: actions/upload-artifact@v4
-              if: always() && matrix.backend == 'x11' && matrix.scale == 1 && matrix.gc == 'on' && steps.lifecycle_diagnostic.outcome != 'skipped'
+              if: always() && matrix.gc == 'on' && steps.lifecycle_diagnostic.outcome != 'skipped'
               with:
-                  name: gui-desktop-x11-1-on-lifecycle-diagnostic
-                  path: work/gui-evidence/x11-1-on-lifecycle-diagnostic
+                  name: gui-desktop-${{ matrix.backend }}-${{ matrix.scale }}-on-lifecycle-diagnostic
+                  path: work/gui-evidence/${{ matrix.backend }}-${{ matrix.scale }}-on-ld
                   if-no-files-found: ignore
             - uses: actions/upload-artifact@v4
               if: always()
@@ -125,7 +129,7 @@ jobs:
                   name: gui-desktop-${{ matrix.backend }}-${{ matrix.scale }}-${{ matrix.gc }}
                   path: |
                       work/gui-evidence
-                      !work/gui-evidence/x11-1-on-lifecycle-diagnostic/**
+                      !work/gui-evidence/*-ld/**
     xtest-input:
         needs: metadata
         runs-on: ubuntu-24.04

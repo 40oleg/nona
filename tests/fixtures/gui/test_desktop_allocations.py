@@ -361,7 +361,7 @@ class NativeLaunch(unittest.TestCase):
                     active.append(token)
                     displays.append(token)
                     scale[0] = 1  # Fresh --scale=1 compositor
-                    try: yield SimpleNamespace(pid=100 + len(displays))
+                    try: yield SimpleNamespace(pid=100 + len(displays), poll=lambda: None)
                     finally: active.remove(token)
                 else:
                     commands.append(command)
