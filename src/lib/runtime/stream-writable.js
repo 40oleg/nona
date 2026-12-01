@@ -65,7 +65,7 @@ function initializeWritable(stream, options) {
 }
 function failWritable(stream, reason, entries) {
     var common = state(stream),
-        s = writableState(stream);
+        s = writableState(stream, common);
     if (common.errored === null) common.errored = reason;
     for (var entry of entries) {
         s.pendingCallbacks--;
@@ -120,8 +120,8 @@ function constructStream(stream) {
                 return;
             }
             if (reason) return;
-            if (common.writable) flushWritable(stream);
-            if (common.readable) scheduleReadableWork(stream);
+            if (common.writable) flushWritable(stream, common);
+            if (common.readable) scheduleReadableWork(stream, common);
         }
         try {
             stream._construct(complete);
@@ -130,8 +130,8 @@ function constructStream(stream) {
         }
     });
 }
-function writableState(stream) {
-    var value = state(stream).writable;
+function writableState(stream, common) {
+    var value = (common || state(stream)).writable;
     if (!value)
         throw error(
             TypeError,
@@ -215,9 +215,9 @@ Writable.prototype._write = function (chunk, encoding, callback) {
         ),
     );
 };
-function finishWritable(stream) {
-    var common = state(stream),
-        s = writableState(stream);
+function finishWritable(stream, common) {
+    common = common || state(stream);
+    var s = common.writable;
     if (
         !s.ending ||
         s.writing ||
@@ -250,7 +250,7 @@ function finishWritable(stream) {
                 }
                 s.finalDone = true;
                 stream.emit("prefinish");
-                finishWritable(stream);
+                finishWritable(stream, common);
             });
             return;
         }
@@ -271,9 +271,9 @@ function finishWritable(stream) {
             destroyStream(stream);
     });
 }
-function flushWritable(stream) {
-    var common = state(stream),
-        s = writableState(stream);
+function flushWritable(stream, common) {
+    common = common || state(stream);
+    var s = common.writable;
     if (
         s.writing ||
         s.corked ||
@@ -285,16 +285,16 @@ function flushWritable(stream) {
     s.flushing = true;
     try {
         while (!s.writing && !s.corked && !common.destroyed && s.queue.length) {
-            writeEntries(stream);
+            writeEntries(stream, common);
         }
     } finally {
         s.flushing = false;
     }
-    if (!s.writing && !s.queue.length) finishWritable(stream);
+    if (!s.writing && !s.queue.length) finishWritable(stream, common);
 }
-function writeEntries(stream) {
-    var common = state(stream),
-        s = writableState(stream);
+function writeEntries(stream, common) {
+    common = common || state(stream);
+    var s = common.writable;
     var entries = [];
     if (typeof stream._writev === "function" && s.queue.length > 1) {
         while (s.queue.length) append(entries, shift(s.queue));
@@ -357,11 +357,11 @@ function writeEntries(stream) {
                 for (var callback of callbacks) callback(fault);
                 return;
             }
-            finishWritable(stream);
+            finishWritable(stream, common);
         }
         if (synchronous) later(notify);
         else {
-            if (!reason) flushWritable(stream);
+            if (!reason) flushWritable(stream, common);
             notify();
         }
     }
@@ -376,12 +376,12 @@ function writeEntries(stream) {
         stream._writev(chunks, complete);
     } else stream._write(entries[0].chunk, entries[0].encoding, complete);
     synchronous = false;
-    if (called && !failed) flushWritable(stream);
+    if (called && !failed) flushWritable(stream, common);
 }
 Writable.prototype.write = function (chunk, encoding, callback) {
     var stream = this,
         common = state(stream),
-        s = writableState(stream);
+        s = writableState(stream, common);
     if (typeof encoding === "function") {
         callback = encoding;
         encoding = undefined;
@@ -464,7 +464,7 @@ Writable.prototype.write = function (chunk, encoding, callback) {
         callback: callback,
         length: length,
     });
-    flushWritable(stream);
+    flushWritable(stream, common);
     var accepted = s.length < s.hwm || s.length === 0;
     if (!accepted) s.needDrain = true;
     return accepted && !common.destroyed && !common.errored;
@@ -529,7 +529,7 @@ Writable.prototype.end = function (chunk, encoding, callback) {
     s.endErrorDeferred = state(stream).errored !== null;
     s.ending = s.ended = true;
     s.corked = 0;
-    if (!state(stream).errored) flushWritable(stream);
+    if (!state(stream).errored) flushWritable(stream, common);
     return stream;
 };
 function getter(prototype, name, read) {

@@ -70,6 +70,26 @@ child.stdin.end('world');
 );
 
 test(
+    "low-level ChildProcess.spawn coerces Linux argv entries before native packing",
+    {
+        skip:
+            skip ||
+            (process.platform !== "linux" && "Linux native packing probe"),
+    },
+    () =>
+        expectNode(String.raw`import {ChildProcess} from 'node:child_process';
+import {Buffer} from 'node:buffer';
+const child=new ChildProcess();
+let output='';
+child.on('error',e=>{throw e;});
+child.on('close',code=>console.log(code,JSON.stringify(output)));
+console.log(child.spawn({file:node,args:[node,'-e','console.log(JSON.stringify(process.argv.slice(1)))',123,'',Buffer.from([255]),'tail','ü-🐈'],envPairs:[],stdio:['ignore','pipe','ignore']}));
+child.stdout.setEncoding('utf8');
+child.stdout.on('data',chunk=>output+=chunk);
+`),
+);
+
+test(
     "child_process kills children and reports signals, cwd, env and ENOENT",
     { skip },
     () =>

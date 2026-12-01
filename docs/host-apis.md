@@ -344,6 +344,17 @@ Blob piping retains its startup Promise constructor. Releasing a reader preserve
 
 Stream constructors and process standard I/O are initialized on first use. Reading process metadata does not create stream queues or standard-stream instances; direct standard-I/O access and warning output retain the canonical Stream constructors.
 
+Internal stream work reuses the stream's private state object across helper calls
+and queued callbacks. Flow, pressure and destruction flags are still read when
+used, including after user callbacks; public `read`, `push` and event delivery
+retain their normal dispatch. The private lookup uses the captured WeakMap
+intrinsic even if application code replaces its prototype methods. Reentrancy
+and ordering coverage lives in
+[`tests/stream-source.test.ts`](../tests/stream-source.test.ts); the ordinary
+compiled mixed-pipe control in
+[`tests/child-process-work.test.ts`](../tests/child-process-work.test.ts) counts
+complete allocations through callback, tick, Promise and timer work.
+
 Private Web-stream rejection bookkeeping marks owned Promises handled without constructing discarded species Promises. Piping without an abort signal does not allocate an unused cancellation Promise.
 
 ## zlib
@@ -615,6 +626,21 @@ stderr)`; `util.promisify` resolves to `{stdout, stderr}`),
   `poll(2)` on the pipes and a `pidfd` (`pidfd_open`); kernels without pidfd
   fall back to polling `wait4` every 10 ms. `shell: true` runs `/bin/sh -c`.
   Writes to a closed child stdin fail with `EPIPE` instead of raising `SIGPIPE`.
+  The parent encodes and copies the argument/environment/path payload
+  once. Low-level `ChildProcess.spawn()` entries retain the original default-hint
+  string coercion, in order of extra paths/cwd, arguments, then environment.
+  Coercion and byte-length calculation finish before acquiring native resources;
+  the same normalized strings determine both payload bytes and pointer offsets.
+  Each item still occupies its own NUL-terminated UTF-8 span, including
+  empty items and distinct equal strings. Pointer offsets use encoded byte
+  lengths, not JavaScript string lengths; the separate native 64-bit little-endian
+  `argv`/`envp` vectors each end with a null pointer. This layout is established
+  before `fork` for the syscall-only child and does not change PATH search,
+  cwd handling or unmapping on copy failure. The compiled packing control in
+  [`tests/child-process-work.test.ts`](../tests/child-process-work.test.ts)
+  compares every byte and pointer with an independent encoder; its mock OS
+  boundary is separate from the native process probes in
+  [`tests/child-process.test.ts`](../tests/child-process.test.ts).
 - **macOS (darwin-x64, darwin-arm64).** `posix_spawn` through `libSystem.B.dylib`,
   resolving the file against `PATH`. File actions dup the child's pipe ends,
   open `/dev/null` for `'ignore'`, reset signal dispositions and close unneeded

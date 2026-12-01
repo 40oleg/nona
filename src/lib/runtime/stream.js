@@ -7,11 +7,14 @@
  function initialize(){if(initialized)return initialized;
  var vm=__nonaRegexpVm,EventEmitter=vm.eventEmitterModule,Bytes=vm.bufferModule.Buffer;
  var states=new StorageWeakMap();
+ // Keep the captured intrinsic on this private receiver: no argument-array or
+ // bound-call adapter per lookup, even after application prototype mutations.
+ define(states,'get',{value:weakGet});
  var defaultByteHwm=__NONA_STREAM_BYTE_HIGH_WATER_MARK__,defaultObjectHwm=16;
  function error(kind,code,message){var value=new kind(message);value.code=code;return value}
- function state(stream){var value=apply(weakGet,states,[stream]);if(!value)throw error(TypeError,'ERR_INVALID_THIS','Expected a stream');return value}
+ function state(stream){var value=states.get(stream);if(!value)throw error(TypeError,'ERR_INVALID_THIS','Expected a stream');return value}
  function optionsOf(options){if(options===undefined||options===null)return {};if(typeof options!=='object')throw error(TypeError,'ERR_INVALID_ARG_TYPE','The options must be an object');return options}
- function initStream(stream,options){if(!apply(weakGet,states,[stream])){apply(EventEmitter,stream,[options]);apply(weakSet,states,[stream,{destroyed:false,closed:false,errored:null,readable:null,writable:null}])}}
+ function initStream(stream,options){if(!states.get(stream)){apply(EventEmitter,stream,[options]);apply(weakSet,states,[stream,{destroyed:false,closed:false,errored:null,readable:null,writable:null}])}}
  function Stream(){if(!(this instanceof Stream))return new Stream();initStream(this)}
  Stream.prototype=create(EventEmitter.prototype);define(Stream.prototype,'constructor',{value:Stream,writable:true,configurable:true});setPrototype(Stream,EventEmitter);
  function inherit(constructor,parent){constructor.prototype=create(parent.prototype);define(constructor.prototype,'constructor',{value:constructor,writable:true,configurable:true});setPrototype(constructor,parent)}

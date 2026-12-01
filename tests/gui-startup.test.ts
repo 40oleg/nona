@@ -417,6 +417,7 @@ test("GUI child argument preparation preserves UTF-8 vectors without consulting 
     const copies: Uint8Array[] = [];
     const context: any = {
         TextEncoder,
+        Buffer,
         define(_library: string, number: string) {
             return (...args: any[]) => {
                 switch (number) {
@@ -475,6 +476,7 @@ test("Linux spawn never enters mutable application hooks while owning native res
             const fds = new Set<number>();
             const context: any = {
                 TextEncoder,
+                Buffer,
                 define(_library: string, number: string) {
                     return (...args: any[]) => {
                         switch (number) {

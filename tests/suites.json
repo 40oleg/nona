@@ -236,7 +236,8 @@
             "files": [
                 "child-process",
                 "child-process-targets",
-                "child-process-fairness"
+                "child-process-fairness",
+                "child-process-work"
             ]
         },
         "selfhost": {

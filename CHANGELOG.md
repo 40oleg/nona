@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Reduce recurring child-pipe stream work by reusing private state across internal
+  calls, retaining owning Buffer copies, delivery turns and live reentrancy flags.
+  Pack Linux child arguments, environment and search paths with one UTF-8 payload
+  encoding and copy, preserving every native vector entry and byte offset.
+  Low-level `ChildProcess.spawn()` coercion completes before native allocation.
+  Ordinary compiled controls enforce whole-path allocation reductions and byte
+  parity; forced-GC native and full desktop acceptance remain hosted and open
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Add allocation, collection, survivor and lazy-sweep attribution to the separate
   native GUI service diagnostic, with narrower real child-delivery, stream,
   job-drain and text-redraw phases. Canonical controls acceptance is unchanged;
