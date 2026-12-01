@@ -1446,9 +1446,12 @@ configured jobs, compilation and stubbed executable probes do not establish them
 
 ### Ordinary desktop preedit failure at fd822ec9 (#664)
 
+The run and job links below open public workflow pages. Artifact downloads
+require authenticated access; the IDs and names identify the original archives.
+
 Original [job `141511825625`](https://github.com/40oleg/nona/actions/runs/46306018718/job/141511825625)
 in [run `46306018718`](https://github.com/40oleg/nona/actions/runs/46306018718)
-and its [`gui-desktop-x11-1-off` artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15336111647)
+and its `gui-desktop-x11-1-off` artifact `15336111647`
 retain the X11 scale-1 failure without forced GC. The PR head was `fd822ec9`; the
 tested merge was `e696a76ae9caa29bd3583c3ed6d4a892cbfa3191`. Local originals are
 in `work/desktop-preedit-fd822ec9`; the display-free regression retains an
@@ -1516,7 +1519,7 @@ native acceptance is still pending.
 ### X11 selected-suffix setup at 5b0dc435 (#664)
 
 The original [job `141559278189`](https://github.com/40oleg/nona/actions/runs/46328738407/job/141559278189)
-and [REST artifact metadata `15338756061`](https://api.github.com/repos/40oleg/nona/actions/artifacts/15338756061)
+and artifact `15338756061` (`gui-desktop-x11-2-off`)
 retain the ordinary-GC X11 scale-2 receipt on Ubuntu 24.04.5 / GTK 4.14.5.
 The head was `5b0dc435`; the tested merge was
 `1a0618d21fea984da2d2f48228265ccff36a0586`. The local authoritative files are
@@ -1569,7 +1572,7 @@ regressions do not establish current-head native acceptance.
 ### Integrated bridge failure at fd822ec9 (#664)
 
 Original [job `141481394739`](https://github.com/40oleg/nona/actions/runs/46306018907/job/141481394739)
-and its [`gui-window-bridge` artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15333014175)
+and its `gui-window-bridge` artifact `15333014175`
 retain the environment and original 146/149 suite result. Local receipts remain
 in `work/integrated-bridge-fd822ec9`. The font-work source declared `count`
 alongside the wrapper's window count. Its single shared source now has an independent real-front-end
@@ -1633,7 +1636,7 @@ after lifecycle completion; no timer or idle wait is added.
 ### Buffered FIFO and stationary pointer failures at 5b0dc435 (#664)
 
 The [bridge job](https://github.com/40oleg/nona/actions/runs/46328738497/job/141553520787)
-and [REST artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15337939960)
+and artifact `15337939960` (`gui-window-bridge`)
 retain the authoritative and separately instrumented failures. Saved excerpts
 remain in `work/gtk-input-fifo-5b0dc435`; no historical outcome is replaced.
 The ordinary X11 driver reached the first chooser and its progress checks, then
@@ -1709,7 +1712,7 @@ progress after the batch and timer progress. This is deterministic work evidence
 it does not establish native desktop latency or a canonical bridge pass.
 
 The independent [scale-2/GC desktop job](https://github.com/40oleg/nona/actions/runs/46328738407/job/141559278145)
-and [REST artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15338782266)
+and artifact `15338782266` (`gui-desktop-x11-2-on`)
 retain a different failure: ready at about 54.4 seconds of process time and a
 mapped native surface, then the first root GetAll exceeded its 800 ms cap after
 a successful PID reply (802 ms total). No input or completed child stdout
@@ -1775,7 +1778,7 @@ They execute no native application.
 ### Ordinary bridge acceptance and remaining deadline at 1409ea55 (#664)
 
 [Run 46354897407, job 141636608993](https://github.com/40oleg/nona/actions/runs/46354897407/job/141636608993)
-and its [artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15348272299)
+and its `gui-window-bridge` artifact `15348272299`
 retain the production and separate service-diagnostic receipts in
 `work/gtk-controls-progress-1409ea55`. The run's head is `1409ea55`; its actual
 tested PR merge checkout is `a92674b8`, joining `118a95e1` and `1409ea55`.
@@ -1831,7 +1834,8 @@ complete desktop matrix still require hosted execution.
 The earlier [canonical X11/scale-2/forced-GC row](https://github.com/40oleg/nona/actions/runs/46345417897/job/141608095000)
 and the independent [desktop service diagnostic](https://github.com/40oleg/nona/actions/runs/46354897514/job/141638542037)
 both failed the initial snapshot's `GetState` at 801 ms, before input.
-The independent [original artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15349463764)
+The independent original artifact `15349463764`
+(`gui-desktop-x11-2-on-service-diagnostic`) in [run `46354897514`](https://github.com/40oleg/nona/actions/runs/46354897514)
 records archive SHA-256
 `f372165158916298c6c44252c8735c283533a8cf1bfac06b629d57780c53e4fa`.
 Its environment identifies the actual tested merge source as `a92674b8`,
@@ -1893,7 +1897,8 @@ independent diagnostic replay, remain hosted validation requirements.
 The [ordinary X11 scale-2 job on a80557f0](https://github.com/40oleg/nona/actions/runs/46360255417/job/141653686951)
 completed its 177-query native snapshot in 443 ms and passed input, Unicode
 replacement, geometry, resize, scrolling, selection/cancellation and modal
-progress through request three. [Original artifact 15351002268](https://api.github.com/repos/40oleg/nona/actions/artifacts/15351002268)
+progress through request three. Original artifact `15351002268`
+(`gui-desktop-x11-2-off`) in [run `46360255417`](https://github.com/40oleg/nona/actions/runs/46360255417)
 records Cancel followed by Alt+F4 on bare Xvfb: no close/reopen occurred through
 tick 186 on the original session. Xvfb supplies an X server, not a window manager;
 the driver now owns Openbox on its private display and uses `wmctrl -i -c` for
@@ -2292,7 +2297,7 @@ reduction only. Canonical X11 scale-2 forced-GC and the full hosted native matri
 still need passing receipts before the defect or #664 can be called resolved.
 
 The release-integrated `3effa4bd` [X11 2× forced-GC service diagnostic](https://github.com/40oleg/nona/actions/runs/46517224856/job/142198054501),
-[artifact `15430306748`](https://api.github.com/repos/40oleg/nona/actions/artifacts/15430306748),
+artifact `15430306748` (`gui-desktop-x11-2-on-service-diagnostic`),
 finally measures a complete physical resize after the original eight-second
 failure: the same PID emits seq132 for 820×700 with 550 stdout lines, observed
 at +9.405 s. Render spans +3.806–9.364 s, layout +3.822–7.240 s, and native
@@ -2411,7 +2416,7 @@ The `5ee576f6` [desktop run](https://github.com/40oleg/nona/actions/runs/4654479
 passes the 187-test bridge, including real chooser and exit paths, but both
 canonical X11 forced-GC scale rows and the independent diagnostic fail their
 original resize wait. The [diagnostic](https://github.com/40oleg/nona/actions/runs/46544790042/job/142292585554)
-([artifact `15438862703`](https://api.github.com/repos/40oleg/nona/actions/artifacts/15438862703))
+(artifact `15438862703`, `gui-desktop-x11-2-on-service-diagnostic`)
 contains 14,967 markers with no drops. The same PID 4715 emits resize seq128,
 820×700 with 579 stdout lines, at +10.358 s after the physical trigger, beyond
 the unchanged eight-second deadline. Managed render spans +4.655–10.310 s,
@@ -2434,7 +2439,7 @@ watchdogs and original deadlines are unchanged. The recorded failures remain
 failures; hosted forced-GC end-to-end headroom and the full matrix remain required.
 
 The `15a4b378` [independent diagnostic](https://github.com/40oleg/nona/actions/runs/46555861213/job/142330822601)
-([artifact `15443441681`](https://api.github.com/repos/40oleg/nona/actions/artifacts/15443441681))
+(artifact `15443441681`, `gui-desktop-x11-2-on-service-diagnostic`)
 still observes physical resize at +10.310 s with 585 lines and 4.551 s in layout;
 the allocation reduction does not establish an elapsed improvement. An ignored
 ordinary compiled diagnostic counts executed IR operation sites with collection
@@ -2580,8 +2585,10 @@ finishing before capture ended at +8.026 s. GTK dispatch totals 19 ms across
 the witness. Canonical X11 2× resized in 7.775 s before missing Settings;
 canonical 1× missed resize at 667 lines. Passing the hosted 188/188 bridge did
 not establish desktop deadline acceptance.
-[Instrumented receipt](https://github.com/40oleg/nona/actions/runs/46575968709/artifacts/15452244882),
-[canonical 2× receipt](https://github.com/40oleg/nona/actions/runs/46575968709/artifacts/15453661271).
+[Instrumented job](https://github.com/40oleg/nona/actions/runs/46575968709/job/142398492482),
+artifact `15452244882` (`gui-desktop-x11-2-on-service-diagnostic`);
+[canonical 2× job](https://github.com/40oleg/nona/actions/runs/46575968709/job/142398492615),
+artifact `15453661271` (`gui-desktop-x11-2-on`).
 
 The structural repair reuses certified complete subtree draw spans and writes
 new children directly into compact private records. It keeps at most the current
