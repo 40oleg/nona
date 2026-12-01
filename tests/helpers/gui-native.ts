@@ -73,6 +73,7 @@ export const guiWrapper = guiManagedSource
     .replaceAll("__nonaGuiFreeze", "globalThis.guiFreezeProperties")
     .replaceAll("__nonaGuiCopy", "globalThis.guiCopySceneBytes")
     .replaceAll("__nonaGuiPackLines", "globalThis.guiPackLines")
+    .replaceAll("__nonaGuiWriteRecord", "globalThis.guiWriteRecord")
     .replace("export class Window", "class Window");
 
 export function probeProgram(
@@ -160,6 +161,7 @@ export function guiProbe(
         ["guiFreezeProperties", "rt.Object.freeze.fn.code", 1],
         ["guiCopySceneBytes", "rt.arrayBufferCopy.fn.code", 5],
         ["guiPackLines", "gui.packLines.code", 5],
+        ["guiWriteRecord", "gui.writeRecord.code", 4],
     ] as const) {
         const symbol = "gui.test." + name;
         prependFunctionBuiltin(b, symbol, name, length, "rt.globalObject");

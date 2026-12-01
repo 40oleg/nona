@@ -9,6 +9,8 @@ import {
 import { scene, publishBounds } from "nona:internal/gui-layout";
 import {
     scenePacket,
+    createSceneWriter,
+    sceneWriterOverflow,
     reflowScenePacket,
     textScenePacket,
     scrollScenePacket,
@@ -204,6 +206,8 @@ function deliverEvent(event) {
         window._hasScene = false;
         window._scene = null;
         window._scenePacket = null;
+        window._spareScene = null;
+        window._sceneProps = null;
         window._syncedShortcuts = false;
         count--;
         window._attached.clear();
@@ -290,6 +294,8 @@ export class Window {
         this._disposed = false;
         this._scene = null;
         this._scenePacket = null;
+        this._spareScene = null;
+        this._sceneProps = null;
         this._root = null;
         this._elements = new Set();
         this._attached = new Map();
@@ -408,12 +414,22 @@ export class Window {
         setWindowRoot(this, element);
         return this;
     }
-    _render(geometryOnly = false) {
+    _render(geometryOnly = false, fresh = false) {
+        try {
+            return this._renderCandidate(geometryOnly, fresh);
+        } catch (error) {
+            if (!fresh && sceneWriterOverflow(error))
+                return this._renderCandidate(false, true);
+            throw error;
+        }
+    }
+    _renderCandidate(geometryOnly, fresh) {
         if (!this._session) return;
         // Empty windows need no drawing widget until their first root.
         if (!this._root && !this._hasScene) return;
         serviceScene();
         let result =
+            !fresh &&
             geometryOnly &&
             this._scene &&
             scene(
@@ -423,7 +439,24 @@ export class Window {
                 this._scene,
                 this._scenePacket,
             );
-        if (!result) result = scene(this._root, this._width, this._height);
+        if (!result)
+            result = scene(
+                this._root,
+                this._width,
+                this._height,
+                null,
+                null,
+                fresh
+                    ? null
+                    : createSceneWriter(
+                          this._scene,
+                          this._scenePacket,
+                          this._sceneWidth,
+                          this._sceneHeight,
+                          this._spareScene,
+                          this._sceneProps,
+                      ),
+            );
         const attached = new Map();
         result.controls = result.packet ? result.controlBounds : [];
         for (let i = 0; i < result.controlBounds.length; i++) {
@@ -445,7 +478,15 @@ export class Window {
                 throw new RangeError("GUI control generations exhausted");
             // Props are immutable snapshots of what this attachment committed,
             // unlike current state which native input can already have changed.
-            attached.set(s.id, { element, epoch, props: p });
+            attached.set(
+                s.id,
+                old &&
+                    old.element === element &&
+                    old.epoch === epoch &&
+                    old.props === p
+                    ? old
+                    : { element, epoch, props: p },
+            );
             if (result.packet) {
                 bounds.epoch = epoch;
                 bounds.previousProps =
@@ -513,6 +554,21 @@ export class Window {
         }
         this._attached = attached;
         this._hasScene = true;
+        // A bounded second snapshot permits returning to a detached subtree.
+        // It contains only previously committed work, never hidden pre-rendering.
+        // Rotate the override map on full success: retained edits may mutate
+        // only the new current map, never a source archived for future reuse.
+        if (!geometryOnly && this._scene)
+            this._spareScene = {
+                retained: this._scene,
+                previous: this._scenePacket,
+                width: this._sceneWidth,
+                height: this._sceneHeight,
+                props: this._sceneProps,
+            };
+        if (!geometryOnly)
+            this._sceneProps = result.committedProps || new Map();
+        candidate.scene.attachments = attached;
         this._scene = candidate.scene;
         this._scenePacket = packet;
         this._sceneWidth = this._width;
@@ -531,14 +587,10 @@ export class Window {
             this._render();
             return;
         }
-        const candidate =
-            this._scene &&
-            textScenePacket(
-                this._scene,
-                this._scenePacket,
-                element,
-                state(element).props,
-            );
+        const props = state(element).props,
+            candidate =
+                this._scene &&
+                textScenePacket(this._scene, this._scenePacket, element, props);
         if (!candidate) {
             this._render();
             return;
@@ -549,20 +601,25 @@ export class Window {
             throw new Error("GUI scene update failed (" + status + ")");
         this._scene = candidate.scene;
         this._scenePacket = candidate.packet;
+        // Record this successful input snapshot without rewriting published
+        // text metadata on every small paint. Full transactions archive/rotate
+        // this map; failed recording never changes it.
+        this._sceneProps.set(element, props);
     }
     _renderScroll(element) {
         if (!this._session) return;
-        const candidate =
-            this._scene &&
-            this._sceneWidth === this._width &&
-            this._sceneHeight === this._height &&
-            this._sceneScaleFactor === this._scaleFactor &&
-            scrollScenePacket(
-                this._scene,
-                this._scenePacket,
-                element,
-                state(element).props,
-            );
+        const props = state(element).props,
+            candidate =
+                this._scene &&
+                this._sceneWidth === this._width &&
+                this._sceneHeight === this._height &&
+                this._sceneScaleFactor === this._scaleFactor &&
+                scrollScenePacket(
+                    this._scene,
+                    this._scenePacket,
+                    element,
+                    props,
+                );
         if (!candidate) {
             this._render();
             return;
@@ -574,6 +631,7 @@ export class Window {
         publishBounds(candidate);
         this._scene = candidate.scene;
         this._scenePacket = candidate.packet;
+        this._sceneProps.set(element, props);
     }
     _focus(element) {
         this._requireOpen();
@@ -719,6 +777,8 @@ export class Window {
         this._hasScene = false;
         this._scene = null;
         this._scenePacket = null;
+        this._spareScene = null;
+        this._sceneProps = null;
         this._syncedShortcuts = false;
         this._attached.clear();
         count--;

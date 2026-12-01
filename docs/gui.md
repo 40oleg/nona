@@ -2571,6 +2571,87 @@ No forced executable or full/long/native GTK suite was run locally; fresh hosted
 cold-open, page-switch and complete desktop acceptance remain required, with the
 60-second ready-after-start requirement and every existing acceptance/deadline intact.
 
+The independently captured `f21a6312` X11 2× forced-GC run still failed first
+navigation: open took 42.850 s and resize 7.850 s. PID 4722 received Ctrl+S at
+683 lines/sequence 161. Its 14850 markers have zero drops: child flush ended at
++0.538 s, keyboard dispatch began at +1.607 s, full managed scene construction
+occupied +1.896..6.979 s (5.083 s), and serialization began at +7.334 s without
+finishing before capture ended at +8.026 s. GTK dispatch totals 19 ms across
+the witness. Canonical X11 2× resized in 7.775 s before missing Settings;
+canonical 1× missed resize at 667 lines. Passing the hosted 188/188 bridge did
+not establish desktop deadline acceptance.
+[Instrumented receipt](https://github.com/40oleg/nona/actions/runs/46575968709/artifacts/15452244882),
+[canonical 2× receipt](https://github.com/40oleg/nona/actions/runs/46575968709/artifacts/15453661271).
+
+The structural repair reuses certified complete subtree draw spans and writes
+new children directly into compact private records. It keeps at most the current
+and one preceding committed scene per window. Previously unrendered Settings
+children still receive full construction; returning to unchanged Services can
+reuse its preceding committed span. The
+[correctness contract](gui-elements.md#trees-and-transactions) specifies private
+identity, geometry/clipping, pointer relocation, live control reconciliation,
+asset checks, bounded storage, disposal and rollback.
+
+An ordinary Windows compiled CPU replay uses the actual 26 stdout boundaries,
+first resize at 625 lines, Unicode edits and 104-pixel scroll before navigation
+at 683 lines. GTK is replaced with native doubles and the service clock is fixed;
+these are work counters, never physical elapsed times. Independent native
+snapshots of `rt.blocks`, `rt.liveBytes` and `rt.gcEpoch` surround layout,
+control preparation, packet completion, native return and publication. A separate
+ordinary instrumented build counts executed IR operations at those same points.
+The old `f21a6312` bodies and repaired bodies use identical replay inputs:
+
+| Complete transition  | Executed IR, before → repair | Allocated blocks, before → repair | Charged heap bytes, before → repair |
+| -------------------- | ---------------------------: | --------------------------------: | ----------------------------------: |
+| First resize         |                11865 → 11969 |                         168 → 167 |                       55952 → 55392 |
+| First Settings visit |                27950 → 23100 |                         922 → 789 |                     122192 → 118384 |
+| Return to Services   |                39809 → 24622 |                        1202 → 683 |                     168944 → 145392 |
+
+Services→Settings→Services therefore removes 29.6% of complete IR work and
+30.7% of allocations. For Settings, validation/scene preparation plus packet
+construction falls 26090→21166 IR operations; Services falls 37523→22259.
+These totals include subtree selection/validation, record/string copying,
+relocation and fresh metadata. Settings preparation itself grows 15825→18436
+while serialization falls 10265→2730; selecting a candidate by its serializer
+alone would overstate the benefit. Control preparation/native return/publication
+costs 1594→1667 IR operations on Settings and 1912→1988 on Services, with
+24→23 and 28→27 allocations respectively. Stable attachment checks add CPU work;
+live controls and epochs still settle in the ordinary full transaction.
+The actual Cairo/GTK code has no managed IR sites; native-double work is not
+assigned fictional GTK durations.
+
+Initialization plus cold open and first resize totals 127440→124011 IR operations
+(2.7% lower) in this fixed-asset-path probe; the measured cold render and resize
+allocation intervals total 4800→4645 blocks. Every measured interval has zero
+ordinary collections, making block/byte deltas allocation work rather than
+post-collection survivor counts. The reduction comes from eliminating per-draw
+command/offset objects and repeated encoding for copied spans; preparation still
+allocates proof entries and current control metadata. The bounded additional
+scene retains up to one extra 8 MiB packet and its metadata until replaced or
+closed. The [compiled replay](../tests/helpers/gui-full-render.ts) compares the
+complete scalar/string semantics, bounds, attachments and earlier immutable
+snapshots with fresh construction after each action, then restores the candidate
+so the oracle cannot warm the next transition. Structural, late-invalidation,
+byte-cap and recording-failure checks are in
+[the focused structural suite](../tests/gui-structural.test.ts).
+
+A separate replay retaining the literal sample's relative asset paths and all
+recorded timer/Promise increments measures module initialization plus cold open
+at 131880→128285 IR operations, first resize at 11791→11902, and their total at
+143671→140187 (2.4% lower). First Settings is 27957→23094 (17.4% lower), and
+return to Services is 39816→24592 (38.2% lower). Relative asset resolution remains
+ordinary required work; absolute-only scenes do not initialize `process` solely
+to establish an unused asset base. These independent instrumented counts are
+consistent with the segmented fixed-path probe, without equating their setup
+and instrumentation overhead.
+
+First resize has essentially unchanged work and slightly more IR. These results
+demonstrate a material first-navigation improvement, not sufficient variable-runner
+headroom or a cleared physical deadline. No forced executable, full/long suite or
+native timing was run locally. Fresh hosted forced-GC readiness, resize and
+Services→Settings→Services receipts remain required with unchanged workload,
+stress policy, chooser, input driver, comparator and deadlines.
+
 Issue #664 acceptance criteria remain open until their native receipts pass:
 
 - [ ] The documented command builds a Linux ELF that opens a native window, lays

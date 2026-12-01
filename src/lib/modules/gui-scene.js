@@ -17,9 +17,13 @@ export function serviceScene() {
         throw new Error("GUI native service failed");
     sceneServiceAt = sceneNow() + 10;
 }
-function assetPath(value) {
+export function sceneAssetBase(assets) {
+    if (assets.executable === null) assets.executable = process.execPath;
+    return assets.executable;
+}
+function assetPath(value, assets) {
     if (!value || value[0] === "/") return value;
-    const executable = process.execPath;
+    const executable = sceneAssetBase(assets);
     return executable.slice(0, executable.lastIndexOf("/") + 1) + value;
 }
 // Logical clipping shared by full layout and retained scroll candidates.
@@ -34,6 +38,8 @@ export function sceneClip(clip, x, y, width, height) {
     };
 }
 export function scenePacket(result, session) {
+    if (result.writer) return result.writer.finish(result, session);
+    const assets = { executable: null };
     serviceScene();
     for (const c of result.controls || []) result.commands.push(c);
     const recordsEnd = 640 + result.commands.length * 128;
@@ -58,7 +64,9 @@ export function scenePacket(result, session) {
             family = text.props.fontFamily
                 ? encode(text.props.fontFamily)
                 : null,
-            font = text.props.font ? encode(assetPath(text.props.font)) : null,
+            font = text.props.font
+                ? encode(assetPath(text.props.font, assets))
+                : null,
             familyAt = start + encoded.length + 1,
             fontAt = familyAt + (family ? family.length + 1 : 0);
         strings.push({ offset: start, encoded });
@@ -92,9 +100,9 @@ export function scenePacket(result, session) {
             continue;
         }
         const values = [
-            c.op === 7 ? assetPath(c.text) : c.text,
+            c.op === 7 ? assetPath(c.text, assets) : c.text,
             c.family,
-            assetPath(c.font),
+            assetPath(c.font, assets),
         ];
         const offsets = [];
         for (const value of values) {
@@ -206,10 +214,282 @@ export function scenePacket(result, session) {
             scrollRecords: result.scrollRecords,
             structure: result.structure,
             layoutPlan: result.layoutPlan,
+            bounds: result.bounds,
+            executable: assets.executable,
             controlCount: (result.controls || []).length,
             stringRanges,
             bytes,
         },
+    };
+}
+
+// Full construction can write private aligned records directly. The command
+// interpreter above remains the fallback/oracle; neither path borrows public
+// properties, drawings or mutable application buffers.
+const fullSceneLimit = {};
+export function sceneWriterOverflow(error) {
+    return error === fullSceneLimit;
+}
+function copyFullSceneBytes(source, target, start, length, offset) {
+    if (length <= 4096) {
+        copySceneBytes(source, target, start, length, offset);
+        return;
+    }
+    for (let at = 0; at < length; at += 4096) {
+        serviceScene();
+        copySceneBytes(
+            source,
+            target,
+            start + at,
+            Math.min(4096, length - at),
+            offset + at,
+        );
+    }
+}
+export function createSceneWriter(
+    retained = null,
+    previous = null,
+    width = 0,
+    height = 0,
+    spare = null,
+    props = null,
+) {
+    const assets = { executable: null };
+    let records = new Uint32Array(2048),
+        scalars = new Float64Array(records.buffer),
+        payload = new Uint8Array(1024),
+        count = 0,
+        used = 0;
+    const stringRanges = [],
+        encodings = new Map();
+    const reserve = (n) => {
+        if (count + n > 16384)
+            throw new RangeError("GUI scene command capacity exceeded");
+        if ((count + n) * 32 <= records.length) return;
+        const next = new Uint32Array(
+            Math.min(
+                16384 * 32,
+                Math.max((count + n) * 32, records.length * 2),
+            ),
+        );
+        copyFullSceneBytes(records.buffer, next.buffer, 0, count * 128, 0);
+        records = next;
+        scalars = new Float64Array(records.buffer);
+        serviceScene();
+    };
+    const encode = (value) => {
+        let result = encodings.get(value);
+        if (!result) {
+            result = sceneEncoder.encode(value);
+            encodings.set(value, result);
+        }
+        return result;
+    };
+    const string = (encoded) => {
+        const end = used + encoded.byteLength + 1;
+        if (640 + count * 128 + end > 8388608) throw fullSceneLimit;
+        if (end > payload.length) {
+            const next = new Uint8Array(
+                Math.min(8388608, Math.max(end, payload.length * 2)),
+            );
+            copyFullSceneBytes(payload.buffer, next.buffer, 0, used, 0);
+            payload = next;
+        }
+        const offset = used + 1;
+        copyFullSceneBytes(
+            encoded.buffer,
+            payload.buffer,
+            encoded.byteOffset,
+            encoded.byteLength,
+            used,
+        );
+        used = end;
+        serviceScene();
+        return offset;
+    };
+    const range = (index, n) => {
+        const last = stringRanges[stringRanges.length - 1];
+        if (last && last.index + last.count === index) last.count += n;
+        else stringRanges.push({ index, count: n });
+    };
+    const push = (op, args = null, text = "", family = "", font = "") => {
+        serviceScene();
+        reserve(1);
+        const index = count++,
+            word = index * 32;
+        if (!(
+            writeSceneRecord &&
+            args &&
+            writeSceneRecord(records, index, op, args)
+        )) {
+            records[word] = op;
+            if (args)
+                for (let j = 0; j < args.length; j++)
+                    scalars[index * 16 + 1 + j] = args[j];
+        }
+        if (text)
+            records[word + 1] = string(
+                encode(op === 7 ? assetPath(text, assets) : text),
+            );
+        if (family) records[word + 30] = string(encode(family));
+        if (font) records[word + 31] = string(encode(assetPath(font, assets)));
+        if (text || family || font) range(index, 1);
+    };
+    const text = (props, args) => {
+        const encoded = sceneEncoder.encode(props.text),
+            index = count;
+        let n = 1,
+            at = encoded.indexOf(10);
+        while (at >= 0) {
+            serviceScene();
+            n++;
+            at = encoded.indexOf(10, at + 1);
+        }
+        reserve(n);
+        const start = string(encoded),
+            family = props.fontFamily ? string(encode(props.fontFamily)) : 0,
+            font = props.font
+                ? string(encode(assetPath(props.font, assets)))
+                : 0;
+        const word = index * 32;
+        records[word] = 6;
+        records[word + 1] = start;
+        records[word + 30] = family;
+        records[word + 31] = font;
+        if (!(writeSceneRecord && writeSceneRecord(records, index, 6, args)))
+            for (let j = 0; j < args.length; j++)
+                scalars[index * 16 + 1 + j] = args[j];
+        repeatSceneRecords(new Uint8Array(records.buffer), index * 128, n);
+        let offset = 0;
+        for (let i = 0; i < n; i++) {
+            serviceScene();
+            records[(index + i) * 32 + 1] = start + offset;
+            if (i)
+                scalars[(index + i) * 16 + 2] = args[1] + i * props.lineHeight;
+            const end = encoded.indexOf(10, offset);
+            if (end >= 0) payload[start - 1 + end] = 0;
+            offset = end + 1;
+        }
+        count += n;
+        range(index, n);
+        return {
+            index,
+            count: n,
+            start,
+            end: used + 1,
+            capacity: encoded.length + 1,
+            packed: true,
+        };
+    };
+    const copyRecords = (source, first, after) => {
+        const n = after - first;
+        reserve(n);
+        copyFullSceneBytes(
+            source.buffer,
+            records.buffer,
+            640 + first * 128,
+            n * 128,
+            count * 128,
+        );
+        count += n;
+    };
+    const copyText = (source, span, shift) => {
+        const start = used + 1;
+        // Include the original terminators/reservation. string adds its own
+        // terminator; omit the last owned NUL to keep the span exact.
+        string({
+            buffer: source.buffer,
+            byteOffset: span.start,
+            byteLength: span.end - span.start - 1,
+        });
+        const delta = start - span.start,
+            index = span.index + shift;
+        for (let i = 0; i < span.count; i++) {
+            serviceScene();
+            const word = (index + i) * 32;
+            records[word + 1] += delta;
+            if (records[word + 30]) records[word + 30] += delta;
+            if (records[word + 31]) records[word + 31] += delta;
+        }
+        range(index, span.count);
+        return {
+            ...span,
+            first: span.first + shift,
+            after: span.after + shift,
+            index,
+            start,
+            end: used + 1,
+        };
+    };
+    const copyImage = (source, index, shift) => {
+        const offset = source[161 + index * 32],
+            raw = new Uint8Array(source.buffer),
+            encoded = {
+                buffer: source.buffer,
+                byteOffset: offset,
+                byteLength: raw.indexOf(0, offset) - offset,
+            };
+        records[(index + shift) * 32 + 1] = string(encoded);
+        range(index + shift, 1);
+    };
+    const finish = (result, session) => {
+        for (const c of result.controls || [])
+            push(c.op, c.args, c.text, c.family, c.font);
+        const recordsEnd = 640 + count * 128,
+            bytes = recordsEnd + used;
+        if (bytes > 8388608) throw fullSceneLimit;
+        const packet = new Uint32Array(Math.ceil(bytes / 4)),
+            delta = recordsEnd - 1;
+        packet[0] = 6;
+        packet[1] = session.slot;
+        packet[2] = session.generation;
+        packet[10] = count;
+        packet[11] = packet.byteLength;
+        copyFullSceneBytes(records.buffer, packet.buffer, 0, count * 128, 640);
+        copyFullSceneBytes(payload.buffer, packet.buffer, 0, used, recordsEnd);
+        for (const r of stringRanges) {
+            for (let i = r.index; i < r.index + r.count; i++) {
+                serviceScene();
+                const word = 160 + i * 32;
+                if (packet[word + 1]) packet[word + 1] += delta;
+                if (packet[word + 30]) packet[word + 30] += delta;
+                if (packet[word + 31]) packet[word + 31] += delta;
+            }
+        }
+        for (const span of result.textRecords.values()) {
+            serviceScene();
+            span.start += delta;
+            span.end += delta;
+        }
+        return {
+            packet,
+            scene: {
+                textRecords: result.textRecords,
+                scrollRecords: result.scrollRecords,
+                structure: result.structure,
+                layoutPlan: result.layoutPlan,
+                bounds: result.bounds,
+                executable: assets.executable,
+                controlCount: (result.controls || []).length,
+                stringRanges,
+                bytes,
+            },
+        };
+    };
+    return {
+        push,
+        text,
+        finish,
+        copyRecords,
+        copyText,
+        copyImage,
+        retained,
+        previous,
+        width,
+        height,
+        spare,
+        props,
+        assets,
     };
 }
 
@@ -220,6 +500,8 @@ export function scenePacket(result, session) {
 export function reflowScenePacket(result, retained, previous, session) {
     const controls = result.controls;
     if (
+        (retained.executable !== null &&
+            retained.executable !== process.execPath) ||
         controls.length !== retained.controlCount ||
         previous[1] !== session.slot ||
         previous[2] !== session.generation
@@ -353,6 +635,7 @@ export function reflowScenePacket(result, retained, previous, session) {
             scrollRecords: result.scrollRecords,
             structure: result.structure,
             layoutPlan: result.layoutPlan,
+            bounds: result.bounds,
             stringRanges,
             bytes,
         },
@@ -428,6 +711,8 @@ const copySceneBytes =
               );
 const packSceneLines =
     typeof __nonaGuiPackLines === "function" ? __nonaGuiPackLines : null;
+const writeSceneRecord =
+    typeof __nonaGuiWriteRecord === "function" ? __nonaGuiWriteRecord : null;
 function copySceneRange(raw, buffer, first, end, target) {
     if (first === end) return;
     serviceScene();

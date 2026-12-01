@@ -895,7 +895,7 @@ test(
             assert.equal(result.status, 0, result.stderr + result.stdout);
             assert.match(
                 result.stdout,
-                /^full-result 680 28 gateway🐈x 104 820 788$/m,
+                /^full-result 685 28 gateway🐈x 104 820 788$/m,
             );
             const next = result.stdout
                 .split("\n")
@@ -916,8 +916,10 @@ test(
                     open: 4000,
                     initial: 1,
                     resize: 200,
-                    settings: 1000,
-                    services: 1200,
+                    // Actual 683-line f21 baseline: 922 and 1202. Include the
+                    // complete first visits, proof/copies and publication.
+                    settings: 850,
+                    services: 800,
                     "equal-children": 900,
                     invalidation: 1200,
                     "changed-settings": 850,

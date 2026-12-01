@@ -1,5 +1,9 @@
 import { state } from "nona:internal/gui-elements";
-import { serviceScene, sceneClip } from "nona:internal/gui-scene";
+import {
+    serviceScene,
+    sceneClip,
+    sceneAssetBase,
+} from "nona:internal/gui-scene";
 
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 function extent(s, axis, available) {
@@ -430,7 +434,96 @@ function plannedScene(root, width, height, retained, previous) {
         layoutPlan: plan,
     };
 }
-export function scene(root, width, height, retained = null, previous = null) {
+// Reconstruct current record indices from immutable topology and current text
+// spans. Retained text may have changed counts/offsets since the plan was made.
+// This runs only for full transactions, never on each stdout/text update.
+// Every descendant must still have its exact privately owned properties and
+// child-array identity. The current scene's successful text/scroll overrides
+// are distinct from the immutable overrides archived with the preceding scene.
+// Native control input is reconciled separately, using live state and epochs.
+function fullSceneSpans(source, assets) {
+    const old = source.retained;
+    if (
+        !old ||
+        !old.layoutPlan ||
+        !old.bounds ||
+        (old.executable !== null && old.executable !== sceneAssetBase(assets))
+    )
+        return null;
+    const entries = [],
+        byElement = new Map();
+    let count = 0,
+        at = 0;
+    const visit = (node, inheritedClip) => {
+        serviceScene();
+        const text = old.textRecords.get(node.element),
+            frame = text ? text.bounds : old.bounds[at],
+            p = node.props,
+            clip =
+                p.clip || p.scroll
+                    ? sceneClip(
+                          inheritedClip,
+                          frame.x,
+                          frame.y,
+                          frame.width,
+                          frame.height,
+                      )
+                    : inheritedClip,
+            control =
+                frame.control &&
+                old.attachments &&
+                old.attachments.get(frame.control.id),
+            props =
+                (source.props && source.props.get(node.element)) ||
+                (text ? text.props : control ? control.props : p),
+            entry = {
+                node,
+                frame,
+                inheritedClip,
+                clip,
+                props,
+                first: count,
+                start: at++,
+                after: 0,
+                end: 0,
+                clean:
+                    node.s.props === props &&
+                    node.s.children === old.structure.get(node.element),
+            };
+        entries.push(entry);
+        byElement.set(node.element, entry);
+        count += 1 + node.rects.length;
+        if (text) count += text.count;
+        else if (node.s.kind === "image" && p.src) count++;
+        else if (node.s.kind === "drawing") count += p.commands.length;
+        for (const child of node.children)
+            if (!visit(child, clip)) entry.clean = false;
+        count++;
+        entry.after = count;
+        entry.end = at;
+        return entry.clean;
+    };
+    visit(old.layoutPlan, {
+        x: 0,
+        y: 0,
+        width: source.width,
+        height: source.height,
+    });
+    if (
+        count !== source.previous[10] - old.controlCount ||
+        at !== old.bounds.length
+    )
+        return null;
+    return { entries, byElement };
+}
+export function scene(
+    root,
+    width,
+    height,
+    retained = null,
+    previous = null,
+    writer = null,
+) {
     if (retained && retained.layoutPlan) {
         const result = plannedScene(root, width, height, retained, previous);
         if (result) return result;
@@ -441,6 +534,9 @@ export function scene(root, width, height, retained = null, previous = null) {
     const textRecords = new Map(),
         scrollRecords = retained ? retained.scrollRecords : new Map(),
         structure = retained ? retained.structure : new Map();
+    const spans = writer && fullSceneSpans(writer, writer.assets);
+    let spareSpans;
+    const committedProps = writer ? new Map() : null;
     let count = 0,
         elements = 0,
         layoutPlan = null;
@@ -454,6 +550,11 @@ export function scene(root, width, height, retained = null, previous = null) {
     // exact tree identity as well; no geometry is reused from the old viewport.
     const mismatch = {};
     const push = (op, args = null, text = "", family = "", font = "") => {
+        if (writer) {
+            writer.push(op, args, text, family, font);
+            count++;
+            return;
+        }
         serviceScene();
         if (count >= 16384)
             throw new RangeError("GUI scene command capacity exceeded");
@@ -497,6 +598,68 @@ export function scene(root, width, height, retained = null, previous = null) {
         y += p.y;
         let clip = inheritedClip;
         if (p.clip || p.scroll) clip = sceneClip(clip, x, y, w, h);
+        let source = writer,
+            index = spans,
+            old = spans && spans.byElement.get(element);
+        if ((!old || !old.clean) && writer && writer.spare) {
+            if (spareSpans === undefined)
+                spareSpans = fullSceneSpans(writer.spare, writer.assets);
+            const candidate = spareSpans && spareSpans.byElement.get(element);
+            if (candidate && candidate.clean) {
+                source = writer.spare;
+                index = spareSpans;
+                old = candidate;
+            }
+        }
+        if (
+            old &&
+            old.clean &&
+            old.frame.x === x &&
+            old.frame.y === y &&
+            old.frame.width === w &&
+            old.frame.height === h &&
+            old.inheritedClip.x === inheritedClip.x &&
+            old.inheritedClip.y === inheritedClip.y &&
+            old.inheritedClip.width === inheritedClip.width &&
+            old.inheritedClip.height === inheritedClip.height
+        ) {
+            // Geometry and inherited clipping match at the subtree root. With
+            // unchanged private inputs, all descendant allocations and paint
+            // records are certified by the source transaction. Relocate only
+            // owned string spans; never copy its GTK control suffix/epochs.
+            const shift = count - old.first;
+            writer.copyRecords(source.previous, old.first, old.after);
+            for (let i = old.start; i < old.end; i++) {
+                serviceScene();
+                const entry = index.entries[i],
+                    key = entry.node.element,
+                    frame = entry.frame,
+                    text = source.retained.textRecords.get(key);
+                structure.set(key, source.retained.structure.get(key));
+                if (entry.node.props !== entry.props)
+                    committedProps.set(key, entry.props);
+                const region = source.retained.scrollRecords.get(key);
+                if (region) scrollRecords.set(key, region);
+                if (frame.control) {
+                    const fresh = { ...frame };
+                    bounds.push(fresh);
+                    controlBounds.push(fresh);
+                } else bounds.push(frame);
+                if (text)
+                    textRecords.set(
+                        key,
+                        writer.copyText(source.previous, text, shift),
+                    );
+                else if (entry.node.s.kind === "image" && entry.node.props.src)
+                    writer.copyImage(
+                        source.previous,
+                        entry.first + 1 + entry.node.rects.length,
+                        shift,
+                    );
+            }
+            count += old.after - old.first;
+            return old.node;
+        }
         const frame = { element, x, y, width: w, height: h },
             first = count;
         bounds.push(frame);
@@ -568,6 +731,27 @@ export function scene(root, width, height, retained = null, previous = null) {
                     inheritedClip,
                     props: p,
                 });
+            } else if (writer) {
+                const color = rgba(p.color),
+                    record = writer.text(p, [
+                        cx,
+                        cy,
+                        cw,
+                        ch,
+                        p.fontSize,
+                        p.lineHeight,
+                        p.fontWeight,
+                        ...color,
+                    ]);
+                textRecords.set(element, {
+                    ...record,
+                    first,
+                    bounds: frame,
+                    clip,
+                    inheritedClip,
+                    props: p,
+                });
+                count += record.count;
             } else {
                 const lines = p.text.split("\n"),
                     color = rgba(p.color),
@@ -812,7 +996,7 @@ export function scene(root, width, height, retained = null, previous = null) {
                   ys,
                   cw,
                   ch,
-                  text ? text.records.length : 0,
+                  text ? (writer ? text.count : text.records.length) : 0,
               );
     };
     try {
@@ -856,7 +1040,12 @@ export function scene(root, width, height, retained = null, previous = null) {
         structure,
         drawCount: count,
         packet,
-        layoutPlan,
+        // The shared geometry interpreter proved the same committed topology
+        // and draw count too. Preserve its immutable plan for subsequent full
+        // transactions, just as plannedScene does; it owns no viewport bounds.
+        layoutPlan: retained ? retained.layoutPlan : layoutPlan,
+        writer,
+        committedProps,
     };
 }
 export function publishBounds(result) {

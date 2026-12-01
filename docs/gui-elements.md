@@ -184,8 +184,9 @@ device scale is used to calculate new geometry.
 The geometry path shares the committed structure and text-leaf scroller indices
 only after checking every element's exact child-array identity and the visited
 element/command counts. Neither index contains viewport geometry. Full content,
-style and topology transactions rebuild them; retained text and scroll writers
-never mutate them. Thus changing viewport, inherited clipping, text or native
+style and topology transactions establish new indices, sharing only independently
+certified clean spans; retained text and scroll writers never mutate them.
+Thus changing viewport, inherited clipping, text or native
 control state cannot make an earlier index stale. Control clips travel on the
 new control frames instead of an all-element clip map. After native success,
 publication adopts each already materialized frame; later layout/scroll candidates
@@ -206,8 +207,8 @@ re-records the scene before notifying listeners; it does not return old bounds.
 Full property, content and topology transactions establish a candidate plan during
 normal paint/layout traversal. A node can reuse immutable sizing and placement
 rules only when its exact private property snapshot and every child rule identity
-match. The same useful child traversal proves the match; there is no additional
-whole-tree pass or deferred first-resize construction. Changed descendants,
+match. Ordinary construction uses its useful child traversal to prove the match,
+without deferred first-resize construction. Changed descendants,
 reordered/replaced children or changed properties reconstruct the affected rules.
 Structurally equal child arrays can reuse rules after validation and traversal,
 while the structure index still records the actual new array. The rules own no
@@ -230,6 +231,49 @@ changes, live control edits, scale/clip/scroll, snapshots and fallback against
 fresh layout. [Ordinary compiled comparisons](../tests/gui-packet.test.ts) also
 compare every packet byte with the original reflow interpreter. Native picking,
 pixel output and forced-GC deadline acceptance remain hosted checks.
+
+Full transactions may splice complete draw spans from the window's current
+committed scene or one preceding committed scene. This is a bounded, per-window
+history, released on close/disposal; it never renders an unseen subtree. The
+managed layout/writer establishes the proof relied on by the native packet
+reader: every descendant has exactly the same privately owned property snapshot
+and child-array identity, and the subtree root has exactly the same allocation
+and inherited clip. Successful retained text/scroll overrides are recorded
+separately from immutable published metadata. Full success archives that override
+map and starts an independent current map; failure changes neither map. The
+source's latest text counts, spans and bounds reconstruct record indices, so
+line growth, string relocation and scrolling cannot leave stale cached offsets.
+Reorder/reparent/replace, detached edits, viewport/clipping changes and a changed
+executable asset base must pass these same checks or use fresh construction.
+
+Reuse copies draw records and each text leaf's complete owned payload into new
+storage, relocates all text/font/image pointers in two stages (source to private
+writer, then writer to final packet), and rebuilds the new indices and control
+frames. It never copies the source's native control suffix. Current controls,
+focus attachment identities, revisions and epochs are reconciled by the full
+native transaction; only an exactly matching immutable attachment record can
+be shared. Removed and reattached controls receive the ordinary new epoch.
+Assets are still checked by native submission, even for reused drawings.
+Public property/bounds snapshots, earlier packet bytes and metadata remain
+unchanged. Native success precedes publication; service, packet or recording
+failure retains the previous scene/history/attachments and transaction rollback.
+
+Newly rendered subtrees write aligned records and owned UTF-8 payloads directly,
+without retaining per-draw command objects. The private numeric writer validates
+the fixed Uint32 view, record range and at most fourteen dense numeric Values
+before writing; unsupported argument representations return without changes and
+use the managed scalar loop. This bounded native leaf neither allocates nor
+calls JS/GTK while borrowing storage. Larger copies service construction at
+most every 4096 bytes, and tree/line/record traversals retain service checks.
+The existing command interpreter remains the fresh-render oracle and compact
+fallback. Copied reservations cannot reject a structurally changed scene that
+fits fresh construction under the unchanged 8 MiB/16384-record limits.
+The [structural regressions](../tests/gui-structural.test.ts) compare cold first
+visits, return visits, late invalidation, native edits, epochs, independent
+windows, asset bases, disposal/reopen, byte-cap compaction and failed recording
+against fresh construction, including ordinary compiled probes. The
+[desktop replay](../tests/helpers/gui-full-render.ts) restores the candidate after
+each slow-oracle comparison, so validation does not warm the next transition.
 
 Ordinary full construction parses each text element's color once, omits
 intrinsic measurements superseded by fill/stretch allocation, and serializes a

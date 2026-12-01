@@ -19,6 +19,7 @@
                 "gui-text-redraw",
                 "gui-throughput",
                 "gui-startup",
+                "gui-structural",
                 "runtime-link-numeric",
                 "semantic-replay",
                 "semantic-replay-selector",

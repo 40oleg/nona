@@ -507,6 +507,7 @@ function generateImage(
                           ? {
                                 __nonaGuiCopy: "rt.arrayBufferCopy.fn",
                                 __nonaGuiPackLines: "gui.packLines",
+                                __nonaGuiWriteRecord: "gui.writeRecord",
                             }
                           : undefined,
             },

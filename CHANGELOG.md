@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Reuse certified GUI subtree draw spans across structural edits, with a bounded
+  preceding-scene history and direct compact construction for new children.
+  Relocate owned strings, reconcile live controls and preserve fresh-render
+  equivalence, rollback, assets and service checkpoints. The actual 683-line
+  first-navigation replay demonstrates lower complete CPU/allocation work;
+  forced-GC physical readiness, resize and page deadlines remain hosted
+  acceptance requirements ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce complete GUI full-render work by reusing exactly matching immutable
   layout rules, copying checked encoded payload spans and materializing multiline
   style records once per leaf. Preserve first resize, native controls, service

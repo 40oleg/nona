@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { guiWrapper, guiProbeFont, guiProbeImage } from "./gui-native.js";
 
-// Artifact 15449622434 (PID 4765): actual stdout delivery boundaries and live
+// Artifact 15452244882 (PID 4722, f21a6312): actual stdout boundaries and live
 // state before Ctrl+S. Only the OS child/timer edges are replaced. Includes
 // cold open, the first resize, real navigate/setChildren, and the return path.
 export function fullDesktopSource(wrapper = guiWrapper) {
@@ -36,19 +36,21 @@ function check(name,action){
  const old=window._scenePacket,saved=Buffer.from(old.buffer).toString('hex'),scene=window._scene,metadata=JSON.stringify([...scene.textRecords]);
  const n=stat(96);action();const cost=stat(96)-n;
  const result=decoded(window._scenePacket),bounds=JSON.stringify(frames(root)),attachments=JSON.stringify([...window._attached]);
- clearRules(root);window._render();
+ const candidate=window._scenePacket,current=window._scene,attached=window._attached,spare=window._spareScene,props=window._sceneProps;
+ clearRules(root);window._render(false,true);
  if(result!==decoded(window._scenePacket)||bounds!==JSON.stringify(frames(root))||attachments!==JSON.stringify([...window._attached])||saved!==Buffer.from(old.buffer).toString('hex')||metadata!==JSON.stringify([...scene.textRecords]))throw Error('full scene parity');
+ window._scenePacket=candidate;window._scene=current;window._attached=attached;window._spareScene=spare;window._sceneProps=props;
  console.log('full-cost',name,cost);
  console.log('full-receipt',name,result,bounds);
 }
 check('initial',()=>{});
 let next=0;
 function data(end){let chunk='';while(next<end)chunk+='service stdout '+next+++'\\n';callbacks.data(Buffer.from(chunk));}
-for(const end of [24,71,118,134,163,185,211,230,258,287,308,337,353,372,394,410,429,451,481,502,523,539,555,599,619,678]) {
- data(end);if([24,134,163].includes(end))activate();
- if([287,372,451,502].includes(end))acceptControlState(input,{code:5,text:[287,451].includes(end)?'gateway🐈':'gateway🐈x'});
- if(end===555)scrollLog();
- if(end===619)check('resize',()=>{window._scaleFactor=2;window._width=820;window._height=700;window._render(true);});
+for(const end of [24,71,119,135,164,187,213,232,260,289,311,339,356,375,397,413,433,455,485,506,527,544,560,604,625,683]) {
+ data(end);if([24,135,164].includes(end))activate();
+ if([289,375,455,506].includes(end))acceptControlState(input,{code:5,text:[289,455].includes(end)?'gateway🐈':'gateway🐈x'});
+ if(end===560)scrollLog();
+ if(end===625)check('resize',()=>{window._scaleFactor=2;window._width=820;window._height=700;window._render(true);});
 }
 check('settings',()=>navigate('settings'));
 check('services',()=>navigate('services'));
@@ -57,7 +59,7 @@ check('invalidation',()=>logText.update({height:'auto',text:'one\\ntwo\\n三',pa
 check('changed-settings',()=>navigate('settings'));
 check('changed-services',()=>navigate('services'));
 check('status',activate);
-check('stdout',()=>data(680));
+check('stdout',()=>data(685));
 console.log('full-result',lines,logs.length,input.properties.text,log.properties.scrollY,root.bounds.width,log.bounds.width);
 window.dispose();`;
 }

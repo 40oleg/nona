@@ -1,6 +1,7 @@
 import { RuntimeBuilder, slot, failIf } from "./abi.js";
 import { emitNativeFunction } from "./function-builtin.js";
 import { ObjectLayout as O } from "./object-layout.js";
+import { ElementsLayout as E } from "./array-elements.js";
 import {
     ArrayBufferKind,
     ArrayBufferLayout as B,
@@ -9,8 +10,8 @@ import {
 } from "./array-buffer-layout.js";
 import type { Assembler } from "../backend/machine/context.js";
 
-// Private, bounded LF packing. Validation precedes borrowing fixed storage;
-// the scan never allocates, calls JS/native services, or retains an address.
+// Private, bounded packet writers. Validation precedes borrowing fixed storage;
+// these leaves never allocate, call JS/native services, or retain an address.
 export function guiPacketKernels(b: RuntimeBuilder): void {
     const number = (
         a: Assembler,
@@ -31,8 +32,8 @@ export function guiPacketKernels(b: RuntimeBuilder): void {
         failIf(a, "a", "rt.throwRangeError");
         a.store(slot(local), "rax");
     };
-    const view = (a: Assembler) => {
-        a.cmp("rdx", 5);
+    const view = (a: Assembler, argc = 5) => {
+        a.cmp("rdx", argc);
         failIf(a, "b", "rt.throwTypeError");
         a.store(slot(40), "rcx");
         a.load("rax", { base: "r8" });
@@ -65,6 +66,85 @@ export function guiPacketKernels(b: RuntimeBuilder): void {
         a.mov("rax", 2);
         a.store({ base: "rcx" }, "rax");
     };
+    // Write one compact record from a privately constructed numeric argument
+    // array. Unsupported representations return false before any write; the
+    // serviced managed writer remains the oracle. Borrow at most 14 Values,
+    // with no allocation, property access, callback or service while borrowed.
+    emitNativeFunction(b, "gui.writeRecord", "writeRecord", 4);
+    b.fn("gui.writeRecord.code", 104, (a) => {
+        view(a, 4);
+        number(a, 1, 72, 16383);
+        number(a, 2, 80, 12);
+        a.load("rax", slot(72));
+        a.add("rax", 1);
+        a.shl("rax", 7);
+        a.load("r10", slot(64));
+        a.cmp("rax", "r10");
+        failIf(a, "a", "rt.throwRangeError");
+        const bad = a.unique("unsupported"),
+            checked = a.unique("checked"),
+            scan = a.unique("scan"),
+            write = a.unique("write"),
+            done = a.unique("done");
+        a.load("rax", { base: "r8", disp: 48 });
+        a.cmp("rax", 5);
+        a.jcc("ne", bad);
+        a.load("r9", { base: "r8", disp: 56 });
+        a.load("rax", { base: "r9", disp: O.kind });
+        a.cmp("rax", 1);
+        a.jcc("ne", bad);
+        a.load("rdx", { base: "r9", disp: O.length });
+        a.cmp("rdx", 14);
+        a.jcc("a", bad);
+        a.load("r9", { base: "r9", disp: O.elements });
+        a.test("r9", "r9");
+        a.jcc("e", bad);
+        a.load("rax", { base: "r9", disp: E.capacity });
+        a.cmp("rax", "rdx");
+        a.jcc("b", bad);
+        a.lea("r9", { base: "r9", disp: E.values });
+        a.mov("r10", "rdx");
+        a.mov("r11", "r9");
+        a.label(scan);
+        a.test("r10", "r10");
+        a.jcc("e", checked);
+        a.load("rax", { base: "r11" });
+        a.cmp("rax", 3);
+        a.jcc("ne", bad);
+        a.add("r11", 16);
+        a.sub("r10", 1);
+        a.jmp(scan);
+        a.label(checked);
+        a.load("r10", slot(56));
+        a.load("r11", { base: "r10", disp: T.buffer });
+        a.load("r11", { base: "r11", disp: B.bytes });
+        a.load("rax", { base: "r10", disp: T.byteOffset });
+        a.add("r11", "rax");
+        a.load("rax", slot(72));
+        a.shl("rax", 7);
+        a.add("r11", "rax");
+        a.load("rax", slot(80));
+        a.store({ base: "r11" }, "rax", 32);
+        a.add("r11", 8);
+        a.label(write);
+        a.test("rdx", "rdx");
+        a.jcc("e", done);
+        a.load("rax", { base: "r9", disp: 8 });
+        a.store({ base: "r11" }, "rax");
+        a.add("r9", 16);
+        a.add("r11", 8);
+        a.sub("rdx", 1);
+        a.jmp(write);
+        a.label(done);
+        a.mov("rax", 1);
+        result(a);
+        const returned = a.unique("returned");
+        a.jmp(returned);
+        a.label(bad);
+        a.mov("rax", 0);
+        result(a);
+        a.label(returned);
+    });
     emitNativeFunction(b, "gui.packLines", "packLines", 5);
     b.fn("gui.packLines.code", 120, (a) => {
         view(a); // Uint32 packet; offsets are relative to this view.
