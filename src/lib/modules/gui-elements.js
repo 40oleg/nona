@@ -1,5 +1,9 @@
 // Private retained state: public snapshots cannot bypass validation/ownership.
 const elementState = new WeakMap();
+// These bags are created here as ordinary own data properties. Publishing one
+// needs neither public descriptor objects nor the general proxy freeze walk.
+const freezeProperties =
+    typeof __nonaGuiFreeze === "function" ? __nonaGuiFreeze : Object.freeze;
 let nextElementId = 1;
 const kinds = [
     "row",
@@ -425,7 +429,7 @@ export class Element {
     get properties() {
         const s = state(this);
         if (!s.propsFrozen) {
-            Object.freeze(s.props);
+            freezeProperties(s.props);
             s.propsFrozen = true;
         }
         return s.props;

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Reduce managed allocation during packed GUI text copies and frozen property
+  publication by using the existing checked native copy and rooted freeze
+  implementations for private owned data. Preserve every line boundary, service
+  checkpoint, input delivery and immutable snapshot. Full forced-GC desktop
+  deadline validation remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce native GUI resize preparation by patching the owned layout packet,
   iterating validated controls directly and reusing actually committed control
   strings and immutable relocation ranges. Preserve native edits, generations,

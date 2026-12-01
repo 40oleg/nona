@@ -483,6 +483,11 @@ function generateImage(
     }
     function emitFunction(fn: FunctionIR): void {
         recordName(fn);
+        // Only the linker-owned builtin module body captures these primitives.
+        // Load the original callable directly: no global property exists before
+        // evaluation, after evaluation, or in programs without these modules.
+        const body = /^js\.module\.(\d+)$/.exec(fn.id),
+            path = body && module.scripts?.[Number(body[1]) + 1];
         emitFunctionCode(
             {
                 fragments,
@@ -493,6 +498,18 @@ function generateImage(
                 options,
                 globalProperties,
                 realmCodeTables,
+                privateGlobal:
+                    path === "nona:internal/gui-elements"
+                        ? {
+                              name: "__nonaGuiFreeze",
+                              target: "rt.Object.freeze.fn",
+                          }
+                        : path === "nona:internal/gui-scene"
+                          ? {
+                                name: "__nonaGuiCopy",
+                                target: "rt.arrayBufferCopy.fn",
+                            }
+                          : undefined,
             },
             fn,
         );

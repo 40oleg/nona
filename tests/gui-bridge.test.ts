@@ -23,6 +23,7 @@ import {
 import type { Reg, Xmm } from "../src/backend/machine/context.js";
 import { runNative } from "./helpers/native.js";
 import { executionFailure } from "./helpers/execution.js";
+import { runOracle } from "./helpers/oracle.js";
 
 const wrapper = guiManagedSource;
 const source = `import {Window} from 'nona:gui';
@@ -485,6 +486,66 @@ test("GUI import rejects unsupported targets and worker programs without adding 
             /main Linux x64 JavaScript thread/,
         );
     assert.throws(() => parseFfiSignature("void(cb)"), /reserved/);
+});
+
+test(
+    "GUI private primitives stay unavailable to ordinary console programs",
+    { skip: !canRunGuiProbe },
+    () => {
+        const text = `"use strict";
+console.log(typeof __nonaGuiFreeze, typeof __nonaGuiCopy,
+    Object.hasOwn(globalThis,'__nonaGuiFreeze'), Object.hasOwn(globalThis,'__nonaGuiCopy'));
+const calls=[], target={value:1};
+const proxy=new Proxy(target,{
+    preventExtensions(o){calls.push('prevent');return Reflect.preventExtensions(o);},
+    ownKeys(o){calls.push('keys');return Reflect.ownKeys(o);},
+    getOwnPropertyDescriptor(o,k){calls.push('descriptor');return Reflect.getOwnPropertyDescriptor(o,k);},
+    defineProperty(o,k,d){calls.push('define');return Reflect.defineProperty(o,k,d);}
+});
+console.log(Object.freeze(proxy)===proxy,calls.join(','));
+const d=Object.getOwnPropertyDescriptor(target,'value');
+let rejected=false;try{proxy.value=2;}catch(e){rejected=e instanceof TypeError;}
+console.log(d.value,d.writable,d.enumerable,d.configurable,Object.isFrozen(target),rejected);
+`;
+        const result = runGuiProbe(probeProgram(text, false));
+        assert.equal(result.error, undefined);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, runOracle(text).stdout);
+    },
+);
+
+test("GUI private captures bind only the linked builtin module bodies", () => {
+    const text = `console.log(typeof __nonaGuiFreeze, typeof __nonaGuiCopy);
+import('nona:gui').then(({Element})=>{
+    console.log(new Element('entry',{text:'gateway🐈'}).properties.text,
+        typeof __nonaGuiFreeze,typeof __nonaGuiCopy);
+});`;
+    const program = withNativeTarget("linux-x64", () => {
+        const { result, usage } = collect(text);
+        const program = generate(result, { link: usage });
+        for (const [path, symbol] of [
+            ["nona:internal/gui-elements", "rt.Object.freeze.fn"],
+            ["nona:internal/gui-scene", "rt.arrayBufferCopy.fn"],
+        ]) {
+            const index = result.scripts!.indexOf(path!) - 1;
+            assert.ok(index >= 0);
+            const captures = program.fragments.filter(
+                (f) =>
+                    f.name.startsWith("js.") &&
+                    f.fixups.some((x) => x.target === symbol),
+            );
+            assert.deepEqual(
+                captures.map((f) => f.name),
+                ["js.module." + index],
+            );
+        }
+        return program;
+    });
+    assert.ok(
+        !program.fragments.some((f) =>
+            /^host\.__nonaGui(?:Freeze|Copy)/.test(f.name),
+        ),
+    );
 });
 
 test("GUI computed builtin discovery keeps console ELF dependencies opt-in", () => {

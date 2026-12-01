@@ -25,6 +25,18 @@ export function guiThroughput(execPath = "/app/desktop") {
         TextEncoder,
         TextDecoder,
         StringDecoder,
+        __nonaGuiCopy(
+            source: ArrayBuffer,
+            target: ArrayBuffer,
+            start: number,
+            length: number,
+            offset: number,
+        ) {
+            new Uint8Array(target).set(
+                new Uint8Array(source, start, length),
+                offset,
+            );
+        },
         performance: { now: () => 0 },
         process: { pid: 42, env: {}, execPath },
         console: {

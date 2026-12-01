@@ -102,7 +102,12 @@ const pinnedViews = binaryTree
     )
     .join("\n");
 
-function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
+function application(
+    stepMs = 1 / 20,
+    forceFull = false,
+    builtinClock = false,
+    offsetViews = false,
+) {
     let measuring = false,
         ticks = 0,
         lastService = 0,
@@ -131,6 +136,7 @@ function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
         moveBytes: 0,
         maxMove: 0,
         sameBufferSets: 0,
+        bulkCopies: 0,
     };
     let renderWorkSince: number | null = null,
         maxWorkGap = 0;
@@ -164,7 +170,13 @@ function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
         takes = 0;
     class Encoder extends TextEncoder {
         override encode(value?: string) {
-            const encoded = super.encode(value);
+            let encoded = super.encode(value);
+            if (offsetViews) {
+                const padded = new Uint8Array(encoded.length + 16);
+                padded.fill(0x5a);
+                padded.set(encoded, 8);
+                encoded = padded.subarray(8, -8);
+            }
             if (measuring) {
                 encodes++;
                 bytes += encoded.length;
@@ -181,6 +193,22 @@ function application(stepMs = 1 / 20, forceFull = false, builtinClock = false) {
         TextEncoder: Encoder,
         TextDecoder,
         Buffer,
+        __nonaGuiCopy(
+            source: ArrayBuffer,
+            target: ArrayBuffer,
+            start: number,
+            length: number,
+            offset: number,
+        ) {
+            if (measuring) {
+                copies.bulkCopies++;
+                copies.bytes += length;
+            }
+            new Uint8Array(target).set(
+                new Uint8Array(source, start, length),
+                offset,
+            );
+        },
         performance: {
             now: () =>
                 (ticks + (builtinClock ? copies.runtimeStatements : 0)) *
@@ -1923,6 +1951,65 @@ test("GUI cold growth and steady real stdout preserve drawables, ownership and s
         effectiveScene(reference.window._scenePacket),
     );
     sameGeometry(app, reference);
+});
+
+test("GUI real 368/413-line stdout deliveries use private byte copies with full render parity", () => {
+    for (const offsetViews of [false, true]) {
+        const app = application(1 / 20, false, true, offsetViews),
+            full = application(0, true);
+        let next = 0;
+        // Artifact 15435435461: keep every delivered byte and all 28 visible lines.
+        for (const count of [31, 101, 36, 60, 51, 45, 44, 45]) {
+            app.turn();
+            const before = { ...app.receipt().copies },
+                packet = app.window._scenePacket,
+                saved = packet.slice(),
+                chunk =
+                    Array.from(
+                        { length: count },
+                        () => "service stdout " + next++,
+                    ).join("\n") + "\n";
+            app.data(chunk);
+            full.data(chunk);
+            assert.deepEqual(
+                effectiveScene(app.window._scenePacket),
+                effectiveScene(full.window._scenePacket),
+            );
+            assert.deepEqual(packet, saved);
+            if (next >= 368) {
+                const after = app.receipt();
+                assert.equal(after.copies.bulkCopies - before.bulkCopies, 2);
+                assert.equal(after.copies.sets - before.sets, 0);
+            }
+        }
+        assert.equal(app.events.at(-1).lines, 413);
+        assert.equal(
+            app.logText.properties.text,
+            Array.from(
+                { length: 28 },
+                (_, i) => "service stdout " + (385 + i),
+            ).join("\n"),
+        );
+        const text = app.logText.properties.text;
+        // Equal byte length still proves nothing about LF positions. Also exercise
+        // a line-count mismatch which first tries, then discards, the private copy.
+        for (const value of [
+            text.replace("386\nservice", "386x\nservic"),
+            text + "\nlast",
+        ]) {
+            const before = app.receipt().copies.bulkCopies,
+                packet = app.window._scenePacket,
+                bytes = packet.slice();
+            app.update(value);
+            full.update(value);
+            assert.equal(app.receipt().copies.bulkCopies - before, 2);
+            assert.deepEqual(
+                effectiveScene(app.window._scenePacket),
+                effectiveScene(full.window._scenePacket),
+            );
+            assert.deepEqual(packet, bytes);
+        }
+    }
 });
 
 test("GUI packed LF fusion preserves arbitrary equal-size layouts, font spans and rollback", () => {

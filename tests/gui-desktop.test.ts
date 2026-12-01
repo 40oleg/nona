@@ -32,7 +32,7 @@ const desktopPackets = [initialPacket, packetApp.packet];
 const packetInputs = desktopPackets.map((p) => new Uint8Array(p.buffer));
 
 function desktopPacketSource() {
-    // One compiled process observes both sizes and all four retained updates.
+    // One compiled process observes both sizes and all six retained updates.
     // Binary fixture reads and correctness receipts are outside the intervals.
     // The retained scene has the sample's fixed-height status and 28-line log;
     // the full application's setup/cold callbacks/desktop checks stay separate.
@@ -80,6 +80,12 @@ function update(name,element,value){
 update('status-growth',status,'Actions: 9 · gateway');
 update('status-short',status,'Actions: 10 · gateway');
 update('log-same-count',logText,${JSON.stringify(history + " 🐈")});
+update('log-matched',logText,${JSON.stringify(Array.from({ length: 28 }, (_, i) => "service stdout " + (385 + i)).join("\n"))});
+update('log-shifted',logText,${JSON.stringify(
+        Array.from({ length: 28 }, (_, i) => "service stdout " + (385 + i))
+            .join("\n")
+            .replace("386\nservice", "386x\nservic"),
+    )});
 update('log-line-count',logText,${JSON.stringify(history + "\nlast")});
 window.dispose();`;
 }
@@ -106,7 +112,7 @@ test("GUI desktop packet fixture retains real initial and 28-line scene contents
     );
 });
 
-function assertPacketResult(stdout: string) {
+function assertPacketResult(stdout: string, gcStress = false) {
     const hexPackets = packetInputs.map((p) => Buffer.from(p).toString("hex"));
     const sizes = [...stdout.matchAll(/^packet-bytes (\d+)$/gm)].map((row) =>
         Number(row[1]),
@@ -167,6 +173,8 @@ function assertPacketResult(stdout: string) {
             ["status-growth", 0],
             ["status-short", 0],
             ["log-same-count", 0],
+            ["log-matched", 0],
+            ["log-shifted", 0],
             ["log-line-count", 1],
         ],
         "retained updates must commit independent packets with correct record growth",
@@ -186,8 +194,20 @@ function assertPacketResult(stdout: string) {
         }
         const status =
             i === 0 ? "Actions: 9 · gateway" : "Actions: 10 · gateway";
+        const matched = Array.from(
+            { length: 28 },
+            (_, n) => "service stdout " + (385 + n),
+        ).join("\n");
         const log =
-            i === 2 ? history + " 🐈" : i === 3 ? history + "\nlast" : history;
+            i === 2
+                ? history + " 🐈"
+                : i === 3
+                  ? matched
+                  : i === 4
+                    ? matched.replace("386\nservice", "386x\nservic")
+                    : i === 5
+                      ? history + "\nlast"
+                      : history;
         assert.deepEqual(texts, [status, ...log.split("\n")], row[1]!);
     }
     const costs = [
@@ -212,6 +232,8 @@ function assertPacketResult(stdout: string) {
             "status-growth",
             "status-short",
             "log-same-count",
+            "log-matched",
+            "log-shifted",
             "log-line-count",
         ],
         stdout,
@@ -222,6 +244,18 @@ function assertPacketResult(stdout: string) {
             Number.isFinite(Number(row[3])) && Number(row[3]) >= 0,
             stdout,
         );
+        if (gcStress && ["log-matched", "log-shifted"].includes(row[1]!))
+            assert.ok(
+                Number(row[2]) < 40,
+                "packed copy must bypass general typed-set preparation: " +
+                    row[0],
+            );
+        if (gcStress && row[1] === "log-line-count")
+            assert.ok(
+                Number(row[2]) < 175,
+                "count mismatch includes the discarded candidate and complete relocation: " +
+                    row[0],
+            );
     }
 }
 
@@ -561,7 +595,7 @@ for (const gcStress of [false, true]) {
                     .filter((s) => /^(packet-cost|packet-bytes) /.test(s))
                     .join("\n"),
             );
-            assertPacketResult(result.stdout);
+            assertPacketResult(result.stdout, gcStress);
         },
     );
     test(

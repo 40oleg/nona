@@ -404,6 +404,17 @@ export function scrollScenePacket(result, previous, element, props) {
 // Text width uses available width. Intrinsic height depends on the line count;
 // numeric/fill heights do not. Keep separate per-line Pango draws and the exact
 // saved/clipped command order, replacing only this element's packet spans.
+// Private fixed buffers with already checked spans, independent of species.
+// Use the same native byte copy as typed .set without repeating its general
+// typed-source/offset preparation for these known byte ranges.
+const copySceneBytes =
+    typeof __nonaGuiCopy === "function"
+        ? __nonaGuiCopy
+        : (source, target, start, length, offset) =>
+              new Uint8Array(target).set(
+                  new Uint8Array(source, start, length),
+                  offset,
+              );
 function copySceneRange(raw, buffer, first, end, target) {
     if (first === end) return;
     serviceScene();
@@ -505,8 +516,20 @@ export function textScenePacket(result, previous, element, props) {
     ) {
         const packet = new Uint32Array(previous.length),
             raw = new Uint8Array(packet.buffer);
-        packet.set(previous);
-        raw.set(encoded, record.start);
+        copySceneBytes(
+            previous.buffer,
+            packet.buffer,
+            previous.byteOffset,
+            previous.byteLength,
+            0,
+        );
+        copySceneBytes(
+            encoded.buffer,
+            packet.buffer,
+            encoded.byteOffset,
+            encoded.length,
+            record.start,
+        );
         raw[record.start + encoded.length] = 0;
         let end = encoded.indexOf(10),
             count = 1;

@@ -62,6 +62,10 @@ export const guiWrapper = guiManagedSource
         "const native = __nonaGui;",
         "const native = globalThis.guiNative;",
     )
+    // Flattened CPU probes do not have linker-owned builtin module bodies.
+    // Supply their native primitives explicitly, like the other GTK test hooks.
+    .replaceAll("__nonaGuiFreeze", "globalThis.guiFreezeProperties")
+    .replaceAll("__nonaGuiCopy", "globalThis.guiCopySceneBytes")
     .replace("export class Window", "class Window");
 
 export function probeProgram(
@@ -145,6 +149,16 @@ export function guiProbe(
     const program = probeProgram(source, gcStress),
         b = new RuntimeBuilder();
     b.bundle = program;
+    for (const [name, code, length] of [
+        ["guiFreezeProperties", "rt.Object.freeze.fn.code", 1],
+        ["guiCopySceneBytes", "rt.arrayBufferCopy.fn.code", 5],
+    ] as const) {
+        const symbol = "gui.test." + name;
+        prependFunctionBuiltin(b, symbol, name, length, "rt.globalObject");
+        const callable = program.fragments.find((f) => f.name === symbol)!;
+        callable.fixups.find((f) => f.target === symbol + ".code")!.target =
+            code;
+    }
     const helpers = withNativeTarget("linux-x64", () => guiHelpers().bundle);
     if (process.platform === "win32" || options.wrongThread) {
         const code = helpers.fragments.find((f) => f.name === "gui.code")!;

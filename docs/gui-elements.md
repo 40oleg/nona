@@ -401,6 +401,19 @@ span metadata rather than retaining a second command tree. Per-line native draws
 pen positions, requested line heights, clipping, scrolling, fonts, empty/trailing
 lines and UTF-8 match fresh full rendering. LF bytes in a single UTF-8 encoding
 become per-line NUL terminators; each line retains its own native text command.
+For packed payload reuse, the writer copies its independent fixed packet and
+encoder buffers through the existing checked native byte-copy primitive. This
+avoids the general typed-array setter's repeated source/offset preparation;
+it does not infer separator positions or skip any line searches or native
+service checkpoints. The writer establishes ownership with fresh numeric-length
+constructors; source views contribute their actual byte offsets and lengths.
+The primitive checks attached buffers and both ranges before its forward copy;
+these destinations are independent, so overlapping-copy semantics do not apply.
+No species-selected buffer or committed packet becomes writable.
+Count mismatches discard the candidate and relocate from the original encoding.
+The real 368/413-line delivery regression in
+[gui-render-service.test.ts](../tests/gui-render-service.test.ts) compares every
+effective operand with full rendering, including shifted separators and rollback.
 The same 16,384-command and 8 MiB limits apply, with rollback on overflow or native
 failure. Intrinsic-height line-count changes use the full transaction. See the managed and native CPU regressions in
 [gui-controls.test.ts](../tests/gui-controls.test.ts).
@@ -491,6 +504,16 @@ Native edits copy private state; reading `properties` publishes a frozen
 snapshot. Previously published snapshots retain their old text/checked values,
 including across empty committed edits. The construction/native-state regression
 in `tests/gui-controls.test.ts` checks publication and bounds unobserved edit work.
+Element validation creates ordinary bags of own data properties, so publication
+uses the existing rooted native freeze walk through a private compiler binding.
+The x64 emitter loads the original callables only in the linker-owned
+`nona:internal/gui-elements` and `nona:internal/gui-scene` module bodies. Neither
+helper is installed on the global object, even before module evaluation or in
+console-only programs. Flattened native CPU probes supply explicit test hooks.
+Publication retains every own data field, its order and value, and makes it
+non-writable and non-configurable; padding and drawing commands remain
+independently frozen. Arbitrary application objects and the
+public `Object.freeze` protocol still use their general reflection path.
 
 GTK dispatch runs first, and JavaScript observes queued native signals later.
 Within input, events are FIFO in native signal order: captured pointer/key

@@ -2315,6 +2315,30 @@ earlier failure receipts above remain evidence.
 | Actual Ubuntu 20.04 stock-library outcome                                     | Pending; expected unsupported GTK stack  |
 | VI Toolkit private checkout                                                   | Unavailable; Nona-owned fixture included |
 
+The `537cca67` forced-GC diagnostic (artifact `15435435461`) eventually committed
+the real Unicode input in the same process: seq 67, `gateway🐈`, at +9.957 s,
+1.956 s after the original failed deadline, with 413 real child lines. Its
+177-query initial snapshot and earlier keyboard actions succeeded. Native
+iterations occupied only 88 ms inside the original wait. Across the observation,
+two child deliveries occupied 3.287 s, including 2.740 s in the sample stdout
+handler, 2.173 s in `appendLog` and 1.926 s in two steady text packets. These
+nested intervals are not additive. Final managed input delivery took 1.368 s;
+private control state took 15 ms. The diagnostic stopped before resize and
+provides no negative timing evidence for the preceding geometry repair.
+
+The current repair bypasses general typed-set preparation for the packet's
+already owned byte ranges, and public reflection/descriptor construction when
+freezing validated private property bags. All line searches, service checkpoints,
+sample traces and dispatch ordering remain. Windows x64 ordinary-GC compiled
+CPU probes, with GTK replaced, measured 38 → 16 allocations per complete packed
+operation on both matching and shifted separator layouts. A line-count mismatch,
+including the failed reuse and complete relocation, measured 198 → 176.
+The exact sample input guard measured 431 → 46 allocations; snapshot publication
+accounted for 418 → 33, while JSON serialization used two in both cases. Separate
+GC-epoch runs collected zero times in those intervals. These are allocation
+and CPU probes, not Linux GTK or physical-input latency results. The original
+forced-GC desktop and full matrix deadlines remain hosted acceptance gates.
+
 Issue #664 acceptance criteria remain open until their native receipts pass:
 
 - [ ] The documented command builds a Linux ELF that opens a native window, lays

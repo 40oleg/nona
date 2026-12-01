@@ -1120,13 +1120,15 @@ console.log('snapshots',Object.isFrozen(snapshot),Object.isFrozen(other),snapsho
 const nativeBefore=stat(96);
 acceptControlState(a,{code:5,text:''});const empty=state(a).props.text;
 acceptControlState(a,{code:5,text:'日本語 é 🐈'});
-console.log('native',stat(96)-nativeBefore,empty==='',snapshot.text==='Run',a.properties.text==='日本語 é 🐈',Object.isFrozen(a.properties));
+const nativeWork=stat(96)-nativeBefore,publicationBefore=stat(96),published=a.properties;
+console.log('publication',stat(96)-publicationBefore);
+console.log('native',nativeWork,empty==='',snapshot.text==='Run',published.text==='日本語 é 🐈',Object.isFrozen(published));
 `;
             const result = runGuiProbe(guiControlProbe(source, gcStress));
             assert.equal(result.error, undefined, result.stdout);
             assert.equal(result.status, 0, result.stderr + result.stdout);
             const match = result.stdout.match(
-                /^construction (\d+) ab\nsnapshots true true Run Start Status true true\nnative (\d+) true true true true\n$/,
+                /^construction (\d+) ab\nsnapshots true true Run Start Status true true\npublication (\d+)\nnative (\d+) true true true true\n$/,
             );
             assert.ok(match, result.stdout);
             t.diagnostic(result.stdout.trim());
@@ -1134,8 +1136,13 @@ console.log('native',stat(96)-nativeBefore,empty==='',snapshot.text==='Run',a.pr
             // Eagerly freezing unobserved constructor state used 7330 GCs.
             assert.ok(Number(match[1]) < 4000, result.stdout);
             assert.ok(
-                Number(match[2]) < 400,
+                Number(match[3]) < 400,
                 "unpublished native edits must not freeze every property: " +
+                    result.stdout,
+            );
+            assert.ok(
+                Number(match[2]) < 80,
+                "publishing the private plain bag must avoid public descriptor objects: " +
                     result.stdout,
             );
         },

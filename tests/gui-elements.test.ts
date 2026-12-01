@@ -146,6 +146,51 @@ test("GUI constructor getters normalize once and publish stable frozen snapshots
     window.dispose();
 });
 
+test(
+    "GUI native private publication preserves own-data descriptors and old snapshots",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `import {Element,acceptControlState} from 'nona:internal/gui-elements';
+function rejects(fn){try{fn();return false;}catch(e){return e instanceof TypeError;}}
+function check(snapshot){
+    return Reflect.ownKeys(snapshot).every(key=>{
+        const d=Object.getOwnPropertyDescriptor(snapshot,key);
+        return 'value' in d && !d.writable && !d.configurable && d.enumerable;
+    }) && !Object.isExtensible(snapshot) && Object.isFrozen(snapshot);
+}
+for(const kind of ['entry','toggle','text','drawing']){
+    const element=new Element(kind,kind==='drawing'?{}:{text:'Run'}),old=element.properties,keys=Object.keys(old).join(','),text=old.text;
+    console.log(kind,check(old),old===element.properties,
+        rejects(()=>{old.text='changed';}),rejects(()=>{delete old.text;}),
+        rejects(()=>{old.extra=1;}),rejects(()=>Object.defineProperty(old,'text',{value:'changed'})),
+        Object.isFrozen(old.padding),Object.isFrozen(old.commands));
+    if(kind==='entry')acceptControlState(element,{code:5,text:'gateway🐈'});
+    else if(kind==='toggle')acceptControlState(element,{code:6,value:1});
+    else if(kind==='drawing')element.update({background:'#abcdef'});
+    else element.update({text:'gateway🐈'});
+    const next=element.properties;
+    const changed=kind==='toggle'?next.checked===true && old.checked===false:
+        kind==='drawing'?next.background==='#abcdef' && old.background!=='#abcdef':next.text==='gateway🐈';
+    console.log('next',next!==old,check(next),old.text===text,Object.keys(next).join(',')===keys,changed);
+}
+console.log(typeof __nonaGuiFreeze,Object.hasOwn(globalThis,'__nonaGuiFreeze'));
+`;
+        const result = runGuiProbe(probeProgram(source, false));
+        assert.equal(result.error, undefined);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(
+            result.stdout,
+            ["entry", "toggle", "text", "drawing"]
+                .map(
+                    (kind) =>
+                        kind +
+                        " true true true true true true true true\nnext true true true true true\n",
+                )
+                .join("") + "undefined false\n",
+        );
+    },
+);
+
 test("GUI scene packet preserves signed and fractional drawing scalars in little endian", () => {
     const m = managed();
     const root = new m.Element("drawing", {

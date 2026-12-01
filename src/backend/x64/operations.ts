@@ -181,6 +181,8 @@ export interface EmitContext {
     globalProperties: NonNullable<ModuleIR["globalProperties"]>;
     /** Symbols whose per-realm addresses realmFunction reads. */
     realmCodeTables: Set<string>;
+    /** Original native callables captured only by a trusted builtin module body. */
+    privateGlobal?: { name: string; target: string };
 }
 
 /** The x86-64 code of one IR function: prologue, operations, terminators, cold paths and its stack maps. */
@@ -1565,6 +1567,14 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     break;
                 }
                 case "readGlobalProperty": {
+                    const primitive = context.privateGlobal;
+                    if (primitive?.name === op.name) {
+                        a.mov("rax", 5);
+                        a.store(value(op.dest), "rax");
+                        a.lea("rax", { rip: primitive.target });
+                        a.store(payload(op.dest), "rax");
+                        break;
+                    }
                     // Prelude code is shared by every program and cannot know which
                     // names a script declares, so only user code gets the fast path.
                     const prelude = fn.id.startsWith("js.regexpVm."),
