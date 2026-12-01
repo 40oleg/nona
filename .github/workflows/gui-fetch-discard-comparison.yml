@@ -21,12 +21,16 @@ jobs:
             github.event.pull_request.head.repo.full_name == '40oleg/nona' &&
             github.run_attempt == 1
         runs-on: ubuntu-latest
-        timeout-minutes: 60
+        # Four rows can each consume the unchanged 1m/3m/4m/10m command
+        # budgets. Leave time for classification and partial artifact upload.
+        timeout-minutes: 90
         defaults:
             run:
                 shell: bash
         env:
             COMPARISON_HEAD: ${{ github.event.pull_request.head.sha }}
+            SOURCE_REVISION: cbf725d3555bae64f6f5e8650810f2fe44e3a8ff
+            OVERLAY_REVISION: e5d9bcdf0b6699269f763e05d48d7fb0643fa9e1
             REPORTS: ${{ github.workspace }}/work/gui-fetch-discard-comparison/reports
             TEST_NAME: "fetch: native discard memory stays bounded as responses grow (hosted Linux x64)"
             TEST_PATTERN: '^fetch: native discard memory stays bounded as responses grow \(hosted Linux x64\)$'
@@ -45,16 +49,16 @@ jobs:
                   [[ "$COMPARISON_HEAD" =~ ^[0-9a-f]{40}$ ]]
                   [[ "$(git -C reviewed-head rev-parse HEAD)" == "$COMPARISON_HEAD" ]]
                   subject=$(git -C reviewed-head show -s --format=%s "$COMPARISON_HEAD")
-                  if [[ "$subject" != 'Locate the native fetch RSS regression in the desktop branch' ]]; then
+                  if [[ "$subject" != 'Isolate the shared stream changes in the native fetch RSS check' ]]; then
                       echo 'Comparison not admitted: head subject differs; no evidence collected.' >> "$GITHUB_STEP_SUMMARY"
                       exit 0
                   fi
                   mkdir -p "$REPORTS"
                   cat > "$REPORTS/revisions.tsv" <<'REVISIONS'
-                  main 7a88be219ef1b7e29a1bfcce1e369276ff11d5db
-                  desktop-at-integration e5d9bcdf0b6699269f763e05d48d7fb0643fa9e1
-                  desktop-after-streams 6ceeca565c62f45293e71241a298a52f6171acef
-                  desktop-after-property-tracing 8606473c71b0ea8429fa6287a5fe36a1edaeee41
+                  unchanged cbf725d3555bae64f6f5e8650810f2fe44e3a8ff -
+                  restore-stream cbf725d3555bae64f6f5e8650810f2fe44e3a8ff src/lib/runtime/stream.js
+                  restore-readable-writable cbf725d3555bae64f6f5e8650810f2fe44e3a8ff src/lib/runtime/stream-readable.js,src/lib/runtime/stream-writable.js
+                  restore-all-three cbf725d3555bae64f6f5e8650810f2fe44e3a8ff src/lib/runtime/stream.js,src/lib/runtime/stream-readable.js,src/lib/runtime/stream-writable.js
                   REVISIONS
                   {
                       cat /etc/os-release
@@ -68,14 +72,80 @@ jobs:
             - uses: actions/setup-node@v4
               if: steps.admit.outputs.run == 'true'
               with:
-                  # Same pin as check.yml at all three source revisions.
+                  # Same pin as check.yml at the pinned source revision.
                   node-version: "26.9.0"
-            - name: Collect three immutable revisions sequentially on this VM
+            - name: Collect four isolated stream variants sequentially on this VM
               if: steps.admit.outputs.run == 'true'
               run: |
                   set -u
                   { node --version; npm --version; node -p 'JSON.stringify(process.versions)'; } >> "$REPORTS/machine.txt"
                   [[ "$(node --version)" == v26.9.0 ]]
+                  # Only this script restores files, only in each diagnostic detached
+                  # worktree. Recheck its exact diff after the independent normal build.
+                  cat > "$REPORTS/prepare.mjs" <<'JS'
+                  import assert from 'node:assert/strict';
+                  import { execFileSync } from 'node:child_process';
+                  import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+                  const [revision, overlayRevision, fileList, root, out, phase] = process.argv.slice(2);
+                  const overlayFiles = fileList === '-' ? [] : fileList.split(',');
+                  const streamFiles = ['src/lib/runtime/stream.js', 'src/lib/runtime/stream-readable.js', 'src/lib/runtime/stream-writable.js'];
+                  const evidence = { revision, overlayRevision, overlayFiles, phase, valid: false };
+                  const rawGit = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' });
+                  const git = (...args) => rawGit(...args).trim();
+                  try {
+                      assert.equal(revision, process.env.SOURCE_REVISION);
+                      assert.equal(overlayRevision, process.env.OVERLAY_REVISION);
+                      assert.ok(['prepare', 'verify'].includes(phase));
+                      assert.ok(overlayFiles.every(file => streamFiles.includes(file)));
+                      assert.equal(new Set(overlayFiles).size, overlayFiles.length);
+                      evidence.head = git('rev-parse', 'HEAD');
+                      evidence.detached = git('rev-parse', '--abbrev-ref', 'HEAD') === 'HEAD';
+                      assert.equal(evidence.head, revision);
+                      assert.ok(evidence.detached);
+                      assert.equal(git('rev-parse', '--show-toplevel'), root);
+                      if (phase === 'prepare') {
+                          assert.ok(!existsSync(`${root}/dist`) && !existsSync(`${root}/node_modules`));
+                          assert.equal(git('status', '--porcelain', '--untracked-files=all'), '');
+                          if (overlayFiles.length) git('restore', `--source=${overlayRevision}`, '--worktree', '--', ...overlayFiles);
+                      }
+                      assert.equal(git('diff', '--cached', '--name-only'), '');
+                      evidence.actualOverlayFiles = git('diff', '--name-only', 'HEAD', '--').split('\n').filter(Boolean);
+                      assert.deepEqual(evidence.actualOverlayFiles, [...overlayFiles].sort());
+                      evidence.blobs = streamFiles.map(file => ({
+                          file,
+                          original: git('rev-parse', `${revision}:${file}`),
+                          expected: git('rev-parse', `${overlayFiles.includes(file) ? overlayRevision : revision}:${file}`),
+                          actual: git('hash-object', '--', file),
+                      }));
+                      for (const blob of evidence.blobs) assert.equal(blob.actual, blob.expected);
+                      const diff = rawGit('diff', '--no-ext-diff', '--binary', 'HEAD', '--');
+                      const expectedDiff = overlayFiles.length ? rawGit('diff', '--no-ext-diff', '--binary', revision, overlayRevision, '--', ...overlayFiles) : '';
+                      writeFileSync(`${out}/${phase}.diff`, diff);
+                      writeFileSync(`${out}/${phase}-expected.diff`, expectedDiff);
+                      assert.equal(diff, expectedDiff);
+                      const canonical = {
+                          'tests/fetch.test.ts': 'e684583102cd5d2133d90316359dfa8b14f91479',
+                          'tests/fixtures/fetch-server.mjs': 'b8a46240f20547c5983e5f38b9bc5e535c4fec50',
+                          'tests/helpers/native.ts': 'f1aff1c572749c9c77c40099e7893b4d44a6147c',
+                      };
+                      for (const [file, blob] of Object.entries(canonical)) {
+                          assert.equal(git('rev-parse', `${revision}:${file}`), blob);
+                          assert.equal(git('hash-object', '--', file), blob);
+                      }
+                      if (phase === 'verify') {
+                          const compiled = readFileSync(`${root}/dist/tests/fetch.test.js`, 'utf8');
+                          assert.equal(compiled.split(process.env.TEST_NAME).length - 1, 1);
+                          assert.ok(compiled.includes('retain-all control did not discriminate'));
+                      }
+                      evidence.valid = true;
+                  } catch (error) {
+                      evidence.error = String(error.stack || error);
+                      console.error(evidence.error);
+                      process.exitCode = 1;
+                  } finally {
+                      writeFileSync(`${out}/${phase}.json`, JSON.stringify(evidence, null, 2) + '\n');
+                  }
+                  JS
                   # Record the original command status, including timeout (124), without
                   # stopping the other variants. No pipeline may replace the reporter status.
                   capture() {
@@ -87,34 +157,36 @@ jobs:
                       return "$code"
                   }
                   overall=0
-                  while read -r name sha; do
+                  while read -r name sha files; do
                       out="$REPORTS/$name"
                       root="$GITHUB_WORKSPACE/work/gui-fetch-discard-comparison/sources/$name"
                       mkdir -p "$out"
                       echo 'INVALID: source checkout incomplete' > "$out/status.txt"
                       # Fetch only fixed public revisions, with no persisted checkout credentials.
-                      if ! capture "$out/fetch.log" timeout --kill-after=10s 1m git -C reviewed-head fetch --no-tags --depth=1 https://github.com/40oleg/nona.git "$sha" ||
-                         ! capture "$out/checkout.log" git -C reviewed-head worktree add --detach "$root" "$sha"; then
+                      if ! capture "$out/fetch.log" timeout --kill-after=10s 1m git -C "$GITHUB_WORKSPACE/reviewed-head" fetch --no-tags --depth=1 https://github.com/40oleg/nona.git "$sha" "$OVERLAY_REVISION" ||
+                         ! capture "$out/checkout.log" git -C "$GITHUB_WORKSPACE/reviewed-head" worktree add --detach "$root" "$sha"; then
                           overall=1; continue
                       fi
-                      cd "$root"
+                      echo 'INVALID: overlay preparation incomplete or failed' > "$out/status.txt"
+                      if ! capture "$out/prepare.log" node "$REPORTS/prepare.mjs" "$sha" "$OVERLAY_REVISION" "$files" "$root" "$out" prepare; then
+                          overall=1; continue
+                      fi
+                      if ! cd "$root"; then
+                          overall=1; continue
+                      fi
                       git show -s --format='head=%H tree=%T subject=%s' HEAD > "$out/identity.txt"
                       git ls-tree HEAD tests/fetch.test.ts tests/fixtures/fetch-server.mjs tests/helpers/native.ts package.json package-lock.json scripts/build.mjs .github/workflows/check.yml >> "$out/identity.txt"
                       sha256sum tests/fetch.test.ts tests/fixtures/fetch-server.mjs tests/helpers/native.ts >> "$out/identity.txt"
-                      # Verify unchanged canonical inputs before installation or execution.
-                      if [[ "$(git rev-parse HEAD)" != "$sha" || -e dist || -e node_modules ||
-                            "$(git rev-parse HEAD:tests/fetch.test.ts)" != e684583102cd5d2133d90316359dfa8b14f91479 ||
-                            "$(git rev-parse HEAD:tests/fixtures/fetch-server.mjs)" != b8a46240f20547c5983e5f38b9bc5e535c4fec50 ||
-                            "$(git rev-parse HEAD:tests/helpers/native.ts)" != f1aff1c572749c9c77c40099e7893b4d44a6147c ]]; then
-                          echo 'INVALID: revision, canonical input or clean-directory mismatch' > "$out/status.txt"
-                          overall=1; cd "$GITHUB_WORKSPACE"; continue
-                      fi
                       echo 'INVALID: npm ci incomplete or failed' > "$out/status.txt"
                       if ! capture "$out/install.log" timeout --kill-after=10s 3m npm ci; then
                           overall=1; cd "$GITHUB_WORKSPACE"; continue
                       fi
                       echo 'INVALID: normal build incomplete or failed' > "$out/status.txt"
                       if ! capture "$out/build.log" timeout --kill-after=10s 4m npm run build; then
+                          overall=1; cd "$GITHUB_WORKSPACE"; continue
+                      fi
+                      echo 'INVALID: post-build overlay or canonical test verification failed' > "$out/status.txt"
+                      if ! capture "$out/verify.log" node "$REPORTS/prepare.mjs" "$sha" "$OVERLAY_REVISION" "$files" "$root" "$out" verify; then
                           overall=1; cd "$GITHUB_WORKSPACE"; continue
                       fi
                       sha256sum dist/tests/fetch.test.js >> "$out/identity.txt"
@@ -137,18 +209,45 @@ jobs:
                   const read = path => existsSync(path) ? readFileSync(path, 'utf8') : '';
                   let failed = false;
                   let summary = 'Diagnostic comparison only; neither release success nor approval of canonical CI.\n\n';
-                  summary += 'Same VM, sequential revisions; numerical differences alone do not establish a GC cause.\n\n';
-                  for (const row of read(`${reports}/revisions.tsv`).trim().split('\n')) {
-                      const [name, revision] = row.split(/\s+/);
+                  summary += 'Same VM, sequential worktrees of one pinned source. Unchanged is the positive regression control; numerical differences alone do not establish causality.\n\n';
+                  const variants = [
+                      ['unchanged', []],
+                      ['restore-stream', ['src/lib/runtime/stream.js']],
+                      ['restore-readable-writable', ['src/lib/runtime/stream-readable.js', 'src/lib/runtime/stream-writable.js']],
+                      ['restore-all-three', ['src/lib/runtime/stream.js', 'src/lib/runtime/stream-readable.js', 'src/lib/runtime/stream-writable.js']],
+                  ];
+                  const revision = process.env.SOURCE_REVISION;
+                  const overlayRevision = process.env.OVERLAY_REVISION;
+                  const manifest = read(`${reports}/revisions.tsv`).trim().split('\n').map(row => row.trim().split(/\s+/));
+                  const expectedManifest = variants.map(([name, files]) => [name, revision, files.join(',') || '-']);
+                  for (const [name, overlayFiles] of variants) {
                       const dir = `${reports}/${name}`;
                       mkdirSync(dir, { recursive: true });
-                      const exits = Object.fromEntries(['fetch.log', 'checkout.log', 'install.log', 'build.log', 'test.tap'].map(file => {
+                      const exits = Object.fromEntries(['fetch.log', 'checkout.log', 'prepare.log', 'install.log', 'build.log', 'verify.log', 'test.tap'].map(file => {
                           const text = read(`${dir}/${file}.exit`).trim();
                           return [file, /^\d+$/.test(text) ? Number(text) : null];
                       }));
                       const problems = [];
                       const check = (ok, why) => { if (!ok) problems.push(why); };
-                      check(['fetch.log', 'checkout.log', 'install.log', 'build.log'].every(file => exits[file] === 0), 'Checkout, install or build failed/missing');
+                      check(JSON.stringify(manifest) === JSON.stringify(expectedManifest), 'Unexpected variant manifest');
+                      check(['fetch.log', 'checkout.log', 'prepare.log', 'install.log', 'build.log', 'verify.log'].every(file => exits[file] === 0), 'Checkout, preparation, install, build or verification failed/missing');
+                      const preparations = {};
+                      for (const phase of ['prepare', 'verify']) {
+                          let evidence = null;
+                          try { evidence = JSON.parse(read(`${dir}/${phase}.json`)); } catch {}
+                          preparations[phase] = evidence;
+                          check(evidence?.valid === true && evidence.revision === revision && evidence.head === revision && evidence.detached === true &&
+                              evidence.overlayRevision === overlayRevision && evidence.phase === phase &&
+                              JSON.stringify(evidence.overlayFiles) === JSON.stringify(overlayFiles) &&
+                              JSON.stringify(evidence.actualOverlayFiles) === JSON.stringify([...overlayFiles].sort()) &&
+                              Array.isArray(evidence.blobs) && evidence.blobs.length === 3 && evidence.blobs.every(blob =>
+                                  blob && /^[0-9a-f]{40}$/.test(blob.original) && /^[0-9a-f]{40}$/.test(blob.expected) && blob.actual === blob.expected),
+                              `Missing/invalid ${phase} identity, overlay list or checked Git blobs`);
+                          check(existsSync(`${dir}/${phase}.diff`) && existsSync(`${dir}/${phase}-expected.diff`) &&
+                              read(`${dir}/${phase}.diff`) === read(`${dir}/${phase}-expected.diff`) &&
+                              (overlayFiles.length === 0 ? read(`${dir}/${phase}.diff`) === '' : read(`${dir}/${phase}.diff`).length > 0),
+                              `Missing/mismatched ${phase} overlay diff`);
+                      }
                       const tap = read(`${dir}/test.tap`);
                       const results = [...tap.matchAll(/^(ok|not ok) \d+ - (.+)$/gm)];
                       const selected = results.filter(m => m[2] === process.env.TEST_NAME || m[2].startsWith(`${process.env.TEST_NAME} #`));
@@ -184,9 +283,11 @@ jobs:
                           }
                       }
                       const valid = problems.length === 0;
-                      const report = { revision, stage: read(`${dir}/status.txt`).trim(), exits, canonical, valid, problems, metrics, samples };
+                      const report = { revision, overlayRevision, overlayFiles, preparations, stage: read(`${dir}/status.txt`).trim(), exits, canonical, valid, problems, metrics, samples };
                       writeFileSync(`${dir}/report.json`, JSON.stringify(report, null, 2) + '\n');
                       summary += `${name} (${revision}): ${valid ? 'complete evidence' : 'INVALID evidence'}; canonical=${canonical}; reporter exit=${exits['test.tap']}\n\n`;
+                      summary += `Overlay from ${overlayRevision}: ${overlayFiles.join(', ') || '(none; positive regression control)'}\n\n`;
+                      if (name === 'unchanged' && valid && canonical === 'ok') summary += 'The positive regression control did not reproduce the failure; do not infer a repair from overlay results.\n\n';
                       if (problems.length) summary += problems.join('; ') + '\n\n';
                       summary += '```json\n' + JSON.stringify(metrics, null, 2) + '\n```\n\n';
                       failed ||= !valid || canonical !== 'ok';
