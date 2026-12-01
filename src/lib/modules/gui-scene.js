@@ -271,7 +271,7 @@ export function reflowScenePacket(result, retained, previous, session) {
             !!(packet[word + 1] || packet[word + 30])
         )
             rangesChanged = true;
-        const clip = result.clips.get(c.element),
+        const clip = c.clip,
             x = Math.max(c.x, clip.x),
             y = Math.max(c.y, clip.y);
         // Identity and generation were proved above. Write live state and new

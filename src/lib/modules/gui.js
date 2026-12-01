@@ -426,9 +426,10 @@ export class Window {
         if (!result) result = scene(this._root, this._width, this._height);
         const attached = new Map();
         result.controls = result.packet ? result.controlBounds : [];
-        for (const bounds of result.controlBounds) {
+        for (let i = 0; i < result.controlBounds.length; i++) {
             serviceScene();
-            const element = bounds.element,
+            const bounds = result.controlBounds[i],
+                element = bounds.element,
                 s = bounds.control,
                 p = s.props;
             const kind = s.kind === "button" ? 0 : s.kind === "entry" ? 1 : 2;
@@ -453,7 +454,7 @@ export class Window {
                         : null;
                 continue;
             }
-            const clip = result.clips.get(element),
+            const clip = bounds.clip,
                 x = Math.max(bounds.x, clip.x),
                 y = Math.max(bounds.y, clip.y);
             const width = Math.max(
@@ -506,8 +507,10 @@ export class Window {
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         publishBounds(result);
-        for (const target of attached.values())
-            state(target.element).epoch = target.epoch;
+        for (let i = 0; i < result.controlBounds.length; i++) {
+            const s = result.controlBounds[i].control;
+            s.epoch = attached.get(s.id).epoch;
+        }
         this._attached = attached;
         this._hasScene = true;
         this._scene = candidate.scene;

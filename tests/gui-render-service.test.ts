@@ -162,6 +162,8 @@ function application(
             width?: number;
             height?: number;
             value?: number;
+            epoch?: number;
+            revision?: number;
         }[] = [],
         packets: Uint32Array[] = [],
         encodedValues: string[] = [];
@@ -358,9 +360,9 @@ function application(
                     p[6] = event.code;
                     p[7] = event.width || 0;
                     p[8] = event.height || 0;
-                    p[9] = event.scale || 0;
+                    p[9] = event.revision ?? event.scale ?? 0;
                     p[10] = event.id;
-                    p[11] = 1;
+                    p[11] = event.epoch ?? 1;
                     p[12] = event.value || 0;
                     const encoded = new TextEncoder().encode(event.text || "");
                     new Uint8Array(p.buffer, 64).set(encoded);
@@ -957,6 +959,147 @@ test("GUI completed 550-line resize reuses its working packet and committed cont
             "unchanged string-bearing command membership needs no new ranges",
         );
     }
+});
+
+test("GUI captured 579-line resize shares immutable indices and publishes materialized frames", () => {
+    const app = application(0, false, true),
+        reference = application(0, true, true);
+    for (const a of [app, reference]) {
+        a.queue.push({ code: 3, id: 0, scale: 2 });
+        a.deliver();
+        let first = 0;
+        // 5ee576f6 diagnostic, PID 4715: actual separate stdout deliveries,
+        // native edits, status updates and scroll, including both final batches.
+        for (const end of [
+            23, 68, 118, 153, 181, 214, 247, 280, 306, 340, 369, 393, 420, 454,
+            480, 506, 554, 579,
+        ]) {
+            a.data(
+                Array.from(
+                    { length: end - first },
+                    (_, i) => "service stdout " + (first + i),
+                ).join("\n") + "\n",
+            );
+            if ([23, 118, 153].includes(end)) a.activate();
+            if ([280, 340, 420, 480].includes(end)) {
+                a.queue.push({
+                    code: 5,
+                    id: a.input.id,
+                    text: [280, 420].includes(end) ? "gateway🐈" : "gateway🐈x",
+                    epoch: a.state(a.input).epoch,
+                    revision: a.state(a.input).revision,
+                });
+                a.deliver();
+            }
+            if (end === 506) a.scroll();
+            first = end;
+        }
+    }
+    assert.equal(
+        app.events.filter((e: any) => e.type === "stdout").at(-1).lines,
+        579,
+    );
+    assert.equal(app.log.properties.scrollY, 104);
+    assert.equal(app.input.properties.text, "gateway🐈x");
+    const structureSnapshot = (index: any) =>
+            JSON.stringify(
+                Array.from(index, ([element, children]: any) => [
+                    element.id,
+                    children.map((child: any) => child.id),
+                ]),
+            ),
+        scrollSnapshot = (index: any) =>
+            JSON.stringify(
+                Array.from(index, ([element, record]: any) => [
+                    element.id,
+                    record.children.map((child: any) => child.id),
+                ]),
+            ),
+        controlSnapshot = (frame: any) =>
+            JSON.stringify({
+                x: frame.x,
+                y: frame.y,
+                width: frame.width,
+                height: frame.height,
+                clip: frame.clip,
+            });
+    const old = app.window._scene,
+        structure = structureSnapshot(old.structure),
+        scrollRecords = scrollSnapshot(old.scrollRecords),
+        packet = app.window._scenePacket,
+        saved = packet.slice(),
+        frame = app.state(app.logText).bounds,
+        frameSnapshot = JSON.stringify(frame),
+        controlFrame = app.state(app.input).bounds,
+        controlGeometry = controlSnapshot(controlFrame),
+        publicBounds = app.logText.bounds;
+    for (const [width, height, scale] of [
+        [820, 700, 2],
+        [310.125, 255.25, 1],
+        [760, 650, 2],
+    ]) {
+        for (const a of [app, reference]) {
+            a.queue.push({ code: 3, id: 0, scale });
+            a.queue.push({ code: 2, id: 0, width, height });
+            a.deliver();
+        }
+        sameGeometry(app, reference);
+        checkPacketSpans(app);
+        assert.equal(app.window._scene.structure, old.structure);
+        assert.equal(app.window._scene.scrollRecords, old.scrollRecords);
+        assert.equal(
+            app.state(app.logText).bounds,
+            app.window._scene.textRecords.get(app.logText).bounds,
+            "publication uses the already materialized private frame",
+        );
+        for (const element of [app.root, app.input, app.logText]) {
+            assert.deepEqual(Object.keys(element.bounds), [
+                "x",
+                "y",
+                "width",
+                "height",
+            ]);
+            const copy = element.bounds;
+            copy.width = -1;
+            assert.notEqual(element.bounds.width, -1);
+        }
+        for (const a of [app, reference]) {
+            a.update("after resize\n\n🐈\n");
+            a.scroll();
+        }
+        sameGeometry(app, reference);
+        assert.equal(structureSnapshot(old.structure), structure);
+        assert.equal(scrollSnapshot(old.scrollRecords), scrollRecords);
+        assert.equal(JSON.stringify(frame), frameSnapshot);
+        assert.equal(controlSnapshot(controlFrame), controlGeometry);
+        assert.deepEqual(packet, saved);
+        assert.notEqual(app.logText.bounds, publicBounds);
+    }
+    // Equal counts do not prove topology. Full transactions rebuild both
+    // indices, including a scroller that is no longer exclusively text leaves.
+    for (const a of [app, reference]) {
+        const row = a.root.children[1];
+        row.setChildren(row.children.reverse());
+        a.log.setChildren([
+            a.logText,
+            new a.Element("button", {
+                text: "new",
+                width: 80,
+                height: 24,
+            }),
+        ]);
+        a.edit(a.input, { text: "programmatic 🐈" });
+        a.queue.push({ code: 2, id: 0, width: 450, height: 300 });
+        a.deliver();
+        a.scroll();
+    }
+    sameGeometry(app, reference);
+    assert.notEqual(app.window._scene.structure, old.structure);
+    assert.notEqual(app.window._scene.scrollRecords, old.scrollRecords);
+    assert.equal(app.window._scene.scrollRecords.has(app.log), false);
+    assert.equal(structureSnapshot(old.structure), structure);
+    assert.equal(scrollSnapshot(old.scrollRecords), scrollRecords);
+    assert.equal(controlSnapshot(controlFrame), controlGeometry);
 });
 
 test("GUI reflow commits control string snapshots only after success and repairs membership", () => {

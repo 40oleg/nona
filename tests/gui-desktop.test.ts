@@ -474,6 +474,82 @@ test("GUI acceptance startup failure leaves no background child or timers", () =
     );
 });
 
+test(
+    "GUI captured resize bounds ordinary compiled allocation work through publication",
+    {
+        skip: !canRunGuiProbe,
+    },
+    (t) => {
+        const sample = readFileSync(
+                "site/samples/gui.linux.mjs",
+                "utf8",
+            ).replace(/^import .*;\r?\n/gm, ""),
+            setup = sample.slice(0, sample.indexOf("// A real child")),
+            stdout = sample.slice(
+                sample.indexOf("const logDecoder"),
+                sample.indexOf("const timer"),
+            );
+        const source = `import {StringDecoder} from 'node:string_decoder';
+import {Buffer} from 'node:buffer';
+${guiWrapper}
+globalThis.__nonaIoLoop=()=>{};
+const callbacks={},child={stdout:{on(name,callback){callbacks[name]=callback;}},on(){},kill(){}};
+${setup}
+${stdout}
+let first=0;
+for(const end of [23,68,118,153,181,214,247,280,306,340,369,393,420,454,480,506,554,579]) {
+ let chunk='';for(let i=first;i<end;i++)chunk+='service stdout '+i+'\\n';
+ callbacks.data(Buffer.from(chunk));
+ if([23,118,153].includes(end))activate();
+ if([280,340,420,480].includes(end))deliverEvent({session:window._session,code:5,id:input.id,epoch:state(input).epoch,revision:state(input).revision,text:[280,420].includes(end)?'gateway🐈':'gateway🐈x',value:0,modifiers:0,x:0,y:0});
+ if(end===506)scrollLog();first=end;
+}
+window._scaleFactor=2;
+const stat=globalThis.guiControlStat,old=window._scenePacket;
+const n=stat(96);window._width=820;window._height=700;window._render(true);
+const cost=stat(96)-n,packet=window._scenePacket;
+console.log('resize-cost',cost,root.bounds.width,root.bounds.height,log.bounds.width,input.properties.text,log.properties.scrollY,lines,packet!==old,state(logText).bounds===window._scene.textRecords.get(logText).bounds);
+function decoded(p) {
+ const raw=new Uint8Array(p.buffer),view=new DataView(p.buffer),records=[];
+ const string=at=>{const offset=view.getUint32(at,true);return offset?new TextDecoder().decode(raw.subarray(offset,raw.indexOf(0,offset))):'';};
+ for(let i=0;i<p[10];i++) {
+  const at=640+i*128,record=[view.getUint32(at,true)];
+  for(let j=0;j<14;j++)record.push(view.getFloat64(at+8+j*8,true));
+  record.push(string(at+4),string(at+120),string(at+124));records.push(record);
+ }
+ return JSON.stringify(records);
+}
+window._render();
+console.log('resize-parity',decoded(packet)===decoded(window._scenePacket));
+window.dispose();`;
+        const program = guiControlProbe(source, false, { fixedClock: true }),
+            counter = program.fragments
+                .find((f) => f.name === "gui.controlStat.code")!
+                .fixups.find((f) => f.target === "rt.gcEpoch")!;
+        // The exact same ordinary executable also verifies that no collection
+        // occurred in this interval, making the live-block delta an allocation count.
+        for (const target of ["rt.blocks", "rt.gcEpoch"]) {
+            counter.target = target;
+            const result = runGuiProbe(program);
+            assert.equal(result.error, undefined, result.stdout);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            const match = result.stdout.match(
+                /^resize-cost (\d+) 820 700 788 gateway🐈x 104 579 true true$/m,
+            );
+            assert.ok(match, result.stdout);
+            assert.match(result.stdout, /^resize-parity true$/m);
+            const count = Number(match[1]);
+            t.diagnostic(target + ": " + count);
+            if (target === "rt.blocks")
+                assert.ok(
+                    count < 200,
+                    "complete captured resize allocation work: " + count,
+                );
+            else assert.equal(count, 0, "ordinary interval must not collect");
+        }
+    },
+);
+
 for (const gcStress of [false, true]) {
     test(`GUI desktop packet cost source compiles without execution (GC ${gcStress})`, () => {
         // Compile/link the very same composition used for native measurements.

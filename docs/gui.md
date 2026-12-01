@@ -2339,6 +2339,32 @@ GC-epoch runs collected zero times in those intervals. These are allocation
 and CPU probes, not Linux GTK or physical-input latency results. The original
 forced-GC desktop and full matrix deadlines remain hosted acceptance gates.
 
+The `5ee576f6` [desktop run](https://github.com/40oleg/nona/actions/runs/46544790042)
+passes the 187-test bridge, including real chooser and exit paths, but both
+canonical X11 forced-GC scale rows and the independent diagnostic fail their
+original resize wait. The [diagnostic](https://github.com/40oleg/nona/actions/runs/46544790042/job/142292585554)
+([artifact `15438862703`](https://api.github.com/repos/40oleg/nona/actions/artifacts/15438862703))
+contains 14,967 markers with no drops. The same PID 4715 emits resize seq128,
+820×700 with 579 stdout lines, at +10.358 s after the physical trigger, beyond
+the unchanged eight-second deadline. Managed render spans +4.655–10.310 s,
+layout +4.675–9.281 s (4.605 s), and native submission +10.096–10.101 s.
+Two earlier child deliveries take 1.154/1.159 s, including text packets of
+0.636/0.634 s. These nested intervals are not additive. The post-layout gap is
+about 0.815 s versus 1.954 s in the earlier capture; different jobs and workloads
+prevent attributing a precise speedup.
+
+The subsequent [geometry allocation repair](gui-elements.md#trees-and-transactions)
+targets the complete existing reflow and bounds publication. Its exact ordinary
+compiled Windows CPU replay, with GTK stubbed, reduces allocations from 353 to
+161 with zero collections in either interval. All native draw/control operands
+decode identically to fresh full rendering. It removes redundant indices,
+publication copies, private iterators and numeric padding-key strings without
+reusing old viewport geometry. Ordinary sub-millisecond timing does not establish
+a GTK or forced-GC speedup. Real commands, scene commit before event delivery,
+timer/Promise/stdout/input opportunities, fixture load, sizes, diagnostics,
+watchdogs and original deadlines are unchanged. The recorded failures remain
+failures; hosted forced-GC end-to-end headroom and the full matrix remain required.
+
 Issue #664 acceptance criteria remain open until their native receipts pass:
 
 - [ ] The documented command builds a Linux ELF that opens a native window, lays

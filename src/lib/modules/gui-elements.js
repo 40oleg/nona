@@ -439,7 +439,7 @@ export class Element {
     }
     get bounds() {
         const b = state(this).bounds;
-        return b ? { ...b } : null;
+        return b ? { x: b.x, y: b.y, width: b.width, height: b.height } : null;
     }
     update(patch) {
         const s = state(this),

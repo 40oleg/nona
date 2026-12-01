@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Reduce complete GUI geometry reflow allocations by sharing proved immutable
+  structure/scroller indices, carrying clips on control frames and publishing
+  materialized bounds. Avoid private array iterators and numeric property-name
+  allocation when reading frozen padding. The captured 579-line ordinary compiled
+  CPU replay falls from 353 to 161 allocations with fresh-render parity;
+  forced-GC desktop deadline validation remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce managed allocation during packed GUI text copies and frozen property
   publication by using the existing checked native copy and rooted freeze
   implementations for private owned data. Preserve every line boundary, service

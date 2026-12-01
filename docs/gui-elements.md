@@ -181,6 +181,18 @@ and attachments publish only after success; service/recording errors preserve
 the previous scene and skip the resize listener. No old viewport geometry or
 device scale is used to calculate new geometry.
 
+The geometry path shares the committed structure and text-leaf scroller indices
+only after checking every element's exact child-array identity and the visited
+element/command counts. Neither index contains viewport geometry. Full content,
+style and topology transactions rebuild them; retained text and scroll writers
+never mutate them. Thus changing viewport, inherited clipping, text or native
+control state cannot make an earlier index stale. Control clips travel on the
+new control frames instead of an all-element clip map. After native success,
+publication adopts each already materialized frame; later layout/scroll candidates
+create new frames and never change earlier coordinates. The public `bounds`
+getter still returns only a fresh `{x, y, width, height}` copy, including for
+controls with private frame metadata. Failed candidates publish nothing.
+
 Ordinary full construction parses each text element's color once, omits
 intrinsic measurements superseded by fill/stretch allocation, and serializes a
 leaf's UTF-8 text/font span once. Distinct per-line native draws retain their
@@ -229,6 +241,51 @@ repeated state lookups and per-element kind arrays in this sample. Decoded nativ
 operands match fresh rendering; rollback and subsequent text relocation retain
 old snapshots. These source counts establish no native deadline result: hosted
 forced-GC timing and full desktop acceptance remain required.
+
+The subsequent `5ee576f6` diagnostic still misses the original eight-second
+resize deadline. Its exact 579-line replay retains the 28-line tail, four native
+entry edits, three status changes, scroll offset 104, six controls and the complete
+760×650 → 820×700 transition at scale 2. An ordinary compiled Windows CPU probe
+with GTK stubbed counts **353 → 161 allocations** through scene publication;
+the same executable reading GC epochs reports zero collections in both intervals.
+The committed regression in `tests/gui-desktop.test.ts` executes this whole
+transition and compares all decoded native operands with a fresh full render.
+
+| Complete transition operation       | `5ee576f6` | This repair |
+| ----------------------------------- | ---------: | ----------: |
+| Map constructions                   |          5 |           2 |
+| Map insertions                      |         49 |          10 |
+| Map reads                           |         43 |          43 |
+| WeakMap state reads                 |         52 |          45 |
+| Materialized element frames         |         19 |          19 |
+| Additional publication rectangles   |         19 |           0 |
+| Extent calls / child scratch arrays |     39 / 7 |      39 / 7 |
+| Native numeric-string allocations   |         95 |           7 |
+| Native array iterator allocations   |         22 |          10 |
+| Typed packet copies / bytes         |  2 / 26088 |   2 / 26088 |
+| Encodings / UTF-8 bytes             |     1 / 12 |      1 / 12 |
+
+There are no Set operations in either transition. Intrinsic/fill/stretch
+measurement remains unchanged from the preceding optimization; all 19 frames
+and 88 native records remain. The changed entry still grows packet storage;
+neither packet copy is discarded geometry work. Frozen padding has descriptor
+indices, so numeric keys reach a native number-to-property-name conversion.
+Equivalent string index reads remove that allocation without copying padding or
+introducing a cache. Direct ordered traversal of private validated arrays avoids
+iterator construction, keeping every explicit elapsed-service checkpoint.
+Reintroducing per-child size records did not reduce those numeric conversions
+and increased allocations; the existing flat scratch arrays remain.
+
+In a separate phased probe, with identical measurement wrappers adding 12
+allocations to each total, complete work is 365 → 173: layout 265 → 116,
+packet preparation 36 → 36 and publication 23 → 3. Executed source statements
+plus selected typed-setter work are 2695 → 2698; statement counting does not
+account for the native allocations removed here. These are allocation counts,
+not a proportional elapsed-time speedup. New source comparisons also exercise
+smaller fractional viewports, scale changes, inherited clipping, later text/scroll
+edits, reordered topology and a newly interactive scroller against fresh full
+rendering, while preserving old indices, frames and packets. Hosted forced-GC
+timing must still establish end-to-end headroom at the unchanged deadline.
 
 ## Layout and style
 

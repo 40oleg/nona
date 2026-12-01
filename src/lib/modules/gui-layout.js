@@ -13,8 +13,10 @@ function extent(s, axis, available) {
             p[axis === 0 ? "maxWidth" : "maxHeight"],
         );
     serviceScene();
-    const before = p.padding[axis === 0 ? 3 : 0],
-        after = p.padding[axis === 0 ? 1 : 2];
+    // Validated padding is a frozen array with descriptor-backed indices.
+    // String keys avoid allocating numeric property names in its native lookup.
+    const before = p.padding[axis === 0 ? "3" : "0"],
+        after = p.padding[axis === 0 ? "1" : "2"];
     if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle")
         value =
             axis === 0
@@ -31,10 +33,10 @@ function extent(s, axis, available) {
             (axis === 0 && s.kind === "row") ||
             (axis === 1 && s.kind === "column");
         value = 0;
-        for (const child of s.children) {
+        for (let i = 0; i < s.children.length; i++) {
             serviceScene();
             const n = extent(
-                state(child),
+                state(s.children[i]),
                 axis,
                 Math.max(0, available - before - after),
             );
@@ -61,11 +63,11 @@ export function scene(root, width, height, retained = null, previous = null) {
     const commands = [],
         bounds = [],
         controlBounds = [];
-    const clips = new Map(),
-        textRecords = new Map(),
-        scrollRecords = new Map(),
-        structure = new Map();
-    let count = 0;
+    const textRecords = new Map(),
+        scrollRecords = retained ? retained.scrollRecords : new Map(),
+        structure = retained ? retained.structure : new Map();
+    let count = 0,
+        elements = 0;
     const packet = retained ? new Uint32Array(previous.length) : null;
     if (packet) packet.set(previous);
     const scalars = packet
@@ -111,17 +113,18 @@ export function scene(root, width, height, retained = null, previous = null) {
         const p = s.props;
         if (retained && retained.structure.get(element) !== s.children)
             throw mismatch;
-        structure.set(element, s.children);
+        if (!retained) structure.set(element, s.children);
+        elements++;
         x += p.x;
         y += p.y;
         let clip = inheritedClip;
         if (p.clip || p.scroll) clip = sceneClip(clip, x, y, w, h);
-        clips.set(element, clip);
         const frame = { element, x, y, width: w, height: h },
             first = count;
         bounds.push(frame);
         if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle") {
             frame.control = s;
+            frame.clip = clip;
             controlBounds.push(frame);
         }
         push(1);
@@ -161,10 +164,10 @@ export function scene(root, width, height, retained = null, previous = null) {
             push(2);
             return;
         }
-        const cx = x + p.padding[3],
-            cy = y + p.padding[0];
-        const cw = Math.max(0, w - p.padding[1] - p.padding[3]),
-            ch = Math.max(0, h - p.padding[0] - p.padding[2]);
+        const cx = x + p.padding["3"],
+            cy = y + p.padding["0"];
+        const cw = Math.max(0, w - p.padding["1"] - p.padding["3"]),
+            ch = Math.max(0, h - p.padding["0"] - p.padding["2"]);
         if (s.kind === "text") {
             if (packet) {
                 const old = retained.textRecords.get(element),
@@ -237,7 +240,8 @@ export function scene(root, width, height, retained = null, previous = null) {
                 );
         }
         if (s.kind === "drawing")
-            for (const d of p.commands) {
+            for (let i = 0; i < p.commands.length; i++) {
+                const d = p.commands[i];
                 if (d.op === "line") {
                     if (packet)
                         move(8, cx + d.x1, cy + d.y1, cx + d.x2, cy + d.y2);
@@ -286,10 +290,10 @@ export function scene(root, width, height, retained = null, previous = null) {
             let used = Math.max(0, s.children.length - 1) * p.gap,
                 fills = 0;
             const sizes = [];
-            for (const child of s.children) {
+            for (let i = 0; i < s.children.length; i++) {
                 // Fixed sizes and fill/stretch may skip intrinsic measurement.
                 serviceScene();
-                const childState = state(child),
+                const childState = state(s.children[i]),
                     q = childState.props;
                 // Main-axis fill is assigned below; cross-axis stretch supersedes
                 // intrinsic size. Do not recursively measure values we discard.
@@ -385,6 +389,7 @@ export function scene(root, width, height, retained = null, previous = null) {
         // Only leaf text paint can move without native control reconciliation
         // or recomputing descendants' layout/clips. All other shapes fall back.
         if (
+            !retained &&
             p.scroll &&
             s.children.length &&
             s.children.every((child) => {
@@ -420,7 +425,7 @@ export function scene(root, width, height, retained = null, previous = null) {
         }
         if (
             retained &&
-            (structure.size !== retained.structure.size ||
+            (elements !== retained.structure.size ||
                 count !== previous[10] - retained.controlCount)
         )
             return null;
@@ -432,7 +437,6 @@ export function scene(root, width, height, retained = null, previous = null) {
         commands,
         bounds,
         controlBounds,
-        clips,
         textRecords,
         scrollRecords,
         structure,
@@ -441,13 +445,12 @@ export function scene(root, width, height, retained = null, previous = null) {
     };
 }
 export function publishBounds(result) {
-    for (const b of result.bounds)
-        state(b.element).bounds = {
-            x: b.x,
-            y: b.y,
-            width: b.width,
-            height: b.height,
-        };
+    // Frames are complete before native submission and their coordinates never
+    // mutate afterward. The public getter copies only the four rectangle fields.
+    for (let i = 0; i < result.bounds.length; i++) {
+        const b = result.bounds[i];
+        state(b.element).bounds = b;
+    }
 }
 // Cover a logical rectangle with integer device pixels, including negative origins.
 export function deviceBounds(bounds, scale) {
