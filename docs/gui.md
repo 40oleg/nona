@@ -2728,7 +2728,7 @@ receipts match the independent collection-counter run. First Settings and return
 allocate 571 and 520 blocks against tightened 620 and existing 650-block bounds.
 The earlier 647-allocation Settings construction fails the new bound. This final
 ordinary replay records zero collections across all eleven intervals. The fixture, collector
-thresholds and first-transition zero-collection checks remain unchanged. These
+thresholds and zero-collection checks for all eleven intervals remain unchanged. These
 ordinary checks establish correctness and work bounds, not forced-GC latency.
 
 Issue #664 acceptance criteria remain open until their native receipts pass:

@@ -984,20 +984,8 @@ test(
             t.diagnostic(JSON.stringify({ target, costs }));
             assert.equal(costs.length, 11);
             if (target === "rt.gcEpoch")
-                for (const [name, n] of costs) {
-                    // Keep first-visit collection observations independent of
-                    // allocation work. Later intervals may naturally collect.
-                    if (
-                        [
-                            "open",
-                            "initial",
-                            "resize",
-                            "settings",
-                            "services",
-                        ].includes(name)
-                    )
-                        assert.equal(n, 0, "first ordinary interval collected");
-                }
+                for (const [, n] of costs)
+                    assert.equal(n, 0, "ordinary measured interval collected");
             else {
                 const bounds: Record<string, number> = {
                     open: 4000,
