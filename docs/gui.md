@@ -2477,6 +2477,22 @@ The new plan keeps original arithmetic grouping, serviced fallbacks and full
 native submission; no input, workload, event or deadline changes. Hosted physical
 forced-GC resize and the complete acceptance matrix remain unverified.
 
+The label-repaint cost fixture failed before compilation in both GC modes at
+`0a6051da` ([Linux job](https://github.com/40oleg/nona/actions/runs/46563588879/job/142356974985),
+[GTK bridge job](https://github.com/40oleg/nona/actions/runs/46563588663/job/142356900467)):
+its control still matched a removed scalar loop. The repaired control replaces
+exactly the single-line encoded-label private copy with `raw.set(encoded, offset)`.
+The source view, byte span and destination match; full-packet copying, multiline
+and overflow paths remain identical. On `a6cd0811` with this fixture repair, the
+ordinary compiled candidate and control both report zero collections, 12
+recordings, zero GTK setters/reordering, the frozen prior snapshot, live entry
+state and real Unicode. Lowered operations distinguish the candidate's private
+copy from the control's general setter. These ordinary counts do not measure
+forced-collection savings; the unchanged 10% minimum still requires hosted CI.
+The separate real forced-GC chooser processes at `0a6051da` both reached the
+80-second exit before chooser 4, while both ordinary processes completed. This
+fixture repair does not resolve those native failures or change their deadlines.
+
 Issue #664 acceptance criteria remain open until their native receipts pass:
 
 - [ ] The documented command builds a Linux ELF that opens a native window, lays

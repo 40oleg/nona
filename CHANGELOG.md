@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Repair the GUI label-repaint cost control to replace exactly one single-line
+  private byte copy with the general typed-array setter, preserving full-packet
+  copying and the forced-collection saving requirement
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reuse geometry rules and exact per-axis layout information established during
   normal GUI rendering instead of repeatedly interpreting committed sizing rules
   on native resize. Preserve fractional arithmetic, mutation invalidation, full

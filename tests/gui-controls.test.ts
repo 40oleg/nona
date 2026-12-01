@@ -1046,8 +1046,11 @@ w.dispose();`;
             // Isolate label writing: both variants keep the same full-packet
             // bulk copy. A typed-source constructor's per-word path cannot be
             // credited as a native copy from a small-packet GC count.
+            const labelCopy =
+                /copySceneBytes\(\s*encoded\.buffer,\s*packet\.buffer,\s*encoded\.byteOffset,\s*encoded\.length,\s*offset,?\s*\);/g;
+            assert.equal([...guiWrapper.matchAll(labelCopy)].length, 1);
             const bulkLabelWrapper = guiWrapper.replace(
-                /if \(encoded\.length <= 32\) \{[\s\S]*?\} else raw\.set\(encoded, offset\);/,
+                labelCopy,
                 "raw.set(encoded, offset);",
             );
             assert.notEqual(bulkLabelWrapper, guiWrapper);
