@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Reduce managed work in complete GUI stdout/status updates with bounded private
+  LF packing and the existing byte-copy operation. Preserve line geometry,
+  serviced fallbacks, native controls and transaction rollback; physical resize
+  deadline acceptance remains hosted ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce complete GUI geometry reflow allocations by sharing proved immutable
   structure/scroller indices, carrying clips on control frames and publishing
   materialized bounds. Avoid private array iterators and numeric property-name

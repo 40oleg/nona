@@ -2433,6 +2433,24 @@ timer/Promise/stdout/input opportunities, fixture load, sizes, diagnostics,
 watchdogs and original deadlines are unchanged. The recorded failures remain
 failures; hosted forced-GC end-to-end headroom and the full matrix remain required.
 
+The `15a4b378` [independent diagnostic](https://github.com/40oleg/nona/actions/runs/46555861213/job/142330822601)
+([artifact `15443441681`](https://api.github.com/repos/40oleg/nona/actions/artifacts/15443441681))
+still observes physical resize at +10.310 s with 585 lines and 4.551 s in layout;
+the allocation reduction does not establish an elapsed improvement. An ignored
+ordinary compiled diagnostic counts executed IR operation sites with collection
+unchanged. Replaying that application's last two stdout callbacks reduces those
+proxy counts from 2717/2732 to 1300/1315 using bounded native LF packing; complete
+reflow stays at 16933. Complete activation falls from 918 to 554 with the existing
+byte-copy primitive. A synthetic clock exercising every service opportunity
+reproduces the saved `5ee576f6` packet workload's 2559 matched/2533 shifted epochs
+as baseline operation-site counts; the repaired proxy counts are 590/590. The
+count-mismatch proxy does not match the saved 10010 epochs and is not calibrated.
+These are executed-work comparisons, not new GC measurements, elapsed timings or
+physical-input acceptance. No new hosted receipt yet establishes resize headroom.
+Related stubbed CPU comparisons supply identical absolute asset paths before
+rendering, so POSIX temporary executable directories cannot change packet bytes;
+relative asset resolution remains covered separately with the production writer.
+
 Issue #664 acceptance criteria remain open until their native receipts pass:
 
 - [ ] The documented command builds a Linux ELF that opens a native window, lays

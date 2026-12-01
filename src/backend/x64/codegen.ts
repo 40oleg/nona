@@ -501,13 +501,12 @@ function generateImage(
                 privateGlobal:
                     path === "nona:internal/gui-elements"
                         ? {
-                              name: "__nonaGuiFreeze",
-                              target: "rt.Object.freeze.fn",
+                              __nonaGuiFreeze: "rt.Object.freeze.fn",
                           }
                         : path === "nona:internal/gui-scene"
                           ? {
-                                name: "__nonaGuiCopy",
-                                target: "rt.arrayBufferCopy.fn",
+                                __nonaGuiCopy: "rt.arrayBufferCopy.fn",
+                                __nonaGuiPackLines: "gui.packLines",
                             }
                           : undefined,
             },

@@ -495,6 +495,7 @@ test(
         const text = `"use strict";
 console.log(typeof __nonaGuiFreeze, typeof __nonaGuiCopy,
     Object.hasOwn(globalThis,'__nonaGuiFreeze'), Object.hasOwn(globalThis,'__nonaGuiCopy'));
+console.log(typeof __nonaGuiPackLines, Object.hasOwn(globalThis,'__nonaGuiPackLines'));
 const calls=[], target={value:1};
 const proxy=new Proxy(target,{
     preventExtensions(o){calls.push('prevent');return Reflect.preventExtensions(o);},
@@ -534,6 +535,7 @@ import('nona:gui').then(({Element})=>{
         for (const [path, symbol] of [
             ["nona:internal/gui-elements", "rt.Object.freeze.fn"],
             ["nona:internal/gui-scene", "rt.arrayBufferCopy.fn"],
+            ["nona:internal/gui-scene", "gui.packLines"],
         ]) {
             const index = result.scripts!.indexOf(path!) - 1;
             assert.ok(index >= 0);
@@ -551,7 +553,7 @@ import('nona:gui').then(({Element})=>{
     });
     assert.ok(
         !program.fragments.some((f) =>
-            /^host\.__nonaGui(?:Freeze|Copy)/.test(f.name),
+            /^host\.__nonaGui(?:Freeze|Copy|PackLines)/.test(f.name),
         ),
     );
 });

@@ -12,6 +12,7 @@
                 "gui-controls",
                 "gui-desktop",
                 "gui-input-trace",
+                "gui-packet",
                 "gui-poll-bookkeeping",
                 "gui-service-trace",
                 "gui-render-service",

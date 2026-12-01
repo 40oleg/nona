@@ -183,7 +183,7 @@ export interface EmitContext {
     /** Symbols whose per-realm addresses realmFunction reads. */
     realmCodeTables: Set<string>;
     /** Original native callables captured only by a trusted builtin module body. */
-    privateGlobal?: { name: string; target: string };
+    privateGlobal?: Record<string, string>;
 }
 
 /** The x86-64 code of one IR function: prologue, operations, terminators, cold paths and its stack maps. */

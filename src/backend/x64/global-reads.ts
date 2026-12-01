@@ -18,10 +18,14 @@ export function emitGlobalRead(
     const { privateGlobal, globalProperties, fragments, literal } = context;
     // codegen.ts supplies this capability only for a linker-owned module body.
     // Ordinary code, including nested functions, still resolves a JS global.
-    if (privateGlobal?.name === op.name) {
+    const captured =
+        privateGlobal && Object.hasOwn(privateGlobal, op.name)
+            ? privateGlobal[op.name]
+            : undefined;
+    if (captured) {
         a.mov("rax", 5);
         a.store(value(op.dest), "rax");
-        a.lea("rax", { rip: privateGlobal.target });
+        a.lea("rax", { rip: captured });
         a.store(payload(op.dest), "rax");
         return;
     }

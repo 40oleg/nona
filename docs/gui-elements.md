@@ -197,13 +197,26 @@ Ordinary full construction parses each text element's color once, omits
 intrinsic measurements superseded by fill/stretch allocation, and serializes a
 leaf's UTF-8 text/font span once. Distinct per-line native draws retain their
 exact positions; bounded record replication copies identical line styles.
-Short scalar/string writes avoid the general typed setter while large payloads
-retain bulk copying and construction service checkpoints. The
+Short label edits use the same checked private byte copy as larger payloads,
+avoiding per-byte managed stores and general typed-set preparation. The
 [focused render tests](../tests/gui-render-service.test.ts) compare full and
 reflow scenes, bounds, clips, control identities and packet spans after dynamic
 content, fonts, images, drawing, native input, resize, navigation and rollback.
 Their independent source-work counts include the selected production typed-array
 helpers; they do not establish forced-GC native latency or desktop acceptance.
+
+Packed text reuse may scan at most 4096 UTF-8 bytes and patch at most 32 line
+records in one private native call, with construction service checks before and
+after it. The writer supplies an owned candidate, record range and payload span;
+the leaf checks the fixed Uint32 view, byte offset and all bounds before borrowing
+storage. It changes only LF bytes and text-pointer fields, including empty and
+trailing lines. It never allocates or calls JS/GTK while borrowing addresses.
+Count mismatch discards the candidate and uses ordinary relocation from the
+unmodified encoding; larger inputs retain the serviced managed scan. Controls,
+font pointers, draw operands and earlier packets remain untouched. The
+[ordinary compiled comparisons](../tests/gui-packet.test.ts) check complete
+scrolled desktop packets against the fallback and fresh rendering, offset views,
+UTF-8 geometry, range rejection and native recording rollback.
 
 Both layout paths pass validated child state through sizing and placement, using
 one flat size/state array per nonleaf instead of per-child pairs and repeated

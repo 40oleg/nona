@@ -34,6 +34,12 @@ import type { Target } from "../../src/target.js";
 export const canRunGuiProbe =
     (process.platform === "win32" || process.platform === "linux") &&
     process.arch === "x64";
+// Stable hosted-shape input for stubbed CPU packet comparisons. Relative assets
+// in the physical application still resolve beside its executable.
+export const guiProbeFont =
+    "/home/runner/work/nona/nona/work/gui-probe-FIXED0/gui-assets/Abel-Regular.ttf";
+export const guiProbeImage =
+    "/home/runner/work/nona/nona/work/gui-probe-FIXED0/gui-assets/pixels.png";
 export const guiManagedSource = [
     "gui-elements",
     "gui-layout",
@@ -66,6 +72,7 @@ export const guiWrapper = guiManagedSource
     // Supply their native primitives explicitly, like the other GTK test hooks.
     .replaceAll("__nonaGuiFreeze", "globalThis.guiFreezeProperties")
     .replaceAll("__nonaGuiCopy", "globalThis.guiCopySceneBytes")
+    .replaceAll("__nonaGuiPackLines", "globalThis.guiPackLines")
     .replace("export class Window", "class Window");
 
 export function probeProgram(
@@ -152,6 +159,7 @@ export function guiProbe(
     for (const [name, code, length] of [
         ["guiFreezeProperties", "rt.Object.freeze.fn.code", 1],
         ["guiCopySceneBytes", "rt.arrayBufferCopy.fn.code", 5],
+        ["guiPackLines", "gui.packLines.code", 5],
     ] as const) {
         const symbol = "gui.test." + name;
         prependFunctionBuiltin(b, symbol, name, length, "rt.globalObject");

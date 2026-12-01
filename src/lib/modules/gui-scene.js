@@ -415,6 +415,8 @@ const copySceneBytes =
                   new Uint8Array(source, start, length),
                   offset,
               );
+const packSceneLines =
+    typeof __nonaGuiPackLines === "function" ? __nonaGuiPackLines : null;
 function copySceneRange(raw, buffer, first, end, target) {
     if (first === end) return;
     serviceScene();
@@ -458,13 +460,20 @@ export function textScenePacket(result, previous, element, props) {
         const packet = new Uint32Array(previous.length),
             raw = new Uint8Array(packet.buffer),
             offset = record.start;
-        packet.set(previous);
-        // Only label writes bypass the general setter's preparation. Bound
-        // scalar stores to 32 UTF-8 bytes; longer strings retain bulk copying.
-        if (encoded.length <= 32) {
-            for (let i = 0; i < encoded.length; i++)
-                raw[offset + i] = encoded[i];
-        } else raw.set(encoded, offset);
+        copySceneBytes(
+            previous.buffer,
+            packet.buffer,
+            previous.byteOffset,
+            previous.byteLength,
+            0,
+        );
+        copySceneBytes(
+            encoded.buffer,
+            packet.buffer,
+            encoded.byteOffset,
+            encoded.length,
+            offset,
+        );
         raw[offset + encoded.length] = 0;
         packet[12] = 1;
         return { packet, scene: result };
@@ -531,23 +540,39 @@ export function textScenePacket(result, previous, element, props) {
             record.start,
         );
         raw[record.start + encoded.length] = 0;
-        let end = encoded.indexOf(10),
-            count = 1;
-        // Scan the original encoding while converting only the private copy.
-        // Fuse offset packing into this pass; stable byte widths retain their
-        // existing pointers. Verify every LF, including the last/empty line:
-        // equal total byte lengths do not prove equal separator positions.
-        while (end >= 0 && count < record.count) {
+        if (packSceneLines && encoded.length <= 4096 && record.count <= 32) {
             serviceScene();
-            const word = 161 + (record.index + count++) * 32,
-                offset = record.start + end + 1;
-            raw[record.start + end] = 0;
-            if (packet[word] !== offset) packet[word] = offset;
-            end = encoded.indexOf(10, end + 1);
-        }
-        if (end < 0 && count === record.count) {
-            packet[12] = 1;
-            return { packet, scene: result };
+            const matched = packSceneLines(
+                packet,
+                record.index,
+                record.count,
+                record.start,
+                encoded.length,
+            );
+            serviceScene();
+            if (matched) {
+                packet[12] = 1;
+                return { packet, scene: result };
+            }
+        } else {
+            let end = encoded.indexOf(10),
+                count = 1;
+            // Scan the original encoding while converting only the private copy.
+            // Fuse offset packing into this pass; stable byte widths retain their
+            // existing pointers. Verify every LF, including the last/empty line:
+            // equal total byte lengths do not prove equal separator positions.
+            while (end >= 0 && count < record.count) {
+                serviceScene();
+                const word = 161 + (record.index + count++) * 32,
+                    offset = record.start + end + 1;
+                raw[record.start + end] = 0;
+                if (packet[word] !== offset) packet[word] = offset;
+                end = encoded.indexOf(10, end + 1);
+            }
+            if (end < 0 && count === record.count) {
+                packet[12] = 1;
+                return { packet, scene: result };
+            }
         }
         // Count changes use normal relocation below. Neither the encoding nor
         // the committed packet/metadata was modified by the attempted reuse.

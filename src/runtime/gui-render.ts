@@ -1,5 +1,6 @@
 import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler, Mem } from "../backend/machine/context.js";
+import { guiPacketKernels } from "./gui-packet.js";
 import {
     registerGuiRenderCalls,
     renderCall as call,
@@ -26,6 +27,7 @@ const narrow = (a: Assembler) => {
  * recording is built off to the side, checked, then exchanged in one commit.
  * GTK draw callbacks only paint the committed recording. */
 export function guiRendering(b: RuntimeBuilder): void {
+    guiPacketKernels(b);
     registerGuiRenderCalls(b);
     const numbers = new Float64Array([
         0,

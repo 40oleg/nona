@@ -8,6 +8,7 @@ import { StringDecoder } from "node:string_decoder";
 import {
     guiManagedSource,
     guiWrapper,
+    guiProbeFont,
     canRunGuiProbe,
     runGuiProbe,
 } from "./helpers/gui-native.js";
@@ -81,7 +82,7 @@ function inspectPacket(index){
  console.log('packet-original',hex(previous));
 }
 inspectPacket(0);inspectPacket(1);
-const text=(value,height)=>new Element('text',{text:value,height,color:'#203047',fontFamily:'Abel',font:'gui-assets/Abel-Regular.ttf',fontSize:20,lineHeight:26});
+const text=(value,height)=>new Element('text',{text:value,height,color:'#203047',fontFamily:'Abel',font:${JSON.stringify(allocationProbe ? guiProbeFont : "gui-assets/Abel-Regular.ttf")},fontSize:20,lineHeight:26});
 const status=text('Actions: 0',28),logText=text(${JSON.stringify(history)},780);
 const root=new Element('column',{width:'fill'},[status,new Element('column',{height:160,width:'fill',scroll:true,clip:true,padding:8},[logText])]);
 const window=new Window({width:760,height:650});window.setRoot(root).open();
@@ -269,15 +270,13 @@ function assertPacketResult(stdout: string, allocationProbe = false) {
     return costs.map((row) => ({ name: row[1]!, count: Number(row[3]) }));
 }
 
-test("GUI desktop packet cost source preserves complete bytes and retained updates", () => {
-    // Semantics only: the clock and collection counter are constant. Hosted
-    // execution of this same source provides the Nona measurements in each GC mode.
+function packetFixtureStdout(source: string, execPath: string) {
     const output: string[] = [];
-    runInNewContext(desktopPacketSource().replace(/^import .*;\r?\n/gm, ""), {
+    runInNewContext(source.replace(/^import .*;\r?\n/gm, ""), {
         Buffer,
         TextEncoder,
         TextDecoder,
-        process: { execPath: "/fixture/probe" },
+        process: { execPath },
         performance: { now: () => 0 },
         console: { log: (...args: unknown[]) => output.push(args.join(" ")) },
         readFileSync(path: string) {
@@ -293,14 +292,73 @@ test("GUI desktop packet cost source preserves complete bytes and retained updat
             return 0;
         },
     });
-    const stdout = output.join("\n");
+    return output.join("\n");
+}
+
+function assertUpdateFonts(stdout: string, expected: string) {
+    const updates = [...stdout.matchAll(/^packet-update .* (\S+)$/gm)];
+    assert.equal(updates.length, 6);
+    for (const row of updates) {
+        const packet = Buffer.from(row[1]!, "hex");
+        let texts = 0;
+        for (let n = 0; n < packet.readUInt32LE(40); n++) {
+            const at = 640 + n * 128;
+            if (packet.readUInt32LE(at) !== 6) continue;
+            const offset = packet.readUInt32LE(at + 124);
+            assert.ok(offset > 0);
+            assert.equal(
+                packet.subarray(offset, packet.indexOf(0, offset)).toString(),
+                expected,
+            );
+            texts++;
+        }
+        assert.ok(texts >= 29);
+    }
+}
+
+test("GUI desktop packet cost source preserves complete bytes and retained updates", () => {
+    // Semantics only: the clock and collection counter are constant. Hosted
+    // execution of this same source provides the Nona measurements in each GC mode.
+    const stdout = packetFixtureStdout(desktopPacketSource(), "/fixture/probe");
     assertPacketResult(stdout);
+    assertUpdateFonts(stdout, "/fixture/gui-assets/Abel-Regular.ttf");
     for (const invalid of [
         stdout.replace("collections 0 elapsed-ms", "collections -1 elapsed-ms"),
         stdout.replace("elapsed-ms 0", "elapsed-ms NaN"),
         stdout + "\npacket-cost unexpected collections 0 elapsed-ms 0",
     ])
         assert.throws(() => assertPacketResult(invalid), assert.AssertionError);
+});
+
+test("GUI ordinary packet allocation receipts preserve all bytes across POSIX executable directories", () => {
+    let previous: string[] | undefined;
+    for (const legacyCopy of [false, true]) {
+        for (const suffix of ["AAAAAA", "BBBBBB"]) {
+            const stdout = packetFixtureStdout(
+                desktopPacketSource(legacyCopy, true),
+                "/home/runner/work/nona/nona/work/gui-probe-" +
+                    suffix +
+                    "/probe",
+            );
+            assertPacketResult(stdout, true);
+            const receipts = stdout
+                .split("\n")
+                .filter((line) => line.startsWith("packet-update "));
+            if (previous) assert.deepEqual(receipts, previous);
+            else previous = receipts;
+            assert.deepEqual(
+                receipts.map(
+                    (line) =>
+                        Buffer.from(line.split(" ").at(-1)!, "hex").length,
+                ),
+                [6600, 6600, 6732, 6732, 6732, 6860],
+            );
+            assertUpdateFonts(
+                stdout,
+                "/home/runner/work/nona/nona/work/gui-probe-FIXED0/gui-assets/Abel-Regular.ttf",
+            );
+        }
+    }
 });
 
 test("GUI window fixture starts its lifecycle deadline after synchronous initialization", () => {
