@@ -733,7 +733,7 @@ def drive(args):
                     observe(lambda: seen("chooser-after", request=request, progress=True), "progress after chooser " + str(request))
                     if request == 1:
                         result = next(e for e in events() if e["type"] == "chooser-result" and e["request"] == 1)
-                        assert result["folder"] == str(destination), result
+                        lifecycle.require_first_selected_folder(result, destination)
                     if request == 2 and args.live_scale:
                         before = events()
                         first = next(e for e in reversed(before) if observed_surface(e, "wayland"))

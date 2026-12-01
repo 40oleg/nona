@@ -15,6 +15,11 @@ import desktop
 from test_desktop_receipts import receipt
 
 
+def reaped_groups(backend="x11"):
+    return dict(application=False, driver=False, display=False,
+                **{"window-manager": False if backend == "x11" else "not-started"})
+
+
 class Diagnostic(unittest.TestCase):
     def test_canonical_entrypoints_clear_leaked_token_before_launch_or_drive(self):
         for mode in ["launch", "drive"]:
@@ -274,7 +279,7 @@ class Diagnostic(unittest.TestCase):
                 events[-2]["time"], events[-1]["time"] = 300000, 310000
                 for i, event in enumerate(events, 1): event["seq"] = i
                 (destination / "events.jsonl").write_text("".join(json.dumps(e)+"\n" for e in events))
-                with patch.object(diagnostic, "cleanup", return_value=dict(application=False)):
+                with patch.object(diagnostic, "cleanup", return_value=reaped_groups()):
                     result = diagnostic.write_receipt(destination)
                 self.assertEqual(result["status"], "completed")
                 self.assertEqual(result["canonical_lifetime_crossed_in_app_events"], exceeded)
@@ -326,7 +331,7 @@ class Diagnostic(unittest.TestCase):
                 self.assertEqual(budget["ended_monotonic_ms"], round((100+elapsed)*1000))
                 self.assertEqual(budget["cleanup_finished_monotonic_ms"], round((300+elapsed)*1000))
                 self.evidence(output)
-                with patch.object(diagnostic, "cleanup", return_value=dict(application=False)):
+                with patch.object(diagnostic, "cleanup", return_value=reaped_groups()):
                     result = diagnostic.write_receipt(output)
                 self.assertEqual(result["first_canonical_exceedance"] is not None, elapsed > 180)
 
@@ -380,12 +385,56 @@ class Diagnostic(unittest.TestCase):
                         (destination / "environment.json").write_text(json.dumps(env))
                     for i, event in enumerate(events, 1): event["seq"] = i
                     (destination / "events.jsonl").write_text("".join(json.dumps(e)+"\n" for e in events))
-                    with patch.object(diagnostic, "cleanup", return_value=dict(application=False)):
+                    with patch.object(diagnostic, "cleanup", return_value=reaped_groups(backend)):
                         result = diagnostic.write_receipt(destination)
                     self.assertEqual(result["status"], "completed" if defect is None else "failed")
                     self.assertFalse((destination / "PASS.json").exists())
                     if defect is None:
                         self.assertEqual((result["validation"]["initial_scale"], result["validation"]["live_scale"]), (scale, live))
+
+    def test_cleanup_summary_requires_actual_groups_and_backend_specific_manager(self):
+        # Exact state reported by Wayland 2x job 143035369170, artifact
+        # 15546098635: all actual groups reaped, no manager PID ever created.
+        wayland = dict(application=False, driver=False, display=False, **{"window-manager": "not-started"})
+        x11 = dict(wayland, **{"window-manager": False})
+        cases = [("wayland", wayland, True), ("x11", x11, True),
+                 ("x11", wayland, False), ("wayland", x11, False),
+                 ("wayland", dict(wayland, **{"window-manager": True}), False),
+                 ("wayland", dict(wayland, **{"window-manager": None}), False)]
+        for backend, original in [("wayland", wayland), ("x11", x11)]:
+            for name in original:
+                cases.append((backend, {k: v for k, v in original.items() if k != name}, False))
+                for malformed in [True, None, 0, "false", "not-started"]:
+                    if name == "window-manager" and malformed == "not-started" and backend == "wayland": continue
+                    cases.append((backend, dict(original, **{name: malformed}), False))
+        for backend, groups, accepted in cases:
+            with self.subTest(backend=backend, groups=groups), tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory)
+                self.evidence(destination, backend, 2)
+                with patch.object(diagnostic, "cleanup", return_value=groups):
+                    result = diagnostic.write_receipt(destination)
+                self.assertEqual(result["status"], "completed" if accepted else "failed", result.get("failure"))
+                self.assertIs(result["release_acceptance"], False)
+                self.assertFalse((destination / "PASS.json").exists())
+                if accepted:
+                    self.assertEqual(result["validation"]["backend"], "GdkWaylandDisplay" if backend == "wayland" else "GdkX11Display")
+
+    def test_wayland_cannot_hide_a_stale_manager_pid_or_skip_backend_validation(self):
+        for defect in [None, "manager-pid", "backend"]:
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory)
+                events = self.evidence(destination, "wayland", 2)
+                for i, name in enumerate(["application", "driver", "display"], 100):
+                    (destination / (name + ".pid")).write_text(str(i))
+                if defect == "manager-pid": (destination / "window-manager.pid").write_text("99999")
+                if defect == "backend":
+                    for e in events:
+                        if e["type"] == "surface": e["backend"] = "GdkX11Display"
+                    (destination / "events.jsonl").write_text("".join(json.dumps(e)+"\n" for e in events))
+                with patch.object(diagnostic.os, "killpg", side_effect=ProcessLookupError, create=True):
+                    result = diagnostic.write_receipt(destination)
+                self.assertEqual(result["status"], "completed" if defect is None else "failed")
+                if defect == "backend": self.assertIn("backend mismatch", result["failure"])
 
     def test_diagnostic_completion_requires_real_validator_exit_and_cleanup_and_never_writes_pass(self):
         for defect in [None, "reopen", "chooser-result", "watchdog-arm", "watchdog-disarmed", "deadline", "exit", "driver-exit", "cleanup", "pixels", "folder", "ownership", "launcher"]:
@@ -403,7 +452,7 @@ class Diagnostic(unittest.TestCase):
                 if defect == "exit": (destination / "application-exit.json").write_text("91")
                 if defect == "driver-exit": (destination / "driver-exit.json").write_text("1")
                 if defect == "pixels": (destination / "captures.json").write_text("[]")
-                with patch.object(diagnostic, "cleanup", return_value={"app": defect == "cleanup"}):
+                with patch.object(diagnostic, "cleanup", return_value=dict(reaped_groups(), application=defect == "cleanup")):
                     diagnostic.write_receipt(destination, "launcher cleanup failed" if defect == "launcher" else None)
                 result = json.loads((destination / "LIFECYCLE-DIAGNOSTIC.json").read_text())
                 self.assertEqual(result["status"], "completed" if defect is None else "failed")
@@ -423,7 +472,7 @@ class Diagnostic(unittest.TestCase):
             output = root / "diagnostic"
             output.mkdir()
             self.evidence(output)
-            with patch.object(diagnostic, "cleanup", return_value=dict(application=False)):
+            with patch.object(diagnostic, "cleanup", return_value=reaped_groups()):
                 diagnostic.write_receipt(output)
             self.assertEqual({p.name: p.read_bytes() for p in canonical.iterdir()}, before)
 
@@ -445,7 +494,7 @@ class Diagnostic(unittest.TestCase):
                          "--output", str(output), "--lifecycle-diagnostic", "--canonical-output", str(canonical)]), \
                      patch("ctypes.CDLL") as libc, patch.object(desktop.signal, "signal"), \
                      patch.object(desktop, "launch", launch), patch.object(desktop.os, "umask"), \
-                     patch.object(diagnostic, "cleanup", return_value=dict(application=False)):
+                     patch.object(diagnostic, "cleanup", return_value=reaped_groups()):
                     libc.return_value.prctl.return_value = 0
                     with self.assertRaisesRegex(RuntimeError if launch_fails else AssertionError,
                                                 "original launcher failure" if launch_fails else "failed lifecycle diagnostic"):

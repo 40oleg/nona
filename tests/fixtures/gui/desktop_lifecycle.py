@@ -2,6 +2,7 @@
 import contextlib
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -16,6 +17,45 @@ DIAGNOSTIC = dict(action=24, ready=60, application=240, outer=360)
 
 class CanonicalApplicationDeadline(AssertionError):
     """A reaped failing driver with live owned desktop infrastructure."""
+
+
+class FirstChooserSelectionFailure(AssertionError):
+    """The driver's independent first-folder selection assertion failed."""
+    def __init__(self, result):
+        self.result = dict(result)
+        super().__init__(self.result)
+
+
+def require_first_selected_folder(result, expected):
+    if result["folder"] != str(expected):
+        raise FirstChooserSelectionFailure(result)
+
+
+def interrupted_first_chooser(error, events, pid):
+    # This provenance is created only at the first selection assertion. A
+    # watchdog elsewhere cannot turn an arbitrary assertion into a deadline.
+    if not isinstance(error, FirstChooserSelectionFailure): return None
+    result = error.result
+    if type(result.get("request")) is not int or result["request"] != 1 or "folder" not in result or result["folder"] is not None: return None
+    if any(type(e.get("seq")) is not int for e in events) or [e["seq"] for e in events] != list(range(1, len(events)+1)): return None
+    def one(kind):
+        matches = [e for e in events if e["type"] == kind]
+        return matches[0] if len(matches) == 1 else None
+    ready, opened, watchdog, disposed, actual = (one(kind) for kind in
+        ["ready", "chooser-open", "deadline", "dispose-pending", "chooser-result"])
+    chain = [ready, opened, watchdog, disposed, actual]
+    if any(e is None for e in chain) or actual != result: return None
+    session = result.get("session")
+    if type(session) is not int or session <= 0 or any(e.get("pid") != pid or e.get("session") != session for e in chain): return None
+    if type(opened.get("request")) is not int or opened["request"] != 1: return None
+    if not all(a["seq"] < b["seq"] for a, b in zip(chain, chain[1:])): return None
+    times = [e.get("time") for e in chain]
+    armed = ready.get("lifecycleArmedAtMs")
+    if not all(type(t) in [int, float] and math.isfinite(t) for t in [armed, *times]): return None
+    if not all(a < b for a, b in zip(times, times[1:])) or watchdog["time"] < armed+ORIGINAL["application"]*1000: return None
+    if any(e["type"] in ["close", "reopen", "watchdog-disarmed"] and e["seq"] < actual["seq"] for e in events): return None
+    return dict(pid=pid, session=session, request=1, open_seq=opened["seq"],
+                watchdog_seq=watchdog["seq"], disposal_seq=disposed["seq"], result_seq=actual["seq"])
 
 
 def confirm_deadline(destination):
@@ -71,14 +111,16 @@ def record_deadline(destination, binary, error, events, observation, app, *, bac
                             and str(error).startswith("observation deadline awaiting " + waiting + ";"))
     watchdog_exit = (isinstance(error, AssertionError) and waiting and waiting != "application ready"
                      and str(error) == "owned process exited while awaiting " + waiting + ": 91")
-    # Only a wait's own deadline or the observed real application watchdog can
-    # admit a replay. A watchdog trace cannot excuse an unrelated assertion.
+    interrupted = interrupted_first_chooser(error, events, app.pid)
+    # Admit wait failures or the exact typed first-selection interruption proven
+    # above. A watchdog trace cannot excuse an unrelated assertion or mismatch.
     if ready and native_input and ((observation_deadline and status is None)
-                                  or (watchdog and status in [None, 91] and (observation_deadline or watchdog_exit))):
+                                  or (watchdog and status in [None, 91] and (observation_deadline or watchdog_exit or interrupted))):
         (destination / "APPLICATION-DEADLINE.json").write_text(json.dumps(dict(
             kind="canonical-application-deadline", owned_pid=app.pid, process_status=status,
             reason="application-watchdog" if watchdog else "application-observation-deadline",
             waiting=waiting, error=repr(error), sha256=digest, compiler=compiler, **identity,
+            **(dict(watchdog_interrupted_chooser=interrupted) if interrupted else {}),
             monotonic_ms=round(time.monotonic()*1000)), indent=2))
 
 
@@ -183,7 +225,9 @@ def cleanup(destination):
             result[name] = "not-started"
             continue
         try:
-            os.killpg(int(path.read_text()), 0)
+            pid = int(path.read_text())
+            assert pid > 0, "invalid owned process group"
+            os.killpg(pid, 0)
             result[name] = True
         except ProcessLookupError:
             result[name] = False
@@ -224,7 +268,6 @@ def write_receipt(destination, launch_error=None):
             result["driver_ready_to_cleanup_elapsed_ms"] = lifetime["cleanup_finished_monotonic_ms"]-lifetime["ready_observed_monotonic_ms"]
         assert watchdog["disarmed_application_ms"] is not None, "missing application watchdog disarm"
         assert result["application_exit"] == result["driver_exit"] == 0, "abnormal diagnostic exit"
-        assert all(v is False for v in result["cleanup_groups_alive"].values()), "missing or live owned process group"
         assert launch_error is None, "launcher failed: " + str(launch_error)
         environment, image = result["environment"], result["image"]
         identity = configuration(environment["requested_backend"], environment["requested_scale"], environment["requested_live_scale"])
@@ -233,6 +276,15 @@ def write_receipt(destination, launch_error=None):
         assert production_image(image, canonical["sha256"]), "canonical production ELF mismatch"
         assert environment["compiler"]["target"] == "linux-x64" and environment["compiler"]["gcStress"] is True, "not a forced-GC production ELF"
         result["validation"] = validate(events, **identity, captures=read("captures.json"))
+        # Use the verified native backend before interpreting an absent group.
+        # Only X11 starts an owned WM; a Wayland WM record is foreign/stale.
+        groups = result["cleanup_groups_alive"]
+        assert set(groups) == {"application", "driver", "display", "window-manager"}, "missing or malformed owned process groups"
+        assert all(groups[name] is False for name in ["application", "driver", "display"]), "missing or live owned process group"
+        if identity["backend"] == "x11":
+            assert groups["window-manager"] is False, "missing or live owned X11 window manager"
+        else:
+            assert groups["window-manager"] == "not-started", "unexpected Wayland window-manager record"
         result["status"] = "completed"
     except Exception as error:
         result["failure"] = repr(error)

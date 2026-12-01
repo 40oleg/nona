@@ -569,7 +569,14 @@ physical rows: X11 and Wayland at initial integer scales 1× and 2×. Each follo
 its own canonical row on the same provisioned runner only when that row fails
 with an owned application deadline after readiness. Admission requires a mapped
 native window on the matching backend and initial scale, actual Run service
-state delivery, and a genuine observation deadline or application watchdog exit.
+state delivery, and a genuine observation deadline, application watchdog exit,
+or the first folder selection interrupted by that watchdog. The last case uses
+a typed failure from the driver's independent request-one selection assertion:
+the ordered application receipts must show that exact request open, the actual
+watchdog firing, disposal beginning, and its null result after disposal, all in
+the same owned PID and window session. The receipt retains those sequence
+numbers. A wrong non-null folder, earlier null result, ordinary cancellation,
+another request or unrelated assertion cannot qualify.
 The canonical `APPLICATION-DEADLINE.json` records backend, initial scale,
 live-scale setting, production ELF hash and forced-GC compiler flags. The launcher
 confirms it only after reaping the failed driver with live owned display/window
@@ -612,7 +619,16 @@ timing excludes trace writes around the wait; the outer wait ends when `wait()`
 returns or raises, before process-group cleanup. The
 application clock is reported independently, without ordering it against the
 driver's clock. The cumulative diagnostic driver timer retains its own arm/disarm
-edges. A deadline, failed assertion, abnormal exit, missing evidence
+edges. Cleanup requires present, reaped application, driver and display process
+groups on both verified backends. X11 also requires its owned window manager
+reaped; Wayland requires `window-manager: "not-started"` because its launcher
+never starts one. Any manager PID record on Wayland, missing required group,
+malformed state or surviving group fails the summary. Backend identity is
+checked against the physical receipts before applying this distinction. See
+the display-free regressions in
+[`test_desktop_watchdog_chooser.py`](../tests/fixtures/gui/test_desktop_watchdog_chooser.py)
+and [`test_desktop_diagnostic.py`](../tests/fixtures/gui/test_desktop_diagnostic.py).
+A deadline, failed assertion, abnormal exit, missing evidence
 or surviving owned group remains a diagnostic failure. Completion can expose
 later bugs but cannot pass #664 or replace the original failed row, traceback
 or receipts. The eight canonical rows and release gates remain authoritative;

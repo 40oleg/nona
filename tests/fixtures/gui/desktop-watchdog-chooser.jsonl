@@ -1,0 +1,191 @@
+{"seq":1,"type":"ready","time":26778.263106000013,"pid":5177,"session":1,"ticks":0,"jobs":0,"lines":0,"child":5189,"lifecycleBudgetMs":80000,"lifecycleArmedAtMs":26723.826508000013}
+{"seq":2,"type":"timer","time":27104.944795000003,"pid":5177,"session":1,"ticks":1,"jobs":0,"lines":0,"disposed":false}
+{"seq":3,"type":"promise","time":27191.886821000007,"pid":5177,"session":1,"ticks":1,"jobs":1,"lines":0,"disposed":false}
+{"seq":4,"type":"surface","time":27403.290135000003,"pid":5177,"session":1,"ticks":1,"jobs":1,"lines":0,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":0,"presentationTime":0,"complete":false,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":5,"type":"control-allocation","time":27712.028796000013,"pid":5177,"session":1,"ticks":1,"jobs":1,"lines":0,"slot":0,"surface":"0:357ce100","scaleFactor":1,"controls":{"input":{"id":2,"epoch":1,"border":{"x":16,"y":223,"width":260,"height":36},"viewport":{"x":16,"y":223,"width":260,"height":36},"contentOrigin":{"x":25,"y":224},"content":{"root":{"x":0,"y":37,"width":760,"height":613},"canvas":{"x":0,"y":0,"width":760,"height":613},"border":{"x":16,"y":186,"width":260,"height":36},"viewport":{"x":16,"y":186,"width":260,"height":36},"canvasWindow":{"x":0,"y":37,"width":760,"height":613},"origin":{"x":0,"y":37},"surfaceToWindow":{"x":14,"y":12},"window":{"x":0,"y":0,"width":760,"height":650},"rootLocal":{"x":0,"y":0,"width":760,"height":613},"scaleFactor":1}},"run":{"id":3,"epoch":1,"border":{"x":284,"y":223,"width":150,"height":36},"viewport":{"x":284,"y":223,"width":150,"height":36},"contentOrigin":{"x":301,"y":228},"content":{"root":{"x":0,"y":37,"width":760,"height":613},"canvas":{"x":0,"y":0,"width":760,"height":613},"border":{"x":284,"y":186,"width":149.99996948242188,"height":36},"viewport":{"x":284,"y":186,"width":149.99996948242188,"height":36},"canvasWindow":{"x":0,"y":37,"width":760,"height":613},"origin":{"x":0,"y":37},"surfaceToWindow":{"x":14,"y":12},"window":{"x":0,"y":0,"width":760,"height":650},"rootLocal":{"x":0,"y":0,"width":760,"height":613},"scaleFactor":1}}}}
+{"seq":6,"type":"resize","time":27938.94002200001,"pid":5177,"session":1,"ticks":1,"jobs":1,"lines":0,"width":760,"height":650}
+{"seq":7,"type":"scale","time":28036.07306899999,"pid":5177,"session":1,"ticks":1,"jobs":1,"lines":0,"scaleFactor":1}
+{"seq":8,"type":"stdout","time":30514.978935000006,"pid":5177,"session":1,"ticks":1,"jobs":1,"lines":23,"disposed":false}
+{"seq":9,"type":"timer","time":30837.259822000007,"pid":5177,"session":1,"ticks":2,"jobs":1,"lines":23,"disposed":false}
+{"seq":10,"type":"promise","time":30916.954427000004,"pid":5177,"session":1,"ticks":2,"jobs":2,"lines":23,"disposed":false}
+{"seq":11,"type":"surface","time":31123.55670599999,"pid":5177,"session":1,"ticks":2,"jobs":2,"lines":23,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":4,"presentationTime":145476276,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":12,"type":"stdout","time":34249.666249999995,"pid":5177,"session":1,"ticks":2,"jobs":2,"lines":54,"disposed":false}
+{"seq":13,"type":"timer","time":34573.227799,"pid":5177,"session":1,"ticks":3,"jobs":2,"lines":54,"disposed":false}
+{"seq":14,"type":"promise","time":34652.786549,"pid":5177,"session":1,"ticks":3,"jobs":3,"lines":54,"disposed":false}
+{"seq":15,"type":"surface","time":34860.308794,"pid":5177,"session":1,"ticks":3,"jobs":3,"lines":54,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":13,"presentationTime":149211457,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":16,"type":"pointerdown","time":35219.119827,"pid":5177,"session":1,"ticks":3,"jobs":3,"lines":54,"name":"Run service","keyval":1,"text":"","checked":true}
+{"seq":17,"type":"focus","time":35358.790888,"pid":5177,"session":1,"ticks":3,"jobs":3,"lines":54,"name":"Run service","keyval":0,"text":"","checked":false}
+{"seq":18,"type":"pointerup","time":35491.62286300001,"pid":5177,"session":1,"ticks":3,"jobs":3,"lines":54,"name":"Run service"}
+{"seq":19,"type":"activate","time":35634.821029,"pid":5177,"session":1,"ticks":3,"jobs":3,"lines":54,"name":"Run service","keyval":0,"text":"","checked":false}
+{"seq":20,"type":"state","time":36034.228995,"pid":5177,"session":1,"ticks":3,"jobs":3,"lines":54,"actions":1,"text":"Actions: 1 · gateway"}
+{"seq":21,"type":"stdout","time":36700.05341400001,"pid":5177,"session":1,"ticks":3,"jobs":3,"lines":103,"disposed":false}
+{"seq":22,"type":"timer","time":37028.73923200001,"pid":5177,"session":1,"ticks":4,"jobs":3,"lines":103,"disposed":false}
+{"seq":23,"type":"promise","time":37109.94876800002,"pid":5177,"session":1,"ticks":4,"jobs":4,"lines":103,"disposed":false}
+{"seq":24,"type":"surface","time":37320.571406999996,"pid":5177,"session":1,"ticks":4,"jobs":4,"lines":103,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":15,"presentationTime":151664859,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":25,"type":"focus","time":37880.72292300001,"pid":5177,"session":1,"ticks":4,"jobs":4,"lines":103,"name":"Service name","keyval":0,"text":"","checked":false}
+{"seq":26,"type":"stdout","time":38652.57259499999,"pid":5177,"session":1,"ticks":4,"jobs":4,"lines":122,"disposed":false}
+{"seq":27,"type":"timer","time":38977.371954999995,"pid":5177,"session":1,"ticks":5,"jobs":4,"lines":122,"disposed":false}
+{"seq":28,"type":"promise","time":39061.414924,"pid":5177,"session":1,"ticks":5,"jobs":5,"lines":122,"disposed":false}
+{"seq":29,"type":"surface","time":39269.34884100001,"pid":5177,"session":1,"ticks":5,"jobs":5,"lines":122,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":23,"presentationTime":153615448,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":30,"type":"keydown","time":39717.325731000004,"pid":5177,"session":1,"ticks":5,"jobs":5,"lines":122,"name":"Service name","keyval":65289,"text":"","checked":true}
+{"seq":31,"type":"focus","time":39945.532337,"pid":5177,"session":1,"ticks":5,"jobs":5,"lines":122,"name":"Run service","keyval":0,"text":"","checked":false}
+{"seq":32,"type":"keydown","time":40174.11867400001,"pid":5177,"session":1,"ticks":5,"jobs":5,"lines":122,"name":"Run service","keyval":65293,"text":"","checked":true}
+{"seq":33,"type":"activate","time":40403.56290999999,"pid":5177,"session":1,"ticks":5,"jobs":5,"lines":122,"name":"Run service","keyval":0,"text":"","checked":false}
+{"seq":34,"type":"state","time":40582.900559999995,"pid":5177,"session":1,"ticks":5,"jobs":5,"lines":122,"actions":2,"text":"Actions: 2 · gateway"}
+{"seq":35,"type":"stdout","time":41247.15447300002,"pid":5177,"session":1,"ticks":5,"jobs":5,"lines":148,"disposed":false}
+{"seq":36,"type":"timer","time":41574.646422000005,"pid":5177,"session":1,"ticks":6,"jobs":5,"lines":148,"disposed":false}
+{"seq":37,"type":"promise","time":41654.582949999996,"pid":5177,"session":1,"ticks":6,"jobs":6,"lines":148,"disposed":false}
+{"seq":38,"type":"surface","time":41862.71310400001,"pid":5177,"session":1,"ticks":6,"jobs":6,"lines":148,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":29,"presentationTime":156210539,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":39,"type":"keydown","time":42182.882098999995,"pid":5177,"session":1,"ticks":6,"jobs":6,"lines":148,"name":"Run service","keyval":32,"text":"","checked":true}
+{"seq":40,"type":"activate","time":42410.73217399999,"pid":5177,"session":1,"ticks":6,"jobs":6,"lines":148,"name":"Run service","keyval":0,"text":"","checked":false}
+{"seq":41,"type":"state","time":42587.82802900001,"pid":5177,"session":1,"ticks":6,"jobs":6,"lines":148,"actions":3,"text":"Actions: 3 · gateway"}
+{"seq":42,"type":"stdout","time":43261.22383300001,"pid":5177,"session":1,"ticks":6,"jobs":6,"lines":168,"disposed":false}
+{"seq":43,"type":"timer","time":43585.385165,"pid":5177,"session":1,"ticks":7,"jobs":6,"lines":168,"disposed":false}
+{"seq":44,"type":"promise","time":43665.792035000006,"pid":5177,"session":1,"ticks":7,"jobs":7,"lines":168,"disposed":false}
+{"seq":45,"type":"surface","time":43874.657668000014,"pid":5177,"session":1,"ticks":7,"jobs":7,"lines":168,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":33,"presentationTime":158223940,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":46,"type":"keydown","time":44288.316248,"pid":5177,"session":1,"ticks":7,"jobs":7,"lines":168,"name":"Run service","keyval":65505,"text":"","checked":true}
+{"seq":47,"type":"keydown","time":44429.73899299999,"pid":5177,"session":1,"ticks":7,"jobs":7,"lines":168,"name":"Run service","keyval":65056,"text":"","checked":true}
+{"seq":48,"type":"focus","time":44662.55959100001,"pid":5177,"session":1,"ticks":7,"jobs":7,"lines":168,"name":"Service name","keyval":0,"text":"","checked":false}
+{"seq":49,"type":"stdout","time":45508.96875300001,"pid":5177,"session":1,"ticks":7,"jobs":7,"lines":190,"disposed":false}
+{"seq":50,"type":"timer","time":45833.61605600001,"pid":5177,"session":1,"ticks":8,"jobs":7,"lines":190,"disposed":false}
+{"seq":51,"type":"promise","time":45914.52284400001,"pid":5177,"session":1,"ticks":8,"jobs":8,"lines":190,"disposed":false}
+{"seq":52,"type":"surface","time":46125.93483299999,"pid":5177,"session":1,"ticks":8,"jobs":8,"lines":190,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":44,"presentationTime":160648423,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":53,"type":"keydown","time":46423.481533,"pid":5177,"session":1,"ticks":8,"jobs":8,"lines":190,"name":"Service name","keyval":65367,"text":"","checked":true}
+{"seq":54,"type":"stdout","time":47187.70424800001,"pid":5177,"session":1,"ticks":8,"jobs":8,"lines":207,"disposed":false}
+{"seq":55,"type":"timer","time":47517.225532,"pid":5177,"session":1,"ticks":9,"jobs":8,"lines":207,"disposed":false}
+{"seq":56,"type":"promise","time":47602.24038300001,"pid":5177,"session":1,"ticks":9,"jobs":9,"lines":207,"disposed":false}
+{"seq":57,"type":"surface","time":47809.67208800001,"pid":5177,"session":1,"ticks":9,"jobs":9,"lines":207,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":52,"presentationTime":162153844,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":58,"type":"keydown","time":48286.81520299999,"pid":5177,"session":1,"ticks":9,"jobs":9,"lines":207,"name":"Service name","keyval":65507,"text":"","checked":true}
+{"seq":59,"type":"keydown","time":48426.205095,"pid":5177,"session":1,"ticks":9,"jobs":9,"lines":207,"name":"Service name","keyval":65505,"text":"","checked":true}
+{"seq":60,"type":"keydown","time":48569.618384000016,"pid":5177,"session":1,"ticks":9,"jobs":9,"lines":207,"name":"Service name","keyval":85,"text":"","checked":true}
+{"seq":61,"type":"keydown","time":48979.339509,"pid":5177,"session":1,"ticks":9,"jobs":9,"lines":207,"name":"Service name","keyval":49,"text":"","checked":true}
+{"seq":62,"type":"stdout","time":49743.82846800001,"pid":5177,"session":1,"ticks":9,"jobs":9,"lines":233,"disposed":false}
+{"seq":63,"type":"timer","time":50072.425533000016,"pid":5177,"session":1,"ticks":10,"jobs":9,"lines":233,"disposed":false}
+{"seq":64,"type":"promise","time":50154.13006499999,"pid":5177,"session":1,"ticks":10,"jobs":10,"lines":233,"disposed":false}
+{"seq":65,"type":"surface","time":50365.652126999994,"pid":5177,"session":1,"ticks":10,"jobs":10,"lines":233,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":70,"presentationTime":164887728,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":66,"type":"keydown","time":50841.594461000015,"pid":5177,"session":1,"ticks":10,"jobs":10,"lines":233,"name":"Service name","keyval":102,"text":"","checked":true}
+{"seq":67,"type":"keydown","time":51078.070058,"pid":5177,"session":1,"ticks":10,"jobs":10,"lines":233,"name":"Service name","keyval":52,"text":"","checked":true}
+{"seq":68,"type":"keydown","time":51317.35794,"pid":5177,"session":1,"ticks":10,"jobs":10,"lines":233,"name":"Service name","keyval":48,"text":"","checked":true}
+{"seq":69,"type":"keydown","time":51553.354148,"pid":5177,"session":1,"ticks":10,"jobs":10,"lines":233,"name":"Service name","keyval":56,"text":"","checked":true}
+{"seq":70,"type":"stdout","time":52315.80997700001,"pid":5177,"session":1,"ticks":10,"jobs":10,"lines":258,"disposed":false}
+{"seq":71,"type":"timer","time":52643.296208,"pid":5177,"session":1,"ticks":11,"jobs":10,"lines":258,"disposed":false}
+{"seq":72,"type":"promise","time":52728.018679999994,"pid":5177,"session":1,"ticks":11,"jobs":11,"lines":258,"disposed":false}
+{"seq":73,"type":"surface","time":52937.79787299999,"pid":5177,"session":1,"ticks":11,"jobs":11,"lines":258,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":84,"presentationTime":167280439,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":74,"type":"keydown","time":53289.28249900001,"pid":5177,"session":1,"ticks":11,"jobs":11,"lines":258,"name":"Service name","keyval":65293,"text":"","checked":true}
+{"seq":75,"type":"input","time":53448.314906,"pid":5177,"session":1,"ticks":11,"jobs":11,"lines":258,"name":"Service name","keyval":0,"text":"gateway🐈","checked":false}
+{"seq":76,"type":"stdout","time":54219.50819000001,"pid":5177,"session":1,"ticks":11,"jobs":11,"lines":277,"disposed":false}
+{"seq":77,"type":"timer","time":54544.82242900001,"pid":5177,"session":1,"ticks":12,"jobs":11,"lines":277,"disposed":false}
+{"seq":78,"type":"promise","time":54626.177876000016,"pid":5177,"session":1,"ticks":12,"jobs":12,"lines":277,"disposed":false}
+{"seq":79,"type":"surface","time":54838.535605,"pid":5177,"session":1,"ticks":12,"jobs":12,"lines":277,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":94,"presentationTime":169359224,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":80,"type":"keydown","time":55318.183408,"pid":5177,"session":1,"ticks":12,"jobs":12,"lines":277,"name":"Service name","keyval":65507,"text":"","checked":true}
+{"seq":81,"type":"keydown","time":55460.04849,"pid":5177,"session":1,"ticks":12,"jobs":12,"lines":277,"name":"Service name","keyval":65505,"text":"","checked":true}
+{"seq":82,"type":"keydown","time":55604.76969900001,"pid":5177,"session":1,"ticks":12,"jobs":12,"lines":277,"name":"Service name","keyval":85,"text":"","checked":true}
+{"seq":83,"type":"keydown","time":56013.656352000005,"pid":5177,"session":1,"ticks":12,"jobs":12,"lines":277,"name":"Service name","keyval":49,"text":"","checked":true}
+{"seq":84,"type":"stdout","time":56778.07015299999,"pid":5177,"session":1,"ticks":12,"jobs":12,"lines":303,"disposed":false}
+{"seq":85,"type":"timer","time":57104.86314400002,"pid":5177,"session":1,"ticks":13,"jobs":12,"lines":303,"disposed":false}
+{"seq":86,"type":"promise","time":57186.07109500001,"pid":5177,"session":1,"ticks":13,"jobs":13,"lines":303,"disposed":false}
+{"seq":87,"type":"surface","time":57404.562987,"pid":5177,"session":1,"ticks":13,"jobs":13,"lines":303,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":112,"presentationTime":171919852,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":88,"type":"stdout","time":58164.51684000001,"pid":5177,"session":1,"ticks":13,"jobs":13,"lines":317,"disposed":false}
+{"seq":89,"type":"timer","time":58489.73659999999,"pid":5177,"session":1,"ticks":14,"jobs":13,"lines":317,"disposed":false}
+{"seq":90,"type":"promise","time":58573.95892399999,"pid":5177,"session":1,"ticks":14,"jobs":14,"lines":317,"disposed":false}
+{"seq":91,"type":"surface","time":58782.51329000002,"pid":5177,"session":1,"ticks":14,"jobs":14,"lines":317,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":118,"presentationTime":173127859,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":92,"type":"keydown","time":59080.48724599999,"pid":5177,"session":1,"ticks":14,"jobs":14,"lines":317,"name":"Service name","keyval":65307,"text":"","checked":true}
+{"seq":93,"type":"stdout","time":59846.256657000005,"pid":5177,"session":1,"ticks":14,"jobs":14,"lines":334,"disposed":false}
+{"seq":94,"type":"timer","time":60170.284201999995,"pid":5177,"session":1,"ticks":15,"jobs":14,"lines":334,"disposed":false}
+{"seq":95,"type":"promise","time":60254.286783,"pid":5177,"session":1,"ticks":15,"jobs":15,"lines":334,"disposed":false}
+{"seq":96,"type":"surface","time":60462.832192000016,"pid":5177,"session":1,"ticks":15,"jobs":15,"lines":334,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":126,"presentationTime":174808731,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":97,"type":"keydown","time":60813.17467600001,"pid":5177,"session":1,"ticks":15,"jobs":15,"lines":334,"name":"Service name","keyval":120,"text":"","checked":true}
+{"seq":98,"type":"input","time":60971.963906000004,"pid":5177,"session":1,"ticks":15,"jobs":15,"lines":334,"name":"Service name","keyval":0,"text":"gateway🐈x","checked":false}
+{"seq":99,"type":"stdout","time":61735.61498500001,"pid":5177,"session":1,"ticks":15,"jobs":15,"lines":353,"disposed":false}
+{"seq":100,"type":"timer","time":62062.65321599999,"pid":5177,"session":1,"ticks":16,"jobs":15,"lines":353,"disposed":false}
+{"seq":101,"type":"promise","time":62147.349749,"pid":5177,"session":1,"ticks":16,"jobs":16,"lines":353,"disposed":false}
+{"seq":102,"type":"surface","time":62355.72319500001,"pid":5177,"session":1,"ticks":16,"jobs":16,"lines":353,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":136,"presentationTime":176699587,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":103,"type":"stdout","time":63115.21547499999,"pid":5177,"session":1,"ticks":16,"jobs":16,"lines":366,"disposed":false}
+{"seq":104,"type":"timer","time":63441.133665000016,"pid":5177,"session":1,"ticks":17,"jobs":16,"lines":366,"disposed":false}
+{"seq":105,"type":"promise","time":63522.11016200001,"pid":5177,"session":1,"ticks":17,"jobs":17,"lines":366,"disposed":false}
+{"seq":106,"type":"surface","time":63730.725211,"pid":5177,"session":1,"ticks":17,"jobs":17,"lines":366,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":143,"presentationTime":178255347,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":107,"type":"keydown","time":64028.425533999995,"pid":5177,"session":1,"ticks":17,"jobs":17,"lines":366,"name":"Service name","keyval":65361,"text":"","checked":true}
+{"seq":108,"type":"stdout","time":64789.421614000006,"pid":5177,"session":1,"ticks":17,"jobs":17,"lines":383,"disposed":false}
+{"seq":109,"type":"timer","time":65114.78282000001,"pid":5177,"session":1,"ticks":18,"jobs":17,"lines":383,"disposed":false}
+{"seq":110,"type":"promise","time":65196.251078000016,"pid":5177,"session":1,"ticks":18,"jobs":18,"lines":383,"disposed":false}
+{"seq":111,"type":"surface","time":65408.22479700002,"pid":5177,"session":1,"ticks":18,"jobs":18,"lines":383,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":154,"presentationTime":179929379,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":112,"type":"keydown","time":65764.47820299999,"pid":5177,"session":1,"ticks":18,"jobs":18,"lines":383,"name":"Service name","keyval":65505,"text":"","checked":true}
+{"seq":113,"type":"keydown","time":65904.09527500001,"pid":5177,"session":1,"ticks":18,"jobs":18,"lines":383,"name":"Service name","keyval":65363,"text":"","checked":true}
+{"seq":114,"type":"stdout","time":66746.45270800001,"pid":5177,"session":1,"ticks":18,"jobs":18,"lines":403,"disposed":false}
+{"seq":115,"type":"timer","time":67072.98057900001,"pid":5177,"session":1,"ticks":19,"jobs":18,"lines":403,"disposed":false}
+{"seq":116,"type":"promise","time":67154.173674,"pid":5177,"session":1,"ticks":19,"jobs":19,"lines":403,"disposed":false}
+{"seq":117,"type":"surface","time":67363.233757,"pid":5177,"session":1,"ticks":19,"jobs":19,"lines":403,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":158,"presentationTime":181709956,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":118,"type":"keydown","time":67864.82518999999,"pid":5177,"session":1,"ticks":19,"jobs":19,"lines":403,"name":"Service name","keyval":65507,"text":"","checked":true}
+{"seq":119,"type":"keydown","time":68009.879569,"pid":5177,"session":1,"ticks":19,"jobs":19,"lines":403,"name":"Service name","keyval":65505,"text":"","checked":true}
+{"seq":120,"type":"keydown","time":68154.15722100002,"pid":5177,"session":1,"ticks":19,"jobs":19,"lines":403,"name":"Service name","keyval":85,"text":"","checked":true}
+{"seq":121,"type":"input","time":68310.867817,"pid":5177,"session":1,"ticks":19,"jobs":19,"lines":403,"name":"Service name","keyval":0,"text":"gateway🐈","checked":false}
+{"seq":122,"type":"keydown","time":68731.73830099999,"pid":5177,"session":1,"ticks":19,"jobs":19,"lines":403,"name":"Service name","keyval":55,"text":"","checked":true}
+{"seq":123,"type":"stdout","time":69403.93433500001,"pid":5177,"session":1,"ticks":19,"jobs":19,"lines":429,"disposed":false}
+{"seq":124,"type":"timer","time":69729.93759200002,"pid":5177,"session":1,"ticks":20,"jobs":19,"lines":429,"disposed":false}
+{"seq":125,"type":"promise","time":69814.495576,"pid":5177,"session":1,"ticks":20,"jobs":20,"lines":429,"disposed":false}
+{"seq":126,"type":"surface","time":70023.615562,"pid":5177,"session":1,"ticks":20,"jobs":20,"lines":429,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":171,"presentationTime":184367305,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":127,"type":"keydown","time":70444.144705,"pid":5177,"session":1,"ticks":20,"jobs":20,"lines":429,"name":"Service name","keyval":56,"text":"","checked":true}
+{"seq":128,"type":"stdout","time":71222.400905,"pid":5177,"session":1,"ticks":20,"jobs":20,"lines":447,"disposed":false}
+{"seq":129,"type":"timer","time":71553.53143700001,"pid":5177,"session":1,"ticks":21,"jobs":20,"lines":447,"disposed":false}
+{"seq":130,"type":"promise","time":71635.28076499999,"pid":5177,"session":1,"ticks":21,"jobs":21,"lines":447,"disposed":false}
+{"seq":131,"type":"surface","time":71850.738234,"pid":5177,"session":1,"ticks":21,"jobs":21,"lines":447,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":181,"presentationTime":186368659,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":132,"type":"keydown","time":72202.26081600001,"pid":5177,"session":1,"ticks":21,"jobs":21,"lines":447,"name":"Service name","keyval":65293,"text":"","checked":true}
+{"seq":133,"type":"input","time":72363.110875,"pid":5177,"session":1,"ticks":21,"jobs":21,"lines":447,"name":"Service name","keyval":0,"text":"gateway🐈x","checked":false}
+{"seq":134,"type":"stdout","time":73129.41316800001,"pid":5177,"session":1,"ticks":21,"jobs":21,"lines":466,"disposed":false}
+{"seq":135,"type":"timer","time":73455.637641,"pid":5177,"session":1,"ticks":22,"jobs":21,"lines":466,"disposed":false}
+{"seq":136,"type":"promise","time":73540.71248100001,"pid":5177,"session":1,"ticks":22,"jobs":22,"lines":466,"disposed":false}
+{"seq":137,"type":"surface","time":73751.61708000001,"pid":5177,"session":1,"ticks":22,"jobs":22,"lines":466,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":191,"presentationTime":188092712,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":138,"type":"stdout","time":74517.34142,"pid":5177,"session":1,"ticks":22,"jobs":22,"lines":480,"disposed":false}
+{"seq":139,"type":"timer","time":74845.893353,"pid":5177,"session":1,"ticks":23,"jobs":22,"lines":480,"disposed":false}
+{"seq":140,"type":"promise","time":74929.98310600001,"pid":5177,"session":1,"ticks":23,"jobs":23,"lines":480,"disposed":false}
+{"seq":141,"type":"surface","time":75138.759855,"pid":5177,"session":1,"ticks":23,"jobs":23,"lines":480,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":197,"presentationTime":189480488,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":142,"type":"activate","time":75883.719555,"pid":5177,"session":1,"ticks":23,"jobs":23,"lines":480,"name":"Scroll log","keyval":0,"text":"","checked":false}
+{"seq":143,"type":"scroll","time":77109.191669,"pid":5177,"session":1,"ticks":23,"jobs":23,"lines":480,"offset":104,"bounds":{"x":16,"y":228,"width":728,"height":160}}
+{"seq":144,"type":"stdout","time":77781.180358,"pid":5177,"session":1,"ticks":23,"jobs":23,"lines":513,"disposed":false}
+{"seq":145,"type":"timer","time":78108.75157100002,"pid":5177,"session":1,"ticks":24,"jobs":23,"lines":513,"disposed":false}
+{"seq":146,"type":"promise","time":78189.657394,"pid":5177,"session":1,"ticks":24,"jobs":24,"lines":513,"disposed":false}
+{"seq":147,"type":"surface","time":78400.00466700002,"pid":5177,"session":1,"ticks":24,"jobs":24,"lines":513,"slot":0,"mapped":true,"width":788,"height":679,"scaleFactor":1,"surface":"0:357ce100","frame":203,"presentationTime":192745976,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":148,"type":"stdout","time":79518.96050200002,"pid":5177,"session":1,"ticks":24,"jobs":24,"lines":530,"disposed":false}
+{"seq":149,"type":"timer","time":79851.87196,"pid":5177,"session":1,"ticks":25,"jobs":24,"lines":530,"disposed":false}
+{"seq":150,"type":"promise","time":79933.074198,"pid":5177,"session":1,"ticks":25,"jobs":25,"lines":530,"disposed":false}
+{"seq":151,"type":"surface","time":80142.20835700001,"pid":5177,"session":1,"ticks":25,"jobs":25,"lines":530,"slot":0,"mapped":true,"width":848,"height":729,"scaleFactor":1,"surface":"0:357ce100","frame":205,"presentationTime":194486989,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":728,"height":64},"log":{"x":16,"y":228,"width":728,"height":160}}}
+{"seq":152,"type":"resize","time":83033.670715,"pid":5177,"session":1,"ticks":25,"jobs":25,"lines":530,"width":820,"height":700}
+{"seq":153,"type":"stdout","time":83705.570692,"pid":5177,"session":1,"ticks":25,"jobs":25,"lines":572,"disposed":false}
+{"seq":154,"type":"timer","time":84038.08335000002,"pid":5177,"session":1,"ticks":26,"jobs":25,"lines":572,"disposed":false}
+{"seq":155,"type":"promise","time":84118.830279,"pid":5177,"session":1,"ticks":26,"jobs":26,"lines":572,"disposed":false}
+{"seq":156,"type":"surface","time":84329.92060200001,"pid":5177,"session":1,"ticks":26,"jobs":26,"lines":572,"slot":0,"mapped":true,"width":848,"height":729,"scaleFactor":1,"surface":"0:357ce100","frame":207,"presentationTime":198675006,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":788,"height":64},"log":{"x":16,"y":228,"width":788,"height":160}}}
+{"seq":157,"type":"shortcut","time":84686.89439000002,"pid":5177,"session":1,"ticks":26,"jobs":26,"lines":572}
+{"seq":158,"type":"screen","time":90536.29146300002,"pid":5177,"session":1,"ticks":26,"jobs":26,"lines":572,"screen":"settings"}
+{"seq":159,"type":"stdout","time":93881.055707,"pid":5177,"session":1,"ticks":26,"jobs":26,"lines":648,"disposed":false}
+{"seq":160,"type":"timer","time":94213.95770099999,"pid":5177,"session":1,"ticks":27,"jobs":26,"lines":648,"disposed":false}
+{"seq":161,"type":"promise","time":94296.24107,"pid":5177,"session":1,"ticks":27,"jobs":27,"lines":648,"disposed":false}
+{"seq":162,"type":"surface","time":94509.57862500001,"pid":5177,"session":1,"ticks":27,"jobs":27,"lines":648,"slot":0,"mapped":true,"width":848,"height":729,"scaleFactor":1,"surface":"0:357ce100","frame":216,"presentationTime":208848713,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":788,"height":64},"log":{"x":16,"y":228,"width":788,"height":160}}}
+{"seq":163,"type":"focus","time":94944.11768000001,"pid":5177,"session":1,"ticks":27,"jobs":27,"lines":648,"name":"Services","keyval":0,"text":"","checked":false}
+{"seq":164,"type":"focus","time":95269.966298,"pid":5177,"session":1,"ticks":27,"jobs":27,"lines":648,"name":"Start automatically","keyval":0,"text":"","checked":false}
+{"seq":165,"type":"change","time":95519.57552900001,"pid":5177,"session":1,"ticks":27,"jobs":27,"lines":648,"name":"Start automatically","keyval":1,"text":"","checked":true}
+{"seq":166,"type":"toggle-state","time":95691.563745,"pid":5177,"session":1,"ticks":27,"jobs":27,"lines":648,"checked":true,"text":"Autostart: true"}
+{"seq":167,"type":"stdout","time":99001.76587300001,"pid":5177,"session":1,"ticks":27,"jobs":27,"lines":699,"disposed":false}
+{"seq":168,"type":"timer","time":99341.60615300002,"pid":5177,"session":1,"ticks":28,"jobs":27,"lines":699,"disposed":false}
+{"seq":169,"type":"promise","time":99426.372522,"pid":5177,"session":1,"ticks":28,"jobs":28,"lines":699,"disposed":false}
+{"seq":170,"type":"surface","time":99642.74399500001,"pid":5177,"session":1,"ticks":28,"jobs":28,"lines":699,"slot":0,"mapped":true,"width":848,"height":729,"scaleFactor":1,"surface":"0:357ce100","frame":223,"presentationTime":213973328,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":788,"height":64},"log":{"x":16,"y":228,"width":788,"height":160}}}
+{"seq":171,"type":"activate","time":100413.602818,"pid":5177,"session":1,"ticks":28,"jobs":28,"lines":699,"name":"Choose folder","keyval":0,"text":"","checked":false}
+{"seq":172,"type":"chooser-open","time":100439.78822199999,"pid":5177,"session":1,"ticks":28,"jobs":28,"lines":699,"request":1}
+{"seq":173,"type":"stdout","time":104089.278393,"pid":5177,"session":1,"ticks":28,"jobs":28,"lines":750,"disposed":false}
+{"seq":174,"type":"timer","time":104435.86689700001,"pid":5177,"session":1,"ticks":29,"jobs":28,"lines":750,"disposed":false}
+{"seq":175,"type":"promise","time":104520.173444,"pid":5177,"session":1,"ticks":29,"jobs":29,"lines":750,"disposed":false}
+{"seq":176,"type":"surface","time":104747.504356,"pid":5177,"session":1,"ticks":29,"jobs":29,"lines":750,"slot":0,"mapped":true,"width":848,"height":729,"scaleFactor":1,"surface":"0:357ce100","frame":227,"presentationTime":219059804,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":788,"height":64},"log":{"x":16,"y":228,"width":788,"height":160}}}
+{"seq":177,"type":"chooser-progress","time":104880.12427300001,"pid":5177,"session":1,"ticks":29,"jobs":29,"lines":750,"request":1,"progress":true}
+{"seq":178,"type":"stdout","time":108379.89581999999,"pid":5177,"session":1,"ticks":29,"jobs":29,"lines":793,"disposed":false}
+{"seq":179,"type":"timer","time":108725.96331,"pid":5177,"session":1,"ticks":30,"jobs":29,"lines":793,"disposed":false}
+{"seq":180,"type":"promise","time":108811.21717100001,"pid":5177,"session":1,"ticks":30,"jobs":30,"lines":793,"disposed":false}
+{"seq":181,"type":"surface","time":109035.27449699999,"pid":5177,"session":1,"ticks":30,"jobs":30,"lines":793,"slot":0,"mapped":true,"width":848,"height":729,"scaleFactor":1,"surface":"0:357ce100","frame":228,"presentationTime":223367044,"complete":true,"backend":"GdkWaylandDisplay","bounds":{"input":{"x":16,"y":186,"width":260,"height":36},"run":{"x":284,"y":186,"width":150,"height":36},"drawing":{"x":16,"y":436,"width":788,"height":64},"log":{"x":16,"y":228,"width":788,"height":160}}}
+{"seq":182,"type":"deadline","time":109156.77429400002,"pid":5177,"session":1,"ticks":30,"jobs":30,"lines":793}
+{"seq":183,"type":"dispose-pending","time":109188.49344199999,"pid":5177,"session":1,"ticks":30,"jobs":30,"lines":793}
+{"seq":184,"type":"chooser-result","time":109778.93479300001,"pid":5177,"session":1,"ticks":30,"jobs":30,"lines":793,"request":1,"folder":null}
+{"seq":185,"type":"stdout","time":110305.700294,"pid":5177,"session":1,"ticks":30,"jobs":30,"lines":839,"disposed":true}
+{"seq":186,"type":"timer","time":110621.33614099999,"pid":5177,"session":1,"ticks":31,"jobs":30,"lines":839,"disposed":true}
+{"seq":187,"type":"promise","time":110697.45141699999,"pid":5177,"session":1,"ticks":31,"jobs":31,"lines":839,"disposed":true}
+{"seq":188,"type":"drain","time":110911.551872,"pid":5177,"session":1,"ticks":31,"jobs":31,"lines":839,"progress":true,"late":0,"rootDisposed":true,"inputDisposed":true}
+{"seq":189,"type":"watchdog-disarmed","time":110966.62392900001,"pid":5177,"session":1,"ticks":31,"jobs":31,"lines":839,"lifecycleDisarmedAtMs":110955.67328500001}
+{"seq":190,"type":"normal-exit","time":111053.81743800001,"pid":5177,"session":1,"ticks":31,"jobs":31,"lines":839}
+{"seq":191,"type":"chooser-after","time":111147.71817300002,"pid":5177,"session":1,"ticks":31,"jobs":31,"lines":839,"request":1,"progress":true}

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Admit a separate lifecycle diagnostic when ordered owned receipts prove that
+  the application watchdog interrupted request one's folder selection during
+  disposal, while preserving its canonical failure. Validate cleanup against
+  the verified backend: require all actual groups reaped and a window manager
+  only on X11; reject any manager record on Wayland. Keep all timing limits and
+  physical checks unchanged; hosted verification remains pending for both
+  Wayland scales ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Restore the captured WeakMap lookup through `Reflect.apply` in the shared
   stream prelude, using the exact tested `stream.js` from `e5d9bcdf` while keeping
   readable/writable state threading and the GUI and child-process fixes.
