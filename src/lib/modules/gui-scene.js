@@ -312,7 +312,9 @@ export function createSceneWriter(
         if (last && last.index + last.count === index) last.count += n;
         else stringRanges.push({ index, count: n });
     };
-    const push = (op, args = null, text = "", family = "", font = "") => {
+    // Missing fields are consumed only by their guards below. Default
+    // parameters would normalize all five arguments even for save/restore.
+    const push = (op, args, text, family, font) => {
         serviceScene();
         reserve(1);
         const index = count++,

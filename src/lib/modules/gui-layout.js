@@ -369,17 +369,7 @@ function sameMeasureRules(prior, children) {
     }
     return true;
 }
-function layoutNode(
-    element,
-    s,
-    reusable,
-    children = emptyLayoutValues,
-    xs = emptyLayoutValues,
-    ys = emptyLayoutValues,
-    cw = 0,
-    ch = 0,
-    lines = 0,
-) {
+function layoutNode(element, s, reusable, children, xs, ys, cw, ch, lines) {
     const p = s.props;
     // Full layout already visits every child for paint and current geometry.
     // Reuse only immutable rules whose exact property snapshot and child rules
@@ -390,12 +380,16 @@ function layoutNode(
     // parent's aggregate reads only those rules and its own immutable props;
     // it owns no child frames or child-plan identity. Placement still rebuilds
     // from current children/constraints, and the new plan keeps those children.
-    const measures =
-        s.layout &&
-        s.layout.props === p &&
-        sameMeasureRules(s.layout.children, children)
-            ? s.layout
-            : null;
+    // Only leaves omit children. Non-leaf callers supply both placement axes
+    // and text callers supply their line count; avoid default-argument work
+    // on every entry, including the cached-plan return above.
+    const nodes = children || emptyLayoutValues,
+        measures =
+            s.layout &&
+            s.layout.props === p &&
+            sameMeasureRules(s.layout.children, nodes)
+                ? s.layout
+                : null;
     const clipped =
         p.clip ||
         p.scroll ||
@@ -413,12 +407,12 @@ function layoutNode(
         s,
         props: p,
         version: s.version,
-        children,
+        children: nodes,
         rects,
-        width: measures ? measures.width : measureRule(s, children, 0, lines),
-        height: measures ? measures.height : measureRule(s, children, 1, lines),
-        xs: children.length ? placementRule(s, children, 0, xs, cw) : null,
-        ys: children.length ? placementRule(s, children, 1, ys, ch) : null,
+        width: measures ? measures.width : measureRule(s, nodes, 0, lines),
+        height: measures ? measures.height : measureRule(s, nodes, 1, lines),
+        xs: nodes.length ? placementRule(s, nodes, 0, xs, cw) : null,
+        ys: nodes.length ? placementRule(s, nodes, 1, ys, ch) : null,
     });
 }
 
@@ -435,12 +429,12 @@ function plannedScene(root, width, height, retained, previous) {
         mismatch = {},
         attachments = certified && retained.attachments ? new Map() : null;
     let count = 0;
-    const skip = (op) => {
-        if (previous[160 + count++ * 32] !== op) throw mismatch;
+    const skip = (op, index) => {
+        if (previous[160 + index * 32] !== op) throw mismatch;
     };
-    const move = (op, x, y, w, h) => {
-        if (!certified && previous[160 + count * 32] !== op) throw mismatch;
-        const at = 1 + count++ * 16;
+    const move = (op, index, x, y, w, h) => {
+        if (!certified && previous[160 + index * 32] !== op) throw mismatch;
+        const at = 1 + index * 16;
         scalars[at] = x;
         scalars[at + 1] = y;
         if (op !== 9) {
@@ -448,11 +442,15 @@ function plannedScene(root, width, height, retained, previous) {
             scalars[at + 3] = h;
         }
     };
-    const visitPlan = (node, x, y, w, h, inheritedClip) => {
+    // Keep the cursor local to each visit rather than reading/writing a shared
+    // captured cell for every command and child.
+    const visitPlan = (node, x, y, w, h, inheritedClip, count) => {
         serviceScene();
         const s = node.s,
             p = s.props,
-            element = node.element;
+            element = node.element,
+            kind = s.kind,
+            children = node.children;
         if (!certified) {
             const topology = retained.structure.get(element);
             if (!topology || topology.children !== s.children) throw mismatch;
@@ -466,7 +464,7 @@ function plannedScene(root, width, height, retained, previous) {
             frame = { element, x, y, width: w, height: h, inheritedClip },
             first = count;
         bounds.push(frame);
-        if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle") {
+        if (kind === "button" || kind === "entry" || kind === "toggle") {
             frame.control = s;
             frame.clip = clip;
             controlBounds.push(frame);
@@ -487,25 +485,25 @@ function plannedScene(root, width, height, retained, previous) {
                 );
             }
         }
-        if (certified) count++;
-        else skip(1);
+        if (!certified) skip(1, count);
+        count++;
         for (let i = 0; i < node.rects.length; i++)
-            move(node.rects[i], x, y, w, h);
+            move(node.rects[i], count++, x, y, w, h);
         if (
-            !node.children.length &&
-            s.kind !== "text" &&
-            s.kind !== "image" &&
-            s.kind !== "drawing"
+            !children.length &&
+            kind !== "text" &&
+            kind !== "image" &&
+            kind !== "drawing"
         ) {
-            if (certified) count++;
-            else skip(2);
-            return;
+            if (!certified) skip(2, count);
+            return count + 1;
         }
-        const cx = x + p.padding["3"],
-            cy = y + p.padding["0"],
-            cw = Math.max(0, w - p.padding["1"] - p.padding["3"]),
-            ch = Math.max(0, h - p.padding["0"] - p.padding["2"]);
-        if (s.kind === "text") {
+        const padding = p.padding,
+            cx = x + padding["3"],
+            cy = y + padding["0"],
+            cw = Math.max(0, w - padding["1"] - padding["3"]),
+            ch = Math.max(0, h - padding["0"] - padding["2"]);
+        if (kind === "text") {
             const old = retained.textRecords.get(element);
             if (
                 !old ||
@@ -542,37 +540,47 @@ function plannedScene(root, width, height, retained, previous) {
                 props: p,
             });
         }
-        if (s.kind === "image" && p.src) move(7, cx, cy, cw, ch);
-        if (s.kind === "drawing")
+        if (kind === "image" && p.src) move(7, count++, cx, cy, cw, ch);
+        if (kind === "drawing")
             for (let i = 0; i < p.commands.length; i++) {
                 serviceScene();
                 const d = p.commands[i];
                 if (d.op === "line")
-                    move(8, cx + d.x1, cy + d.y1, cx + d.x2, cy + d.y2);
-                else if (d.op === "circle") move(9, cx + d.x, cy + d.y);
+                    move(
+                        8,
+                        count++,
+                        cx + d.x1,
+                        cy + d.y1,
+                        cx + d.x2,
+                        cy + d.y2,
+                    );
+                else if (d.op === "circle")
+                    move(9, count++, cx + d.x, cy + d.y);
                 else
                     move(
                         d.op === "fillRect" ? 4 : 5,
+                        count++,
                         cx + d.x,
                         cy + d.y,
                         d.width,
                         d.height,
                     );
             }
-        if (node.children.length) {
+        if (children.length) {
             const xs = typeof node.xs === "function" ? node.xs(cw) : node.xs,
                 ys = typeof node.ys === "function" ? node.ys(ch) : node.ys;
-            for (let i = 0; i < node.children.length; i++) {
-                const child = node.children[i],
+            for (let i = 0; i < children.length; i++) {
+                const child = children[i],
                     dx = xs[i * 2 + 1],
                     dy = ys[i * 2 + 1];
-                visitPlan(
+                count = visitPlan(
                     child,
                     cx + dx - (p.scroll ? p.scrollX : 0),
                     cy + dy - (p.scroll ? p.scrollY : 0),
                     xs[i * 2],
                     ys[i * 2],
                     clip,
+                    count,
                 );
                 const text =
                     child.s.kind === "text" && textRecords.get(child.element);
@@ -582,12 +590,12 @@ function plannedScene(root, width, height, retained, previous) {
                 }
             }
         }
-        if (certified) count++;
-        else skip(2);
+        if (!certified) skip(2, count);
+        return count + 1;
     };
     try {
         const p = plan.s.props;
-        visitPlan(
+        count = visitPlan(
             plan,
             0,
             0,
@@ -602,6 +610,7 @@ function plannedScene(root, width, height, retained, previous) {
                 p.maxHeight,
             ),
             { x: 0, y: 0, width, height },
+            0,
         );
         if (
             bounds.length !== retained.structure.size ||
@@ -710,7 +719,7 @@ export function scene(
     // content/tree transaction has already committed or rolled back. Check the
     // exact tree identity as well; no geometry is reused from the old viewport.
     const mismatch = {};
-    const push = (op, args = null, text = "", family = "", font = "") => {
+    const push = (op, args, text, family, font) => {
         if (writer) {
             writer.push(op, args, text, family, font);
             count++;
@@ -727,7 +736,13 @@ export function scene(
             count++;
             return;
         }
-        const command = { op, args: args || [], text, family, font };
+        const command = {
+            op,
+            args: args || [],
+            text: text || "",
+            family: family || "",
+            font: font || "",
+        };
         commands.push(command);
         count++;
         return command;
@@ -748,23 +763,26 @@ export function scene(
         }
     };
     const visit = (element, x, y, w, h, inheritedClip, s) => {
-        const p = s.props,
-            prior = s.layout;
-        let reusable = prior && prior.children.length === s.children.length;
+        const output = writer,
+            p = s.props,
+            prior = s.layout,
+            kind = s.kind,
+            children = s.children;
+        let reusable = prior && prior.children.length === children.length;
         if (retained) {
             const topology = retained.structure.get(element);
-            if (!topology || topology.children !== s.children) throw mismatch;
+            if (!topology || topology.children !== children) throw mismatch;
         }
         elements++;
         x += p.x;
         y += p.y;
         let clip = inheritedClip;
         if (p.clip || p.scroll) clip = sceneClip(clip, x, y, w, h);
-        let source = writer,
-            old = writer && fullSceneSpan(writer, element, s, writer.assets);
-        if (!old && writer && writer.spare) {
-            old = fullSceneSpan(writer.spare, element, s, writer.assets);
-            if (old) source = writer.spare;
+        let source = output,
+            old = output && fullSceneSpan(output, element, s, output.assets);
+        if (!old && output && output.spare) {
+            old = fullSceneSpan(output.spare, element, s, output.assets);
+            if (old) source = output.spare;
         }
         if (
             old &&
@@ -781,8 +799,11 @@ export function scene(
             // properties and attachment epochs, including native input changes.
             const span = old.span,
                 shift = count - old.first,
-                boundShift = bounds.length - span.start;
-            writer.copyRecords(source.previous, old.first, old.after);
+                boundShift = bounds.length - span.start,
+                // fullSceneSpan resolved both ends already. Any interior
+                // nonzero shift therefore has a complete prefix index too.
+                shifts = source.prefixShifts;
+            output.copyRecords(source.previous, old.first, old.after);
             for (let i = span.start; i < span.end; i++) {
                 serviceScene();
                 const geometry = source.retained.bounds[i],
@@ -792,10 +813,10 @@ export function scene(
                     current = text ? text.bounds : geometry,
                     first =
                         entry.first +
-                        fullSceneShift(source, entry.start) +
+                        (shifts ? shifts[entry.start] : 0) +
                         shift,
                     after =
-                        entry.after + fullSceneShift(source, entry.end) + shift,
+                        entry.after + (shifts ? shifts[entry.end] : 0) + shift,
                     // Geometry is immutable after publication. Only native
                     // control frames receive per-transaction staging fields.
                     frame = current.control
@@ -825,8 +846,8 @@ export function scene(
                               end: entry.end + boundShift,
                           },
                 );
-                if (source.props && source.props.has(key))
-                    committedProps.set(key, source.props.get(key));
+                const props = source.props && source.props.get(key);
+                if (props) committedProps.set(key, props);
                 const region = source.retained.scrollRecords.get(key);
                 if (region) scrollRecords.set(key, region);
                 bounds.push(frame);
@@ -834,17 +855,17 @@ export function scene(
                 if (text)
                     textRecords.set(
                         key,
-                        writer.copyText(source.previous, text, shift),
+                        output.copyText(source.previous, text, shift),
                     );
-                else if (state(key).kind === "image" && state(key).props.src)
-                    writer.copyImage(
-                        source.previous,
-                        entry.first +
-                            fullSceneShift(source, entry.start) +
-                            1 +
-                            state(key).layout.rects.length,
-                        shift,
-                    );
+                else if (!frame.control) {
+                    const child = state(key);
+                    if (child.kind === "image" && child.props.src)
+                        output.copyImage(
+                            source.previous,
+                            first - shift + 1 + child.layout.rects.length,
+                            shift,
+                        );
+                }
             }
             count += old.after - old.first;
             return s.layout;
@@ -858,13 +879,13 @@ export function scene(
                 inheritedClip,
                 first: count,
                 start: bounds.length,
-                children: s.children,
+                children,
                 version: s.version,
             },
             first = count;
         bounds.push(frame);
         if (!retained) structure.set(element, frame);
-        if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle") {
+        if (kind === "button" || kind === "entry" || kind === "toggle") {
             frame.control = s;
             frame.clip = clip;
             controlBounds.push(frame);
@@ -890,18 +911,18 @@ export function scene(
         if (
             p.clip ||
             p.scroll ||
-            s.kind === "drawing" ||
-            s.kind === "image" ||
-            s.kind === "text"
+            kind === "drawing" ||
+            kind === "image" ||
+            kind === "text"
         ) {
             if (packet) move(3, x, y, w, h);
             else push(3, [x, y, w, h, p.radius]);
         }
         if (
-            !s.children.length &&
-            s.kind !== "text" &&
-            s.kind !== "image" &&
-            s.kind !== "drawing"
+            !children.length &&
+            kind !== "text" &&
+            kind !== "image" &&
+            kind !== "drawing"
         ) {
             push(2);
             if (retained) return null;
@@ -909,11 +930,12 @@ export function scene(
             frame.end = bounds.length;
             return layoutNode(element, s, reusable);
         }
-        const cx = x + p.padding["3"],
-            cy = y + p.padding["0"];
-        const cw = Math.max(0, w - p.padding["1"] - p.padding["3"]),
-            ch = Math.max(0, h - p.padding["0"] - p.padding["2"]);
-        if (s.kind === "text") {
+        const padding = p.padding,
+            cx = x + padding["3"],
+            cy = y + padding["0"];
+        const cw = Math.max(0, w - padding["1"] - padding["3"]),
+            ch = Math.max(0, h - padding["0"] - padding["2"]);
+        if (kind === "text") {
             if (packet) {
                 const old = retained.textRecords.get(element),
                     index = count;
@@ -947,9 +969,9 @@ export function scene(
                     inheritedClip,
                     props: p,
                 });
-            } else if (writer) {
+            } else if (output) {
                 const color = rgba(p.color),
-                    record = writer.text(p, [
+                    record = output.text(p, [
                         cx,
                         cy,
                         cw,
@@ -1015,7 +1037,7 @@ export function scene(
                 }
             }
         }
-        if (s.kind === "image" && p.src) {
+        if (kind === "image" && p.src) {
             if (packet) move(7, cx, cy, cw, ch);
             else
                 push(
@@ -1030,7 +1052,7 @@ export function scene(
                     p.src,
                 );
         }
-        if (s.kind === "drawing")
+        if (kind === "drawing")
             for (let i = 0; i < p.commands.length; i++) {
                 const d = p.commands[i];
                 if (d.op === "line") {
@@ -1075,19 +1097,19 @@ export function scene(
                         ]);
                 }
             }
-        const childPlans = s.children.length ? [] : emptyLayoutValues,
-            xs = s.children.length ? [] : emptyLayoutValues,
-            ys = s.children.length ? [] : emptyLayoutValues;
-        if (s.children.length) {
-            const row = s.kind === "row",
-                column = s.kind === "column";
-            let used = Math.max(0, s.children.length - 1) * p.gap,
+        const childPlans = children.length ? [] : emptyLayoutValues,
+            xs = children.length ? [] : emptyLayoutValues,
+            ys = children.length ? [] : emptyLayoutValues;
+        if (children.length) {
+            const row = kind === "row",
+                column = kind === "column";
+            let used = Math.max(0, children.length - 1) * p.gap,
                 fills = 0;
             const sizes = [];
-            for (let i = 0; i < s.children.length; i++) {
+            for (let i = 0; i < children.length; i++) {
                 // Fixed sizes and fill/stretch may skip intrinsic measurement.
                 serviceScene();
-                const childState = state(s.children[i]),
+                const childState = state(children[i]),
                     q = childState.props;
                 // Main-axis fill is assigned below; cross-axis stretch supersedes
                 // intrinsic size. Do not recursively measure values we discard.
@@ -1116,7 +1138,7 @@ export function scene(
                 }
             }
             if (fills)
-                for (let i = 0; i < s.children.length; i++) {
+                for (let i = 0; i < children.length; i++) {
                     serviceScene();
                     const q = sizes[i * 3].props,
                         axis = row ? 0 : 1;
@@ -1130,16 +1152,16 @@ export function scene(
                 }
             let cursor = 0;
             if ((row || column) && p.justify !== "start") {
-                let total = Math.max(0, s.children.length - 1) * p.gap;
-                for (let i = 0; i < s.children.length; i++) {
+                let total = Math.max(0, children.length - 1) * p.gap;
+                for (let i = 0; i < children.length; i++) {
                     serviceScene();
                     total += sizes[i * 3 + (row ? 1 : 2)];
                 }
                 const remaining = Math.max(0, (row ? cw : ch) - total);
                 cursor = p.justify === "center" ? remaining / 2 : remaining;
             }
-            for (let i = 0; i < s.children.length; i++) {
-                const child = s.children[i],
+            for (let i = 0; i < children.length; i++) {
+                const child = children[i],
                     childState = sizes[i * 3];
                 const sw = sizes[i * 3 + 1],
                     sh = sizes[i * 3 + 2];
@@ -1185,21 +1207,21 @@ export function scene(
             }
         }
         push(2);
-        const text = s.kind === "text" && textRecords.get(element);
+        const text = kind === "text" && textRecords.get(element);
         if (text) text.after = count;
         // Only leaf text paint can move without native control reconciliation
         // or recomputing descendants' layout/clips. All other shapes fall back.
         if (
             !retained &&
             p.scroll &&
-            s.children.length &&
-            s.children.every((child) => {
+            children.length &&
+            children.every((child) => {
                 const c = state(child);
                 return c.kind === "text" && c.children.length === 0;
             })
         )
             scrollRecords.set(element, {
-                children: s.children.slice(),
+                children: children.slice(),
             });
         if (retained) return null;
         frame.after = count;
@@ -1213,7 +1235,7 @@ export function scene(
             ys,
             cw,
             ch,
-            text ? (writer ? text.count : text.records.length) : 0,
+            text ? (output ? text.count : text.records.length) : 0,
         );
     };
     try {

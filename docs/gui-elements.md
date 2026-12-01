@@ -260,7 +260,12 @@ line growth, string relocation and scrolling cannot leave stale cached offsets.
 Lookup indexes cumulative record shifts once, lazily, with service checkpoints;
 it does not rescan the old tree's clean/dirty membership or scan every text
 override at each copied descendant. The numeric index is bounded by the existing
-4096-element tree limit and is published only when complete. Immutable geometry
+4096-element tree limit and is published only when complete. Resolving a certified
+span's two endpoints establishes either zero shifts throughout that span or a
+complete prefix index. Its metadata loop reads that index directly, including
+image positions, without resolving each descendant again. The
+[wide retained-text regression](../tests/gui-render-service.test.ts) checks this
+work bound against fresh geometry after line-count changes. Immutable geometry
 and unchanged span metadata can be shared; native control staging frames remain
 fresh. Constant leaf and aggregate sizing stays outside closure factories.
 Only exact default constraints with positive-zero inputs share stateless sizing
@@ -272,6 +277,15 @@ replacement children's private sizing rules match, distinguishing signed zero
 without a replaceable public comparator. The replacement plan retains current
 children and rebuilds placement. The [first Settings regression](../tests/gui-first-settings.test.ts)
 checks complete construction, signed zero, detached edits and the exact replay.
+Both visitors read each node's private kind, children and padding into local
+bindings for that visit; native construction service queues events without
+running JS that could replace those inputs. Reflow returns its command cursor
+through recursive visits instead of sharing a captured counter. Optional command
+fields are normalized only by the command interpreter that needs them; the
+numeric writer's guards consume absent fields directly. Leaf plan construction
+supplies only its empty-child fallback, with placement and line-count inputs
+provided by their existing callers. These changes remove argument/property work
+inside the transactions without preparing later pages or changing checkpoints.
 Reorder/reparent/replace, detached edits, viewport/clipping changes and a changed
 executable asset base must pass these same checks or use fresh construction.
 

@@ -2849,6 +2849,62 @@ folder result; they do not establish complete desktop acceptance. Workload,
 startup-to-second-dialog deadline, collection/service schedules and notification
 ordering are unchanged.
 
+### Executed scene work after `675eda1c`
+
+The `675eda1c` diagnostic ([run 46695277748, job 142813593143](https://github.com/40oleg/nona/actions/runs/46695277748/job/142813593143))
+still executes 7,799 collection epochs in resize scene construction and 10,378
+through complete render. The scene spends 2.808 s in collection despite the
+collector improvement. Correct 820×700 geometry at 704 stdout lines does not
+establish navigation or whole-lifetime responsiveness.
+
+The next repair reduces ordinary executed managed work, rather than allocation
+alone. The existing compiled replay and IR instrumentation compare preserved
+`675eda1c` modules with the candidate. The 704-line saved trace exercises reflow;
+the separate calibrated 674-line replay exercises actual first Settings and its
+return. Native GTK alone remains stubbed. Counts include complete event delivery
+through publication, with separate scene/preparation, control, packet, native-call
+and publication marks on both transitions.
+
+| Ordinary interval                   | Executed IR before → after | Reduction |
+| ----------------------------------- | -------------------------: | --------: |
+| Cold construction                   |              57651 → 52236 |      9.4% |
+| Complete first resize, both replays |                9232 → 8708 |      5.7% |
+| Resize scene/preparation            |                6810 → 6286 |      7.7% |
+| Complete first Settings             |              20734 → 18319 |     11.6% |
+| Settings scene/preparation          |              16258 → 14028 |     13.7% |
+| Settings control serialization      |                2713 → 2528 |      6.8% |
+| Complete return to Services         |              19812 → 18289 |      7.7% |
+
+Exclusive work still ranks the scene visitor first: reflow visit 4343→3888 IR,
+normal Settings visit 5228→4697. In Settings scene/preparation, leaf-plan setup
+falls 1112→643 and writer push 1077→482. Unused default-argument normalization,
+repeated private kind/children/padding reads and repeated prefix resolution inside
+certified spans account for the removed work. The reflow cursor now stays local
+to each recursive visit. No native helper was introduced or expanded. Existing
+native record/copy primitives retain their work; this reduction is not relocation
+into a new native loop.
+
+Resize packet preparation stays 1758 IR and publication 496; Settings packet
+finalization stays 917 and publication 544. The calibrated replay's 26 stdout
+deliveries stay at 42755 aggregate IR; subsequent status/stdout stay 563/1220.
+These costs are included in their enclosing transitions, not added twice.
+The independent ordinary compiled receipt comparison still preserves every numeric
+record byte, string, frame, control property and epoch, and earlier submitted
+packets remain unchanged.
+
+All eleven existing allocation/zero-collection intervals pass with their original
+bounds. Their completed allocation counts are unchanged except resize 149→148;
+open remains 2140, Settings 440, return 442 and invalidation 519. The separate
+674-line allocation regression remains at cold open 2161, total startup 9790
+and first Settings 449. Thus the executed-work saving does not move preparation
+to startup, stdout or a later observation. The strengthened wide-text metadata
+check reduces prefix-resolver statement work 1959→1127 against fresh geometry.
+
+This is partial progress below a roughly 20% reduction in dominant scene work.
+It establishes neither forced-collection elapsed time nor desktop deadline or
+whole-lifecycle acceptance. The unchanged full native checks, Linux allocation
+gates and physical X11/Wayland matrix remain hosted requirements.
+
 ### Integrated controls failure and allocator attribution
 
 The original [integrated `e5d9bcdf` bridge job](https://github.com/40oleg/nona/actions/runs/46619015864/job/142543517493),

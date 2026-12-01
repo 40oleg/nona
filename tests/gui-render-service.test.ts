@@ -3566,7 +3566,7 @@ test("GUI partially built full rules remain isolated after service failure and r
     sameGeometry(app, reference);
 });
 
-test("GUI retained text shift lookup bounds whole-tree metadata work", () => {
+test("GUI retained text shift lookup bounds whole-tree metadata work", (t) => {
     const app = application(0),
         reference = application(0, true);
     for (const a of [app, reference]) {
@@ -3582,10 +3582,12 @@ test("GUI retained text shift lookup bounds whole-tree metadata work", () => {
     app.edit(app.root, { background: "#abcdef" });
     reference.edit(reference.root, { background: "#abcdef" });
     sameGeometry(app, reference);
+    const work =
+        (app.receipt().scopes["gui-layout:fullSceneShift"] || 0) - before;
+    t.diagnostic(JSON.stringify({ shiftWork: work }));
     assert.ok(
-        (app.receipt().scopes["gui-layout:fullSceneShift"] || 0) - before <
-            12000,
-        "prefix lookup must avoid scanning overrides for every descendant",
+        work < 1200,
+        "resolve certified spans without repeating prefix lookup: " + work,
     );
 });
 

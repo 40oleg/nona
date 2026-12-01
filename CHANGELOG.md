@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Reduce executed scene-transaction work by avoiding unused argument defaults,
+  repeated private property reads and per-descendant prefix resolution. Keep
+  reflow cursors local and retain the existing geometry, packet ownership,
+  publication and service checkpoints. Ordinary compiled work decreases on
+  resize and first Settings; physical responsiveness remains under hosted
+  validation ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce whole-collection work by resolving exact tagged Object/Symbol payloads
   without interior-pointer division and rejecting common non-pointer roots early.
   Preserve general interior lookup, current page-map membership, survivor
