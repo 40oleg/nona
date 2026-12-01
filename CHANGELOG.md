@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Reuse geometry rules and exact per-axis layout information established during
+  normal GUI rendering instead of repeatedly interpreting committed sizing rules
+  on native resize. Preserve fractional arithmetic, mutation invalidation, full
+  control reconciliation and transaction rollback. The complete 585-line ordinary
+  CPU replay falls from 16933 to 11799 executed IR operation sites; physical
+  deadline validation remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce managed work in complete GUI stdout/status updates with bounded private
   LF packing and the existing byte-copy operation. Preserve line geometry,
   serviced fallbacks, native controls and transaction rollback; physical resize

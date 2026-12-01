@@ -89,7 +89,7 @@ window.dispose();`;
     },
 );
 
-function scrolledDesktopSource(wrapper: string) {
+function scrolledDesktopSource(wrapper: string, geometry = "") {
     // Related subprocesses compare every packet byte, including asset strings.
     const sample = readFileSync("site/samples/gui.linux.mjs", "utf8").replace(
             /^import .*;\r?\n/gm,
@@ -120,11 +120,11 @@ function decoded(p){
  return JSON.stringify(records);
 }
 let next=0,checks=0;
-function check(action){
+function check(action,fresh=true){
  const previous=window._scenePacket,saved=hex(previous),scene=window._scene,metadata=JSON.stringify([...scene.textRecords]);
  action();const candidate=window._scenePacket,actual=decoded(candidate),bounds=JSON.stringify(root.bounds),epoch=state(input).epoch;
- window._render();
- if(actual!==decoded(window._scenePacket)||bounds!==JSON.stringify(root.bounds)||epoch!==state(input).epoch||hex(previous)!==saved||JSON.stringify([...scene.textRecords])!==metadata)throw Error('packet parity');
+ if(fresh)window._render();
+ if((fresh&&actual!==decoded(window._scenePacket))||bounds!==JSON.stringify(root.bounds)||epoch!==state(input).epoch||hex(previous)!==saved||JSON.stringify([...scene.textRecords])!==metadata)throw Error('packet parity');
  checks++;console.log('receipt',checks,hex(candidate));
 }
 function data(end){let chunk='';while(next<end)chunk+='service stdout '+next+++'\\n';callbacks.data(Buffer.from(chunk));}
@@ -138,6 +138,7 @@ for(const end of [24,69,120,155,184,217,251,284,310,344,373,397,425,459,484,511]
 window._scaleFactor=2;
 check(()=>data(559));check(()=>data(585));
 check(()=>{window._width=820;window._height=700;window._render(true);});
+${geometry}
 for(const value of ['aa\\nb\\n','a\\nbb\\n','a\\n\\nb','é 🐈\\né\\n\\ud800\\n','x'.repeat(4200)+'\\nlast','a\\n'.repeat(33),''])check(()=>logText.update({text:value}));
 check(()=>activate());
 console.log('complete',checks,lines,log.properties.scrollY,input.properties.text,root.bounds.width,log.bounds.width);
@@ -220,5 +221,58 @@ test(
             );
         }
         assert.equal(receipts[1], receipts[0]);
+    },
+);
+
+test(
+    "GUI geometry plans match shared reflow across real sizes and mutations in ordinary compiled code",
+    { skip: !canRunGuiProbe },
+    () => {
+        const geometry = `
+for(const [width,height,scale] of [[820,650,1],[760,700,2],[410.125,333.3,1.25],[32,0,1],[31.999999999999996,650,2],[760,650,1],[820,700,2]])
+ check(()=>{window._width=width;window._height=height;window._scaleFactor=scale;window._render(true);},width===820&&height===700);
+check(()=>root.update({padding:[2.1,3.2,4.3,5.4],gap:0.1,align:'center',justify:'end',clip:true}));
+check(()=>status.update({text:'auto\\n\\n🐈\\n',height:'auto',lineHeight:13.3}));
+check(()=>{const row=root.children[1];row.setChildren(row.children.reverse());});
+check(()=>{acceptControlState(input,{code:5,text:'new 🐈'});window._width=333.3;window._render(true);});
+check(()=>log.update({scrollX:0.1,scrollY:7.3}));
+check(()=>log.setChildren([new Element('text',{text:'replacement\\n\\n',height:33.3})]));
+check(()=>{window._height=104.1;window._render(true);});
+check(()=>{window._scene={...window._scene,layoutPlan:null};window._width=600.5;window._render(true);});
+check(()=>{root.update({padding:0,align:'stretch',justify:'start'});root.setChildren([
+ new Element('column',{padding:[0.1,0,0.2,0]},[new Element('entry',{text:'padding',padding:[0.1,0.2,0.2,0.1]})]),
+ new Element('text',{text:'fill',height:'fill'})]);});
+check(()=>{window._width=301.125;window._height=220.25;window._render(true);});
+`;
+        const receipts: string[] = [];
+        for (const planned of [false, true]) {
+            const wrapper = planned
+                ? guiWrapper
+                : guiWrapper.replace(
+                      "if (retained && retained.layoutPlan)",
+                      "if (false)",
+                  );
+            const result = runGuiProbe(
+                guiControlProbe(
+                    scrolledDesktopSource(wrapper, geometry),
+                    false,
+                    { fixedClock: true },
+                ),
+            );
+            assert.equal(result.error, undefined);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            assert.match(result.stdout, /complete 28 585 7.3 new 🐈 301.125/);
+            receipts.push(
+                result.stdout
+                    .split("\n")
+                    .filter((line) => /^(receipt|complete)/.test(line))
+                    .join("\n"),
+            );
+        }
+        assert.equal(
+            receipts[1],
+            receipts[0],
+            "every owned packet byte agrees with the original reflow interpreter",
+        );
     },
 );

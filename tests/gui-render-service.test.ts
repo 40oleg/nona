@@ -445,7 +445,7 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
             instrument(decoder, "decoder") +
             "\n" +
             instrument(sample, "sample") +
-            "\nglobalThis.app = {window,logText,log,run,input,status,root,scrollButton:scroll,scrollLog,state,Element,activate,get lines(){return lines;}};",
+            "\nglobalThis.app = {window,logText,log,run,input,status,root,scrollButton:scroll,scrollLog,state,deviceBounds,Element,activate,get lines(){return lines;}};",
         Object.assign(context, {
             isMeasuring: () => measuring,
             forceFullLayout: () => forceFull,
@@ -517,10 +517,10 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
                 measuring = false;
             }
         },
-        render() {
+        render(geometryOnly = false) {
             measuring = true;
             try {
-                context.app.window._render();
+                context.app.window._render(geometryOnly);
             } finally {
                 measuring = false;
             }
@@ -746,6 +746,283 @@ test("GUI real sample scroll receipt follows activation and synchronous publicat
     assert.equal(app.events.at(-1).seq, app.events.at(-2).seq + 1);
     assert.notEqual(app.window._scenePacket, stable);
     sameGeometry(app, reference);
+});
+
+test("GUI complete scrolled desktop resize reuses geometry rules with bounded work", (t) => {
+    const app = application(0, false, true),
+        reference = application(0, true, true);
+    for (const a of [app, reference]) {
+        let first = 0;
+        for (const end of [
+            24, 69, 120, 155, 184, 217, 251, 284, 310, 344, 373, 397, 425, 459,
+            484, 511, 559, 585,
+        ]) {
+            a.data(
+                Array.from(
+                    { length: end - first },
+                    (_, i) => "service stdout " + (first + i),
+                ).join("\n") + "\n",
+            );
+            if ([24, 120, 155].includes(end)) a.activate();
+            if ([284, 344, 425, 484].includes(end)) {
+                a.queue.push({
+                    code: 5,
+                    id: a.input.id,
+                    text: [284, 425].includes(end) ? "gateway🐈" : "gateway🐈x",
+                });
+                a.deliver();
+            }
+            if (end === 511) a.scroll();
+            first = end;
+        }
+        a.window._scaleFactor = 2;
+    }
+    assert.equal(
+        app.events.filter((e: any) => e.type === "stdout").at(-1).lines,
+        585,
+    );
+    assert.equal(app.window._scenePacket[10], 88);
+    const prior = app.window._scenePacket,
+        saved = prior.slice(),
+        scene = app.window._scene,
+        metadata = JSON.stringify([...scene.textRecords]),
+        before = structuredClone(app.receipt());
+    app.queue.push({ code: 2, id: 0, width: 820, height: 700 });
+    app.deliver();
+    reference.window._width = 820;
+    reference.window._height = 700;
+    reference.render();
+    sameGeometry(app, reference);
+    checkPacketSpans(app);
+    assert.deepEqual(prior, saved);
+    assert.equal(JSON.stringify([...scene.textRecords]), metadata);
+    assert.equal(app.window._scenePacket[10], 88);
+    assert.equal(app.input.properties.text, "gateway🐈x");
+    assert.equal(app.log.properties.scrollY, 104);
+    assert.equal(app.events.at(-1).type, "resize");
+    const after = app.receipt(),
+        work =
+            after.ticks -
+            before.ticks +
+            after.copies.runtimeStatements -
+            before.copies.runtimeStatements;
+    t.diagnostic(JSON.stringify({ work }));
+    assert.ok(
+        work < 1800,
+        "complete reflow must remove repeated geometry interpretation: " + work,
+    );
+});
+
+test("GUI geometry plans invalidate across independent dimensions, mutations and missing proof", () => {
+    const app = application(0),
+        reference = application(0, true);
+    const frames = (a: typeof app, element = a.window._root): any[] => [
+        [element, a.state(element).bounds, element.bounds, element.properties],
+        ...element.children.flatMap((c: any) => frames(a, c)),
+    ];
+    // Project the exact native control viewport rectangles. GTK picking/pixels
+    // remain hosted; here every edge, clipped interior and enabled target must
+    // agree with independently rebuilt layout and all graphics operands.
+    const hit = (a: typeof app, x: number, y: number) =>
+        effectiveScene(a.window._scenePacket)
+            .filter(
+                (r: any) =>
+                    r[0] >= 10 &&
+                    r[8] &&
+                    x >= r[10] &&
+                    y >= r[11] &&
+                    x < r[10] + r[12] &&
+                    y < r[11] + r[13],
+            )
+            .map((r) => [r[1], r[2]])
+            .at(-1);
+    function resize(width: number, height: number, scale = 1) {
+        const packet = app.window._scenePacket,
+            saved = packet.slice(),
+            scene = app.window._scene,
+            spans = JSON.stringify([...scene.textRecords]),
+            prior = frames(app),
+            held = prior.map((f) =>
+                JSON.stringify([f[1].x, f[1].y, f[1].width, f[1].height, f[3]]),
+            );
+        for (const a of [app, reference]) {
+            a.window._width = width;
+            a.window._height = height;
+            a.window._scaleFactor = scale;
+        }
+        app.render(true);
+        reference.render();
+        sameGeometry(app, reference);
+        checkPacketSpans(app);
+        assert.deepEqual(packet, saved);
+        assert.equal(JSON.stringify([...scene.textRecords]), spans);
+        for (const [i, f] of prior.entries()) {
+            assert.equal(
+                JSON.stringify([f[1].x, f[1].y, f[1].width, f[1].height, f[3]]),
+                held[i],
+            );
+            assert.notEqual(app.state(f[0]).bounds, f[1]);
+        }
+        const actual = frames(app),
+            expected = frames(reference);
+        for (let i = 0; i < actual.length; i++) {
+            const b = actual[i][2],
+                e = expected[i][2];
+            assert.deepEqual(
+                { ...app.deviceBounds(b, scale) },
+                { ...reference.deviceBounds(e, scale) },
+            );
+            for (const x of [
+                b.x - 0.001,
+                b.x,
+                b.x + b.width / 2,
+                b.x + b.width,
+            ])
+                for (const y of [
+                    b.y - 0.001,
+                    b.y,
+                    b.y + b.height / 2,
+                    b.y + b.height,
+                ])
+                    assert.deepEqual(hit(app, x, y), hit(reference, x, y));
+        }
+        assert.deepEqual(
+            Array.from(app.window._attached, ([id, t]: any) => [
+                id,
+                t.epoch,
+                t.props.text,
+                t.props.checked,
+                t.props.enabled,
+            ]),
+            Array.from(reference.window._attached, ([id, t]: any) => [
+                id,
+                t.epoch,
+                t.props.text,
+                t.props.checked,
+                t.props.enabled,
+            ]),
+        );
+    }
+    // Reuse one committed plan through width-only, height-only, scale-only and
+    // simultaneous changes, including either side of padding/clamp boundaries.
+    for (const width of [
+        820, 760.25, 32.00000000000001, 32, 31.999999999999996, 0, 1048576,
+    ])
+        resize(width, 650);
+    for (const height of [700, 650.125, 32, 0, 1048576])
+        resize(760.25, height, 1.25);
+    for (const scale of [1, 2, 1.5, 1]) resize(410.125, 333.3, scale);
+    for (const a of [app, reference]) {
+        a.edit(a.root, {
+            padding: [2.1, 3.2, 4.3, 5.4],
+            gap: 0.1,
+            clip: true,
+            minWidth: 81.125,
+            maxHeight: 700.25,
+        });
+        a.edit(a.status, {
+            text: "auto\n\n🐈\n",
+            height: "auto",
+            lineHeight: 13.3,
+        });
+        a.edit(a.input, {
+            width: "fill",
+            minWidth: 7.125,
+            maxWidth: 260.25,
+            accessibleName: "",
+        });
+        a.queue.push({ code: 5, id: a.input.id, text: "native 🐈" });
+        a.deliver();
+    }
+    for (const align of ["start", "stretch", "center", "end"])
+        for (const justify of ["start", "center", "end"]) {
+            for (const a of [app, reference]) {
+                a.edit(a.root, { align, justify });
+                a.edit(a.root.children[1], { align, justify });
+            }
+            resize(410.125, 333.3, 1.5);
+            resize(260.24999999999994, 333.3, 2);
+        }
+    for (const a of [app, reference]) {
+        const row = a.root.children[1];
+        row.setChildren(row.children.reverse());
+        a.edit(a.log, { clip: false, scrollX: 0.1, scrollY: 7.3 });
+        a.edit(a.logText, { text: "changed\ncount\n\n", height: 270.125 });
+        a.log.setChildren([
+            new a.Element("text", {
+                text: "same count replacement",
+                height: 33.3,
+            }),
+        ]);
+    }
+    resize(600.5, 333.3);
+    for (const name of ["Settings", "Services"])
+        for (const [width, height, scale] of [
+            [820, 700, 2],
+            [760, 650, 1],
+        ]) {
+            for (const a of [app, reference]) {
+                const control = a.root.children[1].children.find(
+                    (e: any) => e.properties.text === name,
+                );
+                a.queue.push({ code: 4, id: control.id });
+                a.deliver();
+            }
+            resize(width!, height!, scale!);
+        }
+    for (const a of [app, reference]) {
+        const text = new a.Element("text", {
+                text: "intrinsic\n\n",
+                lineHeight: 13.3,
+            }),
+            inner = new a.Element(
+                "row",
+                { padding: 0.1, gap: 1 / 3, justify: "end" },
+                [
+                    text,
+                    new a.Element("entry", {
+                        text: "new",
+                        width: "fill",
+                        height: "fill",
+                        maxHeight: 36.125,
+                    }),
+                ],
+            );
+        a.window.setRoot(
+            new a.Element(
+                "stack",
+                { scroll: true, scrollX: 0.1, scrollY: 1.1, align: "center" },
+                [inner],
+            ),
+        );
+    }
+    resize(600.5, 333.3, 1.25);
+    resize(0, 0);
+    for (const a of [app, reference]) {
+        const entry = new a.Element("entry", {
+                text: "padding",
+                padding: [0.1, 0.2, 0.2, 0.1],
+            }),
+            intrinsic = new a.Element("column", { padding: [0.1, 0, 0.2, 0] }, [
+                entry,
+            ]);
+        a.window.setRoot(
+            new a.Element("column", { align: "stretch" }, [
+                intrinsic,
+                new a.Element("text", { text: "fill", height: "fill" }),
+            ]),
+        );
+    }
+    resize(301.125, 220.25);
+    assert.equal(app.window._root.children[0].children[0].bounds.height, 36.3);
+    // A missing plan uses the original rule interpreter; losing the structural
+    // proof as well forces full paint construction. Both must publish fresh data.
+    app.window._scene = { ...app.window._scene, layoutPlan: null };
+    resize(301.125, 220.25);
+    const before = app.receipt().colorParses;
+    app.window._scene = { ...app.window._scene, structure: new Map() };
+    resize(302.125, 220.25);
+    assert.ok(app.receipt().colorParses > before);
 });
 
 test("GUI real retained sample commits native resize with bounded full construction work", (t) => {

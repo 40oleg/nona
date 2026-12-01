@@ -2451,6 +2451,32 @@ Related stubbed CPU comparisons supply identical absolute asset paths before
 rendering, so POSIX temporary executable directories cannot change packet bytes;
 relative asset resolution remains covered separately with the production writer.
 
+At `0a6051da`, [run `46563588794`, job `142357020425`](https://github.com/40oleg/nona/actions/runs/46563588794/job/142357020425)
+still fails canonical X11 1x forced-GC resize after the original 8000 ms;
+artifact `15447461829` reports 177 completed accessibility queries and successful
+Unicode, click and scroll. Separately, the local updated independent physical
+trace in `work/resize-0a6051da/` is X11 2x, PID 4905, with 753 lines at resize.
+Its driver observes resize seq156 at +11.963 s in the post-failure receipt;
+managed render lasts 7.215 s, including 5.927 s in layout and about 7 ms in native
+submission. This is a different workload and capture from `15a4b378` above.
+
+The subsequent [geometry-plan repair](gui-elements.md#trees-and-transactions)
+targets repeated sizing-rule interpretation and placement traversal. The bounded
+ordinary compiled replay preserves the separate actual stdout deliveries through
+585 lines, 28 retained log lines, Unicode input, 104-pixel scroll, all 19 elements
+and 88 draw/control records. Complete resize work falls from 16933 to 11799
+executed IR operation sites (30.3%); the two complete stdout callbacks remain
+1300/1315 and activation remains 554. Counts include control reconciliation,
+packet preparation and bounds publication, with ordinary collection intact.
+The earlier coordinate-only experiment removed just 6.3% because it left sizing
+and traversal intact. These are work proxies, not timing or deadline evidence.
+Focused source and ordinary compiled tests compare fresh layout, every decoded
+operand/string pointer target, previous snapshots, device bounds, clips and
+control viewport hit rectangles after independent dimensions and mutations.
+The new plan keeps original arithmetic grouping, serviced fallbacks and full
+native submission; no input, workload, event or deadline changes. Hosted physical
+forced-GC resize and the complete acceptance matrix remain unverified.
+
 Issue #664 acceptance criteria remain open until their native receipts pass:
 
 - [ ] The documented command builds a Linux ELF that opens a native window, lays

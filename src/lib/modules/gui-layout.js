@@ -59,7 +59,375 @@ function rgba(value) {
         value.length === 9 ? parseInt(value.slice(7, 9), 16) / 255 : 1,
     ];
 }
+
+// A normal render establishes these rules from private validated state. Fold
+// only extents independent of available space, retaining the original operation
+// order (including padding and clamps) in every variable rule. Text-only edits
+// can change line count only when height is numeric/fill; native control edits
+// do not affect intrinsic sizing. Other property/tree edits build a new plan.
+function measureRule(s, children, axis, lines) {
+    const p = s.props,
+        value = p[axis === 0 ? "width" : "height"],
+        min = p[axis === 0 ? "minWidth" : "minHeight"],
+        max = p[axis === 0 ? "maxWidth" : "maxHeight"];
+    if (typeof value === "number") return clamp(value, min, max);
+    if (value === "fill") return (available) => clamp(available, min, max);
+    const before = p.padding[axis === 0 ? "3" : "0"],
+        after = p.padding[axis === 0 ? "1" : "2"];
+    if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle") {
+        if (axis === 1) return clamp(36 + (before + after), min, max);
+        const limit = s.kind === "entry" ? 240 : 120;
+        return (available) =>
+            clamp(Math.min(available, limit) + (before + after), min, max);
+    }
+    if (s.kind === "text")
+        return axis === 0
+            ? (available) =>
+                  clamp(
+                      Math.max(0, available - before - after) +
+                          (before + after),
+                      min,
+                      max,
+                  )
+            : clamp(lines * p.lineHeight + (before + after), min, max);
+    if (s.kind === "image" || s.kind === "drawing")
+        return clamp(0 + (before + after), min, max);
+    let variable = false;
+    const rules = children.map((c) => {
+            serviceScene();
+            const rule = axis === 0 ? c.width : c.height;
+            if (typeof rule !== "number") variable = true;
+            return rule;
+        }),
+        along =
+            (axis === 0 && s.kind === "row") ||
+            (axis === 1 && s.kind === "column"),
+        gap = Math.max(0, children.length - 1) * p.gap;
+    const evaluate = (available) => {
+        let size = 0;
+        for (let i = 0; i < rules.length; i++) {
+            serviceScene();
+            const rule = rules[i],
+                n =
+                    typeof rule === "number"
+                        ? rule
+                        : rule(Math.max(0, available - before - after));
+            size = along ? size + n : Math.max(size, n);
+        }
+        if (along) size += gap;
+        return clamp(size + (before + after), min, max);
+    };
+    return variable ? evaluate : evaluate(0);
+}
+
+// Cache the normal layout's exact size/offset pairs. An axis independent of
+// available space needs no new sizing/cursor traversal; otherwise evaluate its
+// rules only when that available dimension changes. Never update the cache in
+// a candidate: earlier scenes and failed transactions retain their own data.
+function placementRule(s, children, axis, initial, available) {
+    const p = s.props,
+        along = axis === 0 ? s.kind === "row" : s.kind === "column",
+        name = axis === 0 ? "width" : "height",
+        minName = axis === 0 ? "minWidth" : "minHeight",
+        maxName = axis === 0 ? "maxWidth" : "maxHeight",
+        gap = Math.max(0, children.length - 1) * p.gap;
+    let fills = 0,
+        variable = along
+            ? p.justify !== "start"
+            : p.align === "center" || p.align === "end";
+    const rules = children.map((c) => {
+        serviceScene();
+        const q = c.s.props;
+        if (along && q[name] === "fill") {
+            fills++;
+            variable = true;
+            return null;
+        }
+        const rule =
+            !along &&
+            p.align === "stretch" &&
+            (q[name] === undefined || q[name] === "auto")
+                ? (n) => clamp(n, q[minName], q[maxName])
+                : axis === 0
+                  ? c.width
+                  : c.height;
+        if (typeof rule !== "number") variable = true;
+        return rule;
+    });
+    if (!variable) return () => initial;
+    if (!fills && (!along || p.justify === "start"))
+        return (space) => {
+            if (space === available) return initial;
+            const values = [];
+            let cursor = 0;
+            for (let i = 0; i < rules.length; i++) {
+                serviceScene();
+                const rule = rules[i],
+                    size = typeof rule === "number" ? rule : rule(space),
+                    offset = along
+                        ? cursor
+                        : p.align === "center"
+                          ? Math.max(0, space - size) / 2
+                          : p.align === "end"
+                            ? Math.max(0, space - size)
+                            : 0;
+                values.push(size, offset);
+                if (along) cursor += size + p.gap;
+            }
+            return values;
+        };
+    return (space) => {
+        if (space === available) return initial;
+        const values = [];
+        let used = gap;
+        for (let i = 0; i < rules.length; i++) {
+            serviceScene();
+            const rule = rules[i],
+                n =
+                    rule === null
+                        ? 0
+                        : typeof rule === "number"
+                          ? rule
+                          : rule(space);
+            values.push(n, 0);
+            if (along && rule !== null) used += n;
+        }
+        if (fills)
+            for (let i = 0; i < rules.length; i++) {
+                serviceScene();
+                if (rules[i] === null) {
+                    const q = children[i].s.props;
+                    values[i * 2] = clamp(
+                        Math.max(0, space - used) / fills,
+                        q[minName],
+                        q[maxName],
+                    );
+                }
+            }
+        let cursor = 0;
+        if (along && p.justify !== "start") {
+            let total = gap;
+            for (let i = 0; i < rules.length; i++) {
+                serviceScene();
+                total += values[i * 2];
+            }
+            const remaining = Math.max(0, space - total);
+            cursor = p.justify === "center" ? remaining / 2 : remaining;
+        }
+        for (let i = 0; i < rules.length; i++) {
+            serviceScene();
+            const size = values[i * 2];
+            values[i * 2 + 1] = along
+                ? cursor
+                : p.align === "center"
+                  ? Math.max(0, space - size) / 2
+                  : p.align === "end"
+                    ? Math.max(0, space - size)
+                    : 0;
+            if (along) cursor += size + p.gap;
+        }
+        return values;
+    };
+}
+function layoutNode(
+    element,
+    s,
+    children = [],
+    xs = [],
+    ys = [],
+    cw = 0,
+    ch = 0,
+    lines = 0,
+) {
+    const p = s.props,
+        rects = [];
+    if (p.background !== "#00000000") rects.push(4);
+    if (p.borderWidth) rects.push(5);
+    if (
+        p.clip ||
+        p.scroll ||
+        s.kind === "drawing" ||
+        s.kind === "image" ||
+        s.kind === "text"
+    )
+        rects.push(3);
+    return {
+        element,
+        s,
+        children,
+        rects,
+        width: measureRule(s, children, 0, lines),
+        height: measureRule(s, children, 1, lines),
+        xs: children.length ? placementRule(s, children, 0, xs, cw) : null,
+        ys: children.length ? placementRule(s, children, 1, ys, ch) : null,
+    };
+}
+
+function plannedScene(root, width, height, retained, previous) {
+    const plan = retained.layoutPlan;
+    if (plan.element !== root) return null;
+    const packet = new Uint32Array(previous.length);
+    packet.set(previous);
+    const scalars = new Float64Array(packet.buffer, 640, previous[10] * 16),
+        bounds = [],
+        controlBounds = [],
+        textRecords = new Map(),
+        mismatch = {};
+    let count = 0;
+    const skip = (op) => {
+        if (previous[160 + count++ * 32] !== op) throw mismatch;
+    };
+    const move = (op, x, y, w, h) => {
+        if (previous[160 + count * 32] !== op) throw mismatch;
+        const at = 1 + count++ * 16;
+        scalars[at] = x;
+        scalars[at + 1] = y;
+        if (op !== 9) {
+            scalars[at + 2] = w;
+            scalars[at + 3] = h;
+        }
+    };
+    const visitPlan = (node, x, y, w, h, inheritedClip) => {
+        serviceScene();
+        const s = node.s,
+            p = s.props,
+            element = node.element;
+        if (retained.structure.get(element) !== s.children) throw mismatch;
+        x += p.x;
+        y += p.y;
+        const clip =
+                p.clip || p.scroll
+                    ? sceneClip(inheritedClip, x, y, w, h)
+                    : inheritedClip,
+            frame = { element, x, y, width: w, height: h },
+            first = count;
+        bounds.push(frame);
+        if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle") {
+            frame.control = s;
+            frame.clip = clip;
+            controlBounds.push(frame);
+        }
+        skip(1);
+        for (let i = 0; i < node.rects.length; i++)
+            move(node.rects[i], x, y, w, h);
+        if (
+            !node.children.length &&
+            s.kind !== "text" &&
+            s.kind !== "image" &&
+            s.kind !== "drawing"
+        ) {
+            skip(2);
+            return;
+        }
+        const cx = x + p.padding["3"],
+            cy = y + p.padding["0"],
+            cw = Math.max(0, w - p.padding["1"] - p.padding["3"]),
+            ch = Math.max(0, h - p.padding["0"] - p.padding["2"]);
+        if (s.kind === "text") {
+            const old = retained.textRecords.get(element);
+            if (!old || old.index !== count || old.first !== first)
+                throw mismatch;
+            for (let i = 0; i < old.count; i++) {
+                serviceScene();
+                const at = 1 + count++ * 16;
+                scalars[at] = cx;
+                scalars[at + 1] = cy + i * p.lineHeight;
+                scalars[at + 2] = cw;
+                scalars[at + 3] = ch;
+            }
+            textRecords.set(element, {
+                ...old,
+                bounds: frame,
+                clip,
+                inheritedClip,
+                props: p,
+            });
+        }
+        if (s.kind === "image" && p.src) move(7, cx, cy, cw, ch);
+        if (s.kind === "drawing")
+            for (let i = 0; i < p.commands.length; i++) {
+                serviceScene();
+                const d = p.commands[i];
+                if (d.op === "line")
+                    move(8, cx + d.x1, cy + d.y1, cx + d.x2, cy + d.y2);
+                else if (d.op === "circle") move(9, cx + d.x, cy + d.y);
+                else
+                    move(
+                        d.op === "fillRect" ? 4 : 5,
+                        cx + d.x,
+                        cy + d.y,
+                        d.width,
+                        d.height,
+                    );
+            }
+        if (node.children.length) {
+            const xs = node.xs(cw),
+                ys = node.ys(ch);
+            for (let i = 0; i < node.children.length; i++) {
+                const child = node.children[i],
+                    dx = xs[i * 2 + 1],
+                    dy = ys[i * 2 + 1];
+                visitPlan(
+                    child,
+                    cx + dx - (p.scroll ? p.scrollX : 0),
+                    cy + dy - (p.scroll ? p.scrollY : 0),
+                    xs[i * 2],
+                    ys[i * 2],
+                    clip,
+                );
+                const text =
+                    child.s.kind === "text" && textRecords.get(child.element);
+                if (text) {
+                    text.originX = cx + dx;
+                    text.originY = cy + dy;
+                }
+            }
+        }
+        skip(2);
+    };
+    try {
+        const p = plan.s.props;
+        visitPlan(
+            plan,
+            0,
+            0,
+            clamp(
+                typeof p.width === "number" ? p.width : width,
+                p.minWidth,
+                p.maxWidth,
+            ),
+            clamp(
+                typeof p.height === "number" ? p.height : height,
+                p.minHeight,
+                p.maxHeight,
+            ),
+            { x: 0, y: 0, width, height },
+        );
+        if (
+            bounds.length !== retained.structure.size ||
+            count !== previous[10] - retained.controlCount
+        )
+            return null;
+    } catch (error) {
+        if (error === mismatch) return null;
+        throw error;
+    }
+    return {
+        packet,
+        bounds,
+        controlBounds,
+        textRecords,
+        drawCount: count,
+        scrollRecords: retained.scrollRecords,
+        structure: retained.structure,
+        layoutPlan: plan,
+    };
+}
 export function scene(root, width, height, retained = null, previous = null) {
+    if (retained && retained.layoutPlan) {
+        const result = plannedScene(root, width, height, retained, previous);
+        if (result) return result;
+    }
     const commands = [],
         bounds = [],
         controlBounds = [];
@@ -67,7 +435,8 @@ export function scene(root, width, height, retained = null, previous = null) {
         scrollRecords = retained ? retained.scrollRecords : new Map(),
         structure = retained ? retained.structure : new Map();
     let count = 0,
-        elements = 0;
+        elements = 0,
+        layoutPlan = null;
     const packet = retained ? new Uint32Array(previous.length) : null;
     if (packet) packet.set(previous);
     const scalars = packet
@@ -162,7 +531,7 @@ export function scene(root, width, height, retained = null, previous = null) {
             s.kind !== "drawing"
         ) {
             push(2);
-            return;
+            return retained ? null : layoutNode(element, s);
         }
         const cx = x + p.padding["3"],
             cy = y + p.padding["0"];
@@ -284,6 +653,9 @@ export function scene(root, width, height, retained = null, previous = null) {
                         ]);
                 }
             }
+        const childPlans = [],
+            xs = [],
+            ys = [];
         if (s.children.length) {
             const row = s.kind === "row",
                 column = s.kind === "column";
@@ -363,7 +735,7 @@ export function scene(root, width, height, retained = null, previous = null) {
                           : 0;
                 if (row) dx = cursor;
                 if (column) dy = cursor;
-                visit(
+                const childPlan = visit(
                     child,
                     cx + dx - (p.scroll ? p.scrollX : 0),
                     cy + dy - (p.scroll ? p.scrollY : 0),
@@ -372,6 +744,11 @@ export function scene(root, width, height, retained = null, previous = null) {
                     clip,
                     childState,
                 );
+                if (!retained) {
+                    childPlans.push(childPlan);
+                    xs.push(sw, dx);
+                    ys.push(sh, dy);
+                }
                 const text =
                     childState.kind === "text" && textRecords.get(child);
                 if (text) {
@@ -400,12 +777,24 @@ export function scene(root, width, height, retained = null, previous = null) {
             scrollRecords.set(element, {
                 children: s.children.slice(),
             });
+        return retained
+            ? null
+            : layoutNode(
+                  element,
+                  s,
+                  childPlans,
+                  xs,
+                  ys,
+                  cw,
+                  ch,
+                  text ? text.records.length : 0,
+              );
     };
     try {
         if (root) {
             const s = state(root),
                 p = s.props;
-            visit(
+            layoutPlan = visit(
                 root,
                 0,
                 0,
@@ -442,6 +831,7 @@ export function scene(root, width, height, retained = null, previous = null) {
         structure,
         drawCount: count,
         packet,
+        layoutPlan,
     };
 }
 export function publishBounds(result) {

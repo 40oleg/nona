@@ -193,6 +193,33 @@ create new frames and never change earlier coordinates. The public `bounds`
 getter still returns only a fresh `{x, y, width, height}` copy, including for
 controls with private frame metadata. Failed candidates publish nothing.
 
+Normal layout also establishes a private geometry plan for subsequent native
+geometry observations. It folds only extents independent of available space and
+retains sizing rules for the other extents. A placement axis reuses the exact
+sizes and offsets calculated by normal layout when that axis is independent of
+available space, or when its available dimension is exactly unchanged. Otherwise
+the plan evaluates sizing, fill allocation, clamps, alignment and justification
+in the original floating-point order, including adding the summed padding to
+intrinsic extents. Reflow still materializes new bounds and inherited clips and
+re-records the scene before notifying listeners; it does not return old bounds.
+
+Full property, content and topology transactions replace the plan. Retained
+text edits can preserve it because their existing proof requires an unchanged
+line count for intrinsic height; numeric/fill height does not depend on text.
+Reflow reads current text spans, so relocated and added line records never use
+cached packet indices. Scroll offsets and native control state also come from
+current private state. Missing plan data uses the shared rule interpreter;
+root/child identity or command-count mismatch retains the full rebuild fallback.
+Candidate evaluation never changes the plan's cached arrays or earlier frames.
+Both construction and evaluation service GTK inside unbounded sizing, child and
+paint traversals. No ABI, ownership, rooting or collection behavior changes.
+The [geometry regressions](../tests/gui-render-service.test.ts) cover independent
+dimensions, fractional padding/clamp boundaries, property/root/same-count child
+changes, live control edits, scale/clip/scroll, snapshots and fallback against
+fresh layout. [Ordinary compiled comparisons](../tests/gui-packet.test.ts) also
+compare every packet byte with the original reflow interpreter. Native picking,
+pixel output and forced-GC deadline acceptance remain hosted checks.
+
 Ordinary full construction parses each text element's color once, omits
 intrinsic measurements superseded by fill/stretch allocation, and serializes a
 leaf's UTF-8 text/font span once. Distinct per-line native draws retain their
