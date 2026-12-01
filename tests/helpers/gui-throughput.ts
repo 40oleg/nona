@@ -57,7 +57,6 @@ export function guiThroughput(execPath = "/app/desktop") {
         __nonaIoLoop() {},
         spawn(command: string, args: string[]) {
             assert.equal(command, "/usr/bin/python3");
-            assert.match(args[2]!, /range\(900\)/);
             assert.match(args[2]!, /time\.sleep\(0\.1\)/);
             return {
                 stdout: {

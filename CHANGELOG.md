@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Keep the desktop example's real stdout child alive through reopen, pending
+  chooser disposal and drain at its unchanged flushed 100 ms cadence. Replace
+  its 900-record cutoff with owner-PID and broken-pipe exit safeguards, retaining
+  explicit termination/reaping and all original watchdogs and acceptance gates.
+  Add fast serial producer regressions
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Add a separate hosted full-lifecycle X11 forced-GC diagnostic after a canonical
   application deadline on PR #671, retaining the production ELF, workload,
   ownership checks and failed acceptance receipts. Keep all release limits

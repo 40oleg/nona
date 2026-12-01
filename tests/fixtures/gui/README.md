@@ -25,6 +25,19 @@ instrumentation. `no-display.mjs` checks failure without a display and `console.
 is the identical-source dependency/headless control for both compiler revisions.
 See [installation, commands and pending receipt status](../../../docs/gui.md).
 
+`test_desktop_producer.py` evaluates the sample's actual spawn arguments and runs
+its embedded Python producer in real subprocesses. Controlled sleep and parent
+identity let 905 actual flushed, sequential stdout records cross the former
+900-record cutoff in a fast serial check, then exercise parent loss. Separate
+checks cover loss before startup, broken pipe and explicit termination/reaping.
+The actual closed-reader pipe check runs on Linux; controlled `BrokenPipeError`
+coverage also runs on Windows. This display-free module belongs to the existing
+`test_desktop*.py` discovery and does not replace native desktop acceptance:
+
+```sh
+python3 -B -m unittest discover -s tests/fixtures/gui -p test_desktop_producer.py -v
+```
+
 Desktop geometry has three distinct sources. `layout.json` records retained
 intent and its device conversion. `control-native.json` records actual GTK
 `compute_bounds` queries of **both** interactive controls and each actual

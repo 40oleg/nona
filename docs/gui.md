@@ -184,6 +184,14 @@ success. An 80-second safety deadline sets a nonzero exit code. In acceptance
 mode (`NONA_GUI_ACCEPTANCE=1`) the fourth folder request disposes its parent while
 that request is pending; this mode is set only by the integration driver.
 
+The example's child emits flushed `service stdout N` records, numbered from zero,
+with a 100 ms sleep after each record. Its lifetime belongs to the application,
+with no record-count cutoff: it continues across window close/reopen, pending
+chooser disposal and the post-disposal drain until the owner explicitly
+terminates and reaps it. The child checks the spawning PID passed by the owner
+before each record and exits if its parent changes, including before startup.
+A broken stdout pipe also ends it without retrying or flushing again at shutdown.
+
 Local PNG/font paths resolve relative to the executable, not its working
 directory. Distribute the `gui-assets/` directory with the ELF. Its pinned Abel
 font includes its OFL license. See [asset limits and ownership](gui-elements.md)
@@ -2286,8 +2294,9 @@ Use the existing [desktop diagnostic](../tests/helpers/gui-service-trace.ts) for
 actual compiled packet durations, callback spans and native service intervals;
 it also records scalar-view construction. Hosted native latency measurements
 and the original X11/Wayland × 1×/2× × ordinary/forced-GC matrix remain required,
-including independent traces, the real 900-line child, timer/Promise progress,
-physical input/IME, eight-second receipts and the preceding scroll repair.
+including independent traces, the real 10 Hz child under application ownership,
+timer/Promise progress, physical input/IME, eight-second receipts and the
+preceding scroll repair.
 The sample, driver, original CI caps and all native/hosted gates remain unchanged.
 
 #### Genuine post-stdout scroll work (#664)

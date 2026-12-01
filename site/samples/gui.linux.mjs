@@ -301,10 +301,23 @@ guard(finish, "activate", finishDemo);
 window.setRoot(root).open();
 // A real child owns its stdout pipe; there are no simulated I/O callbacks.
 // Python is a demo dependency only, not part of the GUI runtime.
+// The owner stops it after the disposal drain; record count is not a lifetime.
+// Passing the owner PID also covers parent loss before Python starts running.
 const child = spawn("/usr/bin/python3", [
     "-u",
     "-c",
-    "import time\nfor i in range(900):\n print('service stdout %d' % i, flush=True)\n time.sleep(0.1)",
+    `import os, sys, time
+owner = int(sys.argv[1])
+i = 0
+try:
+ while os.getppid() == owner:
+  print('service stdout %d' % i, flush=True)
+  i += 1
+  time.sleep(0.1)
+except BrokenPipeError:
+ os._exit(0)
+`,
+    String(process.pid),
 ]);
 const logDecoder = new StringDecoder("utf8");
 let logs = [],
