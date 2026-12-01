@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add allocation, collection, survivor and lazy-sweep attribution to the separate
+  native GUI service diagnostic, with narrower real child-delivery, stream,
+  job-drain and text-redraw phases. Canonical controls acceptance is unchanged;
+  the integrated-head forced-GC failure remains unresolved pending causal hosted
+  evidence ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reuse certified GUI subtree draw spans across structural edits, with a bounded
   preceding-scene history and direct compact construction for new children.
   Relocate owned strings, reconcile live controls and preserve fresh-render

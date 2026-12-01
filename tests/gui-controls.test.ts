@@ -1662,6 +1662,7 @@ w.dispose();`;
                             join(diagnostic, "controls.service-schema.json"),
                             JSON.stringify({
                                 phases: probe.phases,
+                                costs: probe.costs,
                                 bytes: probe.bytes,
                                 capacity: probe.capacity,
                             }),

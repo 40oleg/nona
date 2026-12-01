@@ -34,6 +34,7 @@ writeFileSync(
         build: "service-diagnostic",
         gcStress: mode === "on",
         phases: probe.phases,
+        costs: probe.costs,
         bytes: probe.bytes,
         capacity: probe.capacity,
     }),

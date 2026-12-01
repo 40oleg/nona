@@ -48,6 +48,7 @@ for (const stress of [false, true]) {
     test(`GUI service diagnostic cross-links real fixture (GC stress ${stress})`, () => {
         const result = guiServiceProbe(stress, "/tmp/controls.service.bin");
         assert.equal(result.bytes, serviceTraceBytes);
+        assert.match(result.costs.scope, /nested spans overlap/);
         assert.equal(result.image[0], 0x7f);
         const fragments = result.program.fragments;
         const maps = fragments.filter((f) => f.name.endsWith(".maps"));
@@ -89,11 +90,44 @@ for (const stress of [false, true]) {
             "native.set-text",
             "managed.acceptControlState",
             "managed.deliverElementEvent",
+            "managed.renderText",
+            "managed.render",
+            "managed.textScenePacket",
+            "managed.properties",
+            "child.pipe-ready",
+            "child.sys-poll",
+            "child.sys-read",
+            "stream.queueReadable",
+            "stream.flowReadable",
+            "jobs.flush",
+            "buffer.from",
+            "process.build",
+            "builtin.array-map",
+            "builtin.array-sort",
         ])
             assert.ok(
                 Object.values(result.phases).includes(phase + ".enter"),
                 phase,
             );
+        for (const edge of ["enter", "exit"])
+            for (const metric of [
+                "allocations",
+                "collections",
+                "survivors",
+                "sweeps",
+            ])
+                assert.ok(
+                    Object.values(result.phases).includes(
+                        "timers.pollNetwork.cost." + edge + "." + metric,
+                    ),
+                    "missing cumulative cost: " + edge + " " + metric,
+                );
+        assert.ok(
+            !Object.values(result.phases).some((name) =>
+                name.startsWith("native.iteration.cost."),
+            ),
+            "GLib iterations must not generate four extra records per edge",
+        );
         for (const phase of [
             "input.control.generation-revision",
             "input.control.muted-kind",

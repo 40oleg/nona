@@ -19,6 +19,11 @@ import { TypedArrayLayout as T } from "../../src/runtime/typed-array.js";
 import { ArrayBufferLayout as AB } from "../../src/runtime/array-buffer.js";
 import { guiSystemCall } from "../../src/runtime/gui-abi.js";
 import { traceInput } from "./gui-input-trace.js";
+import {
+    countServiceCosts,
+    serviceCost,
+    serviceCostSchema,
+} from "./gui-service-cost.js";
 
 export const serviceTraceCapacity = 262144;
 export const serviceTraceBytes = 64 + serviceTraceCapacity * 32;
@@ -46,6 +51,7 @@ export function guiServiceProbe(
             linked,
         );
         const program = generate(ir, { gcStress, link: usage });
+        countServiceCosts(program);
         const targets: { target: string; name: string; kind?: string }[] = [];
         function select(target: string, name: string, kind?: string) {
             targets.push({ target, name, kind });
@@ -98,6 +104,87 @@ export function guiServiceProbe(
                 throw new Error("Ambiguous input phase " + name);
             select(matches[0]!.id, "managed." + name);
         }
+        function managedPhase(
+            script: string,
+            source: string,
+            start: string,
+            name: string,
+        ) {
+            const matches = ir.functions.filter(
+                (f) =>
+                    f.origin?.script === script &&
+                    source.slice(f.origin.start).startsWith(start),
+            );
+            if (matches.length !== 1)
+                throw new Error("Ambiguous managed cost phase " + name);
+            select(matches[0]!.id, name);
+        }
+        const guiSource = guiModuleSource("linux-x64"),
+            childSource = childProcessModuleSource("linux-x64");
+        for (const [start, name] of [
+            ["_render(", "managed.render"],
+            ["_renderText(", "managed.renderText"],
+            ["function captureEvent(", "managed.captureEvent"],
+            ["function deliverEvent(", "managed.deliverEvent"],
+        ])
+            managedPhase("nona:gui", guiSource, start!, name!);
+        for (const [script, file, start, name] of [
+            [
+                "nona:internal/gui-elements",
+                "gui-elements",
+                "function properties(",
+                "managed.properties",
+            ],
+            [
+                "nona:internal/gui-scene",
+                "gui-scene",
+                "function textScenePacket(",
+                "managed.textScenePacket",
+            ],
+        ])
+            managedPhase(
+                script!,
+                readFileSync("src/lib/modules/" + file + ".js", "utf8"),
+                start!,
+                name!,
+            );
+        for (const [start, name] of [
+            ["poll(targets,", "child.sys-poll"],
+            ["read(handle,", "child.sys-read"],
+            [
+                "function normalizeSpawnArguments(",
+                "child.normalizeSpawnArguments",
+            ],
+            ["function argumentMemory(", "child.argumentMemory"],
+        ])
+            managedPhase("node:child_process", childSource, start!, name!);
+        const pipeReady = ir.functions.filter(
+            (f) =>
+                f.origin?.script === "node:child_process" &&
+                f.origin.start >
+                    childSource.indexOf("function pipeReadable(") &&
+                f.origin.start <
+                    childSource.indexOf("function pipeWritable(") &&
+                childSource.slice(f.origin.start).startsWith("_ready("),
+        );
+        if (pipeReady.length !== 1)
+            throw new Error("Ambiguous pipe readiness phase");
+        select(pipeReady[0]!.id, "child.pipe-ready");
+        for (const [name, phase] of [
+            ["queueReadable", "stream.queueReadable"],
+            ["flowReadable", "stream.flowReadable"],
+            ["scheduleReadableWork", "stream.scheduleReadableWork"],
+            ["flush", "jobs.flush"],
+            ["from", "buffer.from"],
+            ["build", "process.build"],
+        ]) {
+            const matches = prelude.functions.filter((f) => f.name === name);
+            if (matches.length !== 1)
+                throw new Error("Ambiguous stream/job phase " + name);
+            select(matches[0]!.id.replace(/^js\./, "js.regexpVm."), phase!);
+        }
+        select("rt.arrayMap.fn.code", "builtin.array-map");
+        select("rt.arraySort.fn.code", "builtin.array-sort");
         // run(timer) is the declaration immediately preceding immediatePhase.
         const timerRun =
             prelude.functions[
@@ -125,12 +212,6 @@ export function guiServiceProbe(
                 ],
                 [file, fixtureSource, "(chunk) =>", "fixture.stdout"],
                 [
-                    "nona:gui",
-                    guiModuleSource("linux-x64"),
-                    "_render(",
-                    "managed.render",
-                ],
-                [
                     "node:string_decoder",
                     modulesStringDecoder,
                     "write(",
@@ -154,7 +235,6 @@ export function guiServiceProbe(
             for (const name of [
                 "scene",
                 "scenePacket",
-                "textScenePacket",
                 "copySceneRange",
                 "repeatSceneRecords",
             ]) {
@@ -289,6 +369,7 @@ export function guiServiceProbe(
         });
         const phases: Record<number, string> = {};
         const inputPhases = new Map<string, number>();
+        let nextCostPhase = 2000;
         // Retarget preexisting call sites and function pointers, including direct
         // entries. The wrappers preserve the original ABI and code identity guards.
         // Stack-map offsets describe return addresses in the original body, so
@@ -307,6 +388,23 @@ export function guiServiceProbe(
                 for (const fixup of fixups) fixup.target = wrapper;
                 phases[index * 2] = name + ".enter";
                 phases[index * 2 + 1] = name + ".exit";
+                // Only managed phase boundaries get cost snapshots; native GTK
+                // iteration/input markers retain their existing record volume.
+                const cost = !name.startsWith("native.");
+                const costPhases = new Map<string, number>();
+                if (cost)
+                    for (const edge of ["enter", "exit"])
+                        for (const metric of [
+                            "allocations",
+                            "collections",
+                            "survivors",
+                            "sweeps",
+                        ]) {
+                            const key = edge + "." + metric,
+                                phase = nextCostPhase++;
+                            costPhases.set(key, phase);
+                            phases[phase] = name + ".cost." + key;
+                        }
                 b.fn(wrapper, 136, (a) => {
                     for (const [i, reg] of ["rcx", "rdx", "r8", "r9"].entries())
                         a.store(slot(48 + i * 8), reg as "rcx");
@@ -326,6 +424,33 @@ export function guiServiceProbe(
                         a.mov("rcx", phase);
                         a.call("service.record");
                     };
+                    const snapshot = (edge: string) => {
+                        if (!cost) return;
+                        for (const [metric, first, second] of [
+                            [
+                                "allocations",
+                                serviceCost.allocations,
+                                serviceCost.bytes,
+                            ],
+                            [
+                                "collections",
+                                "rt.gcEpoch",
+                                serviceCost.collectionTicks,
+                            ],
+                            ["survivors", "rt.markedBlocks", "rt.markedBytes"],
+                            [
+                                "sweeps",
+                                serviceCost.sweeps,
+                                serviceCost.sweepTicks,
+                            ],
+                        ]) {
+                            a.mov("rcx", costPhases.get(edge + "." + metric)!);
+                            a.load("rdx", { rip: first! });
+                            a.load("r8", { rip: second! });
+                            a.call("service.record");
+                        }
+                    };
+                    snapshot("enter");
                     traceInput(a, kind, "enter", inputRecord);
                     a.mov("rdx", 0);
                     a.mov("r8", 0);
@@ -363,6 +488,7 @@ export function guiServiceProbe(
                         a.shr("rdx", 32);
                     }
                     a.call("service.record");
+                    snapshot("exit");
                     a.load("rax", slot(80));
                     a.movsd("xmm0", slot(88));
                 });
@@ -372,6 +498,7 @@ export function guiServiceProbe(
             image: linkLinux(program),
             program, // Retain relocations for display-free stack-map checks.
             phases,
+            costs: serviceCostSchema,
             bytes: serviceTraceBytes,
             capacity: serviceTraceCapacity,
         };

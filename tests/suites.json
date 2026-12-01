@@ -14,6 +14,7 @@
                 "gui-input-trace",
                 "gui-packet",
                 "gui-poll-bookkeeping",
+                "gui-service-cost",
                 "gui-service-trace",
                 "gui-render-service",
                 "gui-text-redraw",

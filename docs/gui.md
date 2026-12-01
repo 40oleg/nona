@@ -2731,6 +2731,101 @@ ordinary replay records zero collections across all eleven intervals. The fixtur
 thresholds and zero-collection checks for all eleven intervals remain unchanged. These
 ordinary checks establish correctness and work bounds, not forced-GC latency.
 
+### Integrated controls failure and allocator attribution
+
+The original [integrated `e5d9bcdf` bridge job](https://github.com/40oleg/nona/actions/runs/46619015864/job/142543517493),
+artifact `15472168150`, passed 188/189 with zero skips. Both ordinary controls
+processes completed all four chooser outcomes. Canonical forced-GC PID 4494
+failed the **initial complete accessibility snapshot**, +2.374 s after readiness:
+52 requests issued, `GetAll` timed out after 869 ms against its 800 ms limit,
+and concurrent outstanding calls were cancelled. The application remained alive,
+with first child data and its second completed redraw. The separate diagnostic
+PID 4622 completed that tree, physical keyboard/IME/input and the third chooser
+outcome. Its unchanged application watchdog exited 91 while the driver located
+the fourth button, +81.371 s after readiness. Its 9,101 markers have zero drops.
+These are different processes and different failure stages.
+
+The [successful `b1149d6a` bridge job](https://github.com/40oleg/nona/actions/runs/46583322701/job/142423033016),
+artifact `15456048510`, reached fourth progress at +60.28 s canonical and
++58.67 s diagnostic. Both jobs used the same Ubuntu image version, on different
+runners. Integrated-head open/process/spawn phases show broad roughly 1.5× wall
+differences; across 91 comparable bridge tests whose baseline duration was at
+least 500 ms, the median duration ratio is 1.30. This does not establish an e5
+code regression. After diagnostic readiness, the inclusive phase averages were:
+
+| Phase                                      |   b114 |      e5 |
+| ------------------------------------------ | -----: | ------: |
+| `timers.pollNetwork`                       | 785 ms | 1220 ms |
+| Child ready dispatch                       | 162 ms |  253 ms |
+| Child polling                              |  67 ms |  100 ms |
+| GUI polling                                |  69 ms |  112 ms |
+| Real background callback, including redraw | 172 ms |  262 ms |
+
+These spans overlap and must not be added. Native GLib iteration is short;
+early `pollNetwork`/`runReady`, nonempty stdout delivery, GUI polling and real
+background work all consume time. The original trace cannot distinguish their
+managed operations from allocator/collector cost.
+
+Short serial Windows x64 ordinary CPU probes compared the same five native
+controls, retained seven-element tree, listener registrations and repeated real
+`Background 1` through `Background 12` text inputs. GTK calls were doubled.
+Both heads allocate 25 blocks for the first text update and 286 for updates
+2–12; the empty measurement allocates zero. A separate short live-child probe
+retained the complete controls fixture's timers, Promise jobs, chooser callbacks
+and 80-second watchdog. Only its OS child command was adapted to a hidden host
+Node process producing actual `tick\n` stdout every 50 ms, with a separate
+260 ms probe stop. Environment inputs were identical. An explicit ordinary
+collection **at readiness**, before timer dispatch, measured 10,952 marked blocks
+and 1,463,952 charged bytes at b114 versus 10,986 and 1,470,192 at e5: +34 blocks,
++6,240 bytes (0.43%). This is a survivor census, not a difference of allocation
+counts. Later child deliveries differed and are not a comparable input interval.
+These probes neither reproduce Linux physical service nor explain its wall-time
+ratio. A private relocation-helper split saved only three allocations per
+redraw and added six persistent blocks; it was not adopted as a causal repair.
+
+The [separate service diagnostic](../tests/helpers/gui-service-trace.ts) now
+attributes real production work without changing the application. It brackets
+lazy process initialization, Linux system polling/read, pipe readiness, `Buffer.from`, array map/sort,
+readable queue/flow/scheduling, tick/Promise flushing, property validation, input
+capture/delivery and retained text rendering. The unchanged full application
+and controls fixtures still provide the live workload; no no-data surrogate
+replaces their startup, bursts, input, modal ownership or four chooser lifecycle.
+
+Each managed phase edge adds four scalar records named
+`<phase>.cost.<enter|exit>.<metric>`. Their `arg`/`detail` fields are documented
+in the separate `service-schema.json`'s `costs` object:
+
+| Metric        | `arg`                                     | `detail`                                            |
+| ------------- | ----------------------------------------- | --------------------------------------------------- |
+| `allocations` | cumulative completed allocations          | cumulative charged bytes, including aligned headers |
+| `collections` | GC epoch                                  | cumulative completed collection nanoseconds         |
+| `survivors`   | last completed collection's marked blocks | its marked bytes                                    |
+| `sweeps`      | cumulative lazy class sweep calls         | cumulative lazy class sweep nanoseconds             |
+
+Subtract matching edges on the same process; use the narrower nested phases to
+attribute work, never sum parent and child costs. Survivor fields describe the
+**last completed collection**, not a fresh census at every edge. Collection and
+sweep durations are inclusive native measurements. An unmatched entry remains
+incomplete; no exit or missed reply is synthesized. The fixed 262,144-record
+capture and overflow reporting remain in place. Additional records can fill the
+capture sooner; inspect drops and treat its final boundary as censored. Allocations add scalar counters,
+with no per-allocation timestamps or records. Only collection and lazy sweeping
+get two native monotonic clock reads; snapshots invoke no JavaScript, allocation,
+GTK service or collection. Native iteration/input markers receive no extra
+cost records. Raw fallback is counted once, including recycled allocations.
+
+Focused verification covers exact native allocation counts/charged bytes across
+small/raw/large/recycled paths and ordinary collection, clock/sweep progress,
+unchanged stack-map bases and direct/function-pointer wrappers for both linked
+GC policies, and lossless decoding of incomplete cost phases. The existing
+ordinary complete desktop replay still passes all eleven allocation bounds,
+all eleven zero-collection assertions and all ten exact packet receipts.
+No production repair is claimed: Linux allocator/phase attribution, the earliest
+complete snapshot and sustained four-chooser acceptance still need hosted
+evidence. No full, physical or forced-GC executable validation was run locally.
+The canonical compiler/receipt, drivers, scenarios, timers, deadlines, per-RPC
+limits, physical input/IME, completeness, ownership and GC policy are unchanged.
+
 Issue #664 acceptance criteria remain open until their native receipts pass:
 
 - [ ] The documented command builds a Linux ELF that opens a native window, lays

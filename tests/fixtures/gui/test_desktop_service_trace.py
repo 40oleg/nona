@@ -38,6 +38,25 @@ def records(destination, stem="controls"):
 
 
 class ServiceTrace(unittest.TestCase):
+    def test_cost_counters_round_trip_without_a_completed_phase(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory)
+            phases = dict(PHASES, **{"2000": "timers.pollNetwork.cost.enter.allocations",
+                                     "2001": "timers.pollNetwork.cost.enter.collections"})
+            (destination / "controls.service-schema.json").write_text(
+                json.dumps(dict(phases=phases)), encoding="utf-8")
+            with capture(destination):
+                with (destination / "controls.service.bin").open("r+b") as output:
+                    output.write(struct.pack("<QQ", 2, 0))
+                    output.seek(64)
+                    output.write(struct.pack("<QQqq", 100000000, 2000, 501, 123456))
+                    output.write(struct.pack("<QQqq", 100000001, 2001, 437, 98123456789))
+            result = json.loads((destination / "controls.service.json").read_text(encoding="utf-8"))
+            self.assertEqual(result["capture_status"], "captured")
+            self.assertEqual([(e["phase"], e["arg"], e["detail"]) for e in result["events"]],
+                             [(phases["2000"], 501, 123456), (phases["2001"], 437, 98123456789)])
+            self.assertEqual(result["polls"], [])
+
     def failed_desktop_event(self, destination, *, description="resize to 820x700",
                              diagnostic=True, scheduled=(), exited_at=None,
                              collection_error=None, receipt_error=False, outer_seconds=None,
