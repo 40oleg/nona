@@ -2797,6 +2797,47 @@ Startup-inclusive counters are not isolated collection measurements.
 This CPU replay replaces the OS child/GTK edges; its root graph and operation
 counts do not measure Linux's physical per-collection latency.
 
+The subsequent whole-collection comparison uses the unchanged compiled capture
+scaffolding against `8606473c`, which already contains the property-chain repair.
+Its fresh baseline and candidate both retain 8,714 blocks / 1,161,040 bytes;
+the saved 8,712 / 1,160,912 receipt above is not substituted for this baseline.
+Immediately adjacent counters around one ordinary collection, including the
+exact-header lookup, class selection and sweep helpers, measure
+1,439,253→1,313,687 executed assembler API operations (8.7% fewer). General
+lookups fall 7,682→3,821; 3,861 exact-payload lookups replace them. Pointer-mark
+attempts, object/property/environment trace counts, survivor accounting and
+weak-key wakes are unchanged. Sweep/preparation helper bodies, including
+`classOf`, `largeUnmapPages`, `pageMapRemove` and `releaseLarge`, account for
+3,325 operations on both sides. The last three contribute 89 of that subtotal.
+Ordinary small-cell sweeping
+remains lazy, with no `sweepClass` call in this sample. The collection's own body
+is counted in the total, not in that helper subtotal. Address-hash probes can
+vary between processes; these totals come from the expanded paired capture.
+These counters exclude generated prologues/epilogues and host implementation
+work; they are not CPU instruction or elapsed-time counts.
+
+The initial lookup profile found single-probe hits, 87 interior references,
+and strong page locality (98.6% simulated hits for 64 direct-mapped entries).
+A bounded hint-table candidate nevertheless failed the timing control and was
+discarded. The retained repair instead uses the exact Object/Symbol payload
+guarantee in [runtime memory](runtime-memory.md), keeps general interior lookup,
+and rejects common non-pointer tags early. A 64-call boundary sample costs
+57→29 operations per exact small-cell lookup; null/static page-map misses remain
+24 operations, with unchanged probing through collisions and tombstones.
+Selecting Object/Symbol adds a three-operation tag test; miss-heavy tagged
+workloads need not improve. No negative lookup or mutable metadata is cached.
+
+Uninstrumented Windows timing uses two ten-collection sequences in one process
+per sequence, with baseline/candidate order reversed in the second. Each sequence
+discards its first two calls as warm-up and balances the remaining eight calls
+in ABBA order. QPC brackets the complete `rt.collect`, including weak pruning,
+large sweep and sweep preparation. Warm medians are 127.55→116.9 µs and
+121.3→113.65 µs (8.4% and 6.3%); the pooled median is 124→115 µs (7.3%).
+Ranges are 116.7–140.6 µs and 107.6–154.9 µs respectively. Every collection
+within each process marks the same graph; the timing scaffold retains 8,714
+blocks / 1,161,104 bytes. This bounded ordinary sample supports a shared
+collector improvement, not a forced-sweep or physical desktop deadline result.
+
 The [focused checks](../tests/gui-first-settings.test.ts) compare every compiled
 scene/control receipt with an independent ordinary result, retain old submitted
 packets, and compare survivor accounting with the original collector. Existing

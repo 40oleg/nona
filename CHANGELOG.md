@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Reduce whole-collection work by resolving exact tagged Object/Symbol payloads
+  without interior-pointer division and rejecting common non-pointer roots early.
+  Preserve general interior lookup, current page-map membership, survivor
+  accounting and weak-key notifications; add focused tag, alias and reuse checks.
+  Physical desktop validation remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Reduce repeated collection work during the native desktop's first Settings
   presentation by tracing dictionary property chains directly, with checked
   mapping boundaries and unchanged collection policy, roots and survivor accounting.

@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createAssembler } from "../src/backend/machine/context.js";
+import {
+    createAssembler,
+    currentNativeTarget,
+} from "../src/backend/machine/context.js";
 import { Assembler } from "../src/backend/x64/assembler.js";
 import { linkHost } from "./helpers/program.js";
 import { emitRuntime } from "../src/runtime/index.js";
@@ -86,10 +89,11 @@ function blockAt(
     pointerSlot: number,
     offset: number,
     found = true,
+    lookup = "rt.blockOf",
 ): void {
     a.load("rcx", { base: "rsp", disp: pointerSlot });
     a.add("rcx", offset);
-    a.call("rt.blockOf");
+    a.call(lookup);
     if (found) {
         a.load("r10", { base: "rsp", disp: pointerSlot });
         a.sub("r10", H.size);
@@ -97,6 +101,179 @@ function blockAt(
     } else a.cmp("rax", 0);
     a.jcc("ne", "test.fail");
 }
+
+function countRuntimeOperations(
+    nameToCount: string,
+    body: (a: Assembler) => void,
+): void {
+    const raw = RuntimeBuilder.prototype.raw;
+    const fn = RuntimeBuilder.prototype.fn;
+    const instrument =
+        (name: string, body: (a: Assembler) => void) => (a: Assembler) => {
+            if (name !== nameToCount) return body(a);
+            let emitting = false;
+            const skip = new Set([
+                "unique",
+                "label",
+                "finish",
+                "listInstructions",
+            ]);
+            body(
+                new Proxy(a, {
+                    get(target, key) {
+                        const value = Reflect.get(target, key);
+                        if (typeof value !== "function") return value;
+                        return (...args: unknown[]) => {
+                            if (emitting || skip.has(String(key)))
+                                return value.apply(target, args);
+                            emitting = true;
+                            a.emit([0x9c]);
+                            a.incrementMemory({
+                                rip: "test.roots",
+                                addend: 24,
+                            });
+                            a.emit([0x9d]);
+                            const result = value.apply(target, args);
+                            emitting = false;
+                            return result;
+                        };
+                    },
+                }),
+            );
+        };
+    RuntimeBuilder.prototype.raw = function (name, body) {
+        return raw.call(this, name, instrument(name, body));
+    };
+    RuntimeBuilder.prototype.fn = function (name, size, body) {
+        return fn.call(this, name, size, instrument(name, body));
+    };
+    try {
+        native(body);
+    } finally {
+        RuntimeBuilder.prototype.raw = raw;
+        RuntimeBuilder.prototype.fn = fn;
+    }
+}
+
+// Counting preserves flags with x64 opcodes. The correctness tests below run
+// on every native target, independently of these architecture-specific budgets.
+const x64OperationCounts = {
+    skip: currentNativeTarget()?.endsWith("-x64")
+        ? false
+        : "x64 flag-preserving operation counters",
+};
+
+test(
+    "object and symbol root dispatch avoids general interior resolution",
+    x64OperationCounts,
+    () => {
+        countRuntimeOperations("rt.blockOf", (a) => {
+            a.mov("rcx", 200);
+            a.call("rt.alloc");
+            a.store({ rip: "test.roots", addend: 8 }, "rax");
+            a.mov("rax", 0);
+            a.store({ rip: "test.roots", addend: 24 }, "rax");
+            for (const tag of [5, 6]) {
+                a.mov("rax", tag);
+                a.store({ rip: "test.roots" }, "rax");
+                for (let i = 0; i < 64; i++) {
+                    a.lea("rcx", { rip: "test.roots" });
+                    a.call("rt.gcMarkValue");
+                }
+            }
+            a.load("rax", { rip: "test.roots", addend: 24 });
+            a.cmp("rax", 1000);
+            a.jcc("a", "test.fail");
+        });
+    },
+);
+
+test(
+    "tagged root dispatch rejects common non-pointers without testing every pointer kind",
+    x64OperationCounts,
+    () => {
+        countRuntimeOperations("rt.gcMarkValue", (a) => {
+            for (const tag of [0, 3]) {
+                a.mov("rax", tag);
+                a.store({ rip: "test.roots" }, "rax");
+                a.mov("rax", 0);
+                a.store({ rip: "test.roots", addend: 24 }, "rax");
+                for (let i = 0; i < 64; i++) {
+                    a.lea("rcx", { rip: "test.roots" });
+                    a.call("rt.gcMarkValue");
+                }
+                a.load("rax", { rip: "test.roots", addend: 24 });
+                a.cmp("rax", 300);
+                a.jcc("a", "test.fail");
+            }
+        });
+    },
+);
+
+test("tag boundaries retain only pointer Values across ordinary collections", () =>
+    native((a) => {
+        for (const tag of [0, 1, 2, 3, 4, 5, 6, 7, 8, 253, CellTag, 255]) {
+            a.mov("rcx", 64);
+            a.call("rt.alloc");
+            a.store({ rip: "test.roots", addend: 8 }, "rax");
+            a.mov("rax", tag);
+            a.store({ rip: "test.roots" }, "rax");
+            a.call("rt.collect");
+            equal(a, "rt.blocks", [4, 5, 6, 7, CellTag].includes(tag) ? 1 : 0);
+        }
+    }));
+
+test("exact tagged payload lookup preserves interior aliases, epochs, free cells and mapping growth", () =>
+    native((a) => {
+        for (const bytes of [200, 65400, 150000]) {
+            a.mov("rcx", bytes);
+            a.call("rt.alloc");
+            a.store({ base: "rsp", disp: 40 }, "rax");
+            a.mov("r10", HeapKind.object);
+            a.store({ base: "rax", disp: H.kind - H.size }, "r10");
+            a.store({ rip: "test.roots", addend: 8 }, "rax");
+            a.add("rax", bytes - 16);
+            a.store({ rip: "test.roots", addend: 24 }, "rax");
+            a.mov("rax", 5);
+            a.store({ rip: "test.roots" }, "rax");
+            a.mov("rax", 4);
+            a.store({ rip: "test.roots", addend: 16 }, "rax");
+            blockAt(a, 40, 0, true, "rt.exactHeader");
+            // Grow the table after an exact lookup. The allocation is garbage;
+            // the two differently typed roots must still identify one survivor.
+            a.mov("rcx", 3 << 20);
+            a.call("rt.alloc");
+            for (let epoch = 0; epoch < 2; epoch++) {
+                a.call("rt.collect");
+                equal(a, "rt.blocks", 1);
+                blockAt(a, 40, 0, true, "rt.exactHeader");
+                blockAt(a, 40, bytes - 16);
+            }
+            // Keep only the interior string reference, then release both.
+            a.mov("rax", 0);
+            a.store({ rip: "test.roots" }, "rax");
+            a.call("rt.collect");
+            equal(a, "rt.blocks", 1);
+            a.mov("rax", 0);
+            a.store({ rip: "test.roots", addend: 16 }, "rax");
+            a.mov("rax", 1);
+            a.store({ rip: "rt.gcPoison" }, "rax");
+            a.call("rt.collect");
+            equal(a, "rt.blocks", 0);
+            blockAt(a, 40, 0, false, "rt.exactHeader");
+            a.mov("rcx", bytes);
+            a.call("rt.alloc");
+            a.store({ base: "rsp", disp: 40 }, "rax");
+            blockAt(a, 40, 0, true, "rt.exactHeader");
+        }
+        for (const pointer of [null, "test.roots", "rt.objectPrototype"]) {
+            if (pointer) a.lea("rcx", { rip: pointer });
+            else a.mov("rcx", 0);
+            a.call("rt.exactHeader");
+            a.cmp("rax", 0);
+            a.jcc("ne", "test.fail");
+        }
+    }));
 
 test("block lookup accepts only requested payload bytes across cell and mapping sizes (#646)", () =>
     native((a) => {
