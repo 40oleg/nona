@@ -45,32 +45,66 @@ settings or the existing fail-open Test262 selector.
 
 The [Pages workflow](../.github/workflows/pages.yml) checks the actual built
 `site/.vitepress/dist/**/*.html` with `lycheeverse/lychee-action@v2`, pinned to
-Lychee **v0.24.2**. Both passes use identical flags: the existing six exclusions,
-base URL, accepted `200..=299,429` statuses, five retries, ten-second retry wait
-and two requests per host. Checkout and token permissions stay unchanged.
+Lychee **v0.24.2**. The initial action installs the binary; the helper uses that
+same binary for recovery. One production argument vector supplies every pass:
+the complete HTML glob, existing six exclusions, base URL, accepted
+`200..=299,429` statuses, five internal retries, ten-second retry wait and two
+requests per host. Every invocation receives the same GitHub token; checkout
+and token permissions stay unchanged.
 
 The [helper](../scripts/pages-link-check.mjs) rejects a pre-existing
 `.lycheecache` and creates a job-private report directory under `RUNNER_TEMP`.
 Never restore or share the cache, including between rerun attempts. The pinned
 [Lychee cache](https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee-bin/src/cache.rs)
-discards failures, so replay makes real HTTP requests for failed URLs and reuses
-only this job's successful checks. The workflow does not change the built site
-between passes or use reported URLs in shell code.
+discards failures, so each replay makes real HTTP requests for unresolved URLs
+and reuses successes verified earlier in this job, including earlier replays.
+Accepted 429 responses do not reload as cached successes and are checked again.
+The helper never edits, clears or restores the cache. The workflow does not
+rebuild or change the site between passes; subprocesses receive argument arrays,
+never shell commands or inputs constructed from reported URLs.
 
-The helper sanity-checks the exit code, outcome counters and failure maps.
-Only HTTP **502/503/504** failures without hard failures permit one **30-second**
-wait and a full-site replay. Success requires exit 0 and a valid nonempty report
-from the first pass or replay. Hard/mixed failures, persistent 5xx, invalid or
-missing required output and checker errors fail before publication; cancellation
-stops subsequent checks. Normal workflow step failure propagation enforces this.
+The helper validates the first report and every subsequent report: exit code,
+nonempty occurrence total, outcome counters and per-source failure maps. Map
+entries are sets and can represent multiple failed occurrences; they need not
+equal the failure counters. Every replay must report the same full-site
+occurrence total as the initial pass.
+The pinned outcome counters must account for every occurrence; cached results
+are already included in those outcomes, while redirect and remap counts overlap
+them ([Lychee's counter implementation](https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee-bin/src/formatters/stats/response.rs)).
 
-The always-run `pages-link-check-<run>-<attempt>` artifact keeps `first.json` and,
-when replayed, `retry.json`; action logs and helper summaries explain the result.
+Only valid HTTP **502/503/504** failures without hard failures permit another
+full-site pass. There are at most **five recovery passes** after the initial
+check (six checks in total), preceded by waits of **30, 60, 120, 120 and 120
+seconds**. One **ten-minute monotonic recovery deadline**, starting when the
+helper begins validating the initial report, covers all waits and subprocess
+execution. Each wait and active checker is bounded by the remaining budget;
+the checker is terminated and reaped when that budget expires. The initial
+action's check is outside this recovery budget.
+
+Success requires a real Lychee exit 0 and a valid nonempty full-site report in
+this same job. Success, permanent/mixed failures, malformed, missing or
+contradictory reports, changed occurrence totals, unexpected exits and spawn
+errors stop recovery immediately. Exhausting either limit fails validation.
+Cancellation interrupts waits and terminates/reaps the active checker before
+exiting, with no subsequent pass. Publication stays downstream of successful
+validation through normal workflow step failure propagation.
+
+The always-run `pages-link-check-<run>-<attempt>` artifact keeps `first.json` and
+uniquely numbered `retry-1.json` through `retry-5.json` for passes performed,
+including failed or partial reports when produced. Earlier reports are never
+overwritten. Logs and the helper's job summary record attempts (including the
+initial check), elapsed recovery time and the final reason.
 The [focused tests](../tests/pages-link-check.test.ts) include a real pinned-binary
-loopback check with production flags, fresh/cache hits, recovered/persistent 5xx
-and hard/mixed 404s. Pages enables it with `PAGES_LINK_CHECK_LYCHEE=lychee`.
+loopback checks with production flags, more than one transient pass, staggered
+recovery retaining earlier successes, persistent 5xx exhausting all five passes,
+and hard/mixed 404s. Subprocess fixtures cover later failures, invalid reports,
+deadline exhaustion, cancellation and checker errors. Pages enables the real
+checks with `PAGES_LINK_CHECK_LYCHEE=lychee`.
 Local checks use concurrency 1; full Pages/CI and independent review of the exact
 current head remain mandatory before merge (`full-ci` must precede the push).
+Verify the retained hosted reports have unchanged full-site occurrence totals
+and the final report accompanies an actual successful Lychee verdict. Local
+fixtures alone do not establish successful hosted Pages validation.
 
 ## Release PR heads and integration
 

@@ -75,45 +75,13 @@ jobs:
                   jobSummary: false
                   # The next step permits only a valid temporary HTTP failure.
                   fail: false
-                  # The final exclusion is a valid Deno article that
-                  # intermittently returns HTTP 500 to link checkers.
-                  args: &pages-link-args >-
-                      --no-progress --accept 200..=299,429 --max-retries 5 --retry-wait-time 10
-                      --host-concurrency 2
-                      --cache
-                      --base-url https://40oleg.github.io/
-                      --exclude '^https://github\.com/40oleg/nona/(blob|tree|edit)/'
-                      --exclude '^https?://localhost'
-                      --exclude '^https://40oleg\.github\.io/'
-                      --exclude '^https://nodejs\.org/(api|docs)/'
-                      --exclude '^https://blog\.platformatic\.dev/'
-                      --exclude '^https://deno\.com/blog/aws-lambda-coldstart-benchmarks$'
-                      'site/.vitepress/dist/**/*.html'
-            - name: Require a valid first pass or temporary upstream failure
-              id: links-retry
-              run: node scripts/pages-link-check.mjs first
+                  args: ${{ steps.links-init.outputs.args }}
+            - name: Validate full-site verdict with bounded successive recovery
+              run: node scripts/pages-link-check.mjs recover
               env:
                   LINK_REPORT_DIR: ${{ steps.links-init.outputs.directory }}
                   LYCHEE_EXIT_CODE: ${{ steps.links-first.outputs.exit_code }}
-            - name: Wait once for upstream recovery
-              if: steps.links-retry.outputs.retry == 'true'
-              run: sleep 30
-            - name: Replay complete external-link check with job-private successes
-              id: links-replay
-              if: steps.links-retry.outputs.retry == 'true'
-              uses: lycheeverse/lychee-action@v2
-              with:
-                  lycheeVersion: v0.24.2
-                  format: json
-                  output: ${{ steps.links-init.outputs.directory }}/retry.json
-                  jobSummary: false
-                  args: *pages-link-args
-            - name: Require a valid complete replay report
-              if: steps.links-retry.outputs.retry == 'true'
-              run: node scripts/pages-link-check.mjs retry
-              env:
-                  LINK_REPORT_DIR: ${{ steps.links-init.outputs.directory }}
-                  LYCHEE_EXIT_CODE: ${{ steps.links-replay.outputs.exit_code }}
+                  GITHUB_TOKEN: ${{ github.token }}
             - name: Test link gate and real pinned Lychee cache replay
               run: node --test --test-concurrency=1 tests/pages-link-check.test.ts
               env:

@@ -15,6 +15,13 @@
   forced-GC physical readiness, resize and page deadlines remain hosted
   acceptance requirements ([#664](https://github.com/40oleg/nona/issues/664)).
 
+- Recover repeated temporary Pages link failures with up to five delayed
+  full-site Lychee passes within a ten-minute recovery deadline, retaining
+  verified same-job successes and every report. Require matching occurrence
+  totals and a genuine successful verdict; propagate cancellation, invalid
+  reports, hard failures and exhausted recovery limits.
+  ([#685](https://github.com/40oleg/nona/issues/685))
+
 - Reduce complete GUI full-render work by reusing exactly matching immutable
   layout rules, copying checked encoded payload spans and materializing multiline
   style records once per leaf. Preserve first resize, native controls, service
