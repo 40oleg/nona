@@ -630,7 +630,7 @@ Three independent X11 1× diagnostic runs completed the full forced-GC lifecycle
 with matching canonical/diagnostic ELF hashes and zero exits. Their application
 watchdog intervals were 90.072–155.629 seconds and outer waits 107.509–186.336
 seconds; every individual observation fit its original limit. The
-[third hosted artifact](https://github.com/40oleg/nona/actions/runs/46746312997/artifacts/15541807524)
+[third hosted artifact](https://github.com/40oleg/nona/issues/664#issuecomment-7327572237)
 retains one complete receipt. These measurements do not establish an aggregate
 stress budget: bounded same-binary X11 2× and both Wayland scale results,
 including the live Wayland transition, remain necessary. The canonical
