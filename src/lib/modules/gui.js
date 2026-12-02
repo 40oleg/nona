@@ -614,7 +614,11 @@ export class Window {
                 textScenePacket(this._scene, this._scenePacket, element, props);
         if (!candidate) {
             invalidateLayout(state(element));
-            this._render();
+            // Detached elements retain their owner for disposal, but they do
+            // not affect the current recording. Invalidate the detached layout
+            // so reattaching cannot reuse stale sizing or paint.
+            if (!this._scene || this._scene.structure.has(element))
+                this._render();
             return;
         }
         serviceScene();

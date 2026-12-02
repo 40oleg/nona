@@ -62,7 +62,13 @@ check(()=>page.setChildren([branch]));
 if(state(entry).epoch<=focusedEpoch)throw Error('reattachment epoch');
 check(()=>text.update({text:'long'.repeat(50)+'\\nend'}));
 check(()=>page.setChildren([unvisited]));
-check(()=>text.update({text:'hidden edit\\n🐈'}));
+check(()=>{
+ const packet=window._scenePacket,scene=window._scene,spare=window._spareScene;
+ text.update({text:'hidden edit\\n🐈'});
+ if(window._scenePacket!==packet||window._scene!==scene||window._spareScene!==spare)throw Error('detached text repainted the live scene');
+});
+check(()=>page.setChildren([branch]));
+check(()=>page.setChildren([unvisited]));
 check(()=>shape.update({commands:[{op:'circle',x:4,y:5,radius:3,color:'#f00fff'}]}));
 check(()=>page.setChildren([branch]));
 check(()=>{acceptControlState(entry,{code:5,text:'native 🐈'});acceptControlState(toggle,{code:6,value:1});page.setChildren([branch]);});
@@ -106,7 +112,7 @@ test("GUI structural spans match fresh construction through cold navigation and 
             return 0;
         },
     });
-    assert.deepEqual(output, ["structural 29"]);
+    assert.deepEqual(output, ["structural 31"]);
 });
 
 test(
@@ -118,7 +124,7 @@ test(
         );
         assert.equal(result.error, undefined);
         assert.equal(result.status, 0, result.stderr + result.stdout);
-        assert.equal(result.stdout, "structural 29\n");
+        assert.equal(result.stdout, "structural 31\n");
     },
 );
 

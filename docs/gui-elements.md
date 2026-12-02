@@ -251,7 +251,10 @@ child-array identities, and the subtree root has exactly the same allocation
 and inherited clip. General property/tree edits invalidate the element and its
 private ancestors, including detached edits and rollback. Version exhaustion
 disables reuse rather than wrapping. Successful proven text/scroll edits keep
-those certificates; their full-layout fallbacks invalidate before construction.
+those certificates. When viewport geometry is current, the text fallback checks
+membership in the committed topology. Detached text invalidates its private
+ancestor certificates for reattachment and keeps the current recording and its
+history. An attached element still retries full rendering when required.
 Successful retained text/scroll overrides are recorded
 separately from immutable published metadata. Full success archives that override
 map and starts an independent current map; failure changes neither map. The
