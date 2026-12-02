@@ -29,6 +29,119 @@ const cString = fragment(
     "function setPointer(",
 );
 
+test("desktop sample captures a real observation at a live scale callback", () => {
+    type Event = { type: string; scaleFactor?: number };
+    let notify: (event: Event) => void = () => {
+        throw new Error("sample window callback was not installed");
+    };
+    let observations = 0;
+    const scheduledReopens: { callback(): void; delay: number }[] = [];
+    const log: [string, any][] = [];
+    const firstSurface = {
+        slot: 0,
+        session: 1,
+        surface: "0:owned",
+        mapped: true,
+        backend: "GdkWaylandDisplay",
+        width: 848,
+        height: 729,
+        scaleFactor: 2,
+        frame: 250,
+        presentationTime: 342384944,
+        complete: true,
+    };
+    const reopenedSurface = {
+        ...firstSurface,
+        session: 2,
+        surface: "0:reopened",
+        frame: 4,
+        presentationTime: 342440000,
+    };
+    let surface = firstSurface;
+    const bounds = { x: 1, y: 2, width: 3, height: 4 };
+    class SampleWindow {
+        constructor(options: { onEvent(event: Event): void }) {
+            notify = options.onEvent;
+        }
+        open() {
+            surface = { ...reopenedSurface, scaleFactor: 1 };
+            log.push(["native open", surface.session]);
+        }
+        inspectSurface() {
+            observations++;
+            log.push(["native observation", surface.frame]);
+            return { ...surface };
+        }
+    }
+    const sample = fragment(
+        "site/samples/gui.linux.mjs",
+        "function scrollLog()",
+        'guard(run, "activate", activate);',
+    );
+    runInNewContext(sample, {
+        Window: SampleWindow,
+        trace: (type: string, detail: unknown) => log.push([type, detail]),
+        session: 1,
+        setTimeout(callback: () => void, delay: number) {
+            scheduledReopens.push({ callback, delay });
+        },
+        input: { bounds },
+        run: { bounds },
+        art: { bounds },
+        log: { bounds },
+    });
+    notify({ type: "scale", scaleFactor: 1 });
+    notify({ type: "scale", scaleFactor: 2 });
+    notify({ type: "scale", scaleFactor: 2 });
+    notify({ type: "close" });
+    assert.equal(scheduledReopens.length, 1);
+    assert.equal(scheduledReopens[0]!.delay, 100);
+    scheduledReopens[0]!.callback();
+    // The previous lifetime ended at 2. Initial/repeated 1 must not be
+    // mistaken for a live change when the queued reopen has actually run.
+    notify({ type: "scale", scaleFactor: 1 });
+    notify({ type: "scale", scaleFactor: 1 });
+    assert.equal(
+        observations,
+        1,
+        "the reopened lifetime starts without a live-scale observation",
+    );
+    surface = reopenedSurface;
+    notify({ type: "scale", scaleFactor: 2 });
+    notify({ type: "scale", scaleFactor: 2 });
+    assert.equal(
+        observations,
+        2,
+        "live-scale callback must capture the actual frame",
+    );
+    assert.deepEqual(
+        log.map(([type]) => type),
+        [
+            "scale",
+            "native observation",
+            "scale",
+            "surface",
+            "scale",
+            "close",
+            "native open",
+            "reopen",
+            "scale",
+            "scale",
+            "native observation",
+            "scale",
+            "surface",
+            "scale",
+        ],
+    );
+    const seen = log.filter(([type]) => type === "surface");
+    for (const [index, expected] of [firstSurface, reopenedSurface].entries()) {
+        for (const [key, value] of Object.entries(expected))
+            assert.equal(seen[index]![1][key], value);
+        for (const name of ["input", "run", "drawing", "log"])
+            assert.equal(seen[index]![1].bounds[name], bounds);
+    }
+});
+
 test("bridge acknowledgement receipts distinguish stream failure from completion", () => {
     const callback = fragment(
         "tests/fixtures/gui-window.mjs",

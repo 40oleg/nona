@@ -524,7 +524,10 @@ the client starts, using the windowed-output API's initial scale/size setters.
 Ordinary output intersection supplies `wl_surface.enter/leave`; neither output
 is removed or reconfigured. The acknowledgement checks the same view/surface and
 exclusive destination output mask, retained alongside independent live GDK scale
-and the application's scale callback. After observing scale 2, acceptance requires
+and the application's scale callback. The sample captures a live scale callback's
+actual surface observation immediately in addition to periodic samples. This
+keeps the earliest observation when the frame clock becomes idle between polls.
+After observing scale 2, acceptance requires
 another completed, positively timestamped frame with increasing frame counter
 and presentation time on that **same surface and session**, at unchanged geometry.
 Only observations from the same GDK frame clock are compared: the driver's

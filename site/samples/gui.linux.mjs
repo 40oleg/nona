@@ -183,13 +183,38 @@ function scrollLog() {
     log.update({ scrollY: scrolling });
     trace("scroll", { offset: scrolling, bounds: log.bounds });
 }
+function traceSurface(surface) {
+    trace("surface", {
+        ...surface,
+        bounds: {
+            input: input.bounds,
+            run: run.bounds,
+            drawing: art.bounds,
+            log: log.bounds,
+        },
+    });
+}
+let notifiedScale;
 const window = new Window({
     title: "Nona desktop acceptance",
     width: 760,
     height: 650,
     onEvent(event) {
+        let surface;
+        if (event.type === "scale") {
+            // Sample the real surface at notification delivery. Periodic
+            // sampling can run after the frame clock has stopped advancing.
+            if (
+                notifiedScale !== undefined &&
+                notifiedScale !== event.scaleFactor
+            )
+                surface = window.inspectSurface();
+            notifiedScale = event.scaleFactor;
+        }
         trace(event.type, event);
+        if (surface) traceSurface(surface);
         if (event.type === "close") {
+            notifiedScale = undefined;
             // The old session is already detached; retained controls reopen safely.
             session++;
             setTimeout(() => {
@@ -411,15 +436,7 @@ let inspectedControls = false;
 const observations = setInterval(() => {
     if (window.isOpen) {
         const surface = window.inspectSurface();
-        trace("surface", {
-            ...surface,
-            bounds: {
-                input: input.bounds,
-                run: run.bounds,
-                drawing: art.bounds,
-                log: log.bounds,
-            },
-        });
+        traceSurface(surface);
         if (!inspectedControls && surface.mapped) {
             trace("control-allocation", {
                 slot: surface.slot,
