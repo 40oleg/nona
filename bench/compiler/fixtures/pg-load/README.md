@@ -40,7 +40,7 @@ Different errors or bytes remain unexpected; failures are never normalized.
 This fixture is not the unavailable original VI Toolkit checkout or its lockfile.
 The [2026-11-29 observation](../../baselines/2026-11-29-public-pg.md) records all
 48 attempts in the [hosted run](https://github.com/40oleg/nona/actions/runs/46204679101),
-with [public artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15291444705).
+with archive `15291444705`.
 There were 12 native compiler timeouts at 90 s and 36 completed builds. All 36
 fresh ELF programs exited 1, stdout empty, with `Error: Cannot find module 'dns'`
 and the unchanged entry's require stack. Node exited 0 with the expected PASS

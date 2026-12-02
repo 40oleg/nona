@@ -11,8 +11,7 @@ pins the release and preserves the missing evidence.
 
 The [dated measured baseline](bench/compiler/baselines/2026-11-28-commonjs.md)
 records **96/96** completed builds in the
-[hosted run](https://github.com/40oleg/nona/actions/runs/46173399322), with
-[verified archive metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15277220718).
+[hosted run](https://github.com/40oleg/nona/actions/runs/46173399322), with verified archive `15277220718`.
 The official v0.36.0 native and same-tag Node-hosted compilers built the same
 8- and 256-package synthetic CommonJS graphs on Ubuntu x64. For 256 packages,
 native empty-cache builds took 58.45–60.52 s versus 4.44–4.56 s for Node-hosted;
@@ -25,8 +24,7 @@ details, measured ranges and provenance supplied by the coordinator.
 The separate [2026-11-29 public pg observation](bench/compiler/baselines/2026-11-29-public-pg.md)
 records **48/48 attempts** on the unchanged #672 `pg@8.16.3` /
 `pg-copy-streams@7.0.0` fixture in the
-[hosted run](https://github.com/40oleg/nona/actions/runs/46204679101), with
-[public artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15291444705).
+[hosted run](https://github.com/40oleg/nona/actions/runs/46204679101), with verified archive `15291444705`.
 All 12 native attempts at 90 s timed out, including retained caches left empty
 by timed-out seeds. All 36 other builds completed. Untouched release-native
 300 s builds took 162.98–163.18 s empty and 55.90–58.95 s retained, versus

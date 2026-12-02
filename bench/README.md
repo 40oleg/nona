@@ -16,8 +16,7 @@ records 48/48 attempts using the unchanged #672 fixture and lock:
 12 native 90 s timeouts and 36 completed builds. Every fresh ELF exited 1 with
 the same missing-`dns` error; completed native/source pairs agreed with each other
 and diverged from the successful Node oracle. The report links the
-[hosted run](https://github.com/40oleg/nona/actions/runs/46204679101) and
-[public artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15291444705),
+[hosted run](https://github.com/40oleg/nona/actions/runs/46204679101) with archive `15291444705`,
 and separates compiler elapsed/RSS, cache states, complete/incomplete phase traces
 and diagnostic overhead from compatibility. The locked public graph reproduces
 the release-native 90 s timeout and supplies the
