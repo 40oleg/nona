@@ -13,6 +13,7 @@ import signal
 import socket
 import subprocess
 import struct
+import sys
 import time
 import traceback
 from types import SimpleNamespace
@@ -140,14 +141,27 @@ def wait_display(readiness, environment, destination, process, *, display_number
 @contextlib.contextmanager
 def owned(args, on_failure=None, **kwargs):
     process = subprocess.Popen([str(a) for a in args], start_new_session=True, **kwargs)
+    failure = None
     try:
         yield process
     except BaseException as error:
-        if on_failure is not None: on_failure(process, error)
+        failure = error
+        if on_failure is not None:
+            try: on_failure(process, error)
+            except BaseException: pass
         raise
     finally:
-        stop_group(process.pid, process)
-        process.wait(timeout=2)
+        cleanup_error = None
+        try:
+            stop_group(process.pid, process)
+        except BaseException as error:
+            cleanup_error = error
+        try: process.wait(timeout=2)
+        except BaseException as error:
+            if cleanup_error is None: cleanup_error = error
+        if cleanup_error is not None:
+            if failure is None: raise cleanup_error
+            failure.desktop_cleanup_failed = True
 
 
 def stop_group(pgid, process=None):
@@ -368,13 +382,14 @@ def launch(args):
     runtime.chmod(0o700)
     # Unix socket paths have a small fixed limit; use a short checkout-relative
     # path by changing cwd while keeping every artifact inside this checkout.
-    environment = dict(lifecycle.environment(args.lifecycle_diagnostic, os.environ), XDG_RUNTIME_DIR=str(runtime), GTK_A11Y="atspi",
+    selected = lifecycle.contract(args)
+    environment = dict(lifecycle.run_environment(args, os.environ), XDG_RUNTIME_DIR=str(runtime), GTK_A11Y="atspi",
                        GTK_IM_MODULE="gtk-im-context-simple", GSK_RENDERER="cairo",
                        LC_ALL="C.UTF-8", NONA_GUI_FOLDER=str(destination), NONA_GUI_ACCEPTANCE="1")
     for key in ["DISPLAY", "WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE"]:
         environment.pop(key, None)
     environment["GDK_BACKEND"] = args.backend
-    metadata = {"requested_backend": args.backend, "requested_scale": args.scale, "requested_live_scale": args.live_scale,
+    metadata = {**selected, "requested_backend": args.backend, "requested_scale": args.scale, "requested_live_scale": args.live_scale,
                 "source": run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
                 "architecture": os.uname().machine, "os_release": Path("/etc/os-release").read_text()}
     metadata["libraries"] = run(["dpkg-query", "-W", "libgtk-4-1", "libglib2.0-0t64", "libcairo2",
@@ -385,6 +400,8 @@ def launch(args):
                                     for p in [ROOT / "tests/fixtures/gui/desktop-layout.json",
                                               ROOT / "tests/fixtures/gui/layout.json", ROOT / "tests/fixtures/gui/pixels.json",
                                               ROOT / "site/samples/gui-assets/pixels.png", ROOT / "site/samples/gui-assets/Abel-Regular.ttf"]}
+    if selected["mode"] == "forced-canonical":
+        metadata["compiler"] = json.loads(Path(args.binary).with_name("compiler.json").read_text())
     if args.lifecycle_diagnostic:
         metadata["source_sha256"] = {str(p.resolve().relative_to(ROOT)): lifecycle.sha256(p) for p in [
             ROOT / "site/samples/gui.linux.mjs", Path(__file__), ROOT / "tests/fixtures/gui/desktop_lifecycle.py",
@@ -428,6 +445,7 @@ def launch(args):
                 if getattr(args, "service_diagnostic", False): driver.append("--service-diagnostic")
                 if args.lifecycle_diagnostic:
                     driver += ["--lifecycle-diagnostic", "--canonical-output", args.canonical_output]
+                canonical_outer = lifecycle.CANONICAL["outer"] if args.lifecycle_diagnostic else selected["deadlines_seconds"]["outer"]
                 with (evidence / "driver.stdout.txt").open("w") as driver_out, (evidence / "driver.stderr.txt").open("w") as driver_err:
                     driver_process = None
                     driver_started = driver_wait_ended = None
@@ -436,26 +454,41 @@ def launch(args):
                             (evidence / "driver.pid").write_text(str(driver_process.pid))
                             driver_started = time.monotonic()
                             try:
-                                status = driver_process.wait(timeout=360 if args.lifecycle_diagnostic else 180)
+                                status = driver_process.wait(timeout=selected["deadlines_seconds"]["outer"])
                             finally:
-                                if args.lifecycle_diagnostic: driver_wait_ended = time.monotonic()
+                                driver_wait_ended = time.monotonic()
+                            if driver_wait_ended > driver_started+selected["deadlines_seconds"]["outer"]:
+                                raise subprocess.TimeoutExpired(driver, selected["deadlines_seconds"]["outer"])
                             if (status == 1 and not (args.lifecycle_diagnostic or getattr(args, "service_diagnostic", False) or fault)
                                     and display.poll() is None and (manager is None or manager.poll() is None)):
                                 raise lifecycle.CanonicalApplicationDeadline("desktop driver failed; see artifacts")
                             assert status == 0, "desktop driver failed; see artifacts"
                     finally:
+                        active_error = sys.exc_info()[1]
+                        cleanup_error = None
                         pid_file = evidence / "application.pid"
-                        if pid_file.exists(): stop_group(int(pid_file.read_text()))
-                        if args.lifecycle_diagnostic:
-                            (evidence / "driver-exit.json").write_text(json.dumps(driver_process.returncode if driver_process else None))
+                        try:
+                            if pid_file.exists(): stop_group(int(pid_file.read_text()))
+                        except BaseException as error:
+                            cleanup_error = error
+                        try:
+                            if args.lifecycle_diagnostic:
+                                (evidence / "driver-exit.json").write_text(json.dumps(driver_process.returncode if driver_process else None))
                             if driver_started is not None and driver_wait_ended is not None:
                                 (evidence / "driver-budget.json").write_text(json.dumps(dict(
+                                    **selected,
                                     description="outer driver wait", started_monotonic_ms=round(driver_started*1000),
-                                    canonical_deadline_monotonic_ms=round((driver_started+180)*1000),
-                                    diagnostic_deadline_monotonic_ms=round((driver_started+360)*1000),
+                                    deadline_monotonic_ms=round((driver_started+selected["deadlines_seconds"]["outer"])*1000),
+                                    canonical_deadline_monotonic_ms=round((driver_started+canonical_outer)*1000),
+                                    **(dict(diagnostic_deadline_monotonic_ms=round((driver_started+lifecycle.DIAGNOSTIC["outer"])*1000)) if args.lifecycle_diagnostic else {}),
                                     ended_monotonic_ms=round(driver_wait_ended*1000),
-                                    canonical_exceeded=driver_wait_ended > driver_started+180,
+                                    canonical_exceeded=driver_wait_ended > driver_started+canonical_outer,
                                     cleanup_finished_monotonic_ms=round(time.monotonic()*1000)), indent=2))
+                        except BaseException as error:
+                            if cleanup_error is None: cleanup_error = error
+                        if cleanup_error is not None:
+                            if active_error is None: raise cleanup_error
+                            active_error.desktop_cleanup_failed = True
             with (x11_window_manager(environment, destination) if args.backend == "x11" else contextlib.nullcontext()) as manager:
                 drive_once(args.binary, destination, args.expect_allocation_failure)
     if args.allocation_negatives:
@@ -476,6 +509,10 @@ def launch(args):
 
 def drive(args):
     import pyatspi
+    selected = lifecycle.contract(args)
+    environment = lifecycle.run_environment(args, os.environ)
+    for key in [lifecycle.TOKEN, lifecycle.FORCED_TOKEN]: os.environ.pop(key, None)
+    os.environ.update(environment)
     desktop_root = desktop(pyatspi)
     destination = Path(args.output).resolve()
     if not args.lifecycle_diagnostic:
@@ -599,6 +636,7 @@ def drive(args):
                 trace.emit("launched", owned_pid=app.pid, binary=args.binary)
                 (destination / "application.pid").write_text(str(app.pid))
                 (destination / "image.json").write_text(json.dumps({
+                    **selected,
                     "binary": str(Path(args.binary).resolve()),
                     "sha256": hashlib.sha256(Path(args.binary).read_bytes()).hexdigest(),
                     "allocation_fault": args.expect_allocation_failure,
@@ -607,6 +645,7 @@ def drive(args):
                 # Forced collections during synchronous module/scene setup can
                 # take tens of seconds before the first ready trace exists.
                 observe(lambda: seen("ready"), "application ready", seconds=60)
+                lifecycle.require_ready_contract(events(), app.pid, selected)
                 if timing:
                     # Hard cumulative driver cap, independent of a busy JS
                     # event loop's delivery of the real application watchdog.
@@ -779,6 +818,9 @@ def drive(args):
                 (destination / name).write_text(json.dumps(value, ensure_ascii=False, indent=2))
             except BaseException:
                 if failure_error is None: raise
+        if failure_error is not None:
+            try: lifecycle.confirm_driver_cleanup(destination, failure_error)
+            except Exception: pass  # missing positive proof cannot admit a followup
 
 
 def main():
@@ -801,9 +843,11 @@ def main():
         lifecycle.check_invocation(args, os.environ)
     else:
         assert not args.canonical_output, "canonical run cannot consume diagnostic options"
-    # Explicit invocation is the only budget switch, including direct drive.
-    os.environ.pop(lifecycle.TOKEN, None)
-    os.environ.update(lifecycle.environment(args.lifecycle_diagnostic, os.environ))
+    # Derive modes from this invocation and its bound compiler metadata. Never
+    # trust inherited switches, including a direct driver invocation.
+    environment = lifecycle.run_environment(args, os.environ)
+    for key in [lifecycle.TOKEN, lifecycle.FORCED_TOKEN]: os.environ.pop(key, None)
+    os.environ.update(environment)
     assert not args.service_diagnostic or not (args.allocation_negatives or args.expect_allocation_failure), "diagnostics and allocation negatives need separate runs"
     os.umask(0o077)
     # Adopt and reap descendants if an app/driver dies before waiting its child.
@@ -825,7 +869,8 @@ def main():
     except BaseException as error:
         launch_error = repr(error)
         try:
-            if args.mode == "launch" and isinstance(error, lifecycle.CanonicalApplicationDeadline):
+            if (args.mode == "launch" and isinstance(error, lifecycle.CanonicalApplicationDeadline)
+                    and not getattr(error, "desktop_cleanup_failed", False)):
                 lifecycle.confirm_deadline(Path(args.output))
             Path(args.output).mkdir(parents=True, exist_ok=True)
             Path(args.output, "FAIL.txt").write_text(traceback.format_exc())

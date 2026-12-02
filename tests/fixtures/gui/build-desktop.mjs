@@ -8,6 +8,7 @@ import {
     chmodSync,
 } from "node:fs";
 import { resolve, join } from "node:path";
+import { createHash } from "node:crypto";
 import { compile } from "../../../dist/src/compiler.js";
 import {
     allocationFaults,
@@ -25,6 +26,7 @@ if (
     );
 const directory = resolve(destination);
 mkdirSync(directory, { recursive: true });
+const images = {};
 for (const [source, name] of [
     ["site/samples/gui.linux.mjs", "desktop"],
     ["tests/fixtures/gui/no-display.mjs", "no-display"],
@@ -37,6 +39,11 @@ for (const [source, name] of [
     if (!result.ok) throw new Error(JSON.stringify(result));
     writeFileSync(join(directory, name), result.image);
     chmodSync(join(directory, name), 0o755);
+    images[name] = {
+        sha256: createHash("sha256").update(result.image).digest("hex"),
+        build: "production",
+        allocation_fault: null,
+    };
 }
 if (negatives)
     for (const fault of allocationFaults) {
@@ -53,5 +60,6 @@ writeFileSync(
         target: "linux-x64",
         gcStress: mode === "on",
         allocationFaults: negatives ? allocationFaults : [],
+        images,
     }),
 );

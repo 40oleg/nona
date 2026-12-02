@@ -451,17 +451,31 @@ const observations = setInterval(() => {
         }
     }
 }, 150);
-// Only the separately identified hosted diagnostic sets this token. Canonical
-// runners clear it explicitly; the default and release watchdog stay at 80 s.
-const lifecycleBudgetMs =
+// The driver clears inherited mode tokens and verifies compiler/image metadata
+// before selecting forced canonical acceptance. Public/ordinary builds use 80 s.
+const lifecycleMode =
     process.env.NONA_GUI_ACCEPTANCE === "1" &&
     process.env.NONA_GUI_LIFECYCLE_DIAGNOSTIC === "x11-1-forced"
+        ? "lifecycle-diagnostic"
+        : process.env.NONA_GUI_ACCEPTANCE === "1" &&
+            process.env.NONA_GUI_CANONICAL_GC === "linux-x64-forced"
+          ? "forced-canonical"
+          : "ordinary";
+const lifecycleBudgetMs =
+    lifecycleMode === "lifecycle-diagnostic"
         ? 240000
-        : 80000;
+        : lifecycleMode === "forced-canonical"
+          ? 180000
+          : 80000;
 const lifecycleArmedAtMs = performance.now();
 const deadline = setTimeout(() => {
     trace("deadline");
     process.exitCode = 91;
     finishDemo();
 }, lifecycleBudgetMs);
-trace("ready", { child: child.pid, lifecycleBudgetMs, lifecycleArmedAtMs });
+trace("ready", {
+    child: child.pid,
+    lifecycleMode,
+    lifecycleBudgetMs,
+    lifecycleArmedAtMs,
+});

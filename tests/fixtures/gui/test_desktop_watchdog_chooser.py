@@ -57,20 +57,40 @@ class WatchdogChooser(unittest.TestCase):
                live=True, stress=True, build="production", fault=None):
         binary = root / "desktop"
         binary.write_bytes(b"production forced ELF fixture")
-        binary.with_name("compiler.json").write_text(json.dumps(dict(target="linux-x64", gcStress=stress)))
+        binary.with_name("compiler.json").write_text(json.dumps(dict(target="linux-x64", gcStress=stress,
+            images=dict(desktop=dict(sha256=lifecycle.sha256(binary), build="production", allocation_fault=None)))))
         destination = root / "canonical"
         destination.mkdir()
         (destination / "image.json").write_text(json.dumps(dict(
-            sha256=lifecycle.sha256(binary), build=build, allocation_fault=fault)))
+            sha256=lifecycle.sha256(binary), build=build, allocation_fault=fault,
+            mode="forced-canonical", deadlines_seconds=dict(action=8, ready=60, application=180, outer=255))))
         (destination / "FAIL.txt").write_text(repr(error))
         lifecycle.record_deadline(destination, binary, error, events,
             dict(waiting="progress after chooser 1"), SimpleNamespace(pid=5177, poll=lambda: status),
             backend=backend, scale=scale, live_scale=live)
+        lifecycle.confirm_driver_cleanup(destination, error)
         if confirmed: lifecycle.confirm_deadline(destination)
         return destination, binary
 
-    def test_original_first_selection_null_after_owned_watchdog_and_disposal_admits_only_diagnostic(self):
+    def canonical_events(self):
+        # Synthetic new-contract replay. Never edit the original hosted JSONL.
         events = self.events()
+        events[0].update(lifecycleBudgetMs=180000, lifecycleMode="forced-canonical")
+        for event in events:
+            if event["seq"] >= 182:
+                event["time"] += 100000
+                if "lifecycleDisarmedAtMs" in event: event["lifecycleDisarmedAtMs"] += 100000
+        return events
+
+    def test_original_80_second_recording_cannot_admit_a_new_contract_diagnostic(self):
+        with tempfile.TemporaryDirectory() as directory:
+            events = self.events()
+            destination, binary = self.record(Path(directory), events, lifecycle.FirstChooserSelectionFailure(events[183]))
+            self.assertFalse((destination / "APPLICATION-DEADLINE.json").exists())
+            self.assertFalse(lifecycle.eligible(destination, binary, "wayland", 1, True))
+
+    def test_new_contract_first_selection_null_after_owned_watchdog_and_disposal_admits_only_diagnostic(self):
+        events = self.canonical_events()
         for status in [None, 91]:
             with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -99,7 +119,7 @@ class WatchdogChooser(unittest.TestCase):
                    "early-watchdog", "diagnostic-ready", "no-state", "unmapped", "unpresented"]
         for defect in defects:
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as directory:
-                events = self.events()
+                events = self.canonical_events()
                 result = next(e for e in events if e["seq"] == 184)
                 options = {}
                 if defect == "wrong-folder": result["folder"] = "/wrong/non-null"
@@ -116,7 +136,7 @@ class WatchdogChooser(unittest.TestCase):
                     if defect == "missing-" + kind or (defect == "normal-cancel" and kind in ["watchdog", "disposal"]):
                         events = [e for e in events if e["type"] != event_type]
                 if defect == "not-ready": events = [e for e in events if e["type"] != "ready"]
-                if defect == "early-watchdog": events[181]["time"] = events[0]["lifecycleArmedAtMs"]+79999
+                if defect == "early-watchdog": events[181]["time"] = events[0]["lifecycleArmedAtMs"]+179999
                 if defect == "diagnostic-ready": events[0]["lifecycleBudgetMs"] = 240000
                 if defect == "no-state": events = [e for e in events if e["type"] != "state"]
                 if defect in ["unmapped", "unpresented"]:

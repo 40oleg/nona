@@ -38,34 +38,70 @@ class Diagnostic(unittest.TestCase):
                 entry.assert_called_once()
 
     def test_canonical_environment_discards_leaked_diagnostic_token(self):
-        inherited = dict(NONA_GUI_LIFECYCLE_DIAGNOSTIC="x11-1-forced", NONA_GUI_ACCEPTANCE="0")
+        inherited = dict(NONA_GUI_LIFECYCLE_DIAGNOSTIC="x11-1-forced", NONA_GUI_ACCEPTANCE="0", NONA_GUI_CANONICAL_GC="linux-x64-forced")
         self.assertEqual(diagnostic.environment(False, inherited), dict(NONA_GUI_ACCEPTANCE="1"))
         self.assertEqual(diagnostic.environment(True, inherited)["NONA_GUI_LIFECYCLE_DIAGNOSTIC"], "x11-1-forced")
+        self.assertNotIn("NONA_GUI_CANONICAL_GC", diagnostic.environment(True, inherited))
         self.assertEqual(inherited["NONA_GUI_ACCEPTANCE"], "0")
 
     def canonical(self, destination, *, error=None, status=None, ready=True, watchdog=False, native=True,
-                  backend="x11", scale=1, live_scale=False, ordinary=False, foreign=False, surface_changes=None, build="production", fault=None, confirmed=True):
+                  backend="x11", scale=1, live_scale=False, ordinary=False, foreign=False, surface_changes=None, build="production", fault=None, confirmed=True, budget=180000):
         binary = destination.parent / "desktop"
         binary.write_bytes(b"production forced ELF fixture")
-        (binary.with_name("compiler.json")).write_text(json.dumps(dict(target="linux-x64", gcStress=not ordinary)))
-        (destination / "image.json").write_text(json.dumps(dict(sha256=diagnostic.sha256(binary), build=build, allocation_fault=fault)))
-        events = [dict(type="ready", pid=42, lifecycleBudgetMs=80000)] if ready else []
+        (binary.with_name("compiler.json")).write_text(json.dumps(dict(target="linux-x64", gcStress=not ordinary,
+            images=dict(desktop=dict(sha256=diagnostic.sha256(binary), build="production", allocation_fault=None)))))
+        (destination / "image.json").write_text(json.dumps(dict(sha256=diagnostic.sha256(binary), build=build, allocation_fault=fault,
+            mode="forced-canonical", deadlines_seconds=dict(action=8, ready=60, application=180, outer=255))))
+        events = [dict(type="ready", pid=42, time=0, lifecycleArmedAtMs=0, lifecycleBudgetMs=budget, lifecycleMode="forced-canonical")] if ready else []
         if native:
             events += [dict(type="surface", pid=42, mapped=True, width=760, height=650, scaleFactor=scale,
                            backend="GdkX11Display" if backend == "x11" else "GdkWaylandDisplay",
                            complete=True, presentationTime=100), dict(type="state", pid=42)]
             events[-2].update(surface_changes or {})
-        if watchdog: events.append(dict(type="deadline", pid=42))
+        if watchdog: events.append(dict(type="deadline", pid=42, time=180000))
         if foreign: events[-1]["pid"] = 99
         diagnostic.record_deadline(destination, binary, error or TimeoutError(
             "observation deadline awaiting chooser result 2; recent accessibility errors: []"),
             events, dict(waiting="chooser result 2"), SimpleNamespace(pid=42, poll=lambda: status),
             backend=backend, scale=scale, live_scale=live_scale)
+        diagnostic.confirm_driver_cleanup(destination, error or TimeoutError("controlled application deadline"))
         if confirmed and (destination / "APPLICATION-DEADLINE.json").exists():
             result = json.loads((destination / "APPLICATION-DEADLINE.json").read_text())
             result["launcher_confirmed"] = True
             (destination / "APPLICATION-DEADLINE.json").write_text(json.dumps(result))
         return binary
+
+    def test_launcher_needs_positive_driver_cleanup_and_cannot_confirm_failed_cleanup(self):
+        for cleaned in [False, True]:
+            with self.subTest(cleaned=cleaned), tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory) / "canonical"
+                destination.mkdir()
+                binary = self.canonical(destination, confirmed=False)
+                path = destination / "APPLICATION-DEADLINE.json"
+                result = json.loads(path.read_text())
+                result.pop("driver_cleanup_confirmed", None)
+                path.write_text(json.dumps(result))
+                error = TimeoutError("application observation deadline")
+                error.desktop_cleanup_failed = not cleaned
+                diagnostic.confirm_driver_cleanup(destination, error)
+                diagnostic.confirm_deadline(destination)
+                self.assertEqual(diagnostic.eligible(destination, binary, "x11", 1, False), cleaned)
+
+    def test_main_does_not_confirm_a_canonical_failure_whose_launcher_cleanup_failed(self):
+        for failed in [False, True]:
+            with self.subTest(failed=failed), tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory) / "canonical"
+                destination.mkdir()
+                binary = self.canonical(destination, confirmed=False)
+                error = diagnostic.CanonicalApplicationDeadline("original desktop failure")
+                error.desktop_cleanup_failed = failed
+                with patch.object(sys, "argv", ["desktop.py", "launch", "--backend", "x11", "--scale", "1", "--binary", str(binary), "--output", str(destination)]), \
+                     patch("ctypes.CDLL") as libc, patch.object(desktop.signal, "signal"), \
+                     patch.object(desktop.os, "umask"), patch.object(desktop, "launch", side_effect=error):
+                    libc.return_value.prctl.return_value = 0
+                    with self.assertRaises(diagnostic.CanonicalApplicationDeadline) as raised: desktop.main()
+                self.assertIs(raised.exception, error)
+                self.assertEqual(diagnostic.eligible(destination, binary, "x11", 1, False), not failed)
 
     def test_only_owned_post_ready_application_deadline_admits_followup(self):
         cases = [(dict(), True), (dict(status=91, watchdog=True, error=AssertionError("owned process exited while awaiting chooser result 2: 91")), True),
@@ -75,7 +111,7 @@ class Diagnostic(unittest.TestCase):
                  (dict(ready=False), False), (dict(status=17), False),
                  (dict(error=TimeoutError("desktop driver terminated")), False),
                  (dict(native=False), False), (dict(native=False, watchdog=True), False),
-                 (dict(ordinary=True), False), (dict(foreign=True), False),
+                 (dict(ordinary=True), False), (dict(foreign=True), False), (dict(budget=80000), False), (dict(budget=240000), False),
                  (dict(build="service-diagnostic"), False), (dict(fault="input-move"), False),
                  (dict(surface_changes=dict(backend="GdkWaylandDisplay")), False),
                  (dict(surface_changes=dict(scaleFactor=2)), False),
@@ -181,7 +217,6 @@ class Diagnostic(unittest.TestCase):
             canonical = root / "canonical"
             canonical.mkdir()
             binary = self.canonical(canonical)
-            (root / "compiler.json").write_text(json.dumps(dict(target="linux-x64", gcStress=True)))
             args = SimpleNamespace(lifecycle_diagnostic=True, canonical_output=str(canonical),
                 output=str(root / "diagnostic"), binary=str(binary), backend="x11", scale=1,
                 live_scale=False, allocation_negatives=False, expect_allocation_failure=None, service_diagnostic=False)
@@ -264,7 +299,7 @@ class Diagnostic(unittest.TestCase):
                 self.assertEqual(timing.first_exceedance() is not None, elapsed > seconds)
 
     def test_app_watchdog_uses_arm_disarm_instead_of_ready_or_late_teardown(self):
-        for elapsed, exceeded in [(79999, False), (80000, False), (80000.001, True), (80001, True)]:
+        for elapsed, exceeded in [(179999, False), (180000, False), (180000.001, True), (180001, True)]:
             with self.subTest(elapsed=elapsed), tempfile.TemporaryDirectory() as directory:
                 destination = Path(directory)
                 events = [e for e in self.evidence(destination) if e["type"] != "watchdog-disarmed"]
@@ -290,7 +325,7 @@ class Diagnostic(unittest.TestCase):
 
     def test_outer_wait_records_return_or_raise_before_owned_cleanup(self):
         desktop.ROOT.joinpath("work").mkdir(exist_ok=True)
-        for elapsed, raises in [(179.999, False), (180, False), (180.000001, False), (180.001, False), (360, True)]:
+        for elapsed, raises in [(254.999, False), (255, False), (255.000001, False), (255.001, False), (360, True)]:
             with self.subTest(elapsed=elapsed, raises=raises), tempfile.TemporaryDirectory(dir=desktop.ROOT / "work") as directory:
                 root = Path(directory)
                 canonical, output = root / "canonical", root / "diagnostic"
@@ -333,7 +368,7 @@ class Diagnostic(unittest.TestCase):
                 self.evidence(output)
                 with patch.object(diagnostic, "cleanup", return_value=reaped_groups()):
                     result = diagnostic.write_receipt(output)
-                self.assertEqual(result["first_canonical_exceedance"] is not None, elapsed > 180)
+                self.assertEqual(result["first_canonical_exceedance"] is not None, elapsed > 255)
 
     def evidence(self, destination, backend="x11", scale=1, live=False):
         events = receipt(backend)
@@ -341,8 +376,9 @@ class Diagnostic(unittest.TestCase):
             events = [e for e in events if e["type"] != "scale"]
             for event in events:
                 if event["type"] == "surface": event["scaleFactor"] = scale
-        for i, event in enumerate(events): event["time"] = i * 2000
+        for i, event in enumerate(events): event["time"] = i * 4500
         events[0]["lifecycleArmedAtMs"] = 0
+        events[0].update(lifecycleBudgetMs=240000, lifecycleMode="lifecycle-diagnostic")
         disarmed = dict(events[-3], type="watchdog-disarmed", lifecycleDisarmedAtMs=events[-3]["time"])
         events.insert(-2, disarmed)
         for i, event in enumerate(events, 1): event["seq"] = i
@@ -353,12 +389,39 @@ class Diagnostic(unittest.TestCase):
         identity = dict(backend=backend, scale=scale, live_scale=live, sha256="a"*64)
         for name, data in [("captures.json", captures), ("application-exit.json", 0),
                            ("driver-exit.json", 0), ("diagnostic-timing.json", dict(observations=[], lifetime={}, first_exceedance=None)),
-                           ("image.json", dict(sha256="a"*64, build="production", allocation_fault=None)),
-                           ("environment.json", dict(requested_backend=backend, requested_scale=scale, requested_live_scale=live,
+                           ("image.json", dict(sha256="a"*64, build="production", allocation_fault=None,
+                                mode="lifecycle-diagnostic", deadlines_seconds=dict(action=24, ready=60, application=240, outer=360))),
+                           ("environment.json", dict(mode="lifecycle-diagnostic", deadlines_seconds=dict(action=24, ready=60, application=240, outer=360),
+                                requested_backend=backend, requested_scale=scale, requested_live_scale=live,
                                 canonical_deadline=identity, compiler=dict(target="linux-x64", gcStress=True)))]:
             (destination / name).write_text(json.dumps(data))
         (destination / "events.jsonl").write_text("".join(json.dumps(e)+"\n" for e in events))
+        if not (destination / "driver-budget.json").exists():
+            (destination / "driver-budget.json").write_text(json.dumps(dict(mode="lifecycle-diagnostic",
+                deadlines_seconds=dict(action=24, ready=60, application=240, outer=360),
+                started_monotonic_ms=100000, ended_monotonic_ms=200000,
+                canonical_deadline_monotonic_ms=355000, diagnostic_deadline_monotonic_ms=460000,
+                deadline_monotonic_ms=460000, canonical_exceeded=False)))
         return events
+
+    def test_diagnostic_mode_and_budget_mismatches_cannot_produce_a_completed_receipt(self):
+        for name, change in [("image.json", dict(mode="forced-canonical")),
+                             ("environment.json", dict(mode="forced-canonical")),
+                             ("driver-budget.json", dict(mode="forced-canonical")),
+                             ("driver-budget.json", dict(deadlines_seconds=dict(action=8, ready=60, application=180, outer=255))),
+                             ("driver-budget.json", dict(canonical_deadline_monotonic_ms=280000)),
+                             ("image.json", dict(deadlines_seconds=dict(action=8, ready=60, application=180, outer=255))),
+                             ("environment.json", dict(deadlines_seconds=dict(action=8, ready=60, application=80, outer=180)))]:
+            with self.subTest(name=name, change=change), tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory)
+                self.evidence(destination)
+                path = destination / name
+                path.write_text(json.dumps(json.loads(path.read_text()) | change))
+                with patch.object(diagnostic, "cleanup", return_value=reaped_groups()):
+                    result = diagnostic.write_receipt(destination)
+                self.assertEqual(result["status"], "failed")
+                self.assertFalse(result["release_acceptance"])
+                self.assertFalse((destination / "PASS.json").exists())
 
     def test_completion_validates_each_matrix_row_and_observed_wayland_transition(self):
         for backend, scale, live in [("x11", 1, False), ("x11", 2, False), ("wayland", 1, True), ("wayland", 2, False)]:
@@ -459,7 +522,7 @@ class Diagnostic(unittest.TestCase):
                 self.assertIs(result["release_acceptance"], False)
                 self.assertFalse((destination / "PASS.json").exists())
                 if defect != "watchdog-arm": self.assertTrue(result["canonical_lifetime_crossed_in_app_events"])
-                self.assertEqual(result["original_deadlines_seconds"], dict(action=8, ready=60, application=80, outer=180))
+                self.assertEqual(result["original_deadlines_seconds"], dict(action=8, ready=60, application=180, outer=255))
 
     def test_diagnostic_does_not_modify_original_failed_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -483,7 +546,6 @@ class Diagnostic(unittest.TestCase):
                 canonical, output = root / "canonical", root / "diagnostic"
                 canonical.mkdir()
                 binary = self.canonical(canonical)
-                (root / "compiler.json").write_text(json.dumps(dict(target="linux-x64", gcStress=True)))
                 def launch(args):
                     output.mkdir()
                     self.evidence(output)

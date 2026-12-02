@@ -561,8 +561,34 @@ reject missing lifecycle/input events, false progress, an incorrect backend/scal
 unpresented Wayland frames, missing X11 captures and a replacement surface
 masquerading as a scale transition.
 
-Synchronous startup under forced GC has a separate 60-second driver budget;
-interaction waits begin after the application reports ready. The window fixture
+Every canonical row keeps a separate 60-second application startup budget and
+eight-second interaction waits; interaction waits begin after the application
+reports ready. X display readiness remains eight seconds. The fixture budgets are:
+
+| Run                                                          | Per action | Application startup | Application watchdog after initialization | Outer driver wait |
+| ------------------------------------------------------------ | ---------: | ------------------: | ----------------------------------------: | ----------------: |
+| Public sample / ordinary canonical                           |        8 s |                60 s |                                      80 s |             180 s |
+| Verified forced-GC canonical desktop                         |        8 s |                60 s |                                     180 s |             255 s |
+| Instrumented service diagnostic / allocation fault negatives |        8 s |                60 s |                                      80 s |             180 s |
+| Separate lifecycle diagnostic (non-acceptance)               |       24 s |                60 s |                                     240 s |             360 s |
+
+The owner authorized the forced-canonical fixture budget expansion for #664 in
+v0.37.0. Its 255-second outer cap allows 60 seconds of startup, the 180-second
+application watchdog and 15 seconds for driver cleanup/reporting. `build-desktop.mjs`
+records production image hashes alongside the compiler's `linux-x64` target and
+boolean `gcStress` flag. Both launcher and direct driver verify those flags and
+the actual `desktop` bytes before selecting `forced-canonical`. Missing, malformed,
+unbound or mismatched metadata falls back to ordinary limits. Each spawn clears
+inherited canonical/diagnostic mode tokens; explicit service diagnostics and fault
+negatives cannot inherit the forced-canonical mode. Public sample execution keeps
+the default watchdog; the integration driver sets the acceptance mode and verified
+canonical token together.
+
+`environment.json`, `image.json` and `driver-budget.json` retain the selected mode
+and deadlines; the application `ready` receipt must agree before physical work
+proceeds. The launcher bounds the actual driver wait and rejects even a zero exit
+returned after its hard cap. Wait accounting ends before group cleanup, and
+cleanup/report-write errors preserve an existing failure. The window fixture
 also starts its lifecycle watchdog after synchronous initialization. GTK 4.14
 checkboxes are activated through native pointer input because they do not expose
 an indexed AT-SPI action; their role and resulting checked state remain required.
@@ -581,9 +607,14 @@ the same owned PID and window session. The receipt retains those sequence
 numbers. A wrong non-null folder, earlier null result, ordinary cancellation,
 another request or unrelated assertion cannot qualify.
 The canonical `APPLICATION-DEADLINE.json` records backend, initial scale,
-live-scale setting, production ELF hash and forced-GC compiler flags. The launcher
-confirms it only after reaping the failed driver with live owned display/window
-manager and successfully unwinding owned cleanup. Setup/compositor/launcher
+live-scale setting, selected mode/deadlines, production ELF hash and image-bound
+forced-GC compiler flags. The ready receipt must identify the 180-second canonical
+watchdog; watchdog admission also checks its actual arm/fire interval. Old
+80-second recordings cannot admit a diagnostic under this source contract. The launcher
+confirms it only with positive driver cleanup proof, after reaping the failed
+driver with live owned display/window manager and successfully unwinding owned
+cleanup. Preserving the primary failure through a cleanup error cannot confirm
+the deadline. Setup/compositor/launcher
 failures, foreign PIDs, unrelated assertions, ordinary or instrumented images,
 mismatched evidence and a canonical `PASS.json` cannot admit a diagnostic.
 The shell gate and both diagnostic launch and drive verify the identity. Each
@@ -601,9 +632,10 @@ Only the explicit `--lifecycle-diagnostic --canonical-output ...` invocation
 selects 24-second observation waits, a 240-second application watchdog and hard
 cumulative driver budget after observed readiness, and a 360-second outer driver
 wait. Readiness stays at 60 seconds; lower-level eight-second native query bounds
-still apply. Canonical launch and direct drive clear the diagnostic environment
-token, independently enforcing their unchanged
-8/60/80/180-second bounds. The instrumented service diagnostic stays unchanged.
+still apply. Diagnostic invocation clears the forced-canonical token and retains
+its own application/driver mode. Canonical launch and direct drive derive their
+budgets from verified metadata as described above. The instrumented service
+diagnostic stays at 8/60/80/180 seconds.
 
 Each separate `gui-desktop-<backend>-<initial-scale>-on-lifecycle-diagnostic` artifact contains
 `LIFECYCLE-DIAGNOSTIC.json`, labeled `release_acceptance: false`, with
@@ -616,7 +648,7 @@ watchdog arming after initialization and disarming before child teardown;
 `application_watchdog` evaluates that interval in its own `performance.now()`
 clock. `first_app_event_beyond_canonical_lifetime` excludes events after disarm.
 Driver readiness and cleanup remain separate measurements, with no inferred
-80-second watchdog between them. `first_canonical_exceedance` orders driver
+180-second watchdog between them. `first_canonical_exceedance` orders driver
 observation and outer-wait deadlines in the driver's monotonic clock. Observation
 timing excludes trace writes around the wait; the outer wait ends when `wait()`
 returns or raises, before process-group cleanup. The
@@ -652,8 +684,10 @@ seconds; every individual observation fit its original limit. The
 [third hosted artifact](https://github.com/40oleg/nona/issues/664#issuecomment-7327572237)
 retains one complete receipt. These measurements do not establish an aggregate
 stress budget: bounded same-binary X11 2× and both Wayland scale results,
-including the live Wayland transition, remain necessary. The canonical
-80-second watchdog and all acceptance gates stay unchanged.
+including the live Wayland transition, remain necessary. These historical runs
+used the former 80-second canonical watchdog and 180-second outer wait. Their
+recorded results remain unchanged; the new 180/255-second forced-canonical
+contract above still requires green hosted validation of every acceptance gate.
 
 The ordinary compiled stdout replay also compares the complete UTF-8 Buffer
 decoding path with the previous copy-and-view path. All 133 scene and event

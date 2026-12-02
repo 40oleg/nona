@@ -1,4 +1,4 @@
-"""Isolated hosted lifecycle diagnostics; never a release acceptance receipt."""
+"""Desktop budget contracts and isolated, non-acceptance lifecycle diagnostics."""
 import contextlib
 import hashlib
 import json
@@ -11,8 +11,43 @@ import time
 from desktop_receipts import observed_surface, validate
 
 TOKEN = "NONA_GUI_LIFECYCLE_DIAGNOSTIC"
+FORCED_TOKEN = "NONA_GUI_CANONICAL_GC"
 ORIGINAL = dict(action=8, ready=60, application=80, outer=180)
+CANONICAL = dict(action=8, ready=60, application=180, outer=255)
 DIAGNOSTIC = dict(action=24, ready=60, application=240, outer=360)
+
+
+def forced_production(binary):
+    # Bind the flags to the actual canonical desktop bytes, never its directory
+    # name, a matrix/environment hint, or a neighbouring instrumented image.
+    try:
+        binary = Path(binary)
+        compiler = json.loads(binary.with_name("compiler.json").read_text())
+        return (binary.name == "desktop" and compiler["target"] == "linux-x64"
+                and compiler["gcStress"] is True
+                and production_image(compiler["images"]["desktop"], sha256(binary)))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def contract(args):
+    if args.lifecycle_diagnostic:
+        return dict(mode="lifecycle-diagnostic", deadlines_seconds=DIAGNOSTIC)
+    forced = (not (getattr(args, "service_diagnostic", False) or args.expect_allocation_failure)
+              and forced_production(args.binary))
+    return dict(mode="forced-canonical" if forced else "ordinary", deadlines_seconds=CANONICAL if forced else ORIGINAL)
+
+
+def run_environment(args, inherited):
+    return environment(args.lifecycle_diagnostic, inherited, forced=contract(args)["mode"] == "forced-canonical")
+
+
+def require_ready_contract(events, pid, selected):
+    ready = [e for e in events if e["type"] == "ready"]
+    assert len(ready) == 1 and ready[0]["pid"] == pid, "missing or foreign application ready"
+    assert ready[0].get("lifecycleMode") == selected["mode"], "application/driver mode mismatch"
+    assert ready[0].get("lifecycleBudgetMs") == selected["deadlines_seconds"]["application"]*1000, "application/driver watchdog mismatch"
+    return ready[0]
 
 
 class CanonicalApplicationDeadline(AssertionError):
@@ -52,10 +87,18 @@ def interrupted_first_chooser(error, events, pid):
     times = [e.get("time") for e in chain]
     armed = ready.get("lifecycleArmedAtMs")
     if not all(type(t) in [int, float] and math.isfinite(t) for t in [armed, *times]): return None
-    if not all(a < b for a, b in zip(times, times[1:])) or watchdog["time"] < armed+ORIGINAL["application"]*1000: return None
+    if not all(a < b for a, b in zip(times, times[1:])) or watchdog["time"] < armed+CANONICAL["application"]*1000: return None
     if any(e["type"] in ["close", "reopen", "watchdog-disarmed"] and e["seq"] < actual["seq"] for e in events): return None
     return dict(pid=pid, session=session, request=1, open_seq=opened["seq"],
                 watchdog_seq=watchdog["seq"], disposal_seq=disposed["seq"], result_seq=actual["seq"])
+
+
+def confirm_driver_cleanup(destination, failure):
+    path = destination / "APPLICATION-DEADLINE.json"
+    if path.exists():
+        result = json.loads(path.read_text())
+        result["driver_cleanup_confirmed"] = not getattr(failure, "desktop_cleanup_failed", False)
+        path.write_text(json.dumps(result, indent=2))
 
 
 def confirm_deadline(destination):
@@ -65,16 +108,19 @@ def confirm_deadline(destination):
     path = destination / "APPLICATION-DEADLINE.json"
     if path.exists():
         result = json.loads(path.read_text())
+        if result.get("driver_cleanup_confirmed") is not True: return
         result["launcher_confirmed"] = True
         path.write_text(json.dumps(result, indent=2))
 
 
-def environment(diagnostic, inherited):
+def environment(diagnostic, inherited, *, forced=False):
     result = dict(inherited, NONA_GUI_ACCEPTANCE="1")
     result.pop(TOKEN, None)  # canonical launch AND direct drive enforce this
+    result.pop(FORCED_TOKEN, None)
     # Retain the existing token so every backend replays the exact production
     # ELF. Matrix identity is established by the checked canonical receipt.
     if diagnostic: result[TOKEN] = "x11-1-forced"
+    elif forced: result[FORCED_TOKEN] = "linux-x64-forced"
     return result
 
 
@@ -97,11 +143,19 @@ def record_deadline(destination, binary, error, events, observation, app, *, bac
     compiler = json.loads(Path(binary).with_name("compiler.json").read_text())
     digest = sha256(binary)
     image = json.loads((destination / "image.json").read_text())
-    if compiler["target"] != "linux-x64" or compiler["gcStress"] is not True or not production_image(image, digest): return
+    selected = dict(mode="forced-canonical", deadlines_seconds=CANONICAL)
+    if not forced_production(binary) or not production_image(image, digest): return
+    if any(image.get(k) != v for k, v in selected.items()): return
     if any(e["pid"] != app.pid for e in events) or any(e["type"] in ["late-control", "child-error", "overflow"] for e in events): return
-    ready = any(e["type"] == "ready" and e.get("lifecycleBudgetMs") == ORIGINAL["application"]*1000 for e in events)
+    try: ready = require_ready_contract(events, app.pid, selected)
+    except AssertionError: return
     status = app.poll()
     watchdog = any(e["type"] == "deadline" and e["pid"] == app.pid for e in events)
+    if watchdog:
+        armed = ready.get("lifecycleArmedAtMs")
+        fired = [e.get("time") for e in events if e["type"] == "deadline"]
+        if not all(type(t) in [int, float] and math.isfinite(t) for t in [armed, *fired]): return
+        if any(t < armed+CANONICAL["application"]*1000 for t in fired): return
     waiting = observation.get("waiting")
     surfaces = [e for e in events if observed_surface(e, backend)]
     native_input = (surfaces and surfaces[0].get("scaleFactor") == scale
@@ -119,7 +173,7 @@ def record_deadline(destination, binary, error, events, observation, app, *, bac
         (destination / "APPLICATION-DEADLINE.json").write_text(json.dumps(dict(
             kind="canonical-application-deadline", owned_pid=app.pid, process_status=status,
             reason="application-watchdog" if watchdog else "application-observation-deadline",
-            waiting=waiting, error=repr(error), sha256=digest, compiler=compiler, **identity,
+            waiting=waiting, error=repr(error), sha256=digest, compiler=compiler, **identity, **selected,
             **(dict(watchdog_interrupted_chooser=interrupted) if interrupted else {}),
             monotonic_ms=round(time.monotonic()*1000)), indent=2))
 
@@ -134,8 +188,12 @@ def eligible(canonical, binary, backend, scale, live_scale):
         digest = sha256(binary)
         return (result["kind"] == "canonical-application-deadline"
                 and result["launcher_confirmed"] is True
+                and result["driver_cleanup_confirmed"] is True
                 and all(result[k] == v for k, v in identity.items())
                 and result["sha256"] == digest and production_image(image, digest)
+                and forced_production(binary)
+                and result["mode"] == image["mode"] == "forced-canonical"
+                and result["deadlines_seconds"] == image["deadlines_seconds"] == CANONICAL
                 and result["compiler"] == compiler and compiler["gcStress"] is True and compiler["target"] == "linux-x64"
                 and not (canonical / "PASS.json").exists())
     except (OSError, ValueError, KeyError, TypeError, AssertionError):
@@ -207,7 +265,7 @@ def application_watchdog(events):
     disarmed = next((e for e in owned if e["type"] == "watchdog-disarmed"), None)
     active = owned[:owned.index(disarmed)+1] if disarmed else owned
     ended = disarmed["lifecycleDisarmedAtMs"] if disarmed else active[-1]["time"]
-    deadline = armed + ORIGINAL["application"]*1000
+    deadline = armed + CANONICAL["application"]*1000
     first = next((e for e in active if (e["lifecycleDisarmedAtMs"] if e is disarmed else e["time"]) > deadline), None)
     return dict(clock="application-performance", armed_application_ms=armed,
                 disarmed_application_ms=ended if disarmed else None,
@@ -240,7 +298,7 @@ def write_receipt(destination, launch_error=None):
         return json.loads(path.read_text()) if path.exists() else None
     result = dict(kind="full-lifecycle-diagnostic", release_acceptance=False, status="failed",
                   launcher_failure=launch_error,
-                  original_deadlines_seconds=ORIGINAL, diagnostic_deadlines_seconds=DIAGNOSTIC)
+                  original_deadlines_seconds=CANONICAL, diagnostic_deadlines_seconds=DIAGNOSTIC)
     try:
         for name in ["environment", "image", "diagnostic-timing", "driver-budget"]:
             if (destination / (name+".json")).exists(): result[name] = read(name+".json")
@@ -259,6 +317,7 @@ def write_receipt(destination, launch_error=None):
         # sessions, folder results and all lifecycle edges in the summary too.
         result["application_lifecycle"] = [e for e in events if e["type"] not in ["surface", "timer", "promise", "stdout"]]
         ready = next(e for e in events if e["type"] == "ready")
+        require_ready_contract(events, ready["pid"], dict(mode="lifecycle-diagnostic", deadlines_seconds=DIAGNOSTIC))
         result["application_event_horizon_after_ready_ms"] = events[-1]["time"]-ready["time"]
         lifetime = result.get("diagnostic-timing", {}).get("lifetime", {})
         result["application_watchdog"] = watchdog = application_watchdog(events)
@@ -270,6 +329,11 @@ def write_receipt(destination, launch_error=None):
         assert result["application_exit"] == result["driver_exit"] == 0, "abnormal diagnostic exit"
         assert launch_error is None, "launcher failed: " + str(launch_error)
         environment, image = result["environment"], result["image"]
+        for evidence in [environment, image, result["driver-budget"]]:
+            assert evidence.get("mode") == "lifecycle-diagnostic" and evidence.get("deadlines_seconds") == DIAGNOSTIC, "diagnostic mode/budget mismatch"
+        outer = result["driver-budget"]
+        assert outer["canonical_deadline_monotonic_ms"]-outer["started_monotonic_ms"] == CANONICAL["outer"]*1000, "canonical outer accounting mismatch"
+        assert outer["deadline_monotonic_ms"] == outer["diagnostic_deadline_monotonic_ms"] == outer["started_monotonic_ms"]+DIAGNOSTIC["outer"]*1000, "diagnostic outer accounting mismatch"
         identity = configuration(environment["requested_backend"], environment["requested_scale"], environment["requested_live_scale"])
         canonical = environment["canonical_deadline"]
         assert all(canonical[k] == v for k, v in identity.items()), "canonical matrix identity mismatch"

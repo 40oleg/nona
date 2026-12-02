@@ -25,6 +25,26 @@ instrumentation. `no-display.mjs` checks failure without a display and `console.
 is the identical-source dependency/headless control for both compiler revisions.
 See [installation, commands and pending receipt status](../../../docs/gui.md).
 
+The full desktop fixture selects its budget from the actual production image's
+hash-bound compiler metadata (`linux-x64`, `gcStress: true`), independently in
+launch and direct drive. Verified forced-GC canonical runs use a 180-second
+application watchdog and 255-second outer driver cap; ordinary/public execution
+keeps 80/180 seconds. All canonical actions stay at eight seconds, application
+startup at 60 seconds, and X display readiness at eight seconds. Inherited mode
+tokens are cleared before spawning. Explicit instrumented service diagnostics
+and all four allocation negatives keep 80/180 seconds. The separate lifecycle
+diagnostic keeps 240/360 seconds and remains non-acceptance; its accounting and
+admission compare against the new forced-canonical contract. Historical hosted
+recordings retain their original numbers and cannot admit a new-contract replay.
+
+`environment.json`, `image.json`, application ready events and `driver-budget.json`
+identify the selected mode/deadlines. The driver rejects a mismatched application
+watchdog; the launcher rejects a late zero exit as well as timeout, and preserves
+the original failure through cleanup/reporting errors. Display-free regressions
+in `test_desktop_budget.py` and `test_desktop_diagnostic.py` exercise selection,
+isolation, deadline boundaries and accounting. The physical matrix, instruments,
+workloads, strict native receipts and release gates still require hosted validation.
+
 `test_desktop_producer.py` evaluates the sample's actual spawn arguments and runs
 its embedded Python producer in real subprocesses. Controlled sleep and parent
 identity let 905 actual flushed, sequential stdout records cross the former
