@@ -47,7 +47,7 @@ The coordinator supplied the verified
 The [hosted run](https://github.com/40oleg/nona/actions/runs/46173399322)
 completed **96/96** planned builds: 32 untouched-release and 64 diagnostic builds,
 all with the expected executable outputs. Its
-[raw artifact 15277220718](https://api.github.com/repos/40oleg/nona/actions/artifacts/15277220718)
+raw artifact `15277220718`
 contains machine identity, input/compiler hashes, cache inventories, timings,
 RSS, executed outputs and exclusive phase traces. On the 256-package graph,
 empty-cache native builds took 58.45–60.52 s versus 4.44–4.56 s for the Node-hosted
@@ -68,8 +68,7 @@ stderr and empty stdout. All 12 completed native/source pairs agreed with each
 other and diverged from Node's exit-0 PASS output. The
 [hosted run](https://github.com/40oleg/nona/actions/runs/46204679101),
 [compiler job](https://github.com/40oleg/nona/actions/runs/46204679101/job/141164788143)
-and [public artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15291444705)
-identify the retained evidence. The locked public pg graph reproduces the
+and raw artifact `15291444705` identify the retained evidence. The locked public pg graph reproduces the
 release-native 90 s timeout and supplies the performance acceptance evidence
 mapped below. The private VI Toolkit checkout was not exercised; these results
 provide no private timing attribution or compatibility pass.
@@ -79,7 +78,7 @@ provide no private timing attribution or compatibility pass.
 The [2026-11-29 public pg baseline](../bench/compiler/baselines/2026-11-29-public-pg.md)
 supplies #670's performance acceptance evidence, retained in the
 [hosted compiler job](https://github.com/40oleg/nona/actions/runs/46204679101/job/141164788143)
-and [raw artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15291444705):
+and raw artifact `15291444705`:
 
 - **Compiler, input and host identity:** the
   [provenance section](../bench/compiler/baselines/2026-11-29-public-pg.md#inputs-machine-and-compiler-provenance)
@@ -469,7 +468,7 @@ for its own recorded revision and machine.
 
 The 16 untouched native/source pg attempts and 32 diagnostic attempts are all
 recorded in the [dated report](../bench/compiler/baselines/2026-11-29-public-pg.md)
-and [raw artifact metadata](https://api.github.com/repos/40oleg/nona/actions/artifacts/15291444705).
+and in hosted artifact `15291444705` from the [compiler job](https://github.com/40oleg/nona/actions/runs/46204679101/job/141164788143).
 The full-entry Node oracle, all 36 completed ELF execution results, native/source
 comparisons, elapsed/RSS measurements, diagnostic overheads and complete/incomplete
 phase traces now have hosted receipts. Observation completeness passed; Node
