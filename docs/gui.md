@@ -655,10 +655,10 @@ including the live Wayland transition, remain necessary. The canonical
 The ordinary compiled stdout replay also compares the complete UTF-8 Buffer
 decoding path with the previous copy-and-view path. All 133 scene and event
 receipts match. Executed boundaries in the stdout intervals fall from 44,858 to
-32,438, and from 186,560 to 174,210 across the recorded intervals. The same
+32,573, and from 186,560 to 174,317 across the recorded intervals. The same
 compiler boundaries trigger forced collections in the stress build. The
 decoder keeps its incomplete-sequence handling and preserves byte offsets and
-BOM characters. See the [Node compatibility check](../tests/events-buffer.test.ts).
+BOM characters. Hosts that supply only Buffer retain the original decoding path. See the [Node compatibility check](../tests/events-buffer.test.ts).
 These operation counts do not measure physical latency. All native input,
 lifecycle and timeout checks remain in force.
 

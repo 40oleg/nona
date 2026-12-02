@@ -1,8 +1,12 @@
 import { Buffer } from "node:buffer";
 
-const decodeWholeUtf8 = TextDecoder.prototype.decode.bind(
-    new TextDecoder("utf-8", { ignoreBOM: true }),
-);
+// Buffer-only hosts still use the original decoding path.
+const decodeWholeUtf8 =
+    typeof TextDecoder === "function"
+        ? TextDecoder.prototype.decode.bind(
+              new TextDecoder("utf-8", { ignoreBOM: true }),
+          )
+        : null;
 export class StringDecoder {
     constructor(encoding) {
         const normalized =
@@ -48,7 +52,12 @@ export class StringDecoder {
         this.pending = bytes.slice(bytes.length - keep);
         // Complete Buffer views already describe the bytes to decode.
         // Use Buffer's UTF-8 BOM policy and keep the pending-tail path below.
-        if (keep === 0 && this.encoding === "utf8" && Buffer.isBuffer(bytes))
+        if (
+            decodeWholeUtf8 !== null &&
+            keep === 0 &&
+            this.encoding === "utf8" &&
+            Buffer.isBuffer(bytes)
+        )
             return decodeWholeUtf8(bytes);
         const body = bytes.subarray(0, bytes.length - keep);
         return Buffer.from(body.buffer, body.byteOffset, body.length).toString(
