@@ -211,7 +211,8 @@ const poller = {
 };
 
 // ---- Child stdio streams ---------------------------------------------------
-const readBuffer = new Uint8Array(65536);
+const PipeBytes = Uint8Array;
+const readBuffer = new PipeBytes(65536);
 /** The parent's end of a child's stdout or stderr. */
 function pipeReadable(handle) {
     let target = null;
@@ -247,7 +248,11 @@ function pipeReadable(handle) {
                 return;
             }
             if (
-                !stream.push(Buffer.from(readBuffer.subarray(0, n))) &&
+                // sys.read bounds n to the fixed private buffer. Buffer.from
+                // still owns a copy before the next stdout or stderr read.
+                !stream.push(
+                    Buffer.from(new PipeBytes(readBuffer.buffer, 0, n)),
+                ) &&
                 target !== null
             ) {
                 unwatch(target);

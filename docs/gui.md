@@ -662,6 +662,17 @@ BOM characters. See the [Node compatibility check](../tests/events-buffer.test.t
 These operation counts do not measure physical latency. All native input,
 lifecycle and timeout checks remain in force.
 
+The child-pipe copy also uses the exact bounded prefix of its private read
+buffer directly. Its published Buffer remains an owned copy, separate from the
+scratch buffer reused between stdout and stderr. An ordinary compiled
+microbenchmark reconstructed 47 stdout-buffer sizes from a hosted Wayland 1×
+receipt (32,130 bytes total). It checked every retained byte after overwriting
+the shared scratch buffer. The copy paths execute 14,335 and 7,191 compiler
+boundaries before and after the change. The [mixed-pipe regression](../tests/child-process-work.test.ts)
+keeps the same data, callbacks, microtasks and cleanup for both streams and
+records 2,558→2,534 allocations in the ordinary Windows probe. These isolated
+work counts do not measure the time or result of physical desktop acceptance.
+
 Each canonical desktop matrix job allows 35 minutes for authenticated native
 dependency installation, independently of the unchanged 20-minute physical
 regression step. Its conditional diagnostic has an eight-minute step envelope
