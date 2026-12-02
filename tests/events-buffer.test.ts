@@ -58,3 +58,29 @@ console.log(A === B.Buffer, A === globalThis.Buffer, EventEmitter === E2, typeof
     assert.equal(native.status, 0, native.stderr);
     assert.equal(native.stdout, "true true true function\n");
 });
+
+test("StringDecoder preserves UTF-8 bytes in complete Buffer views and split chunks", () =>
+    expectNode(
+        String.raw`import { Buffer } from 'node:buffer';
+import { StringDecoder } from 'node:string_decoder';
+const text = 'prefix|\ufeffAé€日本語🐈|suffix';
+const padded = Buffer.from(text);
+const complete = new StringDecoder('utf-8');
+console.log(JSON.stringify(complete.write(padded.subarray(7, padded.length - 7))));
+console.log(JSON.stringify(complete.write(Buffer.alloc(0))), complete.end('done'));
+const full = Buffer.from('€🐈z');
+for (let offset = 1; offset < full.length; offset++) {
+    const decoder = new StringDecoder('utf8');
+    console.log(JSON.stringify([
+        decoder.write(full.subarray(0, offset)),
+        decoder.write(full.subarray(offset)),
+        decoder.end(Buffer.from('last')),
+    ]));
+}
+const incomplete = new StringDecoder('utf8');
+console.log(JSON.stringify(incomplete.write(Buffer.from([0xe2, 0x82]))), incomplete.end());
+const invalid = new StringDecoder('utf8');
+console.log(JSON.stringify(invalid.write(Buffer.from([0xff, 0xef, 0xbb, 0xbf, 0x61]))));
+`,
+        false,
+    ));

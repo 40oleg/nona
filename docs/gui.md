@@ -652,6 +652,16 @@ stress budget: bounded same-binary X11 2× and both Wayland scale results,
 including the live Wayland transition, remain necessary. The canonical
 80-second watchdog and all acceptance gates stay unchanged.
 
+The ordinary compiled stdout replay also compares the complete UTF-8 Buffer
+decoding path with the previous copy-and-view path. All 133 scene and event
+receipts match. Executed boundaries in the stdout intervals fall from 44,858 to
+32,438, and from 186,560 to 174,210 across the recorded intervals. The same
+compiler boundaries trigger forced collections in the stress build. The
+decoder keeps its incomplete-sequence handling and preserves byte offsets and
+BOM characters. See the [Node compatibility check](../tests/events-buffer.test.ts).
+These operation counts do not measure physical latency. All native input,
+lifecycle and timeout checks remain in force.
+
 Each canonical desktop matrix job allows 35 minutes for authenticated native
 dependency installation, independently of the unchanged 20-minute physical
 regression step. Its conditional diagnostic has an eight-minute step envelope
