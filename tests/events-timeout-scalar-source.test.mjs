@@ -20,6 +20,8 @@ const events = read("src/lib/runtime/events.js");
 const original = read("tests/fixtures/abort-timeout/original.mjs");
 const body = original.slice(original.indexOf("\n") + 1);
 const expected = "timeout TimeoutError\nlive true false\n";
+const callbackEnd =
+    "            }\n            if (immediateHead < immediates.length) immediatePhase();";
 
 function run(text, atEntry, inCallback) {
     let clock = 0;
@@ -119,9 +121,14 @@ test("source controls detect future admission and incompatible phase termination
         assert.ok(observed.findings.includes("future-deadline"));
         assert.notEqual(observed.output, expected);
     }
+    assert.equal(
+        timers.split(callbackEnd).length,
+        2,
+        "unique regression anchor",
+    );
     const stopOnUnref = timers.replace(
-        "                drain();\n            }\n            if (immediateHead",
-        "                drain();\n                if (referenced === 0) break;\n            }\n            if (immediateHead",
+        callbackEnd,
+        "                if (referenced === 0) break;\n" + callbackEnd,
     );
     assert.notEqual(stopOnUnref, timers, "unique regression anchor");
     assert.notEqual(
@@ -166,6 +173,11 @@ test("inserted critical regions only branch and copy existing scalar values", ()
             ),
         /Unique scalar anchor/,
     );
+    for (const source of [
+        timers.replace(callbackEnd, ""),
+        timers + callbackEnd,
+    ])
+        assert.throws(() => instrumentScalar(source), /Unique scalar anchor/);
 });
 
 function dump(evidence) {

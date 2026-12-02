@@ -38,7 +38,8 @@ export interface ModuleHost {
     /** Specifiers a computed import() in the referrer may name; these modules are compiled in. */
     candidates?(referrer: string): string[];
     builtinAliases?(path: string): string[] | undefined;
-    builtinCandidates?(): string[];
+    /** Computed lookup excludes opt-in host dependencies unless explicitly requested. */
+    builtinCandidates?(includeOptIn?: boolean): string[];
     /** Private providers for lazy globals, excluded from public builtin lookup. */
     builtinGlobalCandidates?(): string[];
     /** A module the host builds as an AST rather than text (a CommonJS factory, src/frontend/commonjs.ts). */
@@ -737,17 +738,22 @@ export function builtinModuleRequests(
         }
     });
     if (lookup || computed) requireRuntimePrelude("process");
-    const candidates = host.builtinCandidates?.() ?? [],
+    const candidates = host.builtinCandidates?.(true) ?? [],
         globals = host.builtinGlobalCandidates?.() ?? [];
-    if (computed) return [...candidates, ...globals];
-    return [
-        ...candidates.filter((path) =>
-            (host.builtinAliases?.(path) ?? []).some((alias) =>
-                literals.has(alias),
-            ),
+    const requested = candidates.filter((path) =>
+        (host.builtinAliases?.(path) ?? []).some((alias) =>
+            literals.has(alias),
         ),
-        ...globals.filter((path) => literals.has(path)),
-    ];
+    );
+    return computed
+        ? [
+              ...new Set([
+                  ...(host.builtinCandidates?.() ?? []),
+                  ...requested,
+                  ...globals,
+              ]),
+          ]
+        : [...requested, ...globals.filter((path) => literals.has(path))];
 }
 
 /**

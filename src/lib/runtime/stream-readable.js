@@ -120,8 +120,8 @@ function initializeReadable(stream, options) {
     constructStream(stream);
     if (options.encoding !== undefined) stream.setEncoding(options.encoding);
 }
-function readableState(stream) {
-    var value = state(stream).readable;
+function readableState(stream, common) {
+    var value = (common || state(stream)).readable;
     if (!value)
         throw error(
             TypeError,
@@ -144,9 +144,9 @@ Readable.prototype._read = function () {
         ),
     );
 };
-function endReadable(stream) {
-    var common = state(stream),
-        s = readableState(stream);
+function endReadable(stream, common) {
+    common = common || state(stream);
+    var s = common.readable;
     if (!s.eof || s.length || s.ended || s.endScheduled) return;
     s.endScheduled = true;
     later(function () {
@@ -161,20 +161,21 @@ function endReadable(stream) {
             destroyStream(stream);
     });
 }
-function notifyReadable(stream) {
-    var s = readableState(stream);
-    if (s.notifyScheduled || s.ended || state(stream).destroyed) return;
+function notifyReadable(stream, common) {
+    common = common || state(stream);
+    var s = common.readable;
+    if (s.notifyScheduled || s.ended || common.destroyed) return;
     s.notifyScheduled = true;
     later(function () {
         s.notifyScheduled = false;
-        if (state(stream).destroyed) return;
+        if (common.destroyed) return;
         if (stream.listenerCount("readable") && (s.length || s.eof))
             stream.emit("readable");
     });
 }
-function callRead(stream) {
-    var common = state(stream),
-        s = readableState(stream);
+function callRead(stream, common) {
+    common = common || state(stream);
+    var s = common.readable;
     if (
         s.reading ||
         s.inRead ||
@@ -192,37 +193,39 @@ function callRead(stream) {
         s.sync = false;
     }
 }
-function scheduleReadableWork(stream) {
-    var s = readableState(stream);
-    if (s.workScheduled || s.eof || state(stream).destroyed) return;
+function scheduleReadableWork(stream, common) {
+    common = common || state(stream);
+    var s = common.readable;
+    if (s.workScheduled || s.eof || common.destroyed) return;
     s.workScheduled = true;
     later(function () {
         s.workScheduled = false;
-        if (state(stream).destroyed) return;
+        if (common.destroyed) return;
         while (!s.reading && !s.eof && s.length < s.hwm) {
             var before = s.length;
-            callRead(stream);
+            callRead(stream, common);
             if (before === s.length) break;
         }
-        if (s.flowing) flowReadable(stream);
+        if (s.flowing) flowReadable(stream, common);
     });
 }
-function flowReadable(stream) {
-    var s = readableState(stream);
-    if (s.flowScheduled || state(stream).destroyed) return;
+function flowReadable(stream, common) {
+    common = common || state(stream);
+    var s = common.readable;
+    if (s.flowScheduled || common.destroyed) return;
     s.flowScheduled = true;
     later(function () {
         s.flowScheduled = false;
-        while (s.flowing && !state(stream).destroyed) {
+        while (s.flowing && !common.destroyed) {
             var chunk = stream.read();
             if (chunk === null) break;
         }
-        if (s.eof && !s.length) endReadable(stream);
+        if (s.eof && !s.length) endReadable(stream, common);
     });
 }
-function queueReadable(stream, chunk, front) {
-    var common = state(stream),
-        s = readableState(stream);
+function queueReadable(stream, chunk, front, common) {
+    common = common || state(stream);
+    var s = readableState(stream, common);
     if (common.destroyed) return false;
     if (chunk === null) {
         s.reading = false;
@@ -235,8 +238,8 @@ function queueReadable(stream, chunk, front) {
                 s.length += tail.length;
             }
         }
-        notifyReadable(stream);
-        if (s.flowing) flowReadable(stream);
+        notifyReadable(stream, common);
+        if (s.flowing) flowReadable(stream, common);
         return false;
     }
     if (s.eof && !front) {
@@ -264,7 +267,7 @@ function queueReadable(stream, chunk, front) {
     if (!s.objectMode) {
         if (chunk === undefined) {
             if (!front) s.reading = false;
-            scheduleReadableWork(stream);
+            scheduleReadableWork(stream, common);
             return s.length < s.hwm;
         }
         if (front && s.encoding) {
@@ -299,7 +302,7 @@ function queueReadable(stream, chunk, front) {
     if (!front) s.reading = false;
     var length = s.objectMode ? 1 : chunk.length;
     if (!length) {
-        scheduleReadableWork(stream);
+        scheduleReadableWork(stream, common);
         return s.length < s.hwm;
     }
     if (
@@ -312,7 +315,7 @@ function queueReadable(stream, chunk, front) {
     ) {
         s.didRead = true;
         stream.emit("data", chunk);
-        scheduleReadableWork(stream);
+        scheduleReadableWork(stream, common);
         return s.length < s.hwm;
     }
     if (front) {
@@ -321,22 +324,24 @@ function queueReadable(stream, chunk, front) {
         s.queue = queue;
     } else append(s.queue, chunk);
     s.length += length;
-    notifyReadable(stream);
-    scheduleReadableWork(stream);
-    if (s.flowing && !s.inRead) flowReadable(stream);
+    notifyReadable(stream, common);
+    scheduleReadableWork(stream, common);
+    if (s.flowing && !s.inRead) flowReadable(stream, common);
     return s.length < s.hwm;
 }
 Readable.prototype.push = function (chunk, encoding) {
-    var s = readableState(this);
+    var common = state(this),
+        s = readableState(this, common);
     if (typeof chunk === "string" && encoding !== undefined && !s.objectMode)
         chunk = apply(bufferFrom, Bytes, [chunk, encoding]);
-    return queueReadable(this, chunk, false);
+    return queueReadable(this, chunk, false, common);
 };
 Readable.prototype.unshift = function (chunk, encoding) {
-    var s = readableState(this);
+    var common = state(this),
+        s = readableState(this, common);
     if (typeof chunk === "string" && encoding !== undefined && !s.objectMode)
         chunk = apply(bufferFrom, Bytes, [chunk, encoding]);
-    return queueReadable(this, chunk, true);
+    return queueReadable(this, chunk, true, common);
 };
 function consumeReadable(s, size) {
     if (s.objectMode) {
@@ -378,7 +383,7 @@ function consumeReadable(s, size) {
 }
 Readable.prototype.read = function (size) {
     var common = state(this),
-        s = readableState(this);
+        s = readableState(this, common);
     if (common.destroyed) return null;
     var specified = size !== undefined;
     if (specified) {
@@ -398,11 +403,12 @@ Readable.prototype.read = function (size) {
         }
     }
     if (size === 0) {
-        if (!s.eof && s.length < s.hwm) callRead(this);
-        if (s.eof && !s.length) endReadable(this);
+        if (!s.eof && s.length < s.hwm) callRead(this, common);
+        if (s.eof && !s.length) endReadable(this, common);
         return null;
     }
-    if (!s.eof && (!s.length || (specified && size > s.length))) callRead(this);
+    if (!s.eof && (!s.length || (specified && size > s.length)))
+        callRead(this, common);
     var count = s.objectMode
         ? s.length
             ? 1
@@ -414,24 +420,24 @@ Readable.prototype.read = function (size) {
             : s.length;
     if (count > s.length) {
         if (!s.eof) {
-            scheduleReadableWork(this);
+            scheduleReadableWork(this, common);
             return null;
         }
         count = s.length;
     }
     if (!count) {
-        if (s.eof) endReadable(this);
+        if (s.eof) endReadable(this, common);
         return null;
     }
     if (!s.eof && s.length - count < s.hwm) {
-        callRead(this);
+        callRead(this, common);
         if (!specified && !s.objectMode)
             count = s.flowing && s.queue.length ? s.queue[0].length : s.length;
     }
     var chunk = consumeReadable(s, count);
     s.didRead = true;
-    scheduleReadableWork(this);
-    if (s.eof && !s.length) endReadable(this);
+    scheduleReadableWork(this, common);
+    if (s.eof && !s.length) endReadable(this, common);
     this.emit("data", chunk);
     return chunk;
 };
@@ -464,7 +470,8 @@ Readable.prototype.setEncoding = function (value) {
 };
 Readable.prototype.resume = function () {
     var stream = this,
-        s = readableState(stream);
+        common = state(stream),
+        s = readableState(stream, common);
     s.paused = false;
     if (!s.flowing) {
         s.flowing = stream.listenerCount("readable") ? false : true;
@@ -472,10 +479,10 @@ Readable.prototype.resume = function () {
             s.resumeScheduled = true;
             later(function () {
                 s.resumeScheduled = false;
-                if (state(stream).destroyed) return;
+                if (common.destroyed) return;
                 stream.emit("resume");
                 stream.read(0);
-                if (s.flowing) flowReadable(stream);
+                if (s.flowing) flowReadable(stream, common);
             });
         }
     }
@@ -498,12 +505,13 @@ Readable.prototype.on = Readable.prototype.addListener = function (
     listener,
 ) {
     apply(emitterOn, this, [name, listener]);
-    var s = readableState(this);
+    var common = state(this),
+        s = readableState(this, common);
     if (name === "data" && !s.paused) this.resume();
     else if (name === "readable") {
         s.flowing = false;
-        scheduleReadableWork(this);
-        if (s.length || s.eof) notifyReadable(this);
+        scheduleReadableWork(this, common);
+        if (s.length || s.eof) notifyReadable(this, common);
     }
     return this;
 };

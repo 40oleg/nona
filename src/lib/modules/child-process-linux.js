@@ -31,7 +31,8 @@ const O_RDWR = 2,
     POLLOUT = 4,
     WNOHANG = 1,
     INTERRUPTED = -4;
-const textEncoder = new TextEncoder();
+const textEncoder = new TextEncoder(),
+    argumentByteLength = Buffer.byteLength;
 const pipeFds = new Int32Array(2),
     statusWord = new Int32Array(1),
     errorWord = new Int32Array(1),
@@ -47,10 +48,9 @@ const pipeFds = new Int32Array(2),
 let pollBuffer = new Int32Array(2 * 16);
 
 function cString(text) {
-    const bytes = textEncoder.encode(text),
-        out = new Uint8Array(bytes.length + 1);
-    out.set(bytes);
-    return out;
+    // Encode the terminator with the string. Avoid another allocation and the
+    // public TypedArray.set validation for every inherited environment entry.
+    return textEncoder.encode(text + "\0");
 }
 function setPointer(view, offset, pointer) {
     const high = Math.floor(pointer / 4294967296);
@@ -104,28 +104,39 @@ function copyInto(address, bytes) {
 }
 /** Maps {argv, envp, strings} and returns {address, size, pointers}, pointers in the order of strings. */
 function argumentMemory(argv, envp, strings) {
-    const encoded = strings.map(cString),
-        lists = [argv, envp].map((list) => list.map(cString));
-    let size = 8 * (argv.length + envp.length + 2);
-    for (const list of [encoded, lists[0], lists[1]])
-        for (const bytes of list) size += bytes.length;
-    size = Math.ceil(size / 4096) * 4096;
+    // Low-level ChildProcess.spawn forwards entries without validation. Match
+    // cString's default-hint coercion, in its original order, before mmap.
+    const normalize = (text) => (typeof text === "string" ? text : text + ""),
+        paths = strings.map(normalize),
+        lists = [argv, envp].map((list) => list.map(normalize));
+    // Separators keep empty entries and prevent surrogate pairs from joining.
+    // Encode/copy the payload once, rather than allocate and validate a byte
+    // view for each argument, inherited environment item and search path.
+    const all = lists[0].concat(lists[1], paths),
+        encoded = textEncoder.encode(all.length ? all.join("\0") + "\0" : ""),
+        lengths = new Array(all.length),
+        head = 8 * (argv.length + envp.length + 2),
+        size = Math.ceil((head + encoded.length) / 4096) * 4096;
+    for (let i = 0; i < all.length; i++)
+        lengths[i] = argumentByteLength(all[i]) + 1;
     const address = sysMmap(0, size, 3, 0x22, -1, 0);
     if (address < 0) return address;
     const bytes = new Uint8Array(size),
         view = new DataView(bytes.buffer);
-    let offset = 8 * (argv.length + envp.length + 2),
-        slot = 0;
-    const place = (string) => {
-        bytes.set(string, offset);
-        offset += string.length;
-        return address + offset - string.length;
+    bytes.set(encoded, head);
+    let offset = head,
+        slot = 0,
+        index = 0;
+    const place = () => {
+        const pointer = address + offset;
+        offset += lengths[index++];
+        return pointer;
     };
     for (const list of lists) {
-        for (const string of list) setPointer(view, 8 * slot++, place(string));
+        for (const string of list) setPointer(view, 8 * slot++, place());
         setPointer(view, 8 * slot++, 0);
     }
-    const pointers = encoded.map(place);
+    const pointers = paths.map(place);
     const result = copyInto(address, bytes.subarray(0, offset));
     if (result < 0) {
         sysMunmap(address, size);

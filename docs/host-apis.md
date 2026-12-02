@@ -1,5 +1,19 @@
 # Host APIs
 
+Ubuntu x64 programs can opt into `Window` and `Element` from `nona:gui` for a
+retained native GTK scene. See the [window/lifecycle reference](gui.md) and
+[element, layout, asset, drawing and native control reference](gui-elements.md).
+Buttons, native text entry, toggles, deferred input and asynchronous system
+folder selection require Ubuntu 24.04 x64/GTK 4.14. Complete desktop acceptance
+receipts remain pending; unrelated ELF programs keep their dependency baseline.
+The [service-console sample](../site/samples/gui.linux.mjs) covers service/log and
+settings screens, local assets, real child stdout, IM composition, folder
+selection/cancellation and disposal. See its [build and installation commands](gui.md#acceptance-application)
+and [hosted receipt requirements](gui.md#validation-and-acceptance-receipts).
+`Window.inspectSurface()` copies actual mapped GDK backend, scale, dimensions and
+recent presentation timing for diagnostics; requested environment values are not
+substitutes for those observations.
+
 Windows x64 programs can import `SettingsWindow` from `nona:win32/settings`
 for a modeless checkbox/seven-choice settings dialog. Windows belong to the
 main JavaScript thread, with native-only synchronous procedures and deferred
@@ -112,6 +126,20 @@ Globals: `setTimeout(callback, delay, ...args)`, `setInterval`, `clearTimeout`,
   with the nearest timer deadline as the limit, and runs the ready sockets'
   callbacks, draining the job queue after each. The process exits when no
   timers and no referenced sockets or servers remain.
+- Native protocol service is distinct from ready-event delivery. The timer loop
+  permits a poller's optional `service()` hook at elapsed-time checkpoints after
+  polling and between callbacks and their job drains (including due timers and
+  immediates). A hook must neither enter JavaScript nor consume/replace a ready
+  enumeration. GTK uses it for nonblocking D-Bus/display dispatch on the owning
+  thread; queued application events still run in the normal poller order.
+  Checkpoints are throttled to 10 ms of elapsed time after a service pass; they
+  do not add a timer, keep the process alive or shorten an idle blocking wait.
+  A callback, job drain or individual native dispatch is not preemptible, so
+  this is no wall-clock response guarantee. Poller snapshots are reused and
+  released on success/throw; a nested poll receives separate scratch storage.
+  [GUI/child loop regressions](../tests/gui-poll-bookkeeping.test.ts) check
+  enumeration, callback/job order, handled exceptions, nested registration,
+  overdue timer fairness, idle waits and disposal.
 - `performance.now()` uses the monotonic clock (`QueryPerformanceCounter`,
   `clock_gettime(CLOCK_MONOTONIC)`) and counts milliseconds from program start.
   `performance.timeOrigin` is the wall-clock time of program start in
@@ -315,6 +343,30 @@ See the [runnable Stream sample](../site/samples/stream.mjs).
 Blob piping retains its startup Promise constructor. Releasing a reader preserves a pending closed Promise and uses one shared release error; a reader that was already closed receives a new rejected closed Promise. This matches Node 26 identity and avoids redundant cleanup allocations under GC stress.
 
 Stream constructors and process standard I/O are initialized on first use. Reading process metadata does not create stream queues or standard-stream instances; direct standard-I/O access and warning output retain the canonical Stream constructors.
+
+Internal stream work reuses the stream's private state object across helper calls
+and queued callbacks. Flow, pressure and destruction flags are still read when
+used, including after user callbacks; public `read`, `push` and event delivery
+retain their normal dispatch. The private lookup invokes the startup-captured
+`WeakMap.prototype.get` through the captured `Reflect.apply`, even if application
+code replaces those methods. Reentrancy
+and ordering coverage lives in
+[`tests/stream-source.test.ts`](../tests/stream-source.test.ts); the ordinary
+compiled mixed-pipe control in
+[`tests/child-process-work.test.ts`](../tests/child-process-work.test.ts) counts
+complete allocations through callback, tick, Promise and timer work.
+
+The [same-host Linux fetch comparison for PR #671](https://github.com/40oleg/nona/issues/664#issuecomment-7326738231)
+isolated the private own-property/direct WeakMap lookup change in `stream.js`:
+RSS growth was 8,764 KiB unchanged (fail), 6,460 KiB restoring only `stream.js`
+(pass), 8,676 KiB restoring only readable/writable helpers (fail), and 6,596 KiB
+restoring all three (pass), against the unchanged 8,192 KiB allowance. All four
+retain-all controls discriminated. The repair restores the exact `stream.js`
+blob from `e5d9bcdf0b6699269f763e05d48d7fb0643fa9e1`, including its original
+end of file, while preserving readable/writable state threading, initialized
+state rules, callback dispatch and the GUI and child-process fixes. The
+canonical [hosted fetch acceptance](../tests/fetch.test.ts) remains required;
+full forced-GC desktop timing and the other release requirements remain open.
 
 Private Web-stream rejection bookkeeping marks owned Promises handled without constructing discarded species Promises. Piping without an abort signal does not allocate an unused cancellation Promise.
 
@@ -547,6 +599,12 @@ stderr)`; `util.promisify` resolves to `{stdout, stderr}`),
   is a `Writable` of the [stream module](#streams). The pipe ends are
   non-blocking and watched by the event loop next to sockets and timers, so
   a pending child keeps the program alive and large outputs do not deadlock.
+  The shared asynchronous pipe reader dispatches at most one 64 KiB chunk per
+  readiness turn, yielding to other I/O pollers and timers between data callbacks.
+  This prevents a continuous producer from monopolizing a turn through repeated
+  synchronous callbacks; each individual callback still runs to completion.
+  See the native and deterministic regressions in
+  [`tests/child-process-fairness.test.ts`](../tests/child-process-fairness.test.ts).
   Synchronous variants write `input` and drain stdout and stderr together.
 - **Events**, in order: `spawn` (the process started), then, as the child
   ends, `exit` (`code`, `signal`) and, after its stdio streams ended,
@@ -558,6 +616,16 @@ stderr)`; `util.promisify` resolves to `{stdout, stderr}`),
   The synchronous variants return or throw as in Node.js (`error`, `status`,
   `signal`, `stdout`, `stderr`; `execSync` and `execFileSync` throw on a
   non-zero status).
+- **Low-level spawn status.** `ChildProcess.spawn(options)` returns `0` when
+  the native process starts, or the target adapter's negative libuv errno for
+  an asynchronous start failure (`ENOENT`: `-2` on Linux, `-4058` on Windows).
+  That immediate status does not replace the later `error`/`close` events or
+  turn synchronous validation/native exceptions into events. The common wrapper
+  maps the native status with the same adapter mapping used for event errors;
+  callers of exported `spawn(file, args, options)` still receive a `ChildProcess`.
+  The platform Node oracle in
+  [`tests/child-process.test.ts`](../tests/child-process.test.ts) checks both
+  statuses, synchronous throws, event order and the high-level return values.
 - **Signals.** On Linux `kill(signal)` delivers any signal; `exit` reports
   `signal` for a child killed by one. Windows has no signals: `SIGINT`,
   `SIGQUIT`, `SIGKILL` and `SIGTERM` terminate the process (as in libuv),
@@ -581,6 +649,21 @@ stderr)`; `util.promisify` resolves to `{stdout, stderr}`),
   `poll(2)` on the pipes and a `pidfd` (`pidfd_open`); kernels without pidfd
   fall back to polling `wait4` every 10 ms. `shell: true` runs `/bin/sh -c`.
   Writes to a closed child stdin fail with `EPIPE` instead of raising `SIGPIPE`.
+  The parent encodes and copies the argument/environment/path payload
+  once. Low-level `ChildProcess.spawn()` entries retain the original default-hint
+  string coercion, in order of extra paths/cwd, arguments, then environment.
+  Coercion and byte-length calculation finish before acquiring native resources;
+  the same normalized strings determine both payload bytes and pointer offsets.
+  Each item still occupies its own NUL-terminated UTF-8 span, including
+  empty items and distinct equal strings. Pointer offsets use encoded byte
+  lengths, not JavaScript string lengths; the separate native 64-bit little-endian
+  `argv`/`envp` vectors each end with a null pointer. This layout is established
+  before `fork` for the syscall-only child and does not change PATH search,
+  cwd handling or unmapping on copy failure. The compiled packing control in
+  [`tests/child-process-work.test.ts`](../tests/child-process-work.test.ts)
+  compares every byte and pointer with an independent encoder; its mock OS
+  boundary is separate from the native process probes in
+  [`tests/child-process.test.ts`](../tests/child-process.test.ts).
 - **macOS (darwin-x64, darwin-arm64).** `posix_spawn` through `libSystem.B.dylib`,
   resolving the file against `PATH`. File actions dup the child's pipe ends,
   open `/dev/null` for `'ignore'`, reset signal dispositions and close unneeded

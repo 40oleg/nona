@@ -528,7 +528,9 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             var state = immediates[immediateHead++];
             if (!state.cancelled) {
                 run(state);
+                serviceIO();
                 drain();
+                serviceIO();
             }
         }
         if (immediateHead === immediates.length) {
@@ -536,19 +538,26 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             immediateHead = 0;
         }
     }
-    // Native I/O modules (node:net, node:child_process) register a readiness
+    // Native I/O modules (node:net, node:child_process, nona:gui) register a readiness
     // poller on first use: {active(), total(), poll(timeout), run(i)}. active()
     // counts what keeps the program alive, total() everything to watch, poll()
     // waits at most timeout ms (-1: forever) and returns the number of ready
-    // entries, and run(i) dispatches one of them. The hook stays installed so
+    // entries, and run(i) dispatches one of them. Optional service() only pumps
+    // native protocols without invoking application code or taking ready work.
+    // The hook stays installed so
     // that every module can register.
     var pollers = [],
+        services = [],
+        servicing = false,
+        serviceAt = 0,
+        livePollers = [],
         IO_SLICE = 10;
     defineProperty(globalThis, "__nonaIoLoop", {
         value: function (poller) {
             for (var i = 0; i < pollers.length; i++)
                 if (pollers[i] === poller) return;
             append(pollers, poller);
+            if (typeof poller.service === "function") append(services, poller);
         },
         writable: true,
         configurable: true,
@@ -564,6 +573,19 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
         return false;
     }
     __nonaRegexpVm.hasPendingNetworkIO = networkAlive;
+    // Service-only hooks may pump native protocols, never dispatch JS or take
+    // ready entries. Check elapsed time at callback/drain boundaries instead of
+    // waiting for a complete mixed I/O/timer turn. No per-checkpoint allocation.
+    function serviceIO() {
+        if (services.length === 0 || servicing || hostNow() < serviceAt) return;
+        servicing = true;
+        try {
+            for (var i = 0; i < services.length; i++) services[i].service();
+        } finally {
+            serviceAt = hostNow() + IO_SLICE;
+            servicing = false;
+        }
+    }
     function runReady(poller, ready) {
         for (var i = 0; i < ready; i++) {
             try {
@@ -573,7 +595,9 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
                     throw error;
                 __nonaRegexpVm.dispatchUncaught(error, "uncaughtException");
             }
+            serviceIO();
             drain();
+            serviceIO();
         }
     }
     // Only one poller can block. With several, the others are polled without
@@ -593,28 +617,39 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
                 timeout,
                 heap.length > 0 ? heap[0].when - origin : Infinity,
             );
+            serviceIO();
             if (count > 0) runReady(only, count);
             return;
         }
-        var live = [];
-        for (var i = 0; i < pollers.length; i++)
-            if (pollers[i].total() > 0) append(live, pollers[i]);
-        if (live.length === 0) {
-            if (timeout !== 0) hostWait(timeout < 0 ? IO_SLICE : timeout);
-            return;
-        }
-        if (live.length > 1 && (timeout < 0 || timeout > IO_SLICE))
-            timeout = IO_SLICE;
-        var any = false;
-        for (var j = 0; j < live.length; j++) {
-            var ready = live[j].poll(
-                j === live.length - 1 && !any ? timeout : 0,
-                heap.length > 0 ? heap[0].when - origin : Infinity,
-            );
-            if (ready > 0) {
-                any = true;
-                runReady(live[j], ready);
+        // Reuse only outside a nested poll. Keep the current enumeration stable
+        // when callbacks register/dispose watches or reenter the loop.
+        var live = livePollers;
+        livePollers = null;
+        if (live === null) live = [];
+        try {
+            for (var i = 0; i < pollers.length; i++)
+                if (pollers[i].total() > 0) append(live, pollers[i]);
+            if (live.length === 0) {
+                if (timeout !== 0) hostWait(timeout < 0 ? IO_SLICE : timeout);
+                return;
             }
+            if (live.length > 1 && (timeout < 0 || timeout > IO_SLICE))
+                timeout = IO_SLICE;
+            var any = false;
+            for (var j = 0; j < live.length; j++) {
+                var ready = live[j].poll(
+                    j === live.length - 1 && !any ? timeout : 0,
+                    heap.length > 0 ? heap[0].when - origin : Infinity,
+                );
+                serviceIO();
+                if (ready > 0) {
+                    any = true;
+                    runReady(live[j], ready);
+                }
+            }
+        } finally {
+            live.length = 0;
+            livePollers = live;
         }
     }
     // Nothing is left to do: the full drain emits beforeExit and exit; work
@@ -662,7 +697,9 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             while (heap.length > 0 && heap[0].cancelled) pop();
             if (readableIO && (referenced > 0 || pendingIO || networkAlive())) {
                 __nonaRegexpVm.pumpIO();
+                serviceIO();
                 drain();
+                serviceIO();
                 pendingIO = __nonaRegexpVm.hasPendingIO();
                 readableIO = __nonaRegexpVm.hasReadableIO();
             }
@@ -734,7 +771,9 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
                 if (timer.when > phaseTime) break;
                 pop();
                 run(timer);
+                serviceIO();
                 drain();
+                serviceIO();
             }
             if (immediateHead < immediates.length) immediatePhase();
             if (

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
 import { compile } from "../src/compiler.js";
+import { hostTarget } from "./helpers/program.js";
+import { runNative } from "./helpers/native.js";
 
 // FinalizationRegistry (src/lib/runtime/finalization-registry.js over the
 // native cell of weak-ref.ts).
@@ -87,6 +89,34 @@ console.log(Object.getPrototypeOf(n) === Array.prototype, FinalizationRegistry.p
 N.prototype = 1;
 console.log(Object.getPrototypeOf(Reflect.construct(FinalizationRegistry, [function () {}], N)) === FinalizationRegistry.prototype);
 `));
+
+test("FinalizationRegistry-only linking retains empty checkpoint cleanup", () => {
+    const result = compile(
+        `
+let cleaned=0,turns=0;
+process.pid;
+const registry=new FinalizationRegistry(()=>cleaned++);
+setTimeout(()=>{registry.register({},1);setTimeout(check,1);},1);
+function check(){if(++turns<3)setTimeout(check,1);else console.log(cleaned);}
+`,
+        {
+            fileName: "finalization-checkpoint.js",
+            target: hostTarget,
+            gcStress: true,
+            reportLink: true,
+        },
+    );
+    assert.ok(result.ok, JSON.stringify(result));
+    if (!result.ok) return;
+    assert.ok(
+        result.linked?.some(({ part }) => part === "finalizationRegistry"),
+    );
+    assert.ok(!result.linked?.some(({ part }) => part === "weakRef"));
+    const run = runNative(result.image);
+    assert.equal(run.error, undefined);
+    assert.equal(run.status, 0, run.stderr.toString());
+    assert.equal(run.stdout.toString(), "1\n");
+});
 
 test("FinalizationRegistry runs cleanup callbacks after a collection", () => {
     // Native only: Node.js collects on its own schedule. Under GC stress every

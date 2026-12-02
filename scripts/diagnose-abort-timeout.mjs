@@ -182,9 +182,14 @@ function instrument(text) {
         "            var phaseTime = hostNow();",
         "            var phaseTime = hostNow();\n            record(3, timer, phaseTime, pendingIO);",
     );
+    // The loop end is shared by the historical and GUI-serviced sources. Keep
+    // this observation after drain and any trailing serviceIO checkpoint.
+    const callbackEnd =
+        "            }\n            if (immediateHead < immediates.length) immediatePhase();";
     replace(
-        "                run(timer);\n                drain();",
-        "                run(timer);\n                drain();\n                record(4, timer, phaseTime, pendingIO);",
+        callbackEnd,
+        "                record(4, timer, phaseTime, pendingIO);\n" +
+            callbackEnd,
     );
     return (
         text +

@@ -41,6 +41,33 @@ Every property of a shaped object is an ordinary data property (writable,
 enumerable, configurable) whose key is a string that is not an array index
 and not `__proto__`. Elements are stored separately in both modes.
 
+### Property tracing
+
+Property allocators establish that `ObjectLayout.properties` and
+`PropertyLayout.next` contain null, an exact managed property payload, or a
+static builtin property address. The collector relies on this typed internal
+link guarantee. Property metadata is inaccessible as a JavaScript object or
+symbol and cannot itself be a weak collection key.
+
+The collector traces a managed dictionary list in place. Each newly reached
+node receives the current epoch and the allocator's exact charged bytes/block
+accounting, and its key, value, getter and setter are all traced. An already
+marked node is already traced or queued; stopping there preserves shared tails
+and queued aliases from other precise roots. No allocation,
+JavaScript entry, recursive object traversal or collection-policy change occurs
+inside this walk.
+
+Managed mappings occupy whole aligned 64 KiB granules. A successor in the same
+granule as the current managed node has a managed header at `payload - 40`.
+For a different granule, the private `rt.propertyHeader` first checks page-map
+membership before accessing that header. This helper accepts only the typed
+property links above. Arbitrary/interior pointers retain `rt.blockOf` validation.
+Static nodes are excluded from this fast path: their owners must register the
+object and mutable property fields in the realm's explicit root tables. The
+walk adds no new static-root coverage. See the cross-granule, queued-alias,
+static-tail and repeated-epoch check in [GC tests](../tests/gc.test.ts), and the
+[first Settings replay and old-collector comparison](../tests/gui-first-settings.test.ts).
+
 ## Shapes
 
 A shape is an immutable record: parent, key, property count (the slot of the

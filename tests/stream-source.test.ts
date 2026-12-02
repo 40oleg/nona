@@ -401,6 +401,22 @@ test("Readable last unpipe stops flowing and retains unread bytes", async () =>
 new Promise(resolve=>{const r=new Readable({read(){this.push('a');this.push('b');this.push(null)}}),w=new Writable({write(chunk,encoding,callback){r.unpipe(w);callback();setImmediate(()=>{console.log(r.readableFlowing,r.readableLength,r.readableEnded);r.destroy();w.destroy();resolve()})}});r.pipe(w);
 })`));
 
+test("Readable cached state observes pause, unshift, replacement listeners and reentrant destruction", async () =>
+    compare(`
+new Promise(resolve=>{const events=[],r=new Readable({read(){}});let first=true;
+function ondata(chunk){events.push('data:'+chunk);if(first){first=false;r.pause();r.unshift(Buffer.from('front'));r.removeListener('data',ondata);r.on('data',later);setImmediate(()=>r.resume());}}
+function later(chunk){events.push('later:'+chunk);if(chunk.toString()==='second')r.destroy();}
+r.on('data',ondata);r.on('close',()=>{events.push('close');setImmediate(()=>{console.log(events.join('|'),r.destroyed,r.readableLength);resolve();});});
+setImmediate(()=>{r.push('first');r.push('second');});
+})`));
+
+test("Writable cached state observes reentrant writes, destruction and callback job ordering", async () =>
+    compare(`
+new Promise(resolve=>{const events=[],w=new Writable({highWaterMark:1,write(chunk,encoding,callback){events.push('write:'+chunk);callback();}});
+w.on('close',()=>setImmediate(()=>{console.log(events.join('|'),w.destroyed);resolve();}));
+w.write('one',()=>{events.push('one');w.write('two',()=>{events.push('two');w.destroy();});queueMicrotask(()=>events.push('microtask'));Promise.resolve().then(()=>events.push('promise'));});
+})`));
+
 test("Duplex uses both canonical sides and closes the writable side when half-open is disabled", async () =>
     compare(`
 new Promise(resolve=>{const out=[],d=new Duplex({allowHalfOpen:false,read(){this.push('a');this.push(null)},write(chunk,encoding,callback){out.push('write:'+chunk);callback()}});out.push('brands:'+(d instanceof Readable)+':'+(d instanceof Writable));d.on('data',chunk=>out.push('data:'+chunk));d.on('end',()=>out.push('end'));d.on('finish',()=>out.push('finish'));d.on('close',()=>{out.push('close');console.log(out.join('|'),d.allowHalfOpen,d.readableEnded,d.writableFinished);resolve()});d.write('x');

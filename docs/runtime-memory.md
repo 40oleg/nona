@@ -31,6 +31,34 @@ Object.defineProperty/getOwnPropertyDescriptor реализованы. Native ac
 методы после удаления самого свойства.
 Attributes не содержат heap edges.
 
+Dictionary property links have a narrower provenance than arbitrary Value
+payloads: current property allocators produce exact, separate managed payloads,
+while builtin emitters may link static nodes. The collector uses that guarantee
+to mark and trace managed chains without repeating interior-pointer division
+for every successor. It still traces keys and all three tagged fields, performs
+the same survivor accounting, and lets object/symbol edges wake pending weak
+entries. It does not change collection thresholds or safepoints. Static nodes
+still require explicit realm roots; arbitrary/interior pointers, including typed
+storage, retain the general lookup. See [property tracing](object-model.md#property-tracing)
+and the explicit-collection weak-key/storage checks in [GC tests](../tests/gc.test.ts).
+
+Tagged Object (5) and Symbol (6) Values also contain exact payload starts, or
+static image addresses. Object/function/box/view allocators publish the payload
+returned by the managed allocator; Symbol creation publishes its separately
+allocated descriptor. Extending an object with inline slots or element storage
+does not move that object pointer into its allocation. The collector relies on
+this producer guarantee to use `rt.exactHeader` for those two tagged kinds in
+roots and property Values, avoiding small-cell division. It proves current
+page-map membership before subtracting `HeapLayout.size`, rejects free headers,
+and reads the current mark, size and kind for ordinary accounting and weak-key
+wakeups. There is no cached mapping, header or assumption that metadata remains
+unchanged between allocations or collections. Static nodes still need their
+explicit realm tracing. Strings, BigInts, internal Cell-tag storage, raw object
+fields and runtime ranges retain general interior-pointer lookup; the exact
+entry is not an arbitrary-pointer validator. New producers must preserve this
+guarantee or change the dispatch. The tag-boundary, mixed interior-alias,
+free/reuse, mapping-growth and weak-key checks are in the same GC test file.
+
 Callable object использует тот же object prefix и trace kind; адрес нативного
 кода не является heap edge. Поле environment указывает на массив выбранных
 captured cells; каждая cell содержит один tagged Value. Callee остаётся tagged

@@ -1,0 +1,1749 @@
+{
+    "source": {
+        "run": 46288541525,
+        "job": 141426627526,
+        "commit": "b4bdfc24",
+        "ordinary_result": {
+            "build": "production",
+            "gcStress": false,
+            "status": 0,
+            "signal": null,
+            "error": null
+        },
+        "stress_result": {
+            "build": "production",
+            "gcStress": true,
+            "status": 1,
+            "signal": null,
+            "error": null
+        },
+        "reports": {
+            "work/bridge-b4bdfc24/controls-x11-1-gc-false/controls.discovery.jsonl": "e26a25e2bf9ffb651c1a3c5e74b8b2e854f4e745b2b24632d13990b045284702",
+            "work/bridge-b4bdfc24/controls-x11-1-gc-true/controls.discovery.jsonl": "fa78ed577c911437289675f3fea8b963775acd262a710876ea3322241dfc1091"
+        }
+    },
+    "tree": [
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/300e9e14_6881_450a_9502_a46f6f55bf80"
+            ],
+            "name": "Nona controls probe",
+            "role": "frame",
+            "parent": {
+                "reference": [":1.4", "/org/a11y/atspi/accessible/root"],
+                "name": "Unnamed",
+                "role": "application"
+            },
+            "window_bounds": [0, 0, 400, 340]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/6361406c_10d2_48b7_bb90_7622da75bf5d"
+            ],
+            "name": "",
+            "role": "panel",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/300e9e14_6881_450a_9502_a46f6f55bf80"
+                ],
+                "name": "Nona controls probe",
+                "role": "frame"
+            },
+            "window_bounds": [0, 0, 400, 340]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/4be818c2_bf8c_4249_bd99_b2de106ab9aa"
+            ],
+            "name": "",
+            "role": "panel",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/6361406c_10d2_48b7_bb90_7622da75bf5d"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [0, 0, 400, 340]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/767dbdbb_106f_4edc_85f6_971635c97d11"
+            ],
+            "name": "",
+            "role": "panel",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/6361406c_10d2_48b7_bb90_7622da75bf5d"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [0, 0, 400, 340]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/ddd15476_c4e1_4889_a8f3_44abf60074b1"
+            ],
+            "name": "",
+            "role": "scroll pane",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/767dbdbb_106f_4edc_85f6_971635c97d11"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [12, 12, 300, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/5c286a14_0adb_4b65_9ee5_f6d4fe21c3b2"
+            ],
+            "name": "",
+            "role": "panel",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/ddd15476_c4e1_4889_a8f3_44abf60074b1"
+                ],
+                "name": "",
+                "role": "scroll pane"
+            },
+            "window_bounds": [12, 12, 300, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/3e237196_7db1_461e_9c46_b2e9f83f5206"
+            ],
+            "name": "",
+            "role": "panel",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/5c286a14_0adb_4b65_9ee5_f6d4fe21c3b2"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [12, 12, 300, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/0af4bd6c_57c4_4517_bf7c_b801ceb4ee29"
+            ],
+            "name": "Service name",
+            "role": "text",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/3e237196_7db1_461e_9c46_b2e9f83f5206"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [21, 13, 300, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/90ab672f_11c3_45f0_8da4_6e21a8c3d754"
+            ],
+            "name": "",
+            "role": "scroll pane",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/767dbdbb_106f_4edc_85f6_971635c97d11"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [12, 56, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/f8518a94_f0f3_43ae_a4c1_24f02b8b3b49"
+            ],
+            "name": "",
+            "role": "panel",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/90ab672f_11c3_45f0_8da4_6e21a8c3d754"
+                ],
+                "name": "",
+                "role": "scroll pane"
+            },
+            "window_bounds": [12, 56, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/212cf3d6_3d2f_4f20_87bb_f4b921ce01de"
+            ],
+            "name": "",
+            "role": "panel",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/f8518a94_f0f3_43ae_a4c1_24f02b8b3b49"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [12, 56, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/d7c4eca8_8d5e_4f40_ab73_049802d1a251"
+            ],
+            "name": "Run service",
+            "role": "push button",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/212cf3d6_3d2f_4f20_87bb_f4b921ce01de"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [29, 61, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/81f8f3f8_8ac8_43ef_8868_df86ea2b7219"
+            ],
+            "name": "Run service",
+            "role": "label",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/d7c4eca8_8d5e_4f40_ab73_049802d1a251"
+                ],
+                "name": "Run service",
+                "role": "push button"
+            },
+            "window_bounds": [29, 61, 146, 26]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/d29467b6_eba0_40e2_90b7_5c252c2d799d"
+            ],
+            "name": "",
+            "role": "scroll pane",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/767dbdbb_106f_4edc_85f6_971635c97d11"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [12, 100, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/56db285f_8c71_4260_84cb_ad57af0a491b"
+            ],
+            "name": "",
+            "role": "panel",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/d29467b6_eba0_40e2_90b7_5c252c2d799d"
+                ],
+                "name": "",
+                "role": "scroll pane"
+            },
+            "window_bounds": [12, 100, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/e1f57c6d_ccd0_4798_9d11_33af0cc3743e"
+            ],
+            "name": "",
+            "role": "panel",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/56db285f_8c71_4260_84cb_ad57af0a491b"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [12, 100, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/20f99e50_835e_49e4_805a_f004720aab11"
+            ],
+            "name": "Enabled",
+            "role": "check box",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/e1f57c6d_ccd0_4798_9d11_33af0cc3743e"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [16, 104, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/b76edfc9_c834_4de6_bbe8_cb9b4a579858"
+            ],
+            "name": "",
+            "role": "panel",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/20f99e50_835e_49e4_805a_f004720aab11"
+                ],
+                "name": "Enabled",
+                "role": "check box"
+            },
+            "window_bounds": [17, 111, 16, 16]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/f4147251_dd79_426f_bd00_e3762e4088c1"
+            ],
+            "name": "Enabled",
+            "role": "label",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/20f99e50_835e_49e4_805a_f004720aab11"
+                ],
+                "name": "Enabled",
+                "role": "check box"
+            },
+            "window_bounds": [36, 104, 152, 28]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/15c9b102_9c7d_47ab_bd09_45b415b8ebe7"
+            ],
+            "name": "",
+            "role": "scroll pane",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/767dbdbb_106f_4edc_85f6_971635c97d11"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [12, 144, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/089d4c66_4c09_420a_8a42_0d91d7d77804"
+            ],
+            "name": "",
+            "role": "panel",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/15c9b102_9c7d_47ab_bd09_45b415b8ebe7"
+                ],
+                "name": "",
+                "role": "scroll pane"
+            },
+            "window_bounds": [12, 144, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/e9d273f5_0e72_4886_ac9a_17147afafd5d"
+            ],
+            "name": "",
+            "role": "panel",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/089d4c66_4c09_420a_8a42_0d91d7d77804"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [12, 144, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/cfbe6396_6e8b_4771_8082_5966dd2d2e25"
+            ],
+            "name": "Choose folder",
+            "role": "push button",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/e9d273f5_0e72_4886_ac9a_17147afafd5d"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [29, 149, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/e4a3458b_a3a1_4d5d_a3f5_061ab6ec7d54"
+            ],
+            "name": "Choose folder",
+            "role": "label",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/cfbe6396_6e8b_4771_8082_5966dd2d2e25"
+                ],
+                "name": "Choose folder",
+                "role": "push button"
+            },
+            "window_bounds": [29, 149, 146, 26]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/535c8ada_0b6a_4e95_9489_9069610fcbbf"
+            ],
+            "name": "",
+            "role": "scroll pane",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/767dbdbb_106f_4edc_85f6_971635c97d11"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [12, 188, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/d4b87c99_1ff4_4662_a2dd_a4eb7202ad12"
+            ],
+            "name": "",
+            "role": "panel",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/535c8ada_0b6a_4e95_9489_9069610fcbbf"
+                ],
+                "name": "",
+                "role": "scroll pane"
+            },
+            "window_bounds": [12, 188, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/6abdeef2_2d69_42b2_8b33_69c5cdad306f"
+            ],
+            "name": "",
+            "role": "panel",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/d4b87c99_1ff4_4662_a2dd_a4eb7202ad12"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [12, 188, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/f28796fd_8624_45a7_88a1_d2c7977e8993"
+            ],
+            "name": "Finish probe",
+            "role": "push button",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/6abdeef2_2d69_42b2_8b33_69c5cdad306f"
+                ],
+                "name": "",
+                "role": "panel"
+            },
+            "window_bounds": [29, 193, 180, 36]
+        },
+        {
+            "reference": [
+                ":1.4",
+                "/org/gtk/application/unknown/a11y/deba5a4a_6c83_4272_96b5_89957899f212"
+            ],
+            "name": "Finish probe",
+            "role": "label",
+            "parent": {
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/f28796fd_8624_45a7_88a1_d2c7977e8993"
+                ],
+                "name": "Finish probe",
+                "role": "push button"
+            },
+            "window_bounds": [29, 193, 146, 26]
+        }
+    ],
+    "ordinary_lookup": {
+        "unix_ms": 1795973053628,
+        "monotonic_ms": 249591,
+        "stage": "accessibility-tree",
+        "owned_pid": 3465,
+        "target": "Service name",
+        "required_role": "text",
+        "applications": [
+            {
+                "pid": 3465
+            }
+        ],
+        "nodes": [
+            {
+                "role": 75,
+                "source": "owned application",
+                "reference": [":1.4", "/org/a11y/atspi/accessible/root"]
+            },
+            {
+                "name": "Nona controls probe",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/300e9e14_6881_450a_9502_a46f6f55bf80"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/6361406c_10d2_48b7_bb90_7622da75bf5d"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/4be818c2_bf8c_4249_bd99_b2de106ab9aa"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/767dbdbb_106f_4edc_85f6_971635c97d11"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/ddd15476_c4e1_4889_a8f3_44abf60074b1"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/90ab672f_11c3_45f0_8da4_6e21a8c3d754"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/d29467b6_eba0_40e2_90b7_5c252c2d799d"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/15c9b102_9c7d_47ab_bd09_45b415b8ebe7"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/535c8ada_0b6a_4e95_9489_9069610fcbbf"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/5c286a14_0adb_4b65_9ee5_f6d4fe21c3b2"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/f8518a94_f0f3_43ae_a4c1_24f02b8b3b49"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/56db285f_8c71_4260_84cb_ad57af0a491b"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/089d4c66_4c09_420a_8a42_0d91d7d77804"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/d4b87c99_1ff4_4662_a2dd_a4eb7202ad12"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/3e237196_7db1_461e_9c46_b2e9f83f5206"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/212cf3d6_3d2f_4f20_87bb_f4b921ce01de"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/e1f57c6d_ccd0_4798_9d11_33af0cc3743e"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/e9d273f5_0e72_4886_ac9a_17147afafd5d"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/6abdeef2_2d69_42b2_8b33_69c5cdad306f"
+                ]
+            },
+            {
+                "name": "Service name",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.4",
+                    "/org/gtk/application/unknown/a11y/0af4bd6c_57c4_4517_bf7c_b801ceb4ee29"
+                ],
+                "live_name": "Service name",
+                "live_role": "text",
+                "live_ancestry": [
+                    {
+                        "child": [
+                            ":1.4",
+                            "/org/gtk/application/unknown/a11y/0af4bd6c_57c4_4517_bf7c_b801ceb4ee29"
+                        ],
+                        "parent": [
+                            ":1.4",
+                            "/org/gtk/application/unknown/a11y/3e237196_7db1_461e_9c46_b2e9f83f5206"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.4",
+                            "/org/gtk/application/unknown/a11y/3e237196_7db1_461e_9c46_b2e9f83f5206"
+                        ],
+                        "parent": [
+                            ":1.4",
+                            "/org/gtk/application/unknown/a11y/5c286a14_0adb_4b65_9ee5_f6d4fe21c3b2"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.4",
+                            "/org/gtk/application/unknown/a11y/5c286a14_0adb_4b65_9ee5_f6d4fe21c3b2"
+                        ],
+                        "parent": [
+                            ":1.4",
+                            "/org/gtk/application/unknown/a11y/ddd15476_c4e1_4889_a8f3_44abf60074b1"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.4",
+                            "/org/gtk/application/unknown/a11y/ddd15476_c4e1_4889_a8f3_44abf60074b1"
+                        ],
+                        "parent": [
+                            ":1.4",
+                            "/org/gtk/application/unknown/a11y/767dbdbb_106f_4edc_85f6_971635c97d11"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.4",
+                            "/org/gtk/application/unknown/a11y/767dbdbb_106f_4edc_85f6_971635c97d11"
+                        ],
+                        "parent": [
+                            ":1.4",
+                            "/org/gtk/application/unknown/a11y/6361406c_10d2_48b7_bb90_7622da75bf5d"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.4",
+                            "/org/gtk/application/unknown/a11y/6361406c_10d2_48b7_bb90_7622da75bf5d"
+                        ],
+                        "parent": [
+                            ":1.4",
+                            "/org/gtk/application/unknown/a11y/300e9e14_6881_450a_9502_a46f6f55bf80"
+                        ]
+                    },
+                    {
+                        "child": [
+                            ":1.4",
+                            "/org/gtk/application/unknown/a11y/300e9e14_6881_450a_9502_a46f6f55bf80"
+                        ],
+                        "parent": [":1.4", "/org/a11y/atspi/accessible/root"]
+                    }
+                ],
+                "validation": "live"
+            }
+        ],
+        "bulk": [
+            {
+                "status": "snapshot",
+                "items": 18,
+                "resolved_edges": 20,
+                "get_children": 16,
+                "indexed_children": 0,
+                "metadata_reads": 20,
+                "cache_attempts": 2,
+                "cache_queries": [
+                    {
+                        "unix_ms": 1795973053231,
+                        "monotonic_ms": 249194,
+                        "status": "snapshot",
+                        "items": 3,
+                        "elapsed_ms": 6
+                    },
+                    {
+                        "unix_ms": 1795973053495,
+                        "monotonic_ms": 249458,
+                        "status": "snapshot",
+                        "items": 18,
+                        "elapsed_ms": 12
+                    }
+                ],
+                "phase": "live-validation",
+                "cache_retry_monotonic_ms": 249970,
+                "resolution": "owned-wire-references",
+                "fallback": "live-tree"
+            }
+        ],
+        "query_count": 70,
+        "queries": [
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 249385,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 249396,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/d4b87c99_1ff4_4662_a2dd_a4eb7202ad12"
+                },
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 249406,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/5c286a14_0adb_4b65_9ee5_f6d4fe21c3b2"
+                },
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 249406,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 249416,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/3e237196_7db1_461e_9c46_b2e9f83f5206"
+                },
+                "elapsed_ms": 8
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 249424,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/f8518a94_f0f3_43ae_a4c1_24f02b8b3b49"
+                },
+                "elapsed_ms": 2
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 249424,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 2
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 249427,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/212cf3d6_3d2f_4f20_87bb_f4b921ce01de"
+                },
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 249437,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/56db285f_8c71_4260_84cb_ad57af0a491b"
+                },
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 249437,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 249447,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/e1f57c6d_ccd0_4798_9d11_33af0cc3743e"
+                },
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "org.a11y.atspi.Cache.GetItems",
+                "started_monotonic_ms": 249458,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/a11y/atspi/cache"
+                },
+                "elapsed_ms": 11
+            },
+            {
+                "operation": "Cache.GetItems",
+                "started_monotonic_ms": 249458,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 12
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 249470,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/089d4c66_4c09_420a_8a42_0d91d7d77804"
+                },
+                "elapsed_ms": 5
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 249470,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 5
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 249474,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/e9d273f5_0e72_4886_ac9a_17147afafd5d"
+                },
+                "elapsed_ms": 1
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 249476,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/d4b87c99_1ff4_4662_a2dd_a4eb7202ad12"
+                },
+                "elapsed_ms": 2
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 249476,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 2
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 249478,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/6abdeef2_2d69_42b2_8b33_69c5cdad306f"
+                },
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 249488,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/3e237196_7db1_461e_9c46_b2e9f83f5206"
+                },
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 249488,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 249499,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/0af4bd6c_57c4_4517_bf7c_b801ceb4ee29"
+                },
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 249509,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/0af4bd6c_57c4_4517_bf7c_b801ceb4ee29"
+                },
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetRole",
+                "started_monotonic_ms": 249519,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/0af4bd6c_57c4_4517_bf7c_b801ceb4ee29"
+                },
+                "elapsed_ms": 8
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetState",
+                "started_monotonic_ms": 249527,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/0af4bd6c_57c4_4517_bf7c_b801ceb4ee29"
+                },
+                "elapsed_ms": 2
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.Get",
+                "started_monotonic_ms": 249529,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/3e237196_7db1_461e_9c46_b2e9f83f5206"
+                },
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.Get",
+                "started_monotonic_ms": 249539,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/5c286a14_0adb_4b65_9ee5_f6d4fe21c3b2"
+                },
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.Get",
+                "started_monotonic_ms": 249550,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/ddd15476_c4e1_4889_a8f3_44abf60074b1"
+                },
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.Get",
+                "started_monotonic_ms": 249560,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/767dbdbb_106f_4edc_85f6_971635c97d11"
+                },
+                "elapsed_ms": 10
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.Get",
+                "started_monotonic_ms": 249570,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/6361406c_10d2_48b7_bb90_7622da75bf5d"
+                },
+                "elapsed_ms": 8
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.Get",
+                "started_monotonic_ms": 249578,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/gtk/application/unknown/a11y/300e9e14_6881_450a_9502_a46f6f55bf80"
+                },
+                "elapsed_ms": 2
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 249580,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.4",
+                    "path": "/org/a11y/atspi/accessible/root"
+                },
+                "elapsed_ms": 10
+            }
+        ],
+        "started_unix_ms": 1795973053226,
+        "started_monotonic_ms": 249189,
+        "deadline_monotonic_ms": 257126,
+        "elapsed_ms": 401,
+        "errors": [],
+        "status": "found"
+    },
+    "stress_lookup": {
+        "unix_ms": 1795973156273,
+        "monotonic_ms": 352236,
+        "stage": "accessibility-tree",
+        "owned_pid": 3975,
+        "target": "Service name",
+        "required_role": "text",
+        "applications": [
+            {
+                "pid": 3975
+            }
+        ],
+        "nodes": [
+            {
+                "role": 75,
+                "source": "owned application",
+                "reference": [":1.7", "/org/a11y/atspi/accessible/root"]
+            },
+            {
+                "name": "Nona controls probe",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/7857fca6_fc0d_4433_ac5c_1db6a8fb353e"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/a9f1c575_ffac_4991_95af_638089de05fa"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/a474816a_6cc4_40f7_ad47_45d8965e1b37"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/a550527b_fa40_4a45_837e_1b5d6cce1261"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/6bddfedd_0403_4ca9_b6b2_551cf361738f"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/9f12c985_f17b_444f_b7a4_68f87d7de264"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/c5658374_2bea_46a3_a7c4_20b3db20173b"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/582773cd_fddf_49aa_9fed_89382648f495"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/56718b65_1a24_4d21_b532_a2c169d24387"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/27f19bbb_b096_4d10_b65c_33d19c524c6e"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/66454af9_97a5_4284_8299_742a3469369b"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/3b6d525f_ffa8_4299_9ac3_4305e9c1cbd9"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/c1dcf2b7_0dfb_4d05_82cb_6646cd85d22d"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/f419ae0b_89d4_441d_8c61_5cafe33fb02c"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/2a7b7c02_04a1_4e5e_9c42_d9c1a0eccacc"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/405b9a6d_15da_4c4c_a2a5_4851ad248a1e"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/9656610f_43ee_4f12_ba34_13bd500b7ac5"
+                ]
+            },
+            {
+                "name": "",
+                "source": "wire GetAll",
+                "reference": [
+                    ":1.7",
+                    "/org/gtk/application/unknown/a11y/8ec5bcb7_fa30_4e65_88df_cc67705edd43"
+                ]
+            }
+        ],
+        "bulk": [
+            {
+                "status": "snapshot",
+                "items": 17,
+                "resolved_edges": 18,
+                "get_children": 15,
+                "indexed_children": 0,
+                "metadata_reads": 18,
+                "cache_attempts": 6,
+                "cache_queries": [
+                    {
+                        "unix_ms": 1795973149189,
+                        "monotonic_ms": 345152,
+                        "status": "live-fallback",
+                        "error": "g-dbus-error-quark: GDBus.Error:org.freedesktop.DBus.Error.UnknownMethod: Object does not exist at path “/org/a11y/atspi/cache” (19)",
+                        "elapsed_ms": 1
+                    },
+                    {
+                        "unix_ms": 1795973149488,
+                        "monotonic_ms": 345451,
+                        "status": "snapshot",
+                        "items": 3,
+                        "elapsed_ms": 55
+                    },
+                    {
+                        "unix_ms": 1795973150249,
+                        "monotonic_ms": 346212,
+                        "status": "snapshot",
+                        "items": 5,
+                        "elapsed_ms": 513
+                    },
+                    {
+                        "unix_ms": 1795973151869,
+                        "monotonic_ms": 347832,
+                        "status": "snapshot",
+                        "items": 10,
+                        "elapsed_ms": 516
+                    },
+                    {
+                        "unix_ms": 1795973153751,
+                        "monotonic_ms": 349714,
+                        "status": "snapshot",
+                        "items": 14,
+                        "elapsed_ms": 62
+                    },
+                    {
+                        "unix_ms": 1795973155102,
+                        "monotonic_ms": 351065,
+                        "status": "snapshot",
+                        "items": 17,
+                        "elapsed_ms": 73
+                    }
+                ],
+                "phase": "GetChildren",
+                "error": "g-dbus-error-quark: GDBus.Error:org.freedesktop.DBus.Error.UnknownMethod: Object does not exist at path “/org/a11y/atspi/cache” (19)",
+                "cache_retry_monotonic_ms": 352138,
+                "resolution": "owned-wire-references",
+                "fallback": "live-tree"
+            }
+        ],
+        "query_count": 64,
+        "queries": [
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 348349,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 59
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 348408,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/27f19bbb_b096_4d10_b65c_33d19c524c6e"
+                },
+                "elapsed_ms": 87
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 348495,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/9f12c985_f17b_444f_b7a4_68f87d7de264"
+                },
+                "elapsed_ms": 25
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 348495,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 25
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 348520,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/66454af9_97a5_4284_8299_742a3469369b"
+                },
+                "elapsed_ms": 138
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 348658,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/c5658374_2bea_46a3_a7c4_20b3db20173b"
+                },
+                "elapsed_ms": 280
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 348658,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 280
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 348938,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/3b6d525f_ffa8_4299_9ac3_4305e9c1cbd9"
+                },
+                "elapsed_ms": 273
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 349211,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/582773cd_fddf_49aa_9fed_89382648f495"
+                },
+                "elapsed_ms": 502
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 349211,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 503
+            },
+            {
+                "operation": "org.a11y.atspi.Cache.GetItems",
+                "started_monotonic_ms": 349714,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/a11y/atspi/cache"
+                },
+                "elapsed_ms": 60
+            },
+            {
+                "operation": "Cache.GetItems",
+                "started_monotonic_ms": 349714,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 62
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 349776,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/c1dcf2b7_0dfb_4d05_82cb_6646cd85d22d"
+                },
+                "elapsed_ms": 84
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 349859,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/56718b65_1a24_4d21_b532_a2c169d24387"
+                },
+                "elapsed_ms": 24
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 349859,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 24
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 349884,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/f419ae0b_89d4_441d_8c61_5cafe33fb02c"
+                },
+                "elapsed_ms": 133
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 350017,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/27f19bbb_b096_4d10_b65c_33d19c524c6e"
+                },
+                "elapsed_ms": 274
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 350017,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 275
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 350292,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/2a7b7c02_04a1_4e5e_9c42_d9c1a0eccacc"
+                },
+                "elapsed_ms": 268
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 350561,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/66454af9_97a5_4284_8299_742a3469369b"
+                },
+                "elapsed_ms": 505
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 350560,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 505
+            },
+            {
+                "operation": "org.a11y.atspi.Cache.GetItems",
+                "started_monotonic_ms": 351065,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/a11y/atspi/cache"
+                },
+                "elapsed_ms": 71
+            },
+            {
+                "operation": "Cache.GetItems",
+                "started_monotonic_ms": 351065,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 73
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 351138,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/405b9a6d_15da_4c4c_a2a5_4851ad248a1e"
+                },
+                "elapsed_ms": 85
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 351224,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/3b6d525f_ffa8_4299_9ac3_4305e9c1cbd9"
+                },
+                "elapsed_ms": 24
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 351224,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 24
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 351248,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/9656610f_43ee_4f12_ba34_13bd500b7ac5"
+                },
+                "elapsed_ms": 136
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 351385,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/c1dcf2b7_0dfb_4d05_82cb_6646cd85d22d"
+                },
+                "elapsed_ms": 278
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 351385,
+                "timeout_ms": 800,
+                "request_limit": 1,
+                "status": "ok",
+                "elapsed_ms": 278
+            },
+            {
+                "operation": "org.freedesktop.DBus.Properties.GetAll",
+                "started_monotonic_ms": 351663,
+                "timeout_ms": 573,
+                "request_limit": 1,
+                "status": "ok",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/8ec5bcb7_fa30_4e65_88df_cc67705edd43"
+                },
+                "elapsed_ms": 269
+            },
+            {
+                "operation": "org.a11y.atspi.Accessible.GetChildren",
+                "started_monotonic_ms": 351931,
+                "timeout_ms": 304,
+                "request_limit": 1,
+                "status": "deadline-exhausted",
+                "endpoint": {
+                    "service": ":1.7",
+                    "path": "/org/gtk/application/unknown/a11y/f419ae0b_89d4_441d_8c61_5cafe33fb02c"
+                },
+                "error": "g-io-error-quark: Timeout was reached (24)",
+                "elapsed_ms": 304
+            },
+            {
+                "operation": "GetChildren",
+                "started_monotonic_ms": 351931,
+                "timeout_ms": 304,
+                "request_limit": 1,
+                "status": "deadline-exhausted",
+                "elapsed_ms": 305
+            }
+        ],
+        "started_unix_ms": 1795973149184,
+        "started_monotonic_ms": 345147,
+        "deadline_monotonic_ms": 352236,
+        "elapsed_ms": 7089,
+        "errors": [
+            "Cache.GetItems; using live tree: g-dbus-error-quark: GDBus.Error:org.freedesktop.DBus.Error.UnknownMethod: Object does not exist at path “/org/a11y/atspi/cache” (19)",
+            "discovery deadline: g-io-error-quark: Timeout was reached (24)"
+        ],
+        "status": "deadline-exhausted"
+    },
+    "stress_ready": {
+        "unix_ms": 1795973148272,
+        "monotonic_ms": 344235,
+        "stage": "observed",
+        "description": "application ready",
+        "owned_pid": 3975
+    },
+    "stress_awaiting": {
+        "unix_ms": 1795973148272,
+        "monotonic_ms": 344235,
+        "stage": "awaiting",
+        "description": "accessible 'Service name' role=text in pid=3975",
+        "owned_pid": 3975,
+        "process_status": null
+    }
+}

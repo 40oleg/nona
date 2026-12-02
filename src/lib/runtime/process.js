@@ -87,9 +87,14 @@ ${processReportNetworkIntrinsicsSource}
       return out
     }
     function splitNul(bytes){
-      var list=[],start=0;
-      for(var i=0;i<bytes.length;i++)if(bytes[i]===0){list[list.length]=decoder.decode(bytes.subarray(start,i));start=i+1}
-      if(start<bytes.length)list[list.length]=decoder.decode(bytes.subarray(start));
+      // Scan in the native decoder/string splitter, not once per environment
+      // byte in JS (each loop operation is a forced-GC safepoint).
+      if(bytes.length===0)return [];
+      var list=decoder.decode(bytes).split('\0');
+      if(bytes[bytes.length-1]===0)list.length--;
+      // decode() previously stripped one BOM from each separately decoded
+      // entry. The whole-vector decode already handled the first entry.
+      for(var i=1;i<list.length;i++)if(list[i].charCodeAt(0)===0xfeff)list[i]=list[i].slice(1);
       return list
     }
     function nativeString(pointer){var bytes=new Uint8Array(host.length(pointer));host.copy(bytes,pointer,bytes.length);return decoder.decode(bytes)}
@@ -234,6 +239,10 @@ ${processReportSource}
     get:function(){var result=processBuiltin();install(result);return result},
     set:function(v){install(v)}});
   function flush(){
+    // Empty callback checkpoints are frequent in mixed native I/O turns. The
+    // peek includes rejection reporting, not just runnable Promise reactions.
+    // Linked WeakRef/finalization wrappers must still see empty checkpoints.
+    if(!__nonaRegexpVm.hasCheckpointCleanup&&tickHead===ticks.length&&typeof __nonaRegexpVm.hasPendingPromiseJobs==='function'&&!__nonaRegexpVm.hasPendingPromiseJobs())return;
     do{
       while(tickHead<ticks.length){var job=ticks[tickHead++],context=__nonaRegexpVm.asyncContext,previous=context?context.activeRecord:undefined,captured=job.context||(context?context.defaultRecord:undefined);try{if(context&&captured&&captured!==previous)context.runCaptured(captured,job.callback,undefined,job.args);else apply(job.callback,undefined,job.args)}catch(error){if(typeof __nonaRegexpVm.dispatchUncaught!=='function')throw error;__nonaRegexpVm.dispatchUncaught(error,'uncaughtException')}finally{if(!context){context=__nonaRegexpVm.asyncContext;previous=context?context.defaultRecord:undefined}if(context&&context.activeRecord!==previous)context.restoreRecord(previous)}}
       if(ticks.length!==0){ticks=[];tickHead=0}drain();

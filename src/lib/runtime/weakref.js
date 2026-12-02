@@ -118,6 +118,7 @@ __nonaPromiseDrainJobs = (function (drain) {
     __nonaRegexpVm.WeakRef = WeakRef;
     // ClearKeptObjects (9.10.2) when a job ends: the main script or a timer
     // callback before the microtask checkpoint, and each checkpoint.
+    __nonaRegexpVm.hasCheckpointCleanup = true;
     return function () {
         clearKept();
         drain();

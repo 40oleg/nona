@@ -1,0 +1,58 @@
+{
+    "job": "https://github.com/40oleg/nona/actions/runs/46306018718/job/141511825625",
+    "artifact": "https://github.com/40oleg/nona/actions/runs/46306018718/artifacts/15336111647",
+    "head": "fd822ec9eb37057c213239c0a7ceac24c9fd2312",
+    "tested_merge": "e696a76ae9caa29bd3583c3ed6d4a892cbfa3191",
+    "text_observations": [
+        {
+            "unix_ms": 1795996809560,
+            "monotonic_ms": 114470,
+            "stage": "initial native entry before composition",
+            "name": "Service name",
+            "role": "text",
+            "character_count": 7,
+            "range": [0, 7],
+            "expected": "gateway",
+            "actual": "gateway"
+        },
+        {
+            "unix_ms": 1795996809830,
+            "monotonic_ms": 114740,
+            "stage": "U+1F408 preedit preserves committed text",
+            "name": "Service name",
+            "role": "text",
+            "character_count": 0,
+            "range": [0, 0],
+            "expected": "gateway",
+            "actual": ""
+        }
+    ],
+    "keys": [
+        ["Tab"],
+        ["Return"],
+        ["space"],
+        ["shift", "Tab"],
+        ["ctrl", "shift", "u"],
+        ["1"],
+        ["f"],
+        ["4"],
+        ["0"],
+        ["8"]
+    ],
+    "input_events": [
+        {
+            "seq": 107,
+            "type": "input",
+            "time": 3400.053654000003,
+            "pid": 4730,
+            "session": 1,
+            "ticks": 22,
+            "jobs": 22,
+            "lines": 23,
+            "name": "Service name",
+            "keyval": 0,
+            "text": "",
+            "checked": false
+        }
+    ]
+}

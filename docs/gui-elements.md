@@ -1,0 +1,787 @@
+# Retained GUI elements
+
+This is the retained API and ownership reference for [nona:gui](gui.md), #664.
+The managed wrapper establishes tree/layout guarantees; the private native
+renderer establishes recording ownership and atomic replacement. Applications
+rely on both. These guarantees apply to Linux x64 main-thread GUI programs,
+not other targets or worker threads. [Focused tests](../tests/gui-elements.test.ts)
+cover validation, layout, ABI, GC stress and native resource accounting.
+
+```js
+import { Window, Element } from "nona:gui";
+const label = new Element("text", {
+    text: "Ready",
+    fontFamily: "Abel",
+    font: "assets/Abel-Regular.ttf",
+    fontSize: 20,
+    lineHeight: 28,
+    height: 32,
+    color: "#182030",
+});
+const image = new Element("image", {
+    src: "assets/logo.png",
+    width: 64,
+    height: 64,
+    imageFit: "contain",
+});
+const root = new Element(
+    "column",
+    {
+        padding: 12,
+        gap: 8,
+        align: "stretch",
+        scroll: true,
+        background: "#ffffff",
+        borderWidth: 1,
+        borderColor: "#aabbcc",
+        radius: 8,
+    },
+    [label, image],
+);
+const window = new Window();
+window.setRoot(root).open();
+label.update({ text: "Updated" });
+root.update({ scrollY: 16 });
+image.dispose();
+window.dispose();
+```
+
+## Trees and transactions
+
+`new Element(kind, properties = {}, children = [])` supports `row`, `column`,
+`stack`, `text`, `image`, `drawing`, `button`, `entry` and `toggle`. Only the
+three containers accept children.
+`id` is a process-unique monotonically increasing safe integer, never reused,
+and remains readable after disposal. `kind`, `properties`, `children`, `bounds`
+and `disposed` are readable. Properties, padding and copied drawing commands
+are frozen snapshots; children and bounds are copies. Bounds are the last
+successfully committed border-box allocation in window coordinates before
+ancestor clipping, or null before rendering. Detached elements retain their
+last bounds. They describe retained layout, not a live GTK allocation query;
+use [window.inspectControl(element)](gui.md#mapped-surface-diagnostics) for
+independent actual control borders and clipping viewport bounds. Undocumented
+underscore-prefixed window fields are private.
+
+`Window.setRoot(elementOrNull)`, `Element.update(patch)` and
+`Element.setChildren(array)` validate the complete candidate before native work.
+Unknown fields/kinds, wrong types, NUL strings, non-finite numbers, inconsistent
+constraints and disposed elements throw. Trees reject cycles, duplicate
+children, an already attached child, more than 4096 elements, or depth greater
+than 64 edges. Remove a child before moving it to another parent.
+
+A window owns every element first successfully attached to it, including later
+descendants. Ownership lasts until disposal, even while detached. Elements
+cannot transfer to a different window. Construct new elements for another
+window. `setRoot(null)` and `setChildren` detach without disposal; the owner
+keeps detached elements reachable. `Element.dispose()` permanently disposes
+its subtree and removes it from its parent/root. `Window.dispose()` closes
+and disposes every owned element, including detached subtrees. It clears private
+bounds, topology and layout references, so retaining a disposed root does not
+retain its descendants through published geometry. Disposal is idempotent;
+later element updates or attachment throw. There is no finalizer
+resource-release contract.
+
+Each visible change builds a candidate Cairo recording offscreen. Only success
+replaces the previous scene; failure releases candidate resources and restores
+properties, child relationships, root, ownership and bounds. Removing a visible
+subtree through `dispose()` obeys this transaction too. GTK presents queued
+redraws asynchronously: success commits scene ownership, not a displayed frame.
+
+Text-only paints keep the committed layout when line count is unchanged, or
+height is numeric/`fill`. The packet writer may reserve at most 4096 spare UTF-8
+payload bytes per edited text element, including after shrink. Its contiguous
+line payload retains separate native text records, fonts, clips and y positions.
+Same-count updates within capacity leave unrelated string offsets unchanged;
+repacking copies retained line records in one block. Packets and span metadata
+belong to their candidate and are never mutated after publication. Before a
+reservation would exceed the 8 MiB limit, the wrapper retries compact full
+serialization: reservations cannot reject an update that fits a fresh render.
+The 16384-record limit remains unchanged. Intrinsic-height line-count changes,
+style/layout changes and stale resize/scale geometry require full rendering.
+These are managed writer guarantees relied on by the native recording reader;
+native ownership and synchronous borrowing are unchanged. The
+[focused text tests](../tests/gui-render-service.test.ts) compare decoded native
+operands with fresh rendering, including interleaved elements, shrink, rollback
+and compaction at the byte cap.
+
+A single-line label of at most 32 UTF-8 bytes that outgrows its slot appends a
+new owned text/font span to an independent candidate. It updates only that
+command's pointers, so the first status change on a cold full scene avoids
+relocating unrelated commands. The previous span becomes unused storage charged
+to the same 8 MiB cap; compact serialization discards it when needed. Spans need
+not follow command order. Later general text edits relocate live spans by their
+byte offsets, preserving fonts, command order and immutable earlier packets.
+This path applies only to growth; large shrink still releases the old payload.
+The cold replay in the focused tests checks fresh compact equivalence after the
+first burst, the first status, later coalesced log growth and failed recording.
+
+A patch containing only `scrollX`/`scrollY` can reuse the committed packet when
+the scrolling container has only text leaves as children and viewport dimensions
+and scale still match. The managed layout records each leaf's complete paint
+range and its origin before scroll subtraction. The writer copies the packet
+once and reconstructs every leaf's background, border, clip and line positions
+in full-layout arithmetic order, including fractional offsets and negative
+origins. It publishes every affected leaf's bounds and effective clip only after
+native recording succeeds. The container's own paint and clip, unrelated packet
+regions and all native control records remain unchanged; GTK keeps the same
+widgets, input state and attachment generations. The native reader still builds
+a real recording and rechecks assets synchronously before success.
+
+Mixed patches, nested container descendants, interactive descendants, stale
+viewport geometry or property getters that replace the captured scene use full
+layout. Nested scrolling ancestors are safe only while their own geometry stays
+committed; scrolling such an ancestor uses full layout. Negative scroll offsets
+remain invalid. Text edits repair the retained paint ranges when line counts
+change. Metadata belongs only to the committed scene and is bounded by its
+elements/commands; no content or encoding cache accumulates across renders.
+These writer guarantees preserve the bounds API and the native reader's
+transaction and control-identity contract. The
+[scroll source comparisons](../tests/gui-render-service.test.ts) check every
+paint operand, element bound, effective text clip and native interactive region
+against fresh rendering, plus immutable old packets, reentrancy, resize retries
+and service/recording failure rollback. They establish source work reduction,
+not hosted GTK timing or pixel acceptance.
+
+Unowned/closed trees validate managed values without initializing GTK/loading
+assets. `open()` loads assets; a failed initial recording destroys the new
+session and keeps the tree available for correction. Close releases the scene
+and keeps the tree; reopen builds a new scene and may fail if files disappeared.
+An observed resize recomputes layout before the listener. If rebuilding fails,
+the previous recording stays visible and the I/O-loop exception policy applies;
+the observed dimensions remain for a subsequent update.
+
+Native geometry observations may reuse the committed packet's draw styles and
+strings while running the same full layout at the new logical viewport. This is
+restricted to event delivery, where all earlier content/tree transactions have
+committed or rolled back; it is not used for candidate content changes or page
+navigation. The writer also proves element/child-array identity, command
+structure, control count and session generation. Retained text/scroll transactions
+preserve that tree identity and repair their packet spans. The packet itself is
+the source of current draw data, including relocated text; there is no separate
+paint or encoding cache to invalidate. Unproved structure/session or exhausted
+string storage uses the ordinary compact full rebuild.
+
+Reflow recomputes every element's allocation, exact fractional coordinates,
+inherited clips, line geometry and control viewport, including nested scrolls
+and intrinsic/fill sizes. Layout collects control bounds with validated state;
+the wrapper iterates those controls directly. Reflow patches layout's owned
+working packet without temporary control commands/argument arrays, copying it
+again only when changed strings require more storage. Successful attachments
+retain the immutable properties actually submitted. Comparing current caption
+and effective accessible name with that snapshot avoids encoding matching
+strings while still accepting native edits. Control identity, order, generation
+and session are checked before reuse; live state and clipping are always written.
+Changed strings overwrite their own slots when they fit, otherwise append within
+the same 8 MiB cap; unused bytes remain charged until a compact rebuild.
+String relocation ranges remain shared and immutable unless string-bearing
+command membership changes, including native input into an initially empty
+control. Then reflow builds independent ranges from the new pointers. Subsequent
+text growth or shrinkage relocates every current control pointer. It submits
+a full native transaction (word 12 zero), so GTK reconciles controls, checks assets
+and creates a new recording even when draw strings are unchanged. Bounds, packet metadata
+and attachments publish only after success; service/recording errors preserve
+the previous scene and skip the resize listener. No old viewport geometry or
+device scale is used to calculate new geometry.
+
+The geometry path shares the committed structure and text-leaf scroller indices
+after proving tree identity and checking the visited element/command counts.
+An unchanged root version certifies the plan's descendants: content, style and
+topology mutations invalidate ancestor versions before full construction, while
+retained text/scroll edits preserve membership and repair their current spans.
+Without that certificate, reflow checks each element's exact child-array identity
+and command opcodes. A certified traversal may also prepare control attachments
+from the same committed attachment map; the wrapper accepts them only while
+that source map is still current. The packet pass still checks session, control
+identity/order/epoch and writes live native state, strings and clipping. Neither
+index contains viewport geometry. Full content,
+style and topology transactions establish new indices, sharing only independently
+certified clean spans; retained text and scroll writers never mutate them.
+Thus changing viewport, inherited clipping, text or native
+control state cannot make an earlier index stale. Control clips travel on the
+new control frames instead of an all-element clip map. After native success,
+publication adopts each already materialized frame; later layout/scroll candidates
+create new frames and never change earlier coordinates. The public `bounds`
+getter still returns only a fresh `{x, y, width, height}` copy, including for
+controls with private frame metadata. Failed candidates publish nothing.
+
+Normal layout also establishes a private geometry plan for subsequent native
+geometry observations. It folds only extents independent of available space and
+retains sizing rules for the other extents. A placement axis reuses the exact
+sizes and offsets calculated by normal layout when that axis is independent of
+available space, or when its available dimension is exactly unchanged. Otherwise
+the plan evaluates sizing, fill allocation, clamps, alignment and justification
+in the original floating-point order, including adding the summed padding to
+intrinsic extents. Reflow still materializes new bounds and inherited clips and
+re-records the scene before notifying listeners; it does not return old bounds.
+
+Full property, content and topology transactions establish a candidate plan during
+normal paint/layout traversal. A node can reuse immutable sizing and placement
+rules only when its exact private property snapshot and every child rule identity
+match. Ordinary construction uses its useful child traversal to prove the match,
+without deferred first-resize construction. Changed descendants,
+reordered/replaced children or changed properties reconstruct the affected rules.
+Structurally equal child arrays can reuse rules after validation and traversal,
+while the structure index still records the actual new array. The rules own no
+packet indices, bounds or control attachment/state. A failed candidate may retain
+its independently valid private rules, but only the committed scene supplies the
+geometry plan; rollback, intervening resize and retry preserve that distinction.
+Disposal releases each element's rule cache. Retained
+text edits can preserve it because their existing proof requires an unchanged
+line count for intrinsic height; numeric/fill height does not depend on text.
+Reflow reads current text spans, so relocated and added line records never use
+cached packet indices. Scroll offsets and native control state also come from
+current private state. Missing plan data uses the shared rule interpreter;
+root/child identity or command-count mismatch retains the full rebuild fallback.
+Candidate evaluation never changes the plan's cached arrays or earlier frames.
+Both construction and evaluation service GTK inside unbounded sizing, child and
+paint traversals. No ABI, ownership, rooting or collection behavior changes.
+The [geometry regressions](../tests/gui-render-service.test.ts) cover independent
+dimensions, fractional padding/clamp boundaries, property/root/same-count child
+changes, live control edits, scale/clip/scroll, snapshots and fallback against
+fresh layout. [Ordinary compiled comparisons](../tests/gui-packet.test.ts) also
+compare every packet byte with the original reflow interpreter. Native picking,
+pixel output and forced-GC deadline acceptance remain hosted checks.
+
+Full transactions may splice complete draw spans from the window's current
+committed scene or one preceding committed scene. This is a bounded, per-window
+history, released on close/disposal; it never renders an unseen subtree. The
+managed layout/writer establishes the proof relied on by the native packet
+reader: private subtree versions certify unchanged descendant inputs and
+child-array identities, and the subtree root has exactly the same allocation
+and inherited clip. General property/tree edits invalidate the element and its
+private ancestors, including detached edits and rollback. Version exhaustion
+disables reuse rather than wrapping. Successful proven text/scroll edits keep
+those certificates. When viewport geometry is current, the text fallback checks
+membership in the committed topology. Detached text invalidates its private
+ancestor certificates for reattachment and keeps the current recording and its
+history. An attached element still retries full rendering when required.
+Successful retained text/scroll overrides are recorded
+separately from immutable published metadata. Full success archives that override
+map and starts an independent current map; failure changes neither map. The
+source's latest text counts, spans and bounds reconstruct record indices, so
+line growth, string relocation and scrolling cannot leave stale cached offsets.
+Lookup indexes cumulative record shifts once, lazily, with service checkpoints;
+it does not rescan the old tree's clean/dirty membership or scan every text
+override at each copied descendant. The numeric index is bounded by the existing
+4096-element tree limit and is published only when complete. Resolving a certified
+span's two endpoints establishes either zero shifts throughout that span or a
+complete prefix index. Its metadata loop reads that index directly, including
+image positions, without resolving each descendant again. The
+[wide retained-text regression](../tests/gui-render-service.test.ts) checks this
+work bound against fresh geometry after line-count changes. Immutable geometry
+and unchanged span metadata can be shared; native control staging frames remain
+fresh. Constant leaf and aggregate sizing stays outside closure factories.
+Only exact default constraints with positive-zero inputs share stateless sizing
+functions; all other inputs retain their own rules. Fixed placement uses its
+immutable coordinate array directly; simple and filled variable placement
+capture their inputs separately. Sizing arithmetic and service opportunities
+are preserved. An unchanged parent may reuse aggregate sizing rules when its
+replacement children's private sizing rules match, distinguishing signed zero
+without a replaceable public comparator. The replacement plan retains current
+children and rebuilds placement. The [first Settings regression](../tests/gui-first-settings.test.ts)
+checks complete construction, signed zero, detached edits and the exact replay.
+Both visitors read each node's private kind, children and padding into local
+bindings for that visit; native construction service queues events without
+running JS that could replace those inputs. Reflow returns its command cursor
+through recursive visits instead of sharing a captured counter. Optional command
+fields are normalized only by the command interpreter that needs them; the
+numeric writer's guards consume absent fields directly. Leaf plan construction
+supplies only its empty-child fallback, with placement and line-count inputs
+provided by their existing callers. These changes remove argument/property work
+inside the transactions without preparing later pages or changing checkpoints.
+Reorder/reparent/replace, detached edits, viewport/clipping changes and a changed
+executable asset base must pass these same checks or use fresh construction.
+
+Reuse copies draw records and each text leaf's complete owned payload into new
+storage, relocates all text/font/image pointers in two stages (source to private
+writer, then writer to final packet), and rebuilds the new indices and control
+frames. It never copies the source's native control suffix. Current controls,
+focus attachment identities, revisions and epochs are reconciled by the full
+native transaction; only an exactly matching immutable attachment record can
+be shared. Removed and reattached controls receive the ordinary new epoch.
+Assets are still checked by native submission, even for reused drawings.
+Public property/bounds snapshots, earlier packet bytes and metadata remain
+unchanged. Native success precedes publication; service, packet or recording
+failure retains the previous scene/history/attachments and transaction rollback.
+
+Newly rendered subtrees write aligned records and owned UTF-8 payloads directly,
+without retaining per-draw command objects. The private numeric writer validates
+the fixed Uint32 view, record range and at most fourteen dense numeric Values
+before writing; unsupported argument representations return without changes and
+use the managed scalar loop. This bounded native leaf neither allocates nor
+calls JS/GTK while borrowing storage. Larger copies service construction at
+most every 4096 bytes, and tree/line/record traversals retain service checks.
+The existing command interpreter remains the fresh-render oracle and compact
+fallback. Copied reservations cannot reject a structurally changed scene that
+fits fresh construction under the unchanged 8 MiB/16384-record limits.
+The [structural regressions](../tests/gui-structural.test.ts) compare cold first
+visits, return visits, late invalidation, native edits, epochs, independent
+windows, asset bases, disposal/reopen, byte-cap compaction and failed recording
+against fresh construction, including ordinary compiled probes. The
+[desktop replay](../tests/helpers/gui-full-render.ts) restores the candidate after
+each slow-oracle comparison, so validation does not warm the next transition.
+
+Ordinary full construction parses each text element's color once, omits
+intrinsic measurements superseded by fill/stretch allocation, and serializes a
+leaf's UTF-8 text/font span once. Distinct per-line native draws retain their
+exact positions; bounded record replication copies identical line styles. Full
+construction materializes one complete style record per text leaf and only the
+exact Y coordinate for subsequent lines. Serialization seeds every complete native
+record from that first line and patches its text pointer and Y; all scalars, fonts,
+empty/trailing lines and draw ordering remain identical. New zero-filled aligned
+packet records need string-offset stores only when strings exist. Full payload
+writes use the existing checked byte-copy primitive with the encoding's actual
+byte offset and length, including offset views. Construction still checks service
+opportunities per line, command and payload, and native submission/control
+settlement precede public bounds or page/resize notification.
+Short label edits use the same checked private byte copy as larger payloads,
+avoiding per-byte managed stores and general typed-set preparation. The
+[focused render tests](../tests/gui-render-service.test.ts) compare full and
+reflow scenes, bounds, clips, control identities and packet spans after dynamic
+content, fonts, images, drawing, native input, resize, navigation and rollback.
+Their independent source-work counts include the selected production typed-array
+helpers; they do not establish forced-GC native latency or desktop acceptance.
+
+Packed text reuse may scan at most 4096 UTF-8 bytes and patch at most 32 line
+records in one private native call, with construction service checks before and
+after it. The writer supplies an owned candidate, record range and payload span;
+the leaf checks the fixed Uint32 view, byte offset and all bounds before borrowing
+storage. It changes only LF bytes and text-pointer fields, including empty and
+trailing lines. It never allocates or calls JS/GTK while borrowing addresses.
+Count mismatch discards the candidate and uses ordinary relocation from the
+unmodified encoding; larger inputs retain the serviced managed scan. Controls,
+font pointers, draw operands and earlier packets remain untouched. The
+[ordinary compiled comparisons](../tests/gui-packet.test.ts) check complete
+scrolled desktop packets against the fallback and fresh rendering, offset views,
+UTF-8 geometry, range rejection and native recording rollback.
+
+For unchanged multiline membership and sufficient owned capacity, the same leaf
+can first query a primitive string without writing. It proves at most 4096 ASCII
+code units, no NUL and the exact LF count. Only after that proof does the managed
+writer allocate/copy an independent packet and encode directly into its owned
+span. Unicode, different line counts, insufficient capacity and larger inputs
+keep the ordinary UTF-8 encoding/relocation path. The committed metadata remains
+unchanged; failure discards only the candidate. Geometry/scroll reflow can write
+at most 32 text records' numeric prefixes per call, evaluating each line's Y as
+`baseY + i * lineHeight`, including the first line and signed zero. It preserves
+string pointers, style fields and the original operation order; larger leaves
+retain the serviced scalar loop. Both bounded leaves borrow storage without
+allocation, callbacks or service; managed construction keeps its surrounding
+service checkpoints and submission still precedes bounds/listener publication.
+The packet regressions above compare independent byte writes, offset views,
+fractional/signed-zero geometry, negative queries and failed submissions/retry.
+
+Both layout paths pass validated child state through sizing and placement, using
+one flat size/state array per nonleaf instead of per-child pairs and repeated
+WeakMap reads. Fixed extents need no padding walk; leaves without drawn content
+need no child-layout setup. Reflow passes draw coordinates directly, avoiding
+temporary argument/spread arrays. These changes retain the same arithmetic and
+remeasure every allocation and clip against the new viewport; they introduce no
+cross-render geometry cache. Sibling sizing, recursive intrinsic measurement,
+fill distribution and justification each check the elapsed construction-service
+budget, including when fixed extents or fill/stretch skip intrinsic work.
+These checkpoints only service the committed native scene; they do not deliver
+callbacks or publish candidate bounds. The focused render tests cover 100-leaf
+fixed, fill/stretch and intrinsic layouts against full-render geometry and the
+existing source-clock service bound; modeled work units are not native latency.
+
+The focused resize replay uses `f17ba642`'s actual stdout boundaries through 677
+lines, a scrolled 28-line tail and 760×650 → 820×700 at scale 2. Private source
+measurements found 102 → 9 layout array creations, 119 → 46 state lookups and
+37 → 8 text-record lookups. Nonexecuting inspection of these production bodies
+with Nona's Linux x64 lowering confirms allocated array literals and array-free
+reflow coordinate writes. This identifies removed allocation/lookup work, not
+attained native latency. That earlier forced-GC trace ended inside layout after
+the eight-second resize deadline and could not time reflow serialization.
+
+The completed `3effa4bd` X11 2× forced-GC diagnostic (job `142198054501`,
+artifact `15430306748`) observes resize seq132 at +9.405 s, still failing the
+original eight-second wait. Layout returns at +7.240 s; native submission starts
+at +9.194 s. The identical-source replay of its stdout boundaries through 550
+lines, native entry edits and scroll reduces construction from 3146 to 2695
+source work units, including selected production typed-setter preparation.
+Executed array expressions fall from 50 to 12 and encodings from seven to one;
+the changed entry still requires storage growth and two packet copies. A second
+resize needs one copy and no encodings. The direct control pass removes 19
+repeated state lookups and per-element kind arrays in this sample. Decoded native
+operands match fresh rendering; rollback and subsequent text relocation retain
+old snapshots. These source counts establish no native deadline result: hosted
+forced-GC timing and full desktop acceptance remain required.
+
+The subsequent `5ee576f6` diagnostic still misses the original eight-second
+resize deadline. Its exact 579-line replay retains the 28-line tail, four native
+entry edits, three status changes, scroll offset 104, six controls and the complete
+760×650 → 820×700 transition at scale 2. An ordinary compiled Windows CPU probe
+with GTK stubbed counts **353 → 161 allocations** through scene publication;
+the same executable reading GC epochs reports zero collections in both intervals.
+The committed regression in `tests/gui-desktop.test.ts` executes this whole
+transition and compares all decoded native operands with a fresh full render.
+
+| Complete transition operation       | `5ee576f6` | This repair |
+| ----------------------------------- | ---------: | ----------: |
+| Map constructions                   |          5 |           2 |
+| Map insertions                      |         49 |          10 |
+| Map reads                           |         43 |          43 |
+| WeakMap state reads                 |         52 |          45 |
+| Materialized element frames         |         19 |          19 |
+| Additional publication rectangles   |         19 |           0 |
+| Extent calls / child scratch arrays |     39 / 7 |      39 / 7 |
+| Native numeric-string allocations   |         95 |           7 |
+| Native array iterator allocations   |         22 |          10 |
+| Typed packet copies / bytes         |  2 / 26088 |   2 / 26088 |
+| Encodings / UTF-8 bytes             |     1 / 12 |      1 / 12 |
+
+There are no Set operations in either transition. Intrinsic/fill/stretch
+measurement remains unchanged from the preceding optimization; all 19 frames
+and 88 native records remain. The changed entry still grows packet storage;
+neither packet copy is discarded geometry work. Frozen padding has descriptor
+indices, so numeric keys reach a native number-to-property-name conversion.
+Equivalent string index reads remove that allocation without copying padding or
+introducing a cache. Direct ordered traversal of private validated arrays avoids
+iterator construction, keeping every explicit elapsed-service checkpoint.
+Reintroducing per-child size records did not reduce those numeric conversions
+and increased allocations; the existing flat scratch arrays remain.
+
+In a separate phased probe, with identical measurement wrappers adding 12
+allocations to each total, complete work is 365 → 173: layout 265 → 116,
+packet preparation 36 → 36 and publication 23 → 3. Executed source statements
+plus selected typed-setter work are 2695 → 2698; statement counting does not
+account for the native allocations removed here. These are allocation counts,
+not a proportional elapsed-time speedup. New source comparisons also exercise
+smaller fractional viewports, scale changes, inherited clipping, later text/scroll
+edits, reordered topology and a newly interactive scroller against fresh full
+rendering, while preserving old indices, frames and packets. Hosted forced-GC
+timing must still establish end-to-end headroom at the unchanged deadline.
+
+## Layout and style
+
+Lengths are finite logical pixels, including fractions. `x`/`y` allow
+-1048576..1048576; other lengths allow 0..1048576.
+
+| Properties                                       | Meaning and default                                                                                                                          |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `width`, `height`                                | Number, `"auto"` (default) or `"fill"`; allocated border box.                                                                                |
+| `minWidth`, `minHeight`, `maxWidth`, `maxHeight` | Clamp allocations; defaults 0 and 1048576.                                                                                                   |
+| `x`, `y`                                         | Offset from computed position, default 0; does not affect flow sizing.                                                                       |
+| `padding`                                        | Number or `[top,right,bottom,left]`, default 0, inside border box. Border width does not add padding.                                        |
+| `gap`                                            | Space between row/column children, default 0.                                                                                                |
+| `align`                                          | Cross-axis `"start"` (default), `"center"`, `"end"`, `"stretch"`; both axes in stacks. Stretch affects auto sizes only.                      |
+| `justify`                                        | Flow-axis `"start"` (default), `"center"`, `"end"`; ignored in stacks.                                                                       |
+| `clip`, `scroll`                                 | Booleans, default false; either clips descendants to the rounded border box.                                                                 |
+| `scrollX`, `scrollY`                             | Nonnegative logical offsets, default 0; translate children only when `scroll` is true. No automatic clamping, scrollbars or wheel input yet. |
+| `background`, `color`, `borderColor`             | `#RRGGBB` or `#RRGGBBAA`; defaults transparent, black, black. No style inheritance.                                                          |
+| `borderWidth`, `radius`                          | Default 0; border centres on border-box path and is clipped by ancestors. Radius clamps to half the smaller dimension.                       |
+
+Rows flow left to right, columns top to bottom. Stacks paint children in array
+order and position them with alignment plus offsets. Container auto dimensions
+use the sum (flow axis) or maximum (cross axis) of child extents, plus gaps and
+padding. Auto text width uses available width; height is LF-separated line
+count times `lineHeight`, plus padding. Auto images/drawings have zero intrinsic
+content size: specify dimensions. The root fills the observed window unless
+given numeric dimensions, then clamps to constraints.
+
+Flow-axis fill children share remaining space equally after fixed/auto children
+and gaps, then clamp individually; unused space after clamping is not
+redistributed. Overflow does not shrink. Cross-axis fill uses available space.
+Children paint outside allocations unless clipped. Text, images and drawing
+surfaces always clip themselves. Native controls use a clipping viewport in
+the GTK overlay; ancestor scroll offsets move that viewport and its child.
+GTK owns control input, focus and hit testing within the visible allocation.
+
+Layout stays in logical coordinates without rounding. GTK supplies device
+scale to Cairo during drawing; the scene does not multiply it again. The private
+`deviceBounds` helper covers rectangles by flooring scaled origins and ceiling
+scaled far edges, including negative origins. [Bounds fixtures](../tests/fixtures/gui/layout.json)
+specify two sizes independently. [Pixel fixtures](../tests/fixtures/gui/pixels.json)
+check actual recording replay at device scales 1/2; these are offscreen checks,
+not receipts for mapped window-system scaling.
+
+## Text, images and assets
+
+Text properties: `text` (empty), `fontFamily` (`"sans"`), positive `fontSize`
+(16), integer `fontWeight` (100..1000, default 400), positive `lineHeight`
+(19.2) and optional `font` path. Pango shapes each LF-separated line and places
+its top at exact `lineHeight` intervals. There is no automatic wrapping,
+ellipsis or measurement API. Fallback/weight synthesis follow Pango/Fontconfig;
+bundle the intended family and name it explicitly for reproducible glyphs.
+Changing fontSize does not implicitly change lineHeight. Strings are limited
+to 65535 UTF-16 code units and cannot contain NUL.
+
+Images accept optional PNG `src` and `imageFit`: `"contain"` (default) centres
+with preserved aspect, `"cover"` centres/crops, `"stretch"` fills both dimensions.
+Sampling is nearest-neighbour. PNG decoding is synchronous during scene update;
+no network images or SVG decoder is supplied.
+
+Absolute paths are used directly. Relative paths resolve against the directory
+of the running **executable** (`process.execPath`), independently of source
+location and working directory. `.`/`..` follow OS resolution. Assets are
+external application-owned files: distribute them in the documented relative
+layout and include licenses. Nona does not embed/install assets implicitly.
+Missing/invalid PNG/font files, failed font registration and graphics status
+errors throw scene error `-6` and preserve the old scene. Allocation failures
+inside system libraries retain their platform failure behavior.
+
+Within one candidate recording, the renderer shares one private Fontconfig
+configuration, Pango font map and context for text records with identical font
+filenames (compared by bytes, independently of packet string offsets). Distinct
+filenames stay isolated even if their fonts declare the same family; system-font
+text shares a separate map/context without an application font configuration.
+The default process-wide font configuration is not changed. Every line still
+gets its own layout/description, position, size, weight, color and drawing call.
+All native owners, including partially initialized owners, are released on both
+commit and failure. Their packet-string keys live only during that native call;
+no font environment is reused across recordings. A new recording therefore
+rechecks assets at the same path, including deleted or invalid replacements.
+Tests in `tests/gui-elements.test.ts` count actual library-boundary calls, inject
+each setup failure, and compare captured pixels with fresh per-line setup at
+scales 1/2, including scroll/clipping and same-path asset rollback. These tests
+require the hosted GTK stack; compile-only checks do not establish their result.
+Decoded image handles are also released after recording.
+Cairo retains native glyph/image references needed by its recording
+until replacement/close. Removal/disposal rebuilds the scene and releases old
+references. No asset file descriptor or managed-buffer borrow survives a call.
+Updates replace the Cairo recording, including decoding/shaping; large
+assets or frequent updates pause the runtime thread.
+
+## Drawing and native ownership
+
+`new Element("drawing", {width, height, commands})` copies/freezes at most
+4096 validated command objects. Coordinates are relative to its padded origin:
+
+```js
+const drawing = new Element("drawing", {
+    width: 160,
+    height: 80,
+    commands: [
+        {
+            op: "fillRect",
+            x: 2,
+            y: 3,
+            width: 60,
+            height: 40,
+            radius: 8,
+            color: "#2266cc",
+        },
+        {
+            op: "strokeRect",
+            x: 70,
+            y: 3,
+            width: 60,
+            height: 40,
+            lineWidth: 2,
+            color: "#112233",
+        },
+        { op: "line", x1: 4, y1: 65, x2: 150, y2: 65, color: "#224422" },
+        { op: "circle", x: 30, y: 24, radius: 10, color: "#ee7733" },
+    ],
+});
+```
+
+Rectangle radius defaults to 0; stroke lineWidth defaults to 1 and must be
+positive. Other shown fields are required. Unknown commands/fields reject the
+update. Rectangles/circles fill; strokeRect/line stroke. Positions can be
+negative; dimensions/radii are nonnegative. Commands paint in array order
+inside the element's clip. No JS drawing callback or public raw GTK handle,
+native pointer or general FFI callback is exposed.
+
+The wrapper serializes commands and UTF-8 strings into a synchronous borrowed
+packet; the runtime converts them into Cairo-owned recording storage. GTK's
+draw callback only saves Cairo state, sets the recording as source, paints and
+restores. It never enters JS, retains a borrowed managed buffer, decodes assets,
+rebuilds layout or mutates widgets. Replacement queues drawing outside that
+callback, following [GTK's restrictions](https://docs.gtk.org/gtk4/method.DrawingArea.set_draw_func.html).
+
+For a patch containing only `text` on a text element, the wrapper can reuse the
+committed geometry if the line count is unchanged, or the element has a numeric
+or `fill` height. This model uses available text width and a fixed line height;
+only intrinsic height depends on line count. Property enumeration/validation must
+not have committed another scene or changed the owning window. Reentrant scene changes fall back to full rendering
+so the packet matches the outer update's validated property snapshot. This relies
+on this layout model; it does not apply to font, sizing, tree, scale or viewport
+changes. Stale viewport/observed-scale metadata requires full recomputation.
+The first scale notification after open/reopen establishes the logical scene's
+initial scale without extra rendering; Cairo applies device scaling during replay.
+The private scene packet's word 12 is zero for full replacement
+and one for recording-only replacement of an existing scene. The runtime validates
+that flag and recording, then commits the new Cairo recording without preparing,
+retiring or reconciling GTK controls. Entry/IME and accessibility identities,
+epochs, native text and queued input remain intact. Failure keeps the previous
+recording, packet, properties and controls. The common single-line repaint keeps
+its candidate independent: allocate a packet of the committed length and bulk-copy it with
+`packet.set(previous)`, then write at most 32 encoded UTF-8 bytes with bounded
+stores; longer strings use a bulk copy. The bound applies only to label writes,
+never the whole packet. A typed-source constructor would instead take the
+compiled runtime's general per-word `Array.from` path. No committed buffer is
+recycled or mutated, and UTF-8 replacement semantics, getter reentrancy and
+immutable public properties are unchanged. The compiled
+[controls regression](../tests/gui-controls.test.ts) checks cumulative GC work,
+Unicode bytes and rollback in both modes. Close discards scene data; reopening
+builds current layout and new control epochs, including updates made while
+closed. Text storage growth uses an independent
+candidate packet: the wrapper replaces only that element's command/string spans,
+copies unrelated encoded bytes and relocates string pointers. It keeps immutable
+span metadata rather than retaining a second command tree. Per-line native draws,
+pen positions, requested line heights, clipping, scrolling, fonts, empty/trailing
+lines and UTF-8 match fresh full rendering. LF bytes in a single UTF-8 encoding
+become per-line NUL terminators; each line retains its own native text command.
+For packed payload reuse, the writer copies its independent fixed packet and
+encoder buffers through the existing checked native byte-copy primitive. This
+avoids the general typed-array setter's repeated source/offset preparation;
+it does not infer separator positions or skip any line searches or native
+service checkpoints. The writer establishes ownership with fresh numeric-length
+constructors; source views contribute their actual byte offsets and lengths.
+The primitive checks attached buffers and both ranges before its forward copy;
+these destinations are independent, so overlapping-copy semantics do not apply.
+No species-selected buffer or committed packet becomes writable.
+Count mismatches discard the candidate and relocate from the original encoding.
+The real 368/413-line delivery regression in
+[gui-render-service.test.ts](../tests/gui-render-service.test.ts) compares every
+effective operand with full rendering, including shifted separators and rollback.
+The same 16,384-command and 8 MiB limits apply, with rollback on overflow or native
+failure. Intrinsic-height line-count changes use the full transaction. See the managed and native CPU regressions in
+[gui-controls.test.ts](../tests/gui-controls.test.ts).
+
+The single-line path validates the new string directly, copies the previous
+properties before invoking a patch getter, and encodes without temporary line
+arrays. It still creates a new properties object and a candidate packet on every
+update: any snapshot published during a getter or failed native recording keeps
+its own value. The managed operation-count regression in
+[gui-text-redraw.test.ts](../tests/gui-text-redraw.test.ts) replays the controls
+fixture's background callback; companion tests cover snapshots and UTF-8
+boundaries. These checks measure managed work, not native latency.
+The [growing-log replay](../tests/gui-render-service.test.ts) compares every
+decoded effective command with a fresh full render on each of 35 real sample
+deliveries, including its last-28 retention, and counts full layout, unrelated
+encodings and work. Full construction skips string setup for stringless commands
+and encodes repeated values once, retaining separate
+mutable text storage.
+
+Close disconnects draw entry and clears recording ownership before widget
+destruction; stale draw-area identities are ignored. All graphics/callbacks
+remain on the main runtime thread and perform no managed allocation. Future
+helpers retaining Values across allocation must use the documented
+[runtime rooting rules](runtime-memory.md).
+
+## Native controls and input
+
+```js
+const name = new Element("entry", {
+    text: "Service",
+    accessibleName: "Service name",
+});
+const run = new Element("button", { text: "Run service" });
+const enabled = new Element("toggle", { text: "Enabled", checked: true });
+window.setRoot(new Element("column", { gap: 8 }, [name, run, enabled])).open();
+const unsubscribe = run.on("activate", () => console.log(name.properties.text));
+enabled.on("change", (event) => console.log(event.checked));
+name.on("input", (event) => console.log(event.text));
+name.focus();
+const removeShortcut = window.addShortcut(115, 4, () =>
+    console.log("Control+s"),
+);
+```
+
+GTK `GtkButton`, `GtkEntry` and `GtkCheckButton` own control painting, native
+editing, selection, clipboard, focus and IME preedit/commit. Nona does not
+reimplement text entry from raw key events. Entries hold at most 1024 Unicode
+characters. Default control extent is 120 by 36 logical pixels (entry width
+240), constrained by the available width; explicit sizing uses the retained
+layout. Native GTK minimums can exceed the content allocation and are clipped
+by the control viewport. Controls form an overlay above the Cairo scene, in
+retained traversal order; Cairo content does not paint over native controls.
+Ancestor scroll offsets and rectangular clipping apply to the control viewport.
+Native widgets retain the system theme, fonts and corner treatment; the precise
+text/font/drawing properties documented above apply to rendered text/drawing
+elements. Rounded ancestor clipping of native controls is rectangular for now.
+
+Control properties add `text`, `enabled` (default true), `accessibleName` and,
+for toggles, `checked` (default false). `role` may assert the kind's native role:
+`button`, `textbox`, `checkbox`, respectively; incompatible roles reject before
+native work. Accessible names default to `text`; use an explicit label for an
+entry so its accessible name does not change with typed content. Names are
+published via GTK's accessible label property. GTK supplies the actual role,
+checked/disabled/focus state and text interfaces to the native accessibility
+tree. The hosted input probe queries AT-SPI rather than inferring a tree from
+the JavaScript properties.
+
+At most 128 controls may be attached to a window. Control IDs, attachment
+generations and state revisions must fit positive signed 32-bit integers;
+exhaustion fails rather than wrapping. New native widgets are staged before
+committing a scene; an existing entry is reused by ID and attachment generation.
+Successful commits synchronize native sibling order without unparenting retained
+widgets. A graphics failure before control preparation leaves the committed
+controls usable, including their native entry state.
+Each window has 256 native control records for the 128 live widgets and up to
+128 staged replacements. The synthetic shortcut record has separate storage,
+so replacing an entire tree at the public limit does not exhaust staging.
+
+`element.on(type, listener)` returns an idempotent unsubscribe function. Events
+are `activate`, `input`, `change`, `focus`, `blur`, `keydown`, `keyup`,
+`pointerdown`, `pointerup`. Only native controls accept these subscriptions.
+The receiver and `event.target` are the element. `input` supplies `text`,
+`change` supplies `checked`, key events supply a GDK `keyval` and `modifiers`,
+pointer events supply `button`, control-local logical `x`/`y` and `modifiers`.
+Text/checked properties are updated before listeners, without resetting the
+native widget. Programmatic `update` emits no synthetic user input event.
+Native edits copy private state; reading `properties` publishes a frozen
+snapshot. Previously published snapshots retain their old text/checked values,
+including across empty committed edits. The construction/native-state regression
+in `tests/gui-controls.test.ts` checks publication and bounds unobserved edit work.
+Element validation creates ordinary bags of own data properties, so publication
+uses the existing rooted native freeze walk through a private compiler binding.
+The x64 emitter loads the original callables only in the linker-owned
+`nona:internal/gui-elements` and `nona:internal/gui-scene` module bodies. Neither
+helper is installed on the global object, even before module evaluation or in
+console-only programs. Flattened native CPU probes supply explicit test hooks.
+Publication retains every own data field, its order and value, and makes it
+non-writable and non-configurable; padding and drawing commands remain
+independently frozen. Arbitrary application objects and the
+public `Object.freeze` protocol still use their general reflection path.
+
+GTK dispatch runs first, and JavaScript observes queued native signals later.
+Within input, events are FIFO in native signal order: captured pointer/key
+notifications precede semantic activation/change, and IME input is emitted when
+GTK changes committed text. GTK can emit multiple intermediate changes for one
+edit; each copied snapshot is delivered separately. Ordinary observed keys
+propagate to GTK. Return/KP_Enter on buttons/toggles invoke GTK activation and
+consume the press at native capture, so default handling cannot activate again;
+entries retain GTK propagation and IME handling. Gestures do not claim sequences,
+and JS listener return values are ignored. There is no `preventDefault`, synchronous JS propagation decision,
+DOM bubbling or promise that the current native state equals an older queued
+snapshot. Listener additions take effect on the next event; removals/disposal
+take effect during delivery. Exceptions follow the normal I/O-loop policy.
+
+The managed wrapper retains owned records, including unobserved key releases,
+until delivery rechecks session, attachment, epoch and state revision. It then
+resolves the current listeners: a callback can subscribe to a later record
+already captured in the same batch. Without listeners, input/toggle state still
+updates, but no public detail or listener snapshot is built. A single listener
+is selected before its call without an intermediate array; additions during
+that call wait for the next event. Multiple listeners retain the removal-aware
+snapshot. Every observed record gets a fresh detail shared by its listeners.
+The focused regressions in `tests/gui-controls.test.ts` cover late keyup
+registration, unobserved state, listener mutation and event identity. These
+managed checks establish equivalence and removed work, not hosted input latency.
+
+Tab/Shift+Tab follow GTK focus traversal. Space uses GTK's native activation;
+Enter/KP_Enter activate buttons and toggles once during native key dispatch;
+an entry retains GTK's native Enter behavior and emits `activate`. `focus()`
+requires an attached control in an open window. Detached/disposed generations
+cannot receive pending events. Native widget identity survives layout updates,
+so those updates do not cancel composition or reset the caret.
+
+`window.addShortcut(keyval, modifiers, listener)` installs up to 32 synchronous
+native capture rules and returns a remover. Keyvals are GDK integers; modifiers
+use Shift=1, Control=4, Alt=8, Super=0x04000000, Hyper=0x08000000,
+Meta=0x10000000. Lock/button bits are ignored. The first matching rule consumes
+the key press before GTK target/default processing, queues `shortcut` to its
+callback and prevents that key from editing a control. Rules are restored on
+reopen. A removed rule's queued callback is ignored. This explicit native
+policy works even though its JS callback runs after dispatch. Input overflow
+can drop the queued callback after the key was consumed; see the
+[bounded event transport](gui.md#private-bridge-protocol-version-4).
+
+See [folder selection](gui.md#asynchronous-folder-selection) for asynchronous
+chooser ownership and cancellation during parent close/disposal. Actual IME
+composition and backend-specific desktop evidence remain required acceptance
+receipts; Unicode transport probes alone do not establish them.

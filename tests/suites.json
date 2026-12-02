@@ -5,6 +5,24 @@
             "description": "Frontend, lowering and language checks (Linux check job).",
             "files": [
                 "frontend",
+                "gui-bridge",
+                "gui-control-geometry",
+                "gui-controls-receipt",
+                "gui-elements",
+                "gui-controls",
+                "gui-desktop",
+                "gui-desktop-diagnostic",
+                "gui-first-settings",
+                "gui-input-trace",
+                "gui-packet",
+                "gui-poll-bookkeeping",
+                "gui-service-cost",
+                "gui-service-trace",
+                "gui-render-service",
+                "gui-text-redraw",
+                "gui-throughput",
+                "gui-startup",
+                "gui-structural",
                 "runtime-link-numeric",
                 "semantic-replay",
                 "semantic-replay-selector",
@@ -217,7 +235,12 @@
         },
         "child-process": {
             "description": "node:child_process (Linux check job and native loader jobs; skipped on targets without a platform layer).",
-            "files": ["child-process", "child-process-targets"]
+            "files": [
+                "child-process",
+                "child-process-targets",
+                "child-process-fairness",
+                "child-process-work"
+            ]
         },
         "selfhost": {
             "description": "Compiler liveness and self-hosting adapters (self-hosting jobs).",

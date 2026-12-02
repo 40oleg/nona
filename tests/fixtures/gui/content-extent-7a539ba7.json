@@ -1,0 +1,393 @@
+{
+    "evidence": {
+        "job": "https://github.com/40oleg/nona/actions/runs/46345417897/job/141608094996",
+        "artifact": "https://api.github.com/repos/40oleg/nona/actions/artifacts/15347325710",
+        "head": "7a539ba775160b23517b06a8015e63aec12d3ecf",
+        "environment_source": "e5cf24eb46731ce0f4b11af08e8c3736b473b909",
+        "archive_sha256": "ffe64e783f96324e426402151b520c3b3da546435e117787a6892f89661da2fd",
+        "note": "Original native/control receipts, snapshot frame and mapped surface only; complete snapshot remains in the original artifact and work input."
+    },
+    "control-native": {
+        "seq": 9,
+        "type": "control-allocation",
+        "time": 1628.8599050000048,
+        "pid": 4652,
+        "session": 1,
+        "ticks": 1,
+        "jobs": 1,
+        "lines": 2,
+        "slot": 0,
+        "surface": "0:20385850",
+        "scaleFactor": 2,
+        "controls": {
+            "input": {
+                "id": 2,
+                "epoch": 1,
+                "border": {
+                    "x": 16,
+                    "y": 186,
+                    "width": 260,
+                    "height": 36
+                },
+                "viewport": {
+                    "x": 16,
+                    "y": 186,
+                    "width": 260,
+                    "height": 36
+                },
+                "contentOrigin": {
+                    "x": 25,
+                    "y": 187
+                },
+                "content": {
+                    "root": {
+                        "x": 0,
+                        "y": 0,
+                        "width": 760,
+                        "height": 650
+                    },
+                    "canvas": {
+                        "x": 0,
+                        "y": 0,
+                        "width": 760,
+                        "height": 650
+                    },
+                    "border": {
+                        "x": 16,
+                        "y": 186,
+                        "width": 260,
+                        "height": 36
+                    },
+                    "viewport": {
+                        "x": 16,
+                        "y": 186,
+                        "width": 260,
+                        "height": 36
+                    },
+                    "canvasWindow": {
+                        "x": 0,
+                        "y": 0,
+                        "width": 760,
+                        "height": 650
+                    },
+                    "origin": {
+                        "x": 0,
+                        "y": 0
+                    },
+                    "surfaceToWindow": {
+                        "x": 0,
+                        "y": 0
+                    },
+                    "window": {
+                        "x": 0,
+                        "y": 0,
+                        "width": 760,
+                        "height": 650
+                    },
+                    "rootLocal": {
+                        "x": 0,
+                        "y": 0,
+                        "width": 760,
+                        "height": 650
+                    },
+                    "scaleFactor": 2
+                }
+            },
+            "run": {
+                "id": 3,
+                "epoch": 1,
+                "border": {
+                    "x": 284,
+                    "y": 186,
+                    "width": 150,
+                    "height": 36
+                },
+                "viewport": {
+                    "x": 284,
+                    "y": 186,
+                    "width": 150,
+                    "height": 36
+                },
+                "contentOrigin": {
+                    "x": 301,
+                    "y": 191
+                },
+                "content": {
+                    "root": {
+                        "x": 0,
+                        "y": 0,
+                        "width": 760,
+                        "height": 650
+                    },
+                    "canvas": {
+                        "x": 0,
+                        "y": 0,
+                        "width": 760,
+                        "height": 650
+                    },
+                    "border": {
+                        "x": 284,
+                        "y": 186,
+                        "width": 149.99996948242188,
+                        "height": 36
+                    },
+                    "viewport": {
+                        "x": 284,
+                        "y": 186,
+                        "width": 149.99996948242188,
+                        "height": 36
+                    },
+                    "canvasWindow": {
+                        "x": 0,
+                        "y": 0,
+                        "width": 760,
+                        "height": 650
+                    },
+                    "origin": {
+                        "x": 0,
+                        "y": 0
+                    },
+                    "surfaceToWindow": {
+                        "x": 0,
+                        "y": 0
+                    },
+                    "window": {
+                        "x": 0,
+                        "y": 0,
+                        "width": 760,
+                        "height": 650
+                    },
+                    "rootLocal": {
+                        "x": 0,
+                        "y": 0,
+                        "width": 760,
+                        "height": 650
+                    },
+                    "scaleFactor": 2
+                }
+            }
+        }
+    },
+    "control-atspi": {
+        "input": {
+            "owned_pid": 4652,
+            "reference": [
+                ":1.2",
+                "/org/gtk/application/unknown/a11y/1a007dda_1566_4099_b53c_ad270ae21b1e"
+            ],
+            "live_name": "Service name",
+            "live_role": "text",
+            "live_ancestry": [
+                {
+                    "child": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/1a007dda_1566_4099_b53c_ad270ae21b1e"
+                    ],
+                    "parent": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/be69c9b9_e6ff_4b8a_b748_9dc34991e4b5"
+                    ]
+                },
+                {
+                    "child": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/be69c9b9_e6ff_4b8a_b748_9dc34991e4b5"
+                    ],
+                    "parent": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/463c9adc_3093_45ed_bbfa_2e7e311957dc"
+                    ]
+                },
+                {
+                    "child": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/463c9adc_3093_45ed_bbfa_2e7e311957dc"
+                    ],
+                    "parent": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/a1a1838e_ba43_4fa1_80d4_5d5e48175645"
+                    ]
+                },
+                {
+                    "child": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/a1a1838e_ba43_4fa1_80d4_5d5e48175645"
+                    ],
+                    "parent": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/479c8e7c_27cd_43cb_b645_c78f1a6d9b6d"
+                    ]
+                },
+                {
+                    "child": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/479c8e7c_27cd_43cb_b645_c78f1a6d9b6d"
+                    ],
+                    "parent": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/d84a0c79_b674_4ef4_ae48_63c12479531d"
+                    ]
+                },
+                {
+                    "child": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/d84a0c79_b674_4ef4_ae48_63c12479531d"
+                    ],
+                    "parent": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/85b1a719_1755_4e3a_b4f2_256115055138"
+                    ]
+                },
+                {
+                    "child": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/85b1a719_1755_4e3a_b4f2_256115055138"
+                    ],
+                    "parent": [":1.2", "/org/a11y/atspi/accessible/root"]
+                }
+            ],
+            "validation": "live",
+            "window_bounds": [25, 187, 260, 36]
+        },
+        "run": {
+            "owned_pid": 4652,
+            "reference": [
+                ":1.2",
+                "/org/gtk/application/unknown/a11y/2a8e9898_a35c_4c9c_9e31_77a2c9ccc025"
+            ],
+            "live_name": "Run service",
+            "live_role": "push button",
+            "live_ancestry": [
+                {
+                    "child": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/2a8e9898_a35c_4c9c_9e31_77a2c9ccc025"
+                    ],
+                    "parent": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/6c25acd8_feef_48f1_b8d0_d8fb8fd84296"
+                    ]
+                },
+                {
+                    "child": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/6c25acd8_feef_48f1_b8d0_d8fb8fd84296"
+                    ],
+                    "parent": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/b7b42e8b_ce92_41c7_adc8_61c9a45e15c5"
+                    ]
+                },
+                {
+                    "child": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/b7b42e8b_ce92_41c7_adc8_61c9a45e15c5"
+                    ],
+                    "parent": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/d0d04d09_28cd_40c4_9b93_35ce40e25131"
+                    ]
+                },
+                {
+                    "child": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/d0d04d09_28cd_40c4_9b93_35ce40e25131"
+                    ],
+                    "parent": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/479c8e7c_27cd_43cb_b645_c78f1a6d9b6d"
+                    ]
+                },
+                {
+                    "child": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/479c8e7c_27cd_43cb_b645_c78f1a6d9b6d"
+                    ],
+                    "parent": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/d84a0c79_b674_4ef4_ae48_63c12479531d"
+                    ]
+                },
+                {
+                    "child": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/d84a0c79_b674_4ef4_ae48_63c12479531d"
+                    ],
+                    "parent": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/85b1a719_1755_4e3a_b4f2_256115055138"
+                    ]
+                },
+                {
+                    "child": [
+                        ":1.2",
+                        "/org/gtk/application/unknown/a11y/85b1a719_1755_4e3a_b4f2_256115055138"
+                    ],
+                    "parent": [":1.2", "/org/a11y/atspi/accessible/root"]
+                }
+            ],
+            "validation": "live",
+            "window_bounds": [301, 191, 150, 36]
+        }
+    },
+    "frame": {
+        "reference": [
+            ":1.2",
+            "/org/gtk/application/unknown/a11y/85b1a719_1755_4e3a_b4f2_256115055138"
+        ],
+        "name": "Nona desktop acceptance",
+        "role": "frame",
+        "parent": {
+            "reference": [":1.2", "/org/a11y/atspi/accessible/root"],
+            "name": "Unnamed",
+            "role": "application"
+        },
+        "window_bounds": [0, 0, 760, 650]
+    },
+    "surface": {
+        "seq": 8,
+        "type": "surface",
+        "time": 1628.7627639999992,
+        "pid": 4652,
+        "session": 1,
+        "ticks": 1,
+        "jobs": 1,
+        "lines": 2,
+        "slot": 0,
+        "mapped": true,
+        "width": 760,
+        "height": 650,
+        "scaleFactor": 2,
+        "surface": "0:20385850",
+        "frame": 0,
+        "presentationTime": 0,
+        "complete": false,
+        "backend": "GdkX11Display",
+        "bounds": {
+            "input": {
+                "x": 16,
+                "y": 186,
+                "width": 260,
+                "height": 36
+            },
+            "run": {
+                "x": 284,
+                "y": 186,
+                "width": 150,
+                "height": 36
+            },
+            "drawing": {
+                "x": 16,
+                "y": 436,
+                "width": 728,
+                "height": 64
+            },
+            "log": {
+                "x": 16,
+                "y": 228,
+                "width": 728,
+                "height": 160
+            }
+        }
+    }
+}

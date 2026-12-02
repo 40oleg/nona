@@ -1,3 +1,4 @@
+import { emitGcMark } from "./gc-mark.js";
 import { strictRoots, strictPropertyRoots } from "./strict.js";
 import { errorRoots, errorPropertyRoots } from "./errors.js";
 import { integrityRoots, integrityPropertyRoots } from "./object-integrity.js";
@@ -207,111 +208,7 @@ export function emitGc(
     // Nonzero once a cloned realm is initialized; the main realm is always live.
     b.data("rt.realmReady", new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0]), ".data");
 
-    // Only typed pointers reach this function. A string descriptor can be interior
-    // to a formatting buffer. Static literals are not in any mapping and are ignored.
-    b.fn("rt.gcMarkPointer", 56, (a) => {
-        const done = a.unique("done");
-        a.load("r10", { rip: "rt.heapLow" });
-        a.cmp("rcx", "r10");
-        a.jcc("b", done);
-        a.load("r10", { rip: "rt.heapHigh" });
-        a.cmp("rcx", "r10");
-        a.jcc("ae", done);
-        a.call("rt.blockOf");
-        a.test("rax", "rax");
-        a.jcc("e", done);
-        // A block is marked when its mark is the current collection's epoch
-        // (blocks allocated since the last collection carry the previous one).
-        a.load("r10", { base: "rax", disp: H.marked });
-        a.load("r11", { rip: "rt.gcEpoch" });
-        a.cmp("r10", "r11");
-        a.jcc("e", done);
-        a.store({ base: "rax", disp: H.marked }, "r11");
-        // Survivor bytes and blocks: rt.liveBytes and rt.blocks after the collection.
-        a.load("r10", { base: "rax", disp: H.bytes });
-        a.add("r10", H.size + 15);
-        a.and("r10", -16);
-        a.load("r11", { rip: "rt.markedBytes" });
-        a.add("r11", "r10");
-        a.store({ rip: "rt.markedBytes" }, "r11");
-        a.load("r11", { rip: "rt.markedBlocks" });
-        a.add("r11", 1);
-        a.store({ rip: "rt.markedBlocks" }, "r11");
-        // A raw block (string, number scratch, byte storage) holds no references and
-        // is never a weak key: marking it is all there is to do.
-        a.load("r10", { base: "rax", disp: H.kind });
-        a.cmp("r10", HeapKind.raw);
-        a.jcc("e", done);
-        a.load("r10", { rip: "rt.gcGrey" });
-        a.store({ base: "rax", disp: H.greyNext }, "r10");
-        a.store({ rip: "rt.gcGrey" }, "rax");
-        a.lea("rcx", { base: "rax", disp: H.size });
-        a.call("rt.gcPendingWake");
-        a.label(done);
-    });
-    // A non-heap object (for example an intrinsic prototype) is permanently
-    // reachable, and so is a well-known symbol (static .data). Weak collection
-    // keys are object or unregistered symbol payload pointers.
-    b.fn("rt.gcIsMarkedPointer", 56, (a) => {
-        const done = a.unique("done"),
-            heap = a.unique("heap");
-        a.test("rcx", "rcx");
-        const nonnull = a.unique("nonnull");
-        a.jcc("ne", nonnull);
-        a.mov("rax", 0);
-        a.jmp(done);
-        a.label(nonnull);
-        a.call("rt.blockOf");
-        a.test("rax", "rax");
-        a.jcc("ne", heap);
-        a.mov("rax", 1);
-        a.jmp(done);
-        a.label(heap);
-        a.load("r10", { base: "rax", disp: H.marked });
-        a.load("r11", { rip: "rt.gcEpoch" });
-        a.mov("rax", 0);
-        a.cmp("r10", "r11");
-        a.jcc("ne", done);
-        a.mov("rax", 1);
-        a.label(done);
-    });
-    b.fn("rt.gcMarkValue", 40, (a) => {
-        const mark = a.unique("mark"),
-            done = a.unique("done");
-        a.load("rax", { base: "rcx" });
-        a.cmp("rax", CellTag);
-        a.jcc("e", mark);
-        a.sub("rax", 4);
-        a.cmp("rax", 3);
-        a.jcc("a", done);
-        a.label(mark);
-        a.load("rcx", { base: "rcx", disp: 8 });
-        a.call("rt.gcMarkPointer");
-        a.label(done);
-    });
-    // RCX first Value*, RDX initialized count. A runtime range may itself be a
-    // managed allocation (apply argv), so retain its container before its Values.
-    b.fn("rt.gcMarkRange", 56, (a) => {
-        a.store(slot(40), "rcx");
-        a.store(slot(48), "rdx");
-        const loop = a.unique("loop"),
-            done = a.unique("done");
-        a.call("rt.gcMarkPointer");
-        a.label(loop);
-        a.load("rax", slot(48));
-        a.test("rax", "rax");
-        a.jcc("e", done);
-        a.load("rcx", slot(40));
-        a.call("rt.gcMarkValue");
-        a.load("rax", slot(40));
-        a.add("rax", 16);
-        a.store(slot(40), "rax");
-        a.load("rax", slot(48));
-        a.sub("rax", 1);
-        a.store(slot(48), "rax");
-        a.jmp(loop);
-        a.label(done);
-    });
+    emitGcMark(b);
     // RCX a JS frame's root record (negative count, see frame-layout.ts): marks
     // the locations the frame's stack map lists for its current return address
     // (stack-maps.ts), then this, new.target and the super receiver. The entry
@@ -482,7 +379,7 @@ export function emitGc(
         a.call("rt.elementsTrace");
         a.load("rcx", slot(40));
         a.load("rcx", { base: "rcx", disp: O.properties });
-        a.call("rt.gcMarkPointer");
+        a.call("rt.gcMarkProperty");
         // A shaped object (shapes.ts): its inline slots, and the out-of-line
         // value list in ObjectLayout.keys (traced as a value list).
         {
@@ -703,10 +600,9 @@ export function emitGc(
         a.jmp(loop);
         a.label(done);
     });
-    b.fn("rt.gcTraceProperty", 56, (a) => {
-        a.store(slot(40), "rcx");
-        a.load("rcx", { base: "rcx", disp: P.next });
-        a.call("rt.gcMarkPointer");
+    const tracePropertyValues = (
+        a: import("../backend/machine/context.js").Assembler,
+    ) => {
         a.load("rcx", slot(40));
         a.load("rcx", { base: "rcx", disp: P.key });
         a.call("rt.gcMarkPointer");
@@ -717,16 +613,99 @@ export function emitGc(
                 mark = a.unique("mark");
             a.load("rcx", slot(40));
             a.load("rax", { base: "rcx", disp: offset });
+            a.cmp("rax", 4);
+            a.jcc("b", skip);
+            a.cmp("rax", 7);
+            a.jcc("be", mark);
             a.cmp("rax", CellTag);
-            a.jcc("e", mark);
-            a.sub("rax", 4);
-            a.cmp("rax", 3);
-            a.jcc("a", skip);
+            a.jcc("ne", skip);
             a.label(mark);
             a.load("rcx", { base: "rcx", disp: offset + 8 });
+            a.sub("rax", 5);
+            a.cmp("rax", 1);
+            const general = a.unique("general");
+            a.jcc("a", general);
+            a.call("rt.gcMarkExactPointer");
+            a.jmp(skip);
+            a.label(general);
             a.call("rt.gcMarkPointer");
             a.label(skip);
         }
+    };
+    // Static builtin nodes have no heap header. Their successors can include
+    // managed nodes, which enter the normal grey list through gcMarkPointer.
+    b.fn("rt.gcTraceProperty", 56, (a) => {
+        a.store(slot(40), "rcx");
+        a.load("rcx", { base: "rcx", disp: P.next });
+        a.call("rt.gcMarkPointer");
+        tracePropertyValues(a);
+    });
+    const markProperty = (
+        a: import("../backend/machine/context.js").Assembler,
+        done: string,
+    ) => {
+        a.load("r10", { base: "rax", disp: H.marked });
+        a.load("r11", { rip: "rt.gcEpoch" });
+        a.cmp("r10", "r11");
+        a.jcc("e", done);
+        a.store({ base: "rax", disp: H.marked }, "r11");
+        // Charge the allocator's exact size, as gcMarkPointer does. Property
+        // metadata cannot be a WeakMap/WeakSet key, so it needs no pending wake.
+        a.load("r10", { base: "rax", disp: H.bytes });
+        a.add("r10", H.size + 15);
+        a.and("r10", -16);
+        a.load("r11", { rip: "rt.markedBytes" });
+        a.add("r11", "r10");
+        a.store({ rip: "rt.markedBytes" }, "r11");
+        a.load("r11", { rip: "rt.markedBlocks" });
+        a.add("r11", 1);
+        a.store({ rip: "rt.markedBlocks" }, "r11");
+    };
+    // ObjectLayout.properties is also an exact property payload or a static
+    // builtin node. No JS/allocator entry occurs during this bounded traversal.
+    b.fn("rt.gcMarkProperty", 56, (a) => {
+        const done = a.unique("done");
+        a.store(slot(40), "rcx");
+        a.call("rt.propertyHeader");
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        markProperty(a, done);
+        a.load("rcx", slot(40));
+        a.call("rt.gcTracePropertyChain");
+        a.label(done);
+    });
+    // Only the managed grey-list dispatcher enters here. A next link in the
+    // same 64 KiB granule necessarily belongs to the same managed mapping:
+    // mappings occupy whole aligned granules and cannot share one with static
+    // builtin storage. Cross-granule links still prove mapping membership.
+    b.fn("rt.gcTracePropertyChain", 56, (a) => {
+        const trace = a.unique("trace"),
+            done = a.unique("done"),
+            boundary = a.unique("boundary"),
+            header = a.unique("header");
+        a.store(slot(40), "rcx");
+        a.label(trace);
+        tracePropertyValues(a);
+        // An already marked successor is already traced or queued elsewhere.
+        a.load("rcx", slot(40));
+        a.load("rcx", { base: "rcx", disp: P.next });
+        a.test("rcx", "rcx");
+        a.jcc("e", done);
+        a.load("rax", slot(40));
+        a.xor("rax", "rcx");
+        a.shr("rax", 16);
+        a.store(slot(40), "rcx");
+        a.jcc("ne", boundary);
+        a.lea("rax", { base: "rcx", disp: -H.size });
+        a.jmp(header);
+        a.label(boundary);
+        a.call("rt.propertyHeader");
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        a.label(header);
+        markProperty(a, done);
+        a.jmp(trace);
+        a.label(done);
     });
     // A rope (strings.ts) points at its two halves; the right one is 0 once
     // the rope has been flattened.
@@ -1515,7 +1494,7 @@ export function emitGc(
             environment = a.unique("environment");
         a.cmp("r10", HeapKind.property);
         a.jcc("ne", cell);
-        a.call("rt.gcTraceProperty");
+        a.call("rt.gcTracePropertyChain");
         a.jmp(mark);
         a.label(cell);
         a.cmp("r10", HeapKind.cell);

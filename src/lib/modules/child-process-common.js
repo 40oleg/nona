@@ -211,7 +211,8 @@ const poller = {
 };
 
 // ---- Child stdio streams ---------------------------------------------------
-const readBuffer = new Uint8Array(65536);
+const PipeBytes = Uint8Array;
+const readBuffer = new PipeBytes(65536);
 /** The parent's end of a child's stdout or stderr. */
 function pipeReadable(handle) {
     let target = null;
@@ -234,23 +235,27 @@ function pipeReadable(handle) {
     }
     target = makeTarget(handle, READ, {
         _ready() {
-            // Up to 1 MiB per turn, so that one busy pipe does not starve the loop.
-            for (let total = 0; target !== null && total < 1048576;) {
-                const n = sys.read(target.handle, readBuffer);
-                if (n === EAGAIN || n === EINTR) return;
-                if (n <= 0) {
-                    unwatch(target);
-                    sys.close(target.handle);
-                    target = null;
-                    if (n < 0) stream.destroy(errnoException(n, "read"));
-                    else stream.push(null);
-                    return;
-                }
-                total += n;
-                if (!stream.push(Buffer.from(readBuffer.subarray(0, n)))) {
-                    unwatch(target);
-                    return;
-                }
+            // One chunk per readiness turn. A byte budget alone cannot bound
+            // synchronous data handlers (for example a retained GUI redraw).
+            const n = sys.read(target.handle, readBuffer);
+            if (n === EAGAIN || n === EINTR) return;
+            if (n <= 0) {
+                unwatch(target);
+                sys.close(target.handle);
+                target = null;
+                if (n < 0) stream.destroy(errnoException(n, "read"));
+                else stream.push(null);
+                return;
+            }
+            if (
+                // sys.read bounds n to the fixed private buffer. Buffer.from
+                // still owns a copy before the next stdout or stderr read.
+                !stream.push(
+                    Buffer.from(new PipeBytes(readBuffer.buffer, 0, n)),
+                ) &&
+                target !== null
+            ) {
+                unwatch(target);
             }
         },
     });
@@ -526,7 +531,9 @@ export class ChildProcess extends EventEmitter {
         this.stdin = this.stdio[0];
         this.stdout = this.stdio[1];
         this.stderr = this.stdio[2];
-        return undefined;
+        return typeof result === "number"
+            ? sys.errno(-result, codes[-result])
+            : 0;
     }
     _ready() {
         const status = sys.reap(this._handle);

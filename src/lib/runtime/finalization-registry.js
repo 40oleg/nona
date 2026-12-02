@@ -270,6 +270,7 @@ __nonaPromiseDrainJobs = (function (drain) {
     __nonaRegexpVm.FinalizationRegistry = FinalizationRegistry;
     if (!hostTarget) return drain;
     // Look for collected targets once each checkpoint has finished.
+    __nonaRegexpVm.hasCheckpointCleanup = true;
     return function () {
         drain();
         if (live.length > 0) scan();

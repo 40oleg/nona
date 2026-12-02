@@ -2,12 +2,381 @@
 
 ## Unreleased
 
+- Admit a separate lifecycle diagnostic when ordered owned receipts prove that
+  the application watchdog interrupted request one's folder selection during
+  disposal, while preserving its canonical failure. Validate cleanup against
+  the verified backend: require all actual groups reaped and a window manager
+  only on X11; reject any manager record on Wayland. Keep all timing limits and
+  physical checks unchanged; hosted verification remains pending for both
+  Wayland scales ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Restore the captured WeakMap lookup through `Reflect.apply` in the shared
+  stream prelude, using the exact tested `stream.js` from `e5d9bcdf` while keeping
+  readable/writable state threading and the GUI and child-process fixes.
+  The [same-host Linux comparison](https://github.com/40oleg/nona/issues/664#issuecomment-7326738231)
+  reduced canonical fetch discard RSS growth from 8,764 KiB (fail) to 6,460 KiB
+  (pass), against the unchanged 8,192 KiB allowance; all retain-all controls
+  discriminated. Remove the temporary comparison workflow now that its evidence
+  is pinned. Canonical hosted fetch acceptance, full forced-GC desktop timing
+  and the other release requirements remain outstanding
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Keep the desktop example's real stdout child alive through reopen, pending
+  chooser disposal and drain at its unchanged flushed 100 ms cadence. Replace
+  its 900-record cutoff with owner-PID and broken-pipe exit safeguards, retaining
+  explicit termination/reaping and all original watchdogs and acceptance gates.
+  Add fast serial producer regressions
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Add separate hosted full-lifecycle diagnostics for X11 and Wayland at both
+  integer scales after a matching canonical forced-GC application deadline on
+  PR #671, retaining the production ELF, workload,
+  ownership checks and failed acceptance receipts. Keep all release limits
+  unchanged. Measure watchdog and driver-wait edges separately from teardown.
+  Verify backend, initial/live scale, production hash and launcher health before
+  admission; retain the observed same-surface Wayland 1×-to-2× transition and
+  partition diagnostic artifacts from canonical archives. Aggregate stress timing
+  calibration still requires the other three combinations; no acceptance budget
+  changes.
+  Bound cold matrix dependency setup separately from the physical regression
+  and conditional diagnostic, with room for build and artifact uploads.
+  Give XTest dependency setup its own bounded allowance while
+  preserving the five-minute native test limit
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce executed scene-transaction work by avoiding unused argument defaults,
+  repeated private property reads and per-descendant prefix resolution. Keep
+  reflow cursors local and retain the existing geometry, packet ownership,
+  publication and service checkpoints. Ordinary compiled work decreases on
+  resize and first Settings; physical responsiveness remains under hosted
+  validation ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce whole-collection work by resolving exact tagged Object/Symbol payloads
+  without interior-pointer division and rejecting common non-pointer roots early.
+  Preserve general interior lookup, current page-map membership, survivor
+  accounting and weak-key notifications; add focused tag, alias and reuse checks.
+  Physical desktop validation remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce repeated collection work during the native desktop's first Settings
+  presentation by tracing dictionary property chains directly, with checked
+  mapping boundaries and unchanged collection policy, roots and survivor accounting.
+  Avoid unused captured sizing environments on first visits, share exact default
+  sizing rules and retain fixed placement arrays directly. Add the exact
+  674-line ordinary replay, complete scene/control byte receipts,
+  an independent old-collector comparison and cross-mapping GC controls.
+  Physical desktop deadline validation remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Return the target's native status from low-level `ChildProcess.spawn()` (`0`
+  on success, mapped negative errno on asynchronous start failure), preserving
+  synchronous throws, event order and exported `spawn()`'s child return value.
+  Reduce complete GUI render work with bounded hexadecimal color validation,
+  certified geometry/attachment traversal and owned ASCII multiline packet
+  encoding; retain full UTF-8/layout fallbacks and transactional publication.
+  Ordinary packet/source parity and allocation controls cover the repair;
+  forced-GC physical desktop deadlines and Linux native acceptance remain hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce recurring child-pipe stream work by reusing private state across internal
+  calls, retaining owning Buffer copies, delivery turns and live reentrancy flags.
+  Pack Linux child arguments, environment and search paths with one UTF-8 payload
+  encoding and copy, preserving every native vector entry and byte offset.
+  Low-level `ChildProcess.spawn()` coercion completes before native allocation.
+  Ordinary compiled controls enforce whole-path allocation reductions and byte
+  parity; forced-GC native and full desktop acceptance remain hosted and open
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Add allocation, collection, survivor and lazy-sweep attribution to the separate
+  native GUI service diagnostic, with narrower real child-delivery, stream,
+  job-drain and text-redraw phases. Canonical controls acceptance is unchanged;
+  the integrated-head forced-GC failure remains unresolved pending causal hosted
+  evidence ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reuse certified GUI subtree draw spans across structural edits, with a bounded
+  preceding-scene history and direct compact construction for new children.
+  Relocate owned strings, reconcile live controls and preserve fresh-render
+  equivalence, rollback, assets and service checkpoints. The actual 683-line
+  first-navigation replay demonstrates lower complete CPU/allocation work;
+  lazy versioned lookup removes eager old-tree membership scans, with bounded
+  text-shift indexing and shared immutable layout metadata. Retained scroll
+  cannot certify a later changed descendant; fixed sizing avoids unused
+  captured-binding allocations in sizing and placement. Window disposal clears
+  published geometry's descendant references. Cold/resize IR remains slightly higher, and
+  forced-GC physical readiness, resize and page deadlines remain hosted
+  acceptance requirements ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Recover repeated temporary Pages link failures with up to five delayed
   full-site Lychee passes within a ten-minute recovery deadline, retaining
   verified same-job successes and every report. Require matching occurrence
   totals and a genuine successful verdict; propagate cancellation, invalid
   reports, hard failures and exhausted recovery limits.
   ([#685](https://github.com/40oleg/nona/issues/685))
+
+- Reduce complete GUI full-render work by reusing exactly matching immutable
+  layout rules, copying checked encoded payload spans and materializing multiline
+  style records once per leaf. Preserve first resize, native controls, service
+  opportunities, rollback and publication order; full desktop acceptance and
+  startup/navigation deadlines still require fresh hosted evidence
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Repair the GUI label-repaint cost control to replace exactly one single-line
+  private byte copy with the general typed-array setter, preserving full-packet
+  copying and the forced-collection saving requirement
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reuse geometry rules and exact per-axis layout information established during
+  normal GUI rendering instead of repeatedly interpreting committed sizing rules
+  on native resize. Preserve fractional arithmetic, mutation invalidation, full
+  control reconciliation and transaction rollback. The complete 585-line ordinary
+  CPU replay falls from 16933 to 11799 executed IR operation sites; physical
+  deadline validation remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce managed work in complete GUI stdout/status updates with bounded private
+  LF packing and the existing byte-copy operation. Preserve line geometry,
+  serviced fallbacks, native controls and transaction rollback; physical resize
+  deadline acceptance remains hosted ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce complete GUI geometry reflow allocations by sharing proved immutable
+  structure/scroller indices, carrying clips on control frames and publishing
+  materialized bounds. Avoid private array iterators and numeric property-name
+  allocation when reading frozen padding. The captured 579-line ordinary compiled
+  CPU replay falls from 353 to 161 allocations with fresh-render parity;
+  forced-GC desktop deadline validation remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce managed allocation during packed GUI text copies and frozen property
+  publication by using the existing checked native copy and rooted freeze
+  implementations for private owned data. Preserve every line boundary, service
+  checkpoint, input delivery and immutable snapshot. Full forced-GC desktop
+  deadline validation remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce native GUI resize preparation by patching the owned layout packet,
+  iterating validated controls directly and reusing actually committed control
+  strings and immutable relocation ranges. Preserve native edits, generations,
+  clipping, storage limits and rollback. The completed 550-line source replay
+  drops from 3146 to 2695 work units; hosted native deadline validation remains
+  required ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Retain bounded passive post-failure event evidence in the optional desktop
+  service diagnostic for the real resize and U+1F408 commit waits. Record the
+  original failure before observing JSONL for at most 12 additional seconds;
+  report the exact late event, missing event, app exit or collection error
+  separately. Bound incremental reads and parsing, reject results at or after
+  the deadlines, and preserve the original failure through diagnostic teardown
+  and artifact-write failures. Canonical runs, application
+  behavior and all existing caps remain unchanged
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce GTK modal action discovery roundtrips by reusing the actual dialog's
+  owner reference and batching independent live checks. Revalidate modal
+  identity/state and its full attachment chain after button ancestry, including
+  in-flight state loss and nested-dialog detachment. Avoid repeated bulk requests
+  while a snapshot covers the visited path; retain live fallback and fresh native
+  action checks. Focused replay reduces Select/Cancel launches from 50/48 to 39/37;
+  hosted native timing and complete acceptance remain required
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Defer public GUI input details until delivery finds listeners, and deliver
+  single-listener events without materializing a listener array. Preserve owned
+  keydown/keyup records, late registration, state updates and callback ordering.
+  Restore TextEncoder preparation and the original bounded scalar-write versus
+  bulk-copy allocation regression after the short-ASCII shortcut increased
+  native collections. Hosted desktop timing remains required
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce full GUI render/reflow work after native geometry changes. Recompute
+  layout, clips and control records while reusing proven committed draw data;
+  retain compact full rebuilding for content/navigation and unproved scenes.
+  Batch full text serialization and short writes, parse per-element text style
+  once and omit superseded intrinsic measurements. Preserve recording, bounds,
+  input ownership, immutable snapshots and rollback. Repair control string
+  relocation ranges when native input adds or removes strings. Reuse validated
+  child state during layout, eliminate per-child size pairs and empty leaf
+  layout work, and pass reflow draw coordinates without temporary arrays.
+  Preserve elapsed native-service checkpoints throughout child sizing, including
+  fixed, fill/stretch and intrinsic layouts. Hosted native timing and complete
+  desktop acceptance remain required
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce cold GUI text relocation with string-bearing command ranges and
+  aligned packet writes; fuse packed-text LF conversion and offset repair.
+  Preserve private ownership, rollback, fonts, scrolling and input order.
+  Native latency and full desktop acceptance remain hosted gates
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reuse committed GUI paint packets for pure scroll updates of clipped
+  containers containing text leaves. Preserve native controls and publish all
+  affected bounds/clips transactionally; use full layout for unproven shapes,
+  reentrant validation and stale viewport geometry. The realistic post-stdout
+  source replay reduces modeled managed work by about 97%; native timing and
+  full desktop acceptance remain pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce recurring GUI service, poll and event preparation work. Service uses an
+  independent native packet; capture reads fields by event kind and delivery
+  reuses already validated state. A bounded compiled small-controls replay uses
+  about 16% fewer forced collections while preserving service cadence, FIFO,
+  snapshots and per-callback jobs. Real GTK deadline acceptance remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce cold multiline GUI text packet preparation by merging contiguous
+  copies, using direct private buffer views and bounded native template
+  replication. Service GTK at allocation/view/copy boundaries and the finite
+  tail while keeping the committed frame, rendering, ownership, rollback and
+  limits intact. Source work and gap bounds improve; actual GC-stress timing
+  and the full desktop matrix remain hosted acceptance requirements
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Isolate GUI packet-cost measurements from duplicated full-demo setup. Reuse
+  real scene packet inputs, check complete copy contents and retained text updates,
+  and preserve both GC modes and the 60-second subprocess cap
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Add bounded native APT mirror failover to the hosted Ubuntu GUI dependency
+  setup, including job-private copies of the runner's official Ubuntu mirrorlist
+  with preserved metadata and priorities. Preserve package lists, signed archive
+  verification and native test coverage
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce cold desktop stdout framing with one bounded builtin split when the
+  combined decoded input proves every line meets the 4096-unit limit. Keep the
+  validating large-chunk fallback and exact 28-record history/counts. Repaint the
+  first short status growth without relocating unrelated scene commands; retain
+  caps, independent candidates, rollback and synchronous application order.
+  Cold source comparisons and hosted compiled probes cover the real 19/24-line
+  first bursts; native deadline acceptance remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce retained desktop text packet preparation with bounded UTF-8 reservations
+  and contiguous record copies. Preserve independent candidates and snapshots,
+  rollback and fresh-render capacity through on-demand compaction. Interleaved
+  growing-log/status source work falls about 42%, including the selected managed
+  typed setter; compiled and native deadline acceptance remains hosted
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce small native controls repaint work by bounding short UTF-8 label writes
+  while retaining the native whole-packet bulk copy into independent candidates.
+  Use the complete live startup snapshot for initial control presence and reference
+  hints, and overlap fresh known-ancestry reads with identity validation. Preserve
+  immutable snapshots, native rollback, full input/chooser coverage and deadlines;
+  hosted acceptance of these changes remains pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Repaint retained fixed-height text when its line count or UTF-8 storage grows,
+  reusing committed geometry and unrelated encoded scene content. Keep per-line
+  drawing order, controls, immutable transactions, limits and rollback; guard
+  intrinsic-height changes and stale geometry with full rendering. The actual
+  growing-log replay matches fresh full rendering with no full layouts or
+  unrelated encodes. Hosted startup and physical-progress acceptance remains
+  pending ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Service the existing native GTK context at elapsed checkpoints during private
+  synchronous layout and scene-packet construction, including growing desktop
+  logs. Preserve scene bytes, controls, rollback and normal JS event order;
+  deterministic work bounds pass, while hosted native deadline acceptance remains
+  pending ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Correct the private X11 desktop fixture's reparented-client click origin with
+  native coordinate translation and client-local pointer verification. Wait for
+  Xvfb's standard readiness notification before the live protocol check, retaining
+  the existing deadlines and XTest/lifecycle checks; hosted acceptance is pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce retained single-line text redraw work with direct text validation and
+  packet encoding, avoiding generic property dispatch and temporary line arrays.
+  Preserve immutable snapshots, UTF-8 capacity checks and transactional native
+  recording; hosted forced-GC deadline acceptance remains pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce synchronous desktop log retention work by validating every line while
+  constructing only the retained last 28, trimming history once per delivery.
+  Preserve UTF-8/CRLF/EOF semantics, line limits, real text recordings and all
+  acceptance clocks. Add fail-first operation counts against the original
+  full-sample failure; native GTK deadline acceptance remains pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Revalidate previously found main-window controls directly in the GTK controls
+  driver, avoiding repeated application discovery and cache queries while keeping
+  live PID, name, role, state, ancestry, attachment and pre-input checks. Retain
+  the successful ordinary native bridge receipt and its remaining forced-GC
+  chooser/deadline failure; hosted validation of this optimization is pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Correct the private Xvfb test driver's pre-click window check to accept the
+  target on the actual mapped pointer path at the verified screen/device point.
+  Keep the legacy WM_STATE-derived window as diagnostic information and retain
+  raw pointer failure receipts within the existing three-second click budget.
+  Native GTK event delivery remains pending hosted validation
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Compare native desktop control geometry in independently measured GTK window
+  and render-canvas coordinates, preserving decorated window diagnostics, raw
+  AT-SPI input and genuine shifted/shrunk control negatives. Retain compositor
+  geometry and injected pointer coordinates. Use measured native canvas
+  translation for exact ordinary-layout fixture equality and preserve direct
+  canvas floats with device-edge corroboration. Native desktop and GC acceptance
+  remain pending ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Dispatch up to eight buffered native GUI events per scheduler enumeration,
+  preserving FIFO, per-callback Promise/nextTick checkpoints and lifetime checks.
+  Retain terminal window ownership until preceding callbacks finish. Verify X11
+  pointer position, window identity and focus within one physical-click deadline,
+  and add real GTK/XTest regressions plus a separate
+  opt-in replay for the desktop service gap. Targeted checks pass; canonical
+  Linux bridge and all eight desktop outcomes still require hosted validation
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Establish desktop suffix replacement with physical Left then Shift+Right and
+  exact live Unicode caret/selection receipts for GtkEntry's public AT-SPI
+  contract. Retain per-key delivery/non-mutation checks and the original X11
+  scale-2 failure; corrected native replacement and downstream acceptance remain
+  pending hosted receipts ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Establish the desktop IME append position with physical End and live AT-SPI
+  selection, Unicode caret, focus and identity receipts. Preserve separate
+  physical selected-text replacement coverage and run up to four independent
+  hosted desktop rows concurrently; local execution stays serial. Native
+  backend/scale/GC acceptance remains pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Fix the composed native font-work probe's binding collision and compile its
+  shared source on every platform. Reduce GUI input snapshot and empty-checkpoint
+  work while retaining published snapshots, job/lifetime hooks and native key
+  activation. Extend physical button coverage to KP_Enter and delayed duplicate
+  detection. Full native validation remains hosted and pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Bound the desktop example's log by 28 logical stdout lines across pipe/UTF-8
+  boundaries, and share identical-font setup within each candidate GTK recording.
+  Retain all line layouts/drawing, real 10Hz child work and native acceptance
+  assertions. Scoped stream regressions pass locally; real font-load counts,
+  pixels and desktop responsiveness still require hosted validation
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Add diagnostic-only committed-text, input ownership/FIFO and managed-delivery
+  tracing for the remaining forced-GC GTK controls failure, with a separate hosted
+  production replay alongside the full bridge suite on PR synchronization and
+  explicit UTF-8 receipts. Reduced witness selection requires a manual request.
+  Preserve canonical deadlines, assertions and desktop
+  coverage; no production fix or new native acceptance result is claimed
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Pipeline bounded live Parent reads along known candidate paths in the desktop
+  acceptance driver, including repeat actions/focus. Preserve current replies,
+  final fresh attachment, global admission and unchanged deadlines; add captured
+  production/diagnostic service-window and stale/missing/capped regressions.
+  Hosted native validation remains pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Compare actual GTK control borders and clipping viewports with the independent
+  desktop fixture using `Window.inspectControl`. Preserve raw AT-SPI content
+  origins for input instead of treating them as border origins; retain exact
+  rejection checks for moved/shrunk controls and the complete live tree. The
+  X11/Wayland, scale 1/2 and GC off/on native matrix remains hosted and pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
 
 - Recover transient Pages link-check HTTP 502/503/504 failures with one delayed
   full-site Lychee replay using only fresh same-job cache successes. Retain both
@@ -22,11 +391,45 @@
   before cleanup. Permanent cleanup errors still fail the worker.
   ([#678](https://github.com/40oleg/nona/issues/678))
 
+- Service GTK/D-Bus between elapsed managed I/O/timer phases without taking
+  ready events; bound native dispatch by elapsed work and reuse poller scratch.
+  Bound complete live desktop snapshots, retain incomplete/error evidence and
+  recheck physical-input identity. Restore production controls acceptance in
+  both GC modes with a separate optional diagnostic replay. Hosted desktop
+  verification remains pending; keep its PR draft
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
 - Exclude Markdown-only changes from PR validation workflows while retaining
   existing domain filters, PR-close cleanup and `main` push triggers. Document
   the release-head `[skip ci]` convention, required hosted measurements and
   merge-commit validation, including the external harness coordination needed
   to apply it. ([#368](https://github.com/40oleg/nona/issues/368))
+
+- Add fixture-only native GUI service-gap diagnostics, decoded by the existing
+  controls driver after success or killed-app failure. Correlate GLib dispatch,
+  requested budgets, sleeping and managed phases with wire request deadlines;
+  production scheduling and forced-GC acceptance remain unchanged
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Traverse GTK's returned owned accessibility references directly when its cache
+  is lazy, avoiding duplicate indexed reacquisition and implicit libatspi
+  metadata requests. Revalidate live identity, ancestry and current window
+  membership before native use; preserve input/text/action outcomes and all
+  existing deadlines. Forced-GC Ubuntu acceptance remains pending hosted proof
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Defer freezing private GUI constructor properties until their first public
+  snapshot. Preserve validation, copied padding/drawing data and transactional
+  updates while reducing forced-GC construction work; the real desktop setup's
+  60-second Linux stress scenario still requires hosted confirmation
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Bound native GUI discovery traversal by the existing monotonic observation
+  deadline. Cache only accessible name/numeric role, keep child enumeration live,
+  and revalidate the exact owned interface before native access. Retain partial
+  timed discovery and stale/defunct diagnostics; forced-GC Ubuntu acceptance of
+  this driver repair still requires hosted execution
+  ([#664](https://github.com/40oleg/nona/issues/664)).
 
 - Add an opt-in CommonJS compiler benchmark, deterministic redistributable graph,
   bounded Linux process-tree supervision, isolated cache comparisons and checked
@@ -51,6 +454,80 @@
   platform-resolved hostname in integration checks. Document resolver timeout
   limits and outstanding Linux verification.
   ([#665](https://github.com/40oleg/nona/issues/665))
+
+- Remove application observers from Linux spawn's native resource lifetime.
+  Keep fixture-scoped timing, buffer bridge diagnostics, and bound stalled
+  milestones plus total lifecycle time while requiring complete stdout/EOF/close.
+  Reuse unchanged text layout and preserve native controls during background
+  redraws; getter reentrancy uses full rendering and public properties remain
+  frozen snapshots. Forced-GC Ubuntu confirmation remains pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Reduce forced-GC startup work in POSIX process-vector decoding and Linux
+  child argument encoding. Retain bounded post-open setup and child lifecycle
+  timestamps, raw stdout/stderr and executable evidence for both GUI GC modes.
+  The stressed GTK startup and bridge watchdog failures still need hosted
+  confirmation ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Read native GUI accessibility text with explicit Unicode character ranges and
+  retain actual/count mismatches and timestamped discovery diagnostics. Avoid
+  rebuilding an identical retained scene on GTK's first size allocation;
+  forced-GC registration and full desktop acceptance still require hosted
+  evidence ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Repair hosted GUI drivers to use measured X11 window coordinates, refresh
+  accessibility traversal and retain native control allocations. Reduce forced-GC
+  scene setup/packing work and start the example's background work after window
+  initialization ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Keep continuous child stdout from starving GUI input and timers. Bound GUI
+  fixture startup separately from interaction, use native checkbox input on GTK
+  4.14, and retain Xvfb window captures when compositor presentation feedback is
+  unavailable ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Fix GUI CI regressions: keep GTK out of computed console built-in discovery,
+  realign private SysV calls for Linux entry, and repair desktop fixture builds
+  and fresh-checkout validation ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Add the Nona-owned Ubuntu service-console example with service/log and settings
+  screens, local image/font assets, native input, state updates and real periodic
+  child stdout. Add mapped GDK surface diagnostics and bounded hosted X11/Xvfb and
+  Wayland/Weston acceptance at scales 1/2, native compositor-seat input, live scale
+  transition, chooser/lifecycle progress checks, retained traces/images/failures,
+  merge-base dependency controls and a separate stock Ubuntu 20.04 outcome.
+  Resolve empty control text and accessible labels to native empty strings.
+  Preserve queued toggle changes across caption updates and observed layout
+  dimensions after resize requests that GTK may ignore.
+  Validate live scale by moving the existing surface between two real, initially
+  configured Weston outputs, retaining ordinary protocol notifications, exclusive
+  output membership and a newly presented same-surface frame at measured scale 2.
+  Document build/install commands and unsupported environments. Native acceptance
+  receipts remain pending until hosted execution
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Add GTK buttons, native text entry and toggles to the retained Ubuntu GUI,
+  deferred control events, focus and keyboard shortcuts, accessible names/roles
+  and asynchronous system folder selection. Bound native input storage and retain
+  cancelled chooser ownership through late completion. Establish Ubuntu 24.04
+  x64 with GTK 4.14/GLib 2.80 as the supported baseline; add focused GC and
+  hosted accessibility/input probes, atomic full-capacity control replacement,
+  retained native sibling order and configured X11 composition/chooser-disposal
+  checks. Complete desktop and IME receipts remain pending
+  ([#664](https://github.com/40oleg/nona/issues/664)).
+
+- Add retained elements to the experimental Ubuntu GUI: transactional trees,
+  deterministic layout, clipping/scroll offsets, text and local PNG/font assets,
+  styling and native-owned Cairo drawing recordings. Extend the private mixed
+  GP/FP ABI, test ownership and resource cleanup with GC stress, and add pinned
+  layout/pixel fixtures. Controls and complete desktop evidence remain pending.
+  ([#664](https://github.com/40oleg/nona/issues/664))
+
+- Validate the experimental Ubuntu GTK window bridge with focused wrapper and
+  executable ABI, ownership, GC and event-loop regressions. Correct native
+  timeout conversion and honor timer deadlines after earlier pollers; add a
+  bounded real-window fixture and hosted X11 validation job. Retained UI,
+  controls and complete desktop acceptance evidence remain pending.
+  ([#664](https://github.com/40oleg/nona/issues/664))
 
 - Add global `fetch` over the native HTTP/HTTPS clients on Windows/Linux x64:
   UTF-8 JSON and binary uploads, readable error responses, redirect replay,
