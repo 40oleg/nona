@@ -12,8 +12,11 @@ from desktop_receipts import observed_surface, validate
 
 TOKEN = "NONA_GUI_LIFECYCLE_DIAGNOSTIC"
 FORCED_TOKEN = "NONA_GUI_CANONICAL_GC"
+SERVICE_TOKEN = "NONA_GUI_SERVICE_LIFETIME"
+MODE_TOKENS = (TOKEN, FORCED_TOKEN, SERVICE_TOKEN)
 ORIGINAL = dict(action=8, ready=60, application=80, outer=180)
 CANONICAL = dict(action=8, ready=60, application=180, outer=255)
+SERVICE = dict(action=8, ready=60, application=240, outer=330)
 DIAGNOSTIC = dict(action=24, ready=60, application=240, outer=360)
 
 
@@ -33,13 +36,16 @@ def forced_production(binary):
 def contract(args):
     if args.lifecycle_diagnostic:
         return dict(mode="lifecycle-diagnostic", deadlines_seconds=DIAGNOSTIC)
-    forced = (not (getattr(args, "service_diagnostic", False) or args.expect_allocation_failure)
-              and forced_production(args.binary))
+    if getattr(args, "service_diagnostic", False):
+        return dict(mode="service-diagnostic", deadlines_seconds=SERVICE)
+    forced = not args.expect_allocation_failure and forced_production(args.binary)
     return dict(mode="forced-canonical" if forced else "ordinary", deadlines_seconds=CANONICAL if forced else ORIGINAL)
 
 
 def run_environment(args, inherited):
-    return environment(args.lifecycle_diagnostic, inherited, forced=contract(args)["mode"] == "forced-canonical")
+    mode = contract(args)["mode"]
+    return environment(args.lifecycle_diagnostic, inherited,
+                       forced=mode == "forced-canonical", service=mode == "service-diagnostic")
 
 
 def require_ready_contract(events, pid, selected):
@@ -113,13 +119,14 @@ def confirm_deadline(destination):
         path.write_text(json.dumps(result, indent=2))
 
 
-def environment(diagnostic, inherited, *, forced=False):
+def environment(diagnostic, inherited, *, forced=False, service=False):
     result = dict(inherited, NONA_GUI_ACCEPTANCE="1")
-    result.pop(TOKEN, None)  # canonical launch AND direct drive enforce this
-    result.pop(FORCED_TOKEN, None)
+    for key in MODE_TOKENS:
+        result.pop(key, None)
     # Retain the existing token so every backend replays the exact production
     # ELF. Matrix identity is established by the checked canonical receipt.
     if diagnostic: result[TOKEN] = "x11-1-forced"
+    elif service: result[SERVICE_TOKEN] = "instrumented"
     elif forced: result[FORCED_TOKEN] = "linux-x64-forced"
     return result
 

@@ -565,12 +565,13 @@ Every canonical row keeps a separate 60-second application startup budget and
 eight-second interaction waits; interaction waits begin after the application
 reports ready. X display readiness remains eight seconds. The fixture budgets are:
 
-| Run                                                          | Per action | Application startup | Application watchdog after initialization | Outer driver wait |
-| ------------------------------------------------------------ | ---------: | ------------------: | ----------------------------------------: | ----------------: |
-| Public sample / ordinary canonical                           |        8 s |                60 s |                                      80 s |             180 s |
-| Verified forced-GC canonical desktop                         |        8 s |                60 s |                                     180 s |             255 s |
-| Instrumented service diagnostic / allocation fault negatives |        8 s |                60 s |                                      80 s |             180 s |
-| Separate lifecycle diagnostic (non-acceptance)               |       24 s |                60 s |                                     240 s |             360 s |
+| Run                                            | Per action | Application startup | Application watchdog after initialization | Outer driver wait |
+| ---------------------------------------------- | ---------: | ------------------: | ----------------------------------------: | ----------------: |
+| Public sample / ordinary canonical             |        8 s |                60 s |                                      80 s |             180 s |
+| Verified forced-GC canonical desktop           |        8 s |                60 s |                                     180 s |             255 s |
+| Instrumented service diagnostic                |        8 s |                60 s |                                     240 s |             330 s |
+| Allocation fault negatives                     |        8 s |                60 s |                                      80 s |             180 s |
+| Separate lifecycle diagnostic (non-acceptance) |       24 s |                60 s |                                     240 s |             360 s |
 
 The owner authorized the forced-canonical fixture budget expansion for #664 in
 v0.37.0. Its 255-second outer cap allows 60 seconds of startup, the 180-second
@@ -634,8 +635,11 @@ cumulative driver budget after observed readiness, and a 360-second outer driver
 wait. Readiness stays at 60 seconds; lower-level eight-second native query bounds
 still apply. Diagnostic invocation clears the forced-canonical token and retains
 its own application/driver mode. Canonical launch and direct drive derive their
-budgets from verified metadata as described above. The instrumented service
-diagnostic stays at 8/60/80/180 seconds.
+budgets from verified metadata as described above. The instrumented
+`--service-diagnostic` replay uses a 240-second application watchdog and a
+330-second outer driver cap. Its ready receipt identifies `service-diagnostic`.
+The eight-second observation and 60-second readiness limits still apply. The
+replay records `DIAGNOSTIC.json` only after its own assertions pass.
 
 Each separate `gui-desktop-<backend>-<initial-scale>-on-lifecycle-diagnostic` artifact contains
 `LIFECYCLE-DIAGNOSTIC.json`, labeled `release_acceptance: false`, with

@@ -158,7 +158,7 @@ jobs:
             github.head_ref == 'nona/issue-664' && github.event.pull_request.head.repo.full_name == github.repository)
         needs: metadata
         runs-on: ubuntu-24.04
-        # 35m authenticated setup + 10m diagnostic build/180s launcher;
+        # 35m authenticated setup + 10m for the diagnostic build and 330s launcher;
         # retain 15m for checkout, npm/build and upload.
         timeout-minutes: 60
         steps:

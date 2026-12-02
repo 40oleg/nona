@@ -58,7 +58,8 @@ class CanonicalBudget(unittest.TestCase):
             return original_write(path, *a, **kw)
         self.expire = timeout
         inherited = dict(NONA_GUI_LIFECYCLE_DIAGNOSTIC="x11-1-forced",
-                         NONA_GUI_CANONICAL_GC="linux-x64-forced")
+                         NONA_GUI_CANONICAL_GC="linux-x64-forced",
+                         NONA_GUI_SERVICE_LIFETIME="instrumented")
         with patch.dict(desktop.os.environ, inherited, clear=True), \
              patch.object(desktop, "owned", owned), patch.object(desktop, "wait_display"), \
              patch.object(desktop, "x11_window_manager", return_value=nullcontext()), \
@@ -80,6 +81,7 @@ class CanonicalBudget(unittest.TestCase):
                     self.launch(args)
                     env = self.environments[0]
                     self.assertNotIn(lifecycle.TOKEN, env)
+                    self.assertNotIn(lifecycle.SERVICE_TOKEN, env)
                     self.assertEqual(env.get("NONA_GUI_CANONICAL_GC"), "linux-x64-forced" if gc else None)
                     metadata = json.loads(Path(args.output, "environment.json").read_text())
                     self.assertEqual(metadata["mode"], "forced-canonical" if gc else "ordinary")
@@ -88,17 +90,47 @@ class CanonicalBudget(unittest.TestCase):
                     self.assertEqual(wait["deadline_monotonic_ms"]-wait["started_monotonic_ms"], self.expected_outer*1000)
                     self.assertEqual(self.cleaned, ["driver", "display"])
 
+    def test_service_diagnostic_owns_its_outer_cap_and_mode(self):
+        (desktop.ROOT / "work").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=desktop.ROOT / "work") as directory:
+            root = Path(directory)
+            binary = self.image(root, build="service-diagnostic")
+            token = "NONA_GUI_SERVICE_LIFETIME"
+            args = self.args(root, binary, service_diagnostic=True)
+            for expires in [False, True]:
+                self.expected_outer = 330
+                if expires:
+                    with self.assertRaises(subprocess.TimeoutExpired) as error:
+                        self.launch(args, timeout=True)
+                    self.assertEqual(error.exception.timeout, 330)
+                else:
+                    self.launch(args)
+                self.assertEqual(self.waits, [330])
+                self.assertEqual(self.cleaned, ["driver", "display"])
+                mode = {"mode": "service-diagnostic", "deadlines_seconds":
+                        dict(action=8, ready=60, application=240, outer=330)}
+                metadata = json.loads(Path(args.output, "environment.json").read_text())
+                self.assertEqual({key: metadata[key] for key in mode}, mode)
+                self.assertEqual(self.environments[0].get(token), "instrumented")
+                self.assertNotIn(lifecycle.TOKEN, self.environments[0])
+                self.assertNotIn(lifecycle.FORCED_TOKEN, self.environments[0])
+                ready = dict(type="ready", pid=42, lifecycleMode="service-diagnostic",
+                             lifecycleBudgetMs=240_000)
+                self.assertEqual(lifecycle.require_ready_contract([ready], 42, mode), ready)
+                with self.assertRaisesRegex(AssertionError, "watchdog mismatch"):
+                    lifecycle.require_ready_contract([dict(ready, lifecycleBudgetMs=80_000)], 42, mode)
+                self.assertFalse(Path(args.output, "PASS.json").exists())
+
     def test_instrumented_negative_missing_malformed_or_unbound_metadata_stays_fail_safe(self):
         (desktop.ROOT / "work").mkdir(exist_ok=True)
-        for defect in ["ordinary", "service", "instrumented", "negative", "other-image", "target", "truthy", "missing", "malformed", "hash", "no-binding"]:
+        for defect in ["ordinary", "instrumented", "negative", "other-image", "target", "truthy", "missing", "malformed", "hash", "no-binding"]:
             with self.subTest(defect=defect), tempfile.TemporaryDirectory(dir=desktop.ROOT / "work") as directory:
                 root = Path(directory)
                 binary = self.image(root, gc=False if defect == "ordinary" else "true" if defect == "truthy" else True,
                     target="win32-x64" if defect == "target" else "linux-x64",
                     name="desktop-input-move" if defect in ["negative", "other-image"] else "desktop",
                     build="service-diagnostic" if defect == "instrumented" else "production")
-                args = self.args(root, binary, service_diagnostic=defect == "service",
-                                 expect_allocation_failure="input-move" if defect == "negative" else None)
+                args = self.args(root, binary, expect_allocation_failure="input-move" if defect == "negative" else None)
                 path = root / "compiler.json"
                 if defect == "missing": path.unlink()
                 if defect == "malformed": path.write_text("[]")
@@ -109,12 +141,13 @@ class CanonicalBudget(unittest.TestCase):
                 self.assertNotIn("NONA_GUI_CANONICAL_GC", self.environments[0])
                 self.assertNotIn(lifecycle.TOKEN, self.environments[0])
 
-    def test_direct_drive_rederives_mode_and_clears_both_inherited_switches(self):
+    def test_direct_drive_rederives_mode_and_clears_inherited_switches(self):
         for verified in [False, True]:
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 binary = self.image(root, gc=verified)
-                env = dict(NONA_GUI_LIFECYCLE_DIAGNOSTIC="x11-1-forced", NONA_GUI_CANONICAL_GC="linux-x64-forced")
+                env = dict(NONA_GUI_LIFECYCLE_DIAGNOSTIC="x11-1-forced",
+                           NONA_GUI_CANONICAL_GC="linux-x64-forced", NONA_GUI_SERVICE_LIFETIME="instrumented")
                 with patch.dict(desktop.os.environ, env, clear=True), \
                      patch.object(sys, "argv", ["desktop.py", "drive", "--backend", "x11", "--scale", "1", "--binary", str(binary), "--output", str(root / "row")]), \
                      patch("ctypes.CDLL") as libc, patch.object(desktop.signal, "signal"), \
@@ -122,6 +155,7 @@ class CanonicalBudget(unittest.TestCase):
                     libc.return_value.prctl.return_value = 0
                     def inspect(args):
                         self.assertNotIn(lifecycle.TOKEN, desktop.os.environ)
+                        self.assertNotIn(lifecycle.SERVICE_TOKEN, desktop.os.environ)
                         self.assertEqual(desktop.os.environ.get("NONA_GUI_CANONICAL_GC"), "linux-x64-forced" if verified else None)
                     drive.side_effect = inspect
                     desktop.main()

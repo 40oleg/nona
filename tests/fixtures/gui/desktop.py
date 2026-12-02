@@ -511,7 +511,7 @@ def drive(args):
     import pyatspi
     selected = lifecycle.contract(args)
     environment = lifecycle.run_environment(args, os.environ)
-    for key in [lifecycle.TOKEN, lifecycle.FORCED_TOKEN]: os.environ.pop(key, None)
+    for key in lifecycle.MODE_TOKENS: os.environ.pop(key, None)
     os.environ.update(environment)
     desktop_root = desktop(pyatspi)
     destination = Path(args.output).resolve()
@@ -846,7 +846,7 @@ def main():
     # Derive modes from this invocation and its bound compiler metadata. Never
     # trust inherited switches, including a direct driver invocation.
     environment = lifecycle.run_environment(args, os.environ)
-    for key in [lifecycle.TOKEN, lifecycle.FORCED_TOKEN]: os.environ.pop(key, None)
+    for key in lifecycle.MODE_TOKENS: os.environ.pop(key, None)
     os.environ.update(environment)
     assert not args.service_diagnostic or not (args.allocation_negatives or args.expect_allocation_failure), "diagnostics and allocation negatives need separate runs"
     os.umask(0o077)

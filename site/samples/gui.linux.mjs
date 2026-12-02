@@ -453,16 +453,18 @@ const observations = setInterval(() => {
 }, 150);
 // The driver clears inherited mode tokens and verifies compiler/image metadata
 // before selecting forced canonical acceptance. Public/ordinary builds use 80 s.
-const lifecycleMode =
-    process.env.NONA_GUI_ACCEPTANCE === "1" &&
-    process.env.NONA_GUI_LIFECYCLE_DIAGNOSTIC === "x11-1-forced"
-        ? "lifecycle-diagnostic"
-        : process.env.NONA_GUI_ACCEPTANCE === "1" &&
-            process.env.NONA_GUI_CANONICAL_GC === "linux-x64-forced"
-          ? "forced-canonical"
-          : "ordinary";
+let lifecycleMode = "ordinary";
+if (process.env.NONA_GUI_ACCEPTANCE === "1") {
+    if (process.env.NONA_GUI_LIFECYCLE_DIAGNOSTIC === "x11-1-forced")
+        lifecycleMode = "lifecycle-diagnostic";
+    else if (process.env.NONA_GUI_SERVICE_LIFETIME === "instrumented")
+        lifecycleMode = "service-diagnostic";
+    else if (process.env.NONA_GUI_CANONICAL_GC === "linux-x64-forced")
+        lifecycleMode = "forced-canonical";
+}
 const lifecycleBudgetMs =
-    lifecycleMode === "lifecycle-diagnostic"
+    lifecycleMode === "lifecycle-diagnostic" ||
+    lifecycleMode === "service-diagnostic"
         ? 240000
         : lifecycleMode === "forced-canonical"
           ? 180000

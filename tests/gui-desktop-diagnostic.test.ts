@@ -66,9 +66,19 @@ test("GUI application watchdog separates ordinary, forced canonical and diagnost
         open() {}
         dispose() {}
     }
-    for (const [env, expected] of [
+    for (const [env, expected, mode] of [
         [{}, 80000],
         [{ NONA_GUI_ACCEPTANCE: "1" }, 80000],
+        [{ NONA_GUI_SERVICE_LIFETIME: "instrumented" }, 80000],
+        [{ NONA_GUI_ACCEPTANCE: "1", NONA_GUI_SERVICE_LIFETIME: "1" }, 80000],
+        [
+            {
+                NONA_GUI_ACCEPTANCE: "1",
+                NONA_GUI_SERVICE_LIFETIME: "instrumented",
+            },
+            240000,
+            "service-diagnostic",
+        ],
         [{ NONA_GUI_CANONICAL_GC: "linux-x64-forced" }, 80000],
         [{ NONA_GUI_ACCEPTANCE: "1", NONA_GUI_CANONICAL_GC: "1" }, 80000],
         [
@@ -132,11 +142,12 @@ test("GUI application watchdog separates ordinary, forced canonical and diagnost
         assert.equal(events.at(-1).lifecycleBudgetMs, expected);
         assert.equal(
             events.at(-1).lifecycleMode,
-            {
-                80000: "ordinary",
-                180000: "forced-canonical",
-                240000: "lifecycle-diagnostic",
-            }[expected],
+            mode ??
+                {
+                    80000: "ordinary",
+                    180000: "forced-canonical",
+                    240000: "lifecycle-diagnostic",
+                }[expected],
         );
         assert.equal(events.at(-1).lifecycleArmedAtMs, 100);
         now = 100 + expected;

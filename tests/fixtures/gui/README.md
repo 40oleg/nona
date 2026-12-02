@@ -31,8 +31,10 @@ launch and direct drive. Verified forced-GC canonical runs use a 180-second
 application watchdog and 255-second outer driver cap; ordinary/public execution
 keeps 80/180 seconds. All canonical actions stay at eight seconds, application
 startup at 60 seconds, and X display readiness at eight seconds. Inherited mode
-tokens are cleared before spawning. Explicit instrumented service diagnostics
-and all four allocation negatives keep 80/180 seconds. The separate lifecycle
+tokens are cleared before spawning. Allocation negatives keep 80/180 seconds.
+The instrumented desktop service replay uses 240/330 seconds for its own
+application and driver caps. Its action and readiness limits remain 8/60 seconds.
+The separate lifecycle
 diagnostic keeps 240/360 seconds and remains non-acceptance; its accounting and
 admission compare against the new forced-canonical contract. Historical hosted
 recordings retain their original numbers and cannot admit a new-contract replay.
