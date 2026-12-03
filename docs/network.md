@@ -903,8 +903,9 @@ Node.js. Open servers and sockets keep the program running; `unref()` releases
 them, and free keep-alive sockets of an agent are unreferenced. Socket
 inactivity timeouts (`setTimeout`) do not keep the program alive, and they
 fire in timer order: a timer set before `socket.setTimeout` with the same
-delay runs first, as in Node.js. Events that
-Node.js defers with `process.nextTick` are deferred with microtasks.
+delay runs first, as in Node.js. The poller discards a queued inactivity timeout
+if the socket's deadline is renewed or the timeout is disabled before delivery.
+Events that Node.js defers with `process.nextTick` are deferred with microtasks.
 
 ## Supporting modules
 
