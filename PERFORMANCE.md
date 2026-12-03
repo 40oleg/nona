@@ -25,17 +25,6 @@ Ratios below 1 indicate a shorter time for Nona than for Node.js.
 | Are-We-Fast-Yet (steady state)         | 14    | ×16                 | 0                   | 0            | 14                  |
 | Benchmarks Game (whole process)        | 9     | ×10.0               | 0                   | 0            | 9                   |
 
-| Category                               | Cases | Geomean Nona / Node | Nona faster (>×1.5) | Within noise | Node faster (>×1.5) |
-| -------------------------------------- | ----- | ------------------- | ------------------- | ------------ | ------------------- |
-| Start-up (hello world, lodash loaded)  | 12    | ×0.1                | 12                  | 0            | 0                   |
-| Compute (calls, numbers, typed arrays) | 17    | ×2.4                | 4                   | 1            | 12                  |
-| Allocation, objects and collections    | 10    | ×2.1                | 0                   | 4            | 6                   |
-| Strings, RegExp and JSON               | 26    | ×3.5                | 1                   | 6            | 19                  |
-| I/O and the event loop                 | 5     | ×2.5                | 0                   | 1            | 4                   |
-| Real programs                          | 9     | ×13                 | 0                   | 0            | 9                   |
-| Are-We-Fast-Yet (steady state)         | 14    | ×16                 | 0                   | 0            | 14                  |
-| Benchmarks Game (whole process)        | 9     | ×10.0               | 0                   | 0            | 9                   |
-
 ### Start-up, executable size, build time, memory
 
 **Hello world**, start-up: median (IQR) of 30 runs after 5 warm-ups with hyperfine; peak RSS: median of 5 runs.
