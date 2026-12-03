@@ -459,7 +459,13 @@ const poller = {
         readyHandles[i] = undefined;
         if (events === IMMEDIATE) handle();
         else if (events === TIMEOUT) {
-            if (!handle.destroyed) handle.emit("timeout");
+            // Earlier I/O or its callbacks can rearm or disable this timeout.
+            if (
+                !handle.destroyed &&
+                handle._timeout > 0 &&
+                handle._deadline === 0
+            )
+                handle.emit("timeout");
         } else handle._ready(events);
     },
 };

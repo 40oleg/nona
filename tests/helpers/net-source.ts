@@ -44,6 +44,9 @@ export function socketBoundary(
     const sends: { bytes: number[]; length: number; result: number }[] = [];
     const wire: number[] = [];
     const closed: number[] = [];
+    const fd = 7;
+    let now = 0;
+    let writable = false;
     const sys = {
         lookup,
         send(_fd: number, bytes: Uint8Array, length: number) {
@@ -60,6 +63,9 @@ export function socketBoundary(
         errno: (errno: number) => -errno,
         close: (fd: number) => closed.push(fd),
         watch() {},
+        wait: () => (writable ? 1 : 0),
+        readyFd: () => fd,
+        readyEvents: (): number => WRITE,
     };
     const copyBytes = (
         src: Uint8Array,
@@ -70,7 +76,7 @@ export function socketBoundary(
     ) => dst.set(src.subarray(start, end), offset);
     const sliceBytes = (src: Uint8Array, start: number, end: number) =>
         src.slice(start, end);
-    const { Socket, _internal } = new Function(
+    const { Socket, _internal, WRITE, poller, watch } = new Function(
         "EventEmitter",
         "Buffer",
         "Readable",
@@ -80,7 +86,9 @@ export function socketBoundary(
         "sliceBytes",
         "sys",
         "queueMicrotask",
-        body(modulesNetCommon) + ";return {Socket, _internal};",
+        "performance",
+        body(modulesNetCommon) +
+            ";return {Socket, _internal, WRITE, poller, watch};",
     )(
         EventEmitter,
         Buffer,
@@ -91,9 +99,11 @@ export function socketBoundary(
         sliceBytes,
         sys,
         queueMicrotask,
+        { now: () => now },
     );
     const socket = new Socket();
-    socket._fd = 7;
+    socket._fd = fd;
+    watch(socket);
     return {
         socket,
         lookup: _internal.lookup,
@@ -101,6 +111,12 @@ export function socketBoundary(
         wire,
         closed,
         results,
+        poll(at: number, writeReady = false): number {
+            now = at;
+            writable = writeReady;
+            return poller.poll(0);
+        },
+        run: (index: number) => poller.run(index),
         drainTasks() {
             for (let count = 0; tasks.length; count++) {
                 assert.ok(count < 100, "job queue did not settle");

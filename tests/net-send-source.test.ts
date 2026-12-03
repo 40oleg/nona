@@ -2,6 +2,58 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { socketBoundary } from "./helpers/net-source.js";
 
+test("a completed write renews a socket timeout already queued for dispatch", () => {
+    const b = socketBoundary([-11, 2]);
+    const events: string[] = [];
+    b.socket.setTimeout(10);
+    b.socket.on("timeout", () => events.push("timeout"));
+    b.socket.write(new Uint8Array([1, 2]), () => events.push("written"));
+
+    assert.equal(b.poll(10, true), 2);
+    b.run(0);
+    b.drainTasks();
+    b.run(1);
+    assert.deepEqual(b.wire, [1, 2]);
+    assert.deepEqual(events, ["written"]);
+
+    assert.equal(b.poll(19), 0);
+    assert.equal(b.poll(20), 1);
+    b.run(0);
+    assert.deepEqual(events, ["written", "timeout"]);
+    assert.equal(b.poll(30), 0);
+});
+
+test("a socket timeout survives dispatch of a write with no progress", () => {
+    const b = socketBoundary([-11, -11]);
+    let timeouts = 0;
+    b.socket.setTimeout(10);
+    b.socket.on("timeout", () => timeouts++);
+    b.socket.write(new Uint8Array([1, 2]));
+
+    assert.equal(b.poll(10, true), 2);
+    b.run(0);
+    b.run(1);
+    assert.equal(b.socket.writableLength, 2);
+    assert.equal(timeouts, 1);
+    assert.equal(b.poll(20), 0);
+});
+
+test("a write callback can clear a socket timeout already queued for dispatch", () => {
+    const b = socketBoundary([-11, 2]);
+    let timeouts = 0;
+    b.socket.setTimeout(10);
+    b.socket.on("timeout", () => timeouts++);
+    b.socket.write(new Uint8Array([1, 2]), () => b.socket.setTimeout(0));
+
+    assert.equal(b.poll(10, true), 2);
+    b.run(0);
+    b.drainTasks();
+    b.run(1);
+    assert.deepEqual(b.wire, [1, 2]);
+    assert.equal(timeouts, 0);
+    assert.equal(b.poll(20), 0);
+});
+
 test("queued _sendNow retains an HTTP completion owner until its bytes flush", () => {
     const b = socketBoundary([-11, -11, 2, 3]);
     const events: string[] = [];

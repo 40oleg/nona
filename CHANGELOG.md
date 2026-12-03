@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Discard stale socket inactivity events when I/O renews a deadline or a
+  callback disables the timeout, avoiding premature HTTP connection closure
+  ([#602](https://github.com/40oleg/nona/issues/602)).
+
 - Admit a separate lifecycle diagnostic when ordered owned receipts prove that
   the application watchdog interrupted request one's folder selection during
   disposal, while preserving its canonical failure. Validate cleanup against
