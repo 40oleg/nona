@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.37.0 — 2026-12-03
+
 - Discard stale socket inactivity events when I/O renews a deadline or a
   callback disables the timeout, avoiding premature HTTP connection closure
   ([#602](https://github.com/40oleg/nona/issues/602)).
@@ -10,9 +12,8 @@
   the application watchdog interrupted request one's folder selection during
   disposal, while preserving its canonical failure. Validate cleanup against
   the verified backend: require all actual groups reaped and a window manager
-  only on X11; reject any manager record on Wayland. Keep all timing limits and
-  physical checks unchanged; hosted verification remains pending for both
-  Wayland scales ([#664](https://github.com/40oleg/nona/issues/664)).
+  only on X11; reject any manager record on Wayland. Both Wayland scales passed the [hosted desktop validation](https://github.com/40oleg/nona/actions/runs/46929696729)
+  with the final lifecycle deadlines ([#664](https://github.com/40oleg/nona/issues/664)).
 
 - Restore the captured WeakMap lookup through `Reflect.apply` in the shared
   stream prelude, using the exact tested `stream.js` from `e5d9bcdf` while keeping
@@ -20,9 +21,7 @@
   The [same-host Linux comparison](https://github.com/40oleg/nona/issues/664#issuecomment-7326738231)
   reduced canonical fetch discard RSS growth from 8,764 KiB (fail) to 6,460 KiB
   (pass), against the unchanged 8,192 KiB allowance; all retain-all controls
-  discriminated. Remove the temporary comparison workflow now that its evidence
-  is pinned. Canonical hosted fetch acceptance, full forced-GC desktop timing
-  and the other release requirements remain outstanding
+  discriminated. Remove the temporary comparison workflow after retaining its evidence
   ([#664](https://github.com/40oleg/nona/issues/664)).
 
 - Keep the desktop example's real stdout child alive through reopen, pending
@@ -399,8 +398,8 @@
   ready events; bound native dispatch by elapsed work and reuse poller scratch.
   Bound complete live desktop snapshots, retain incomplete/error evidence and
   recheck physical-input identity. Restore production controls acceptance in
-  both GC modes with a separate optional diagnostic replay. Hosted desktop
-  verification remains pending; keep its PR draft
+  both GC modes with a separate optional diagnostic replay. All eight production
+  rows passed the [hosted desktop validation](https://github.com/40oleg/nona/actions/runs/46929696729)
   ([#664](https://github.com/40oleg/nona/issues/664)).
 
 - Exclude Markdown-only changes from PR validation workflows while retaining
