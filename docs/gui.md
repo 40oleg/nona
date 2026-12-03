@@ -4,14 +4,14 @@
 module implements native GTK 4 windows, deferred events, retained
 elements, layout, styling, drawing, local assets, native controls, input and
 asynchronous folder selection. A Nona-owned service-console example and hosted
-desktop acceptance workflow are included. The complete issue acceptance criteria
-remain open until the native receipts pass. Keep the eventual PR draft until then.
+desktop acceptance workflow are included. All eight native desktop scenarios
+and the separate instrumented replay passed before #664 was closed.
 
 ## Platform and dependencies
 
-The hosted window-bridge job targets Ubuntu 24.04 LTS x86-64. This is a
-configured validation target, not a completed desktop smoke receipt. The
-supported baseline is **Ubuntu 24.04 x86-64, GTK 4.14 and GLib/GObject/GIO 2.80**.
+The hosted window bridge and desktop acceptance passed on Ubuntu 24.04 LTS
+x86-64. The supported baseline is **Ubuntu 24.04 x86-64, GTK 4.14 and
+GLib/GObject/GIO 2.80**.
 The chooser uses [GtkFileDialog, introduced in GTK 4.10](https://docs.gtk.org/gtk4/class.FileDialog.html);
 the earlier GTK 4.0/Ubuntu 22.04 compatibility claim no longer applies.
 Install `libgtk-4-1`; the loader resolves `libgtk-4.so.1`,
@@ -22,9 +22,9 @@ GTK 4.14, GLib/GObject/GIO 2.80, Cairo 1.18, Pango 1.52 and Fontconfig 2.15,
 using Ubuntu 24.04 distribution packages. These are supported library floors;
 the newest directly imported GTK API is `GtkFileDialog` (4.10), while imported
 GLib/GObject/GIO APIs predate 2.80. Older combinations are unvalidated and
-unsupported. Stock Ubuntu 20.04 is unsupported because it does not
-provide the required GTK 4 desktop stack. No Ubuntu 20.04 execution receipt
-or backported-library support is claimed.
+unsupported. The hosted check on stock Ubuntu 20.04 confirmed that the non-GUI
+binary starts and produces the expected output. The GUI executable exits at the
+ELF loader because the stock system lacks the required GTK 4 libraries.
 No C compiler, application helper library, browser, WebView, DOM, Node.js or
 Electron is used by a compiled application. Missing libraries fail at ELF
 load time. With libraries installed but no working display, `open()` throws
@@ -478,11 +478,18 @@ off and on. Up to four independent hosted rows run concurrently, each with its
 own VM, display, child process group and artifact; operations within a row stay
 serial. It requires the PR's `enhancement`, `complex`,
 `full-ci` and `gc-stress` labels and the issue's shipping milestone. The harness
-must apply and read back this metadata **before its CI-triggering push**. This
-checkout has no PR yet; this step does not push or create one. Existing `check`,
+must apply and read back this metadata **before its CI-triggering push**. Existing `check`,
 `native-platforms`, `self-hosting`, program corpus, formal-verification and pages
 workflows remain required for full repository and platform validation. Full/long
-validation stays hosted; local test execution uses concurrency 1.
+validation stays hosted. Local test execution uses concurrency 1.
+
+[The acceptance run for #671](https://github.com/40oleg/nona/actions/runs/46929696729)
+passed all eight X11 and Wayland rows with GC stress off and on at 1× and 2×. The
+Wayland 1× rows also verified live scaling and presentation on the same surface.
+The [GTK window bridge](https://github.com/40oleg/nona/actions/runs/46929696363)
+passed 191 tests, including native windows and controls in both GC modes. The
+[compatibility check](https://github.com/40oleg/nona/actions/runs/46929696729/job/143635132401)
+verified identical console output and no added console `DT_NEEDED` entries.
 
 The bounded [desktop driver](../tests/fixtures/gui/desktop.py) owns its display,
 D-Bus session and application process groups, and reaps them in failure paths as
@@ -3178,18 +3185,18 @@ evidence. No full, physical or forced-GC executable validation was run locally.
 The canonical compiler/receipt, drivers, scenarios, timers, deadlines, per-RPC
 limits, physical input/IME, completeness, ownership and GC policy are unchanged.
 
-Issue #664 acceptance criteria remain open until their native receipts pass:
+The hosted native receipts confirmed all four acceptance criteria for #664.
 
-- [ ] The documented command builds a Linux ELF that opens a native window, lays
+- [x] The documented command builds a Linux ELF that opens a native window, lays
       out text/image, accepts text, handles keyboard/pointer activation and updates
       a state label on Ubuntu.
-- [ ] The same example exercises scrolling, resize and custom drawing; deterministic
+- [x] The same example exercises scrolling, resize and custom drawing; deterministic
       Nona-owned fixtures check layout bounds, scale conversion and drawing.
-- [ ] Live-window evidence demonstrates timer/Promise/I/O progress, close/reopen,
+- [x] Live-window evidence demonstrates timer/Promise/I/O progress, close/reopen,
       safe pending-event disposal and normal exit after remaining referenced work.
-- [ ] Native Wayland/X11 receipts record Ubuntu and scale; installation, supported
+- [x] Native Wayland/X11 receipts record Ubuntu and scale; installation, supported
       backends/architecture, minimum libraries and headless behavior are documented,
       and a non-GUI binary preserves its dependency baseline.
 
-The P1 use case also remains subject to the hosted input, folder selection and
-cancellation, background progress and disposal assertions described above.
+The hosted Nona-owned service-console example passed the P1 input, folder
+selection and cancellation, background progress and disposal checks.
