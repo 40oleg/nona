@@ -20,6 +20,8 @@ export function guiControlProbe(
         failSecondRecording?: boolean;
         fixedClock?: boolean;
         inputText?: string;
+        copyBytes?: number;
+        copySlots?: number;
     } = {},
 ) {
     const program = guiProbe(source, stress, {
@@ -60,9 +62,11 @@ export function guiControlProbe(
     );
     const copySize = Math.max(
         4097,
+        options.copyBytes ?? 0,
         new TextEncoder().encode(options.inputText ?? "").length + 1,
     );
-    b.data("gui.test.copies", new Uint8Array(512 * copySize), ".data");
+    const copySlots = options.copySlots ?? 512;
+    b.data("gui.test.copies", new Uint8Array(copySlots * copySize), ".data");
     b.data(
         "gui.test.insert",
         new TextEncoder().encode((options.inputText ?? "x") + "\0"),
@@ -290,7 +294,7 @@ export function guiControlProbe(
     replace("gtk_check_button_set_active", (a) => bump(a, 16));
     replace("g_strdup", (a) => {
         a.load("rax", m(24));
-        a.cmp("rax", 512);
+        a.cmp("rax", copySlots);
         failIf(a, "ae");
         a.mov("r10", copySize);
         a.imul("rax", "r10");
@@ -452,7 +456,8 @@ export function guiControlProbe(
         a.jmp(done);
         for (const i of [3, 4]) {
             a.label(actions[i]!);
-            // Full buffer + a full paste rejects; empty buffer + same paste fits.
+            // Exercise insertion admission against the current buffer and an
+            // explicit paste span; rejection depends on the UTF-16 ceiling.
             a.lea("r10", { rip: "gui.test.text" });
             a.mov(
                 "rax",
@@ -475,7 +480,8 @@ export function guiControlProbe(
             a.call("gui.input.insertTextCallback");
             a.load("rax", m(128));
             a.load("r11", slot(80));
-            if (i === 3) a.add("r11", 1);
+            if (i === 3 && (options.inputText ?? "x").length * 2 > 65535)
+                a.add("r11", 1);
             a.cmp("rax", "r11");
             failIf(a, "ne");
             a.jmp(done);

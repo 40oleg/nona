@@ -741,20 +741,24 @@ GTK's accessible text interface. `enabled: false` separately disables interactio
 The inner scroller stays inside the existing ancestor-clipped control viewport;
 it does not change an ancestor's retained `scrollX` or `scrollY`.
 
-`text` accepts well-formed Unicode without NUL, up to **8,000 UTF-16 code units**
+`text` accepts well-formed Unicode without NUL, up to **65,535 UTF-16 code units**
 in both modes. Newlines count as one unit; a supplementary character such as
 `🐈` counts as two. This is JavaScript string-length indexing, not GTK's Unicode
 character offsets. Lone surrogates and over-limit programmatic updates throw
 before native work. Native insertion that would exceed the limit is rejected
 as a whole, without truncating a character. GTK may already have deleted a
 selection before a replacement paste's insertion is rejected. The text-event
-bridge carries up to 24,000 UTF-8 bytes plus its terminator, so every accepted
-string fits, including 8,000 three-byte BMP characters.
+bridge carries up to 196,605 UTF-8 bytes plus its terminator, so every accepted
+string fits, including 65,535 three-byte BMP characters. NUL, lone high/low
+surrogates and strings above the ceiling are rejected with `TypeError`, rather
+than truncating or replacing them. The ceiling matches the existing GUI string
+contract; it is a buffer capacity, not a log retention policy.
 
 An `input` event owns a complete committed buffer snapshot, including empty
 edits, and updates `properties.text` before listeners. IM preedit is not committed
-text. Explicit `update({text})` replaces the whole native buffer, may reset its
-caret/selection/scroll position, emits no user input event, and invalidates older
+text. Explicit `update({text})` replaces the whole native buffer, clears the
+selection, puts the caret at offset zero and scrolls to the beginning. It cancels
+pending incremental viewport restoration, emits no user input event, and invalidates older
 queued input by revision, even for the same string. Layout, caption paints,
 `editable` and `wrap` updates reuse the existing view/buffer and do not write its
 text. Earlier property/scene snapshots stay immutable and a failed candidate
@@ -772,10 +776,85 @@ commit clears preedit before an auto-repeat arrives. Use this
 window shortcut rather than trying to cancel a deferred `keydown` listener.
 As with other shortcuts, FIFO overflow can drop the callback after consumption.
 
-Programmatic selection access, incremental append/front trimming and standalone
-clipboard writing are subsequent parts of #692. This step's CPU regressions
-cover the buffer/packet contract in both GC modes; real X11/Wayland composition,
-selection, accessibility and cross-window clipboard acceptance remain pending.
+#### Selection and incremental output
+
+`textview.getSelection()` requires an attached control in an open window. It
+returns a fresh `{start, end, anchor, caret, text}` snapshot from one synchronous
+native buffer read, including native edits whose deferred `input` event has not
+yet run. Offsets are zero-based **UTF-16 code units**; `[start, end)` is the sorted,
+half-open range. `anchor` is the fixed selection bound and `caret` is the moving
+insertion position, so backward selection has `anchor > caret`. With no
+selection all four offsets are equal and `text` is `""`. GTK character offsets
+are converted explicitly across supplementary characters. Returned strings and
+offsets remain owned by the caller after later edits, replacement or disposal.
+Reading selection does not deliver input or change `properties.text`.
+
+`textview.appendText(text, {trimStart: 0, followEnd: false})` returns the element
+and also requires an attached textview in an open window. It removes `trimStart`
+units from the **old native buffer**, then appends `text` in one native insertion.
+New text is not part of the trim. For example, trimming three units from
+`"a🐈\nЖ"` and appending `"\nresult"` gives `"\nЖ\nresult"`.
+
+`trimStart` must be an integer in `[0, oldText.length]` and must not split a
+surrogate pair. Invalid offsets, a resulting buffer above 65,535 units and
+revision exhaustion throw `RangeError`. Text uses the Unicode validation above;
+`followEnd` must be a boolean and options must be an object (`TypeError`). The
+complete operation is validated and its managed/native storage prepared before
+mutation; rejected operations preserve text, selection, viewport and revision.
+Both editable and read-only buffers accept programmatic appends.
+
+The native bridge deletes/inserts ranges without replacing the buffer. Selection
+direction and each caret/bound remain on the same old text, including insertion
+exactly at a selection boundary; appending at an old end does not extend a
+selection. A position `p` becomes `max(0, p - trimStart)`. The visible text anchor
+and its horizontal/vertical pixel offsets are retained through GTK wrapping and
+head deletion; removed anchors clamp to the beginning, within GTK's available
+scroll range. `followEnd: true` explicitly scrolls to the new end while retaining
+the caret and selection. Without it, output stays at its existing text anchor,
+even if that anchor used to be at the end. An empty append is still a
+programmatic mutation and invalidates older queued edits.
+
+After success `properties.text` contains the complete updated native text;
+older properties snapshots stay immutable. No synthetic `input` is emitted and
+older queued edit snapshots are invalidated by revision. Viewport restoration
+runs in a native GLib idle after GTK has validated wrapped line heights; keep the
+normal Nona event loop running to finish it. Multiple appends before that idle
+share a native mark that follows the retained text. Replacement, detachment,
+window closure and disposal cancel that idle and release its native mark/storage.
+Pending requests compose in call order: a follow request targets that append's
+end with bottom/right alignment; a later default append retains that target and
+alignment, while another follow request retargets the latest end. This preserves
+the previously requested viewport without waiting for an idle between batches.
+
+The bridge establishes these guarantees for applications; GTK owns editing,
+accessible text/selection, rendering and desktop clipboard transfer. Focused
+[managed and native CPU probes](../tests/gui-text.test.ts) exercise the UTF-16,
+mutation, ownership and viewport-operation contract in both GC modes. These
+probes replace GTK calls and do not prove actual layout or desktop transfer.
+Real X11/Wayland composition, selection, accessibility and cross-window clipboard
+acceptance remain the next part of #692.
+
+#### Clipboard writing
+
+`window.writeClipboardText(text)` returns the window and requires it to be open.
+It writes to the desktop's regular clipboard (not X11 primary selection).
+Text accepts the same well-formed Unicode, NUL rejection and 65,535-unit ceiling
+as textviews. Empty text replaces the previous clipboard content with an empty
+string. Validation failure leaves the previous clipboard content in place.
+
+The call synchronously passes UTF-8 to
+[`gdk_clipboard_set_text`](https://docs.gtk.org/gdk4/method.Clipboard.set_text.html),
+which copies it into a native GDK-owned string provider. No pointer into a JS
+string, transfer buffer or element survives the call. A later write replaces
+the prior provider; it is independent of selection and control lifetimes.
+Closing or disposing the writing window does not clear the clipboard while the
+process/display connection remains alive. Other applications may replace it.
+External paste requests are asynchronous: keep at least one window open and the
+normal Nona/GLib event loop running. Closing the last window stops the GUI poller
+from servicing GTK, even if a timer or other I/O keeps the process alive. Clipboard
+availability without a servicing window, and persistence after process exit,
+depend on a desktop clipboard manager and are not promised;
+Nona does not request a persistent clipboard-store operation.
 
 ### Shared control events and ownership
 

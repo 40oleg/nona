@@ -352,7 +352,7 @@ are ID, element generation, x/y/width/height, checked, enabled, state revision,
 clip x/y/width/height. Scalar 13 contains textview flags (bit 0 editable, bit 1
 wrap); other controls write zero. Strings are text and accessible label; font is unused.
 The full writer, retained subtree writer and geometry reflow all serialize the
-same opcode/flags. Native validation checks textview flags and the 8,000-unit
+same opcode/flags. Native validation checks textview flags and the 65,535-unit
 text limit before staging. Opcode 13 is a scene record, independent of bridge
 operation 13 (control inspection). This extends private version 4 within the
 same compiled image; packets are not a cross-version public interface.
@@ -379,9 +379,9 @@ retain a GTK text pointer or a managed address. A record carries the window
 generation, element ID/generation and state revision. Poll copies text into the
 borrowed output buffer and frees native ownership before JS delivery. Each entry
 is limited to 1024 Unicode characters (up to 4096 UTF-8 bytes); that behavior is
-unchanged. A textview supports 8,000 UTF-16 units and at most 24,000 UTF-8 bytes.
-Text transport is bounded at 24,000 bytes plus NUL, without truncation. Input
-takes require enough room for the complete payload at byte 64 plus NUL (24,065
+unchanged. A textview supports 65,535 UTF-16 units and at most 196,605 UTF-8 bytes.
+Text transport is bounded at 196,605 bytes plus NUL, without truncation. Input
+takes require enough room for the complete payload at byte 64 plus NUL (196,670
 bytes for the largest payload). A short private caller gets -2, no partial
 payload and retains the same FIFO record/ownership for retry. The public wrapper
 always provides enough storage. Native GtkTextBuffer snapshots use GLib-owned
@@ -410,7 +410,34 @@ synchronous GTK notifications and invalidate older queued state events by revisi
 Toggle caption (`text`) updates preserve checked state and queued change events.
 Textview mode/geometry updates leave its text revision and native buffer intact.
 See [multiline textview](gui-elements.md#multiline-textview) for Unicode limits,
-whole-buffer update semantics and the composition-aware Ctrl+Enter pattern.
+selection, incremental/replacement semantics and the composition-aware Ctrl+Enter pattern.
+
+Bridge commands 16/17/18 are synchronous native selection snapshot, incremental
+append/trim and clipboard write. Commands 16/17 resolve live textviews using the
+window session and words 10/11 (element ID/attachment epoch). Snapshot returns
+UTF-16 anchor/caret in words 7/8 and full owned buffer text at byte 64, with its
+byte count in word 14. The wrapper derives the sorted range and selected text
+from that same read. Append uses words 3/4 for trim units/follow flag, word 9 for
+the next revision, and word 14/byte 64 for explicit UTF-8 length/text. Clipboard
+uses that same text payload and validates the open window session. Payloads are
+bounded, NUL terminated and validated as UTF-8 before mutation; append additionally
+checks scalar boundaries, resulting capacity and the next revision against the
+current native buffer. Invalid operations return -2 without mutation.
+
+Append saves GTK insertion/selection-bound offsets independently and restores
+them after native range deletion/insertion with input callbacks muted. It
+invalidates queued old-revision edits and retires managed scene caches so later
+sibling paints cannot replay an older control revision. A native viewport owner
+contains a left-gravity GTK mark, two pixel offsets and one GLib idle source;
+it contains no managed address. The low-priority idle restores adjustments after
+GTK's higher-priority layout validation. Consecutive appends reuse the mark;
+replacement/removal cancels the source and deletes/frees its ownership before
+the buffer is released. GDK clipboard providers copy their own text synchronously
+and belong to the display rather than the writing window. See the
+[clipboard lifetime contract](gui-elements.md#clipboard-writing) for loop and
+process-exit limits. CPU operation coverage is in
+[`gui-text.test.ts`](../tests/gui-text.test.ts); actual desktop acceptance remains
+separate.
 
 Folder command 8 places request ID in word 15, title at byte 64, initial path
 at byte 640 (4096 bytes). Completion code 20 reports request ID in word 15,

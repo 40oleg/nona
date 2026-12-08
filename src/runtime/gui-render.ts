@@ -664,7 +664,7 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.add("rcx", "rax");
         a.mov("rdx", -1);
         a.call("gui.input.textUnits");
-        a.cmp("rax", 8000);
+        a.cmp("rax", 65535);
         a.jcc("a", invalid);
         a.label(ordinary);
         a.label(checked);

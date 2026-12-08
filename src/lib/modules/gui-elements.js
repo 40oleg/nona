@@ -106,6 +106,19 @@ function string(value) {
         );
     return value;
 }
+export function unicodeText(value) {
+    string(value);
+    for (let i = 0; i < value.length; i++) {
+        const code = value.charCodeAt(i);
+        if (code >= 0xd800 && code <= 0xdbff) {
+            const low = value.charCodeAt(++i);
+            if (!(low >= 0xdc00 && low <= 0xdfff))
+                throw new TypeError("GUI text must be well-formed Unicode");
+        } else if (code >= 0xdc00 && code <= 0xdfff)
+            throw new TypeError("GUI text must be well-formed Unicode");
+    }
+    return value;
+}
 function color(value) {
     if (
         typeof value !== "string" ||
@@ -302,27 +315,8 @@ function properties(kind, input, previous, keys) {
         throw new RangeError("Inconsistent GUI sizing constraints");
     if (kind === "entry" && Array.from(out.text).length > 1024)
         throw new RangeError("GUI entry text exceeds 1024 Unicode characters");
-    if (kind === "textview" && (!previous || out.text !== previous.text)) {
-        if (out.text.length > 8000)
-            throw new RangeError(
-                "GUI textview text exceeds 8000 UTF-16 code units",
-            );
-        // GTK stores Unicode scalar values; reject lone surrogates instead of
-        // silently replacing them during UTF-8 serialization.
-        for (let i = 0; i < out.text.length; i++) {
-            const code = out.text.charCodeAt(i);
-            if (code >= 0xd800 && code <= 0xdbff) {
-                const low = out.text.charCodeAt(++i);
-                if (!(low >= 0xdc00 && low <= 0xdfff))
-                    throw new TypeError(
-                        "GUI textview text must be well-formed Unicode",
-                    );
-            } else if (code >= 0xdc00 && code <= 0xdfff)
-                throw new TypeError(
-                    "GUI textview text must be well-formed Unicode",
-                );
-        }
-    }
+    if (kind === "textview" && (!previous || out.text !== previous.text))
+        unicodeText(out.text);
     // Constructor state and updated text stay private until the properties
     // getter publishes them. Avoid walking every field of unobserved snapshots.
     // Padding and copied drawing commands are already frozen independently.
@@ -548,6 +542,41 @@ export class Element {
             invalidateLayout(s);
             throw error;
         }
+        return this;
+    }
+    getSelection() {
+        const s = state(this);
+        if (s.kind !== "textview" || !s.owner)
+            throw new Error("Expected an attached GUI textview");
+        const snapshot = s.owner._textSnapshot(this),
+            anchor = snapshot.anchor,
+            caret = snapshot.caret,
+            start = Math.min(anchor, caret),
+            end = Math.max(anchor, caret);
+        return {
+            start,
+            end,
+            anchor,
+            caret,
+            text: snapshot.text.slice(start, end),
+        };
+    }
+    appendText(text, options = {}) {
+        const s = state(this);
+        if (s.kind !== "textview" || !s.owner)
+            throw new Error("Expected an attached GUI textview");
+        unicodeText(text);
+        if (!options || typeof options !== "object")
+            throw new TypeError("Expected GUI append options");
+        const trimStart =
+                options.trimStart === undefined ? 0 : options.trimStart,
+            followEnd =
+                options.followEnd === undefined ? false : options.followEnd;
+        if (!Number.isInteger(trimStart) || trimStart < 0 || trimStart > 65535)
+            throw new RangeError("Invalid GUI trimStart");
+        if (typeof followEnd !== "boolean")
+            throw new TypeError("Expected GUI followEnd boolean");
+        s.owner._appendText(this, text, trimStart, followEnd);
         return this;
     }
     on(type, listener) {

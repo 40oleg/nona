@@ -28,6 +28,7 @@ export const GuiControl = {
     insertSignal: 224,
     preeditSignal: 232,
     bufferSignal: 240,
+    viewport: 248,
 } as const;
 export const GuiEvent = {
     size: 128,
@@ -49,8 +50,8 @@ const C = GuiControl,
 // Keep all 256 slots for 128 live + 128 staged widgets; window shortcuts have
 // their own record and cannot consume a staging slot.
 export const guiControlSlots = 256;
-// 8000 UTF-16 units require at most 24000 UTF-8 bytes (all BMP triples).
-export const guiTextBytes = 24000;
+// 65535 UTF-16 units require at most three bytes per unit (all BMP triples).
+export const guiTextBytes = 65535 * 3;
 const mem = (name: string, addend = 0) => ({
     rip: "gui.input." + name,
     addend,
@@ -724,7 +725,7 @@ function textBuffers(b: RuntimeBuilder) {
         a.load("rcx", slot(56));
         a.load("rdx", slot(64));
         a.call("gui.input.textUnits");
-        a.cmp("rax", 8000);
+        a.cmp("rax", 65535);
         a.jcc("a", reject);
         a.store(slot(80), "rax");
         a.load("rcx", slot(48));
@@ -740,7 +741,7 @@ function textBuffers(b: RuntimeBuilder) {
         a.store(slot(80), "rax");
         call(a, "g_free", [slot(88)]);
         a.load("rax", slot(80));
-        a.cmp("rax", 8000);
+        a.cmp("rax", 65535);
         a.jcc("be", done);
         a.label(reject);
         a.lea("rdx", mem("insert-text"));
@@ -1119,6 +1120,8 @@ function inputControls(b: RuntimeBuilder) {
     });
     b.fn("gui.input.remove", 88, (a) => {
         a.store(slot(48), "rcx");
+        a.call("gui.text.cancel");
+        a.load("rcx", slot(48));
         a.load("rax", { base: "rcx" });
         a.store(slot(56), "rax");
         a.mov("rax", 0);
@@ -1386,6 +1389,7 @@ function controlsTransaction(b: RuntimeBuilder) {
             C.insertSignal,
             C.preeditSignal,
             C.bufferSignal,
+            C.viewport,
             128,
             136,
             144,
@@ -1705,8 +1709,9 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.load("rax", f(C.kind));
         a.cmp("rax", 13);
         a.jcc("ne", noTextview);
-        a.load("rcx", f(C.buffer));
-        call(a, "gtk_text_buffer_set_text", ["rcx", slot(112), -1]);
+        a.mov("rcx", "r10");
+        a.load("rdx", slot(112));
+        a.call("gui.text.replace");
         a.label(noTextview);
         a.load("r10", slot(80));
         a.load("rax", f(C.kind));

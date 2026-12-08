@@ -142,7 +142,8 @@ Ubuntu x64 also has an experimental [native GTK GUI](docs/gui.md) with retained
 rows, columns and stacks, styled text/PNG images, clipping, scrolling and custom
 drawing, native buttons/text entry/toggles and asynchronous folder selection.
 The multiline [`textview`](docs/gui-elements.md#multiline-textview) supports
-editable or selectable read-only text up to 8,000 UTF-16 units; its hosted
+editable or selectable read-only text up to 65,535 UTF-16 units, selection
+snapshots, incremental append/trim and Unicode clipboard writing; its hosted
 desktop acceptance is pending.
 `Window.inspectControl` reads actual GTK control borders and clipping viewports
 independently of retained layout.

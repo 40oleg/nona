@@ -128,7 +128,7 @@ test("GUI textview validates Unicode limits and immutable modes before native wo
     view.update({ editable: false, wrap: false });
     assert.equal(old.editable, true);
     assert.equal(view.properties.editable, false);
-    for (const text of ["x".repeat(8001), "\ud800", "\udc00", "a\0b"])
+    for (const text of ["x".repeat(65536), "\ud800", "\udc00", "a\0b"])
         assert.throws(() => view.update({ text }));
     for (const props of [{ editable: 0 }, { wrap: "yes" }])
         assert.throws(() => view.update(props));
@@ -290,7 +290,7 @@ w.dispose();console.log('rollback true');`;
 
 for (const stress of [false, true]) {
     test(
-        `GUI native textview maximum UTF-8 transfer retries without dropping FIFO ownership (GC stress ${stress})`,
+        `GUI native textview large UTF-8 transfer retries without dropping FIFO ownership (GC stress ${stress})`,
         { skip: !canRunGuiProbe },
         () => {
             const text = "界".repeat(8000);

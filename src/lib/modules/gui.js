@@ -6,6 +6,7 @@ import {
     acceptControlState,
     invalidateLayout,
     deliverElementEvent,
+    unicodeText,
 } from "nona:internal/gui-elements";
 import { scene, publishBounds } from "nona:internal/gui-layout";
 import {
@@ -21,8 +22,8 @@ export { Element };
 // Private, synchronous buffer borrowing. No managed pointers escape to GTK.
 const native = __nonaGui;
 delete globalThis.__nonaGui;
-// 64-byte event header + at most 24000 UTF-8 bytes + NUL, rounded up.
-const scratch = new Uint32Array(6144);
+// 64-byte header + at most 65535 * 3 UTF-8 bytes + NUL, rounded up.
+const scratch = new Uint32Array(49168);
 const servicePacket = new Uint32Array(160);
 servicePacket[0] = 12;
 const scratchView = new DataView(scratch.buffer);
@@ -410,6 +411,80 @@ export class Window {
                 scaleFactor: scratch[61],
             };
         return result;
+    }
+    _textCommand(op, element) {
+        this._requireOpen();
+        const s = state(element),
+            target = this._attached.get(s.id);
+        if (s.kind !== "textview" || !target || target.element !== element)
+            throw new Error("GUI textview is not attached");
+        command(op, this._session);
+        scratch[10] = s.id;
+        scratch[11] = target.epoch;
+    }
+    _textSnapshot(element) {
+        this._textCommand(16, element);
+        call();
+        return {
+            anchor: scratch[7],
+            caret: scratch[8],
+            text: decoder.decode(
+                new Uint8Array(scratch.buffer, 64, scratch[14]),
+            ),
+        };
+    }
+    _appendText(element, text, trimStart, followEnd) {
+        const snapshot = this._textSnapshot(element),
+            old = snapshot.text;
+        if (
+            trimStart > old.length ||
+            (trimStart > 0 &&
+                old.charCodeAt(trimStart) >= 0xdc00 &&
+                old.charCodeAt(trimStart) <= 0xdfff)
+        )
+            throw new RangeError(
+                "GUI trimStart must end at a Unicode scalar boundary",
+            );
+        if (old.length - trimStart + text.length > 65535)
+            throw new RangeError("GUI textview capacity exceeded");
+        const s = state(element),
+            revision = s.revision + 1;
+        if (revision > 2147483647)
+            throw new RangeError("GUI text revisions exhausted");
+        // Allocate every managed result before borrowing/mutating native state.
+        const props = { ...s.props, text: old.slice(trimStart) + text },
+            bytes = encoder.encode(text);
+        this._textCommand(17, element);
+        scratch[3] = trimStart;
+        scratch[4] = followEnd ? 1 : 0;
+        scratch[9] = revision;
+        scratch[14] = bytes.length;
+        const raw = new Uint8Array(scratch.buffer);
+        raw.set(bytes, 64);
+        raw[64 + bytes.length] = 0;
+        call();
+        s.props = props;
+        s.propsFrozen = false;
+        s.revision = revision;
+        invalidateLayout(s);
+        // Retired packets contain the older text/revision. A later sibling paint
+        // must rebuild its candidate rather than replaying those stale controls.
+        this._scene = null;
+        this._scenePacket = null;
+        this._spareScene = null;
+        this._sceneProps = null;
+    }
+    writeClipboardText(text) {
+        this._requireOpen();
+        unicodeText(text);
+        const bytes = encoder.encode(text);
+        command(18, this._session);
+        scratch[14] = bytes.length;
+        const raw = new Uint8Array(scratch.buffer);
+        raw.set(bytes, 64);
+        raw[64 + bytes.length] = 0;
+        call();
+        return this;
     }
     setRoot(element) {
         if (this._disposed) throw new Error("GUI Window is disposed");
