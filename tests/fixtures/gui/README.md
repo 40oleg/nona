@@ -14,6 +14,17 @@ missing/foreign/incorrect evidence without a display. See the
 [commands, artifacts and pending hosted status](../../../docs/gui.md#multiline-desktop-acceptance-692).
 The existing entry driver and its matrix remain required alongside this fixture.
 
+GTK 4.14's `GtkAccessibleText` dispatcher does not provide character extents
+or point-to-offset queries. The driver clicks inside live Component bounds and
+reads the resulting native caret to observe visible text and word wrapping.
+Append/trim/follow cases verify caret and selection retention before these
+deliberately selection-changing probes. Repeated clicks at the same viewport
+point must resolve to the same retained text, with offsets adjusted for trimming.
+Every hosted row also records `capabilities.json`: on GTK 4.14, a real negative
+`GetCharacterExtents` call must return `NotSupported`; a timeout or other error
+fails. It never sends the unhandled `GetOffsetAtPoint` request. This capability
+check does not skip any physical acceptance scenario.
+
 The small controls driver uses its complete independently live 29-node snapshot
 to prove startup control presence and retain only reference/ancestry hints.
 Normal observations and input still perform fresh native validation; known

@@ -3277,8 +3277,20 @@ The dedicated [desktop driver](../tests/fixtures/gui/multiline_desktop.py) reuse
 `desktop.py`'s isolated Xvfb/Openbox or Weston display, D-Bus and process groups.
 The existing entry/chooser/lifecycle workload remains independently required.
 The new driver reads live PID-bound AT-SPI text, caret, selection, ancestry and
-character extents through `desktop_accessibility.py`. It never sets Nona text
-through accessibility. XTest and the existing private Weston 13 seat module
+Component bounds through `desktop_accessibility.py`. GTK 4.14's
+[`GtkAccessibleText` dispatcher](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspitext.c#L303)
+returns `NotSupported` for character extents and does not handle point-to-offset
+queries. The driver instead clicks at known points within the control's native
+bounds and observes GTK's resulting caret. Different display rows within one
+logical line prove wrapping; identical viewport points before/after an update
+must hit the same retained text with offsets adjusted for front trimming.
+Caret and selection retention are checked before these probes change selection.
+Each hosted row records the peer's GTK version and a live Component capability
+receipt in `capabilities.json`. On GTK 4.14 it also requires a real
+`GetCharacterExtents` rejection with `NotSupported`; other errors fail, and the
+unhandled `GetOffsetAtPoint` method is never called. This negative regression
+does not replace or skip any acceptance scenario. The driver never sets Nona
+text through accessibility. XTest and the existing private Weston 13 seat module
 supply keyboard and pointer events; the module's `target` command chooses the
 owned Nona or clipboard-peer window without changing the default entry target.
 
@@ -3291,7 +3303,7 @@ The fixture checks navigation, word wrapping, scrolling, newline insertion,
 Ctrl+Enter held through autorepeat, GTK Unicode composition commit/cancellation,
 focus transitions and real sibling redraws during preedit. Output checks read-only
 accessibility, representative copies, selection snapshots, batched append,
-head trimming through retained/deleted selections, visible glyph-anchor retention,
+head trimming through retained/deleted selections, visible text-anchor retention,
 explicit followEnd and native/programmatic capacity rejection.
 
 After the Ubuntu desktop dependencies in

@@ -1,12 +1,15 @@
 """Display-free rejection tests for #692; these are not native acceptance."""
 import copy
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
 
 from multiline_receipts import CASES, validate, utf16_length, payload
+from multiline_desktop import Driver, text_capabilities
 
 
 def complete():
-    identity = dict(pid=101, reference=[":1.23", "/text"], focused=True,
+    identity = dict(pid=101, reference=[":1.23", "/text"], focused=True, name="Question",
                     validation="live", actual="a🐈\nЖ", expected="a🐈\nЖ", caret=4, selections=[[1, 4]], editable=False)
     result = dict(
         backend="wayland", scale=2, gc=True, source="a" * 40,
@@ -22,6 +25,8 @@ def complete():
         submissions=[dict(pid=101, text="a🐈\nЖ")],
         captures=[dict(sha256="c" * 64, bytes=1000, colors=100, width=800, height=600)],
         cleanup=dict(application=True, peer=True, driver=True, display=True, manager=True),
+        capabilities=dict(gtk=[4, 14, 5], geometry="physical-caret", pid=101, reference=identity["reference"],
+                          bounds=dict(validation="live", owned_pid=101, reference=identity["reference"]), character_extents="NotSupported"),
     )
     def text(name, value):
         result["cases"][name]["after"].update(actual=value, expected=value, caret=0, selections=[])
@@ -33,9 +38,15 @@ def complete():
         step["caret"] = position
         result["cases"]["navigation"]["steps"].append(step)
     text("wrap-scroll", payload())
-    for name, offset, y in [("top", 0, 0), ("bottom", len(payload())-110, 0),
-                            ("wrap_before", len(payload())-110, 0), ("wrap_after", len(payload())-10, 20)]:
-        result["cases"]["wrap-scroll"][name] = dict(offset=offset, text=payload()[offset:offset+16], extent=[0, y, 10, 20])
+    def visible(value, offset, y=24, name="Question"):
+        state = dict(identity, actual=value, expected=value, caret=offset, selections=[], name=name)
+        bounds = [10, 20, 700, 140]
+        index = len(result["inputs"])
+        result["inputs"].append(dict(transport="weston-seat", pid=101, pointer=name, control_point=[20, y], atspi=dict(window_bounds=bounds)))
+        return dict(offset=offset, text=value[offset:offset+16], point=[20, y], bounds=bounds, state=state, input_index=index)
+    for name, offset, y in [("top", 0, 24), ("bottom", len(payload())-110, 24),
+                            ("wrap_before", len(payload())-110, 24), ("wrap_after", len(payload())-10, 52)]:
+        result["cases"]["wrap-scroll"][name] = visible(payload(), offset, y)
     text("newline", "text\n")
     for name, suffix in [("composition-commit", "🐈"), ("composition-cancel", "x"), ("composition-submit", "A")]:
         text(name, identity["actual"] + suffix)
@@ -49,9 +60,18 @@ def complete():
         external.update(actual=value, expected=value)
         result["cases"][name]["external"] = external
     for name in ["append", "trim"]:
-        result["cases"][name].update(visible_before=dict(text="retained", extent=[2, 3, 10, 20]),
-                                    visible_after=dict(text="retained", extent=[2, 3, 10, 20]))
-    result["cases"]["follow-end"]["visible_end"] = dict(text="END 🐈\n")
+        trim = 5 if name == "trim" else 0
+        before = "gone\nretained sample line, more unchanged text\n"
+        after = before[trim:] + "appended\n"
+        case = result["cases"][name]
+        case["before"].update(actual=before, expected=before, caret=12, selections=[[8, 12]])
+        text(name, after)
+        case.update(trim=trim, retained=dict(case["after"], caret=12-trim, selections=[[8-trim, 12-trim]]),
+                    visible_before=visible(before, 5, name="Output"), visible_after=visible(after, 5-trim, name="Output"))
+    case = result["cases"]["follow-end"]
+    text("follow-end", identity["actual"] + "END 🐈\n")
+    case.update(trim=0, retained=dict(case["after"], caret=identity["caret"], selections=identity["selections"]),
+                visible_end=visible(case["after"]["actual"], len(case["after"]["actual"]), name="Output"))
     return result
 
 
@@ -89,7 +109,9 @@ class MultilineReceipts(unittest.TestCase):
             lambda r: r["cases"][CASES[0]]["after"].update(validation="cached"),
             lambda r: r["cases"][CASES[0]]["after"].update(focused=False),
             lambda r: r["cases"][CASES[0]]["after"].update(actual="wrong paste"),
-            lambda r: r["cases"]["append"]["visible_after"].update(extent=[2, 4, 10, 20]),
+            lambda r: r["cases"]["append"]["visible_after"].update(point=[20, 25]),
+            lambda r: r["cases"]["trim"]["retained"].update(caret=12),
+            lambda r: r["cases"]["append"]["retained"].update(selections=[]),
             lambda r: r["cases"]["follow-end"].pop("visible_end"),
             lambda r: r["cases"]["capacity"]["boundary"].update(rejected=3),
             lambda r: r["cases"]["capacity"]["native_output"].update(caret=1),
@@ -97,8 +119,15 @@ class MultilineReceipts(unittest.TestCase):
             lambda r: r["cases"]["navigation"].pop("steps"),
             lambda r: r["cases"]["navigation"]["steps"][1].update(caret=1),
             lambda r: r["cases"]["wrap-scroll"].pop("bottom"),
-            lambda r: r["cases"]["wrap-scroll"]["wrap_after"].update(extent=[0, 0, 10, 20]),
+            lambda r: r["cases"]["wrap-scroll"]["wrap_after"].update(point=[20, 24]),
             lambda r: r["cases"]["wrap-scroll"]["bottom"].update(text="wrong visible content"),
+            lambda r: r["cases"]["wrap-scroll"]["bottom"].update(input_index=0),
+            lambda r: r["cases"]["wrap-scroll"]["bottom"]["state"].update(caret=0),
+            lambda r: r["cases"]["wrap-scroll"]["bottom"]["state"].update(validation="cached"),
+            lambda r: r["cases"]["follow-end"]["visible_end"].update(offset=0),
+            lambda r: r.pop("capabilities"),
+            lambda r: r["capabilities"].update(character_extents="available"),
+            lambda r: r["capabilities"]["bounds"].update(validation="cached"),
             lambda r: r["cases"][CASES[0]].update(input_end=0),
         ]
         for mutation in mutations:
@@ -115,6 +144,67 @@ class MultilineReceipts(unittest.TestCase):
         self.assertGreater(value.count("\n"), 20)
         import json
         self.assertEqual(json.loads(value)["question"], "Привет 🐈")
+
+
+class MultilineGeometry(unittest.TestCase):
+    def test_control_points_use_logical_bounds_on_wayland_and_device_pixels_on_x11(self):
+        for backend in ["x11", "wayland"]:
+            for scale in [1, 2]:
+                with self.subTest(backend=backend, scale=scale):
+                    driver = Driver.__new__(Driver)
+                    driver.args, driver.atspi = SimpleNamespace(backend=backend), SimpleNamespace(WINDOW_COORDS=1)
+                    driver.app, driver.peer, driver.inputs = SimpleNamespace(pid=101), SimpleNamespace(pid=102), []
+                    # Only Component geometry exists on this baseline node.
+                    node = SimpleNamespace(owned_pid=101, getExtents=lambda _: SimpleNamespace(x=0, y=0, width=760, height=690))
+                    driver.node, driver.activate = lambda *args: node, lambda *args: "owned-window"
+                    commands = []
+                    with patch("multiline_desktop.a11y.component_receipt", return_value=dict(window_bounds=[10, 20, 700, 140])), \
+                         patch("multiline_desktop.a11y.validate_input"), \
+                         patch("multiline_desktop.shared.weston", side_effect=lambda command: commands.append(command)), \
+                         patch("multiline_desktop.shared.run", return_value=SimpleNamespace(stdout="WIDTH=%d\nHEIGHT=%d\n" % (760*scale, 690*scale))), \
+                         patch("multiline_desktop.a11y.x11_click") as click:
+                        record = driver.pointer("Question", point=(20, 52))
+                        self.assertEqual(record["control_point"], [20, 52])
+                        if backend == "wayland":
+                            self.assertEqual(record["window_logical_point"], [30, 72])
+                            self.assertEqual(commands, ["move 30.000000 72.000000", "button 272 1", "button 272 0"])
+                            click.assert_not_called()
+                        else:
+                            self.assertEqual(record["point"], [30*scale, 72*scale])
+                            self.assertEqual(click.call_count, 1)
+
+    def test_baseline_negative_check_requires_real_not_supported_error(self):
+        class Node:
+            owned_pid = 101
+            bus_name, path = ":1.23", "/text"
+            def getCharacterExtents(self, *_): raise RuntimeError("org.freedesktop.DBus.Error.NotSupported")
+        node = Node()
+        with patch("multiline_desktop.a11y.reference", return_value=[node.bus_name, node.path]), \
+             patch("multiline_desktop.a11y.component_receipt", return_value=dict(window_bounds=[0, 0, 700, 140])):
+            self.assertEqual(text_capabilities(node, [4, 14, 5], 1)["character_extents"], "NotSupported")
+            for error in ["timeout", "defunct node", "foreign process"]:
+                with self.subTest(error=error), patch.object(node, "getCharacterExtents", side_effect=RuntimeError(error)):
+                    with self.assertRaises(AssertionError): text_capabilities(node, [4, 14, 5], 1)
+            with patch.object(node, "getCharacterExtents", return_value=(0, 0, 10, 20)):
+                with self.assertRaises(AssertionError): text_capabilities(node, [4, 14, 5], 1)
+
+    def test_physical_hit_test_needs_no_text_geometry_and_observes_native_caret(self):
+        driver = Driver.__new__(Driver)
+        driver.inputs, driver.expected = [], {"Question": payload()}
+        calls = []
+        def pointer(name, point):
+            calls.append((name, point))
+            driver.inputs.append(dict(pointer=name))
+            return dict(atspi=dict(window_bounds=[10, 20, 700, 140]))
+        driver.pointer, driver.redraw = pointer, lambda: None
+        # No geometry API or node is available. The caret is GTK's independent
+        # hit-test result, not calculated from font metrics or expected text.
+        driver.state = lambda name, selections: dict(caret=123, actual=payload(), selections=[])
+        actual = driver.visible("Question", (20, 52))
+        self.assertEqual(calls, [("Question", (20, 52))])
+        self.assertEqual(actual["offset"], 123)
+        self.assertEqual(actual["text"], payload()[123:139])
+        self.assertEqual(actual["input_index"], 0)
 
 
 if __name__ == "__main__": unittest.main()

@@ -25,6 +25,27 @@ PEER_TITLE = "Nona clipboard peer"
 URL = "https://example.invalid/Ж/🐈?q=東京%20тест"
 
 
+def text_capabilities(node, gtk, coordinates):
+    """Real baseline regression, not a geometry fallback or an acceptance skip.
+
+    GTK 4.14 implements AccessibleText, but not its glyph geometry methods.
+    Only this negative capability check may call GetCharacterExtents. Never
+    call GetOffsetAtPoint: that version's dispatcher does not reply to it.
+    """
+    assert gtk[:2] >= [4, 14], "GTK 4.14 or newer required"
+    result = dict(gtk=gtk, geometry="physical-caret", reference=a11y.reference(node),
+                  pid=node.owned_pid, bounds=a11y.component_receipt(node, coordinates, pid=node.owned_pid))
+    if gtk[:2] == [4, 14]:
+        try:
+            with a11y.budget(8): node.getCharacterExtents(0, coordinates)
+        except a11y.ACCESS_ERRORS as error:
+            assert "org.freedesktop.DBus.Error.NotSupported" in str(error), "unexpected geometry capability error: " + str(error)
+            result["character_extents"] = "NotSupported"
+        else:
+            raise AssertionError("GTK 4.14 capability regression: expected NotSupported")
+    return result
+
+
 def logs(start=0, count=120):
     return "".join("log %03d: ready Ж🐈\n" % i for i in range(start, start + count))
 
@@ -60,6 +81,7 @@ class Driver:
         self.nodes, self.references, self.errors = {}, {}, []
         self.expected = {"Question": "", "Output": logs(), "Single line": "Single line", "Clipboard peer": ""}
         self.inputs, self.cases, self.captures = [], {}, []
+        self.capabilities = {}
         self.observations = []
         self.peer_path = self.destination / "peer.jsonl"
         self.events_path = self.destination / "events.jsonl"
@@ -122,15 +144,20 @@ class Driver:
         shared.run(["xdotool", "windowfocus", "--sync", wid])
         return wid
 
-    def pointer(self, name, role="text", rect=None):
+    def pointer(self, name, role="text", point=None):
         node = self.node(name, role)
         pid = node.owned_pid
         title = PEER_TITLE if pid == self.peer.pid else TITLE
         wid = self.activate(pid, title)
         raw = a11y.component_receipt(node, self.atspi.WINDOW_COORDS, pid=pid)
-        bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], rect or raw["window_bounds"])))
+        bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], raw["window_bounds"])))
+        if point is not None:
+            x, y = point
+            assert 0 < x < bounds.width and 0 < y < bounds.height, "probe outside native viewport"
+            bounds = SimpleNamespace(x=bounds.x + x - 0.5, y=bounds.y + y - 0.5, width=1, height=1)
         a11y.validate_input(node)
-        record = dict(pid=pid, transport="weston-seat" if self.args.backend == "wayland" else "XTest", pointer=name, atspi=raw)
+        record = dict(pid=pid, transport="weston-seat" if self.args.backend == "wayland" else "XTest", pointer=name, atspi=raw,
+                      control_point=list(point) if point is not None else None)
         if self.args.backend == "wayland":
             record.update(shared.wayland_click(bounds, shared.weston))
         else:
@@ -141,6 +168,7 @@ class Driver:
             point = a11y.x11_point(bounds, frame_bounds, SimpleNamespace(width=int(geometry["WIDTH"]), height=int(geometry["HEIGHT"])))
             record.update(point=point, geometry=geometry, root=a11y.x11_click(wid, point, geometry, shared.run, pid=pid, title=title))
         self.inputs.append(record)
+        return record
 
     def key(self, *names, peer=False):
         shared.physical_keys(self.args.backend, list(names), shared.run, shared.weston, self.inputs)
@@ -203,15 +231,19 @@ class Driver:
         assert colors > 8, "empty native capture"
         self.captures.append(dict(name=name, bytes=len(data), colors=colors, width=width, height=height, sha256=hashlib.sha256(data).hexdigest()))
 
-    def visible(self, name, offset=None):
-        node = self.nodes[name]
-        bounds = node.getExtents(self.atspi.WINDOW_COORDS)
-        if offset is None:
-            offset = node.getOffsetAtPoint(bounds.x + 20, bounds.y + 24, self.atspi.WINDOW_COORDS)
-        assert 0 <= offset < len(self.expected[name]), "no visible native character"
-        extent = list(node.getCharacterExtents(offset, self.atspi.WINDOW_COORDS))
-        assert extent[2] > 0 and extent[3] > 0 and extent[1] < bounds.y + bounds.height and extent[1] + extent[3] > bounds.y
-        return dict(offset=offset, text=self.expected[name][offset:offset+16], extent=extent)
+    def visible(self, name, point=(20, 24)):
+        # A physical click performs GTK's own hit test. Observe the resulting
+        # native caret using the baseline's supported Text properties. This
+        # deliberately changes selection, so retention is checked BEFORE this
+        # probe, and each update case establishes its own selection afterwards.
+        start = len(self.inputs)
+        input_receipt = self.pointer(name, point=point)
+        self.redraw()
+        state = self.state(name, selections=[])
+        offset = state["caret"]
+        return dict(offset=offset, text=self.expected[name][offset:offset+16],
+                    point=list(point), bounds=input_receipt["atspi"]["window_bounds"],
+                    state=state, input_index=start)
 
     def redraw(self):
         before = max(e.get("ticks", 0) for e in self.events())
@@ -234,6 +266,8 @@ class Driver:
             self.expected["Question"] = text
             self.event("input", name="Question", text=text)
             receipt["utf16_units"] = utf16_length(self.state("Question")["actual"])
+        peer_ready = next(e for e in json_lines(self.peer_path) if e["type"] == "ready")
+        self.capabilities = text_capabilities(self.nodes["Question"], peer_ready["gtk"], self.atspi.WINDOW_COORDS)
         with self.case("navigation") as receipt:
             self.key("ctrl", "Home"); home = self.state("Question", caret=0, selections=[])
             self.key("Down"); down = self.state("Question", caret=2, selections=[])
@@ -247,12 +281,12 @@ class Driver:
             assert selection and "\n" in text[slice(*selection[0])]
         with self.case("pointer-selection"):
             self.key("ctrl", "Home")
-            first = self.nodes["Question"].getCharacterExtents(0, self.atspi.WINDOW_COORDS)
-            last = self.nodes["Question"].getCharacterExtents(text.index('"lines"'), self.atspi.WINDOW_COORDS)
-            self.pointer("Question", rect=first)
+            self.redraw()
+            self.pointer("Question", point=(20, 24))
             self.held(["shift"], 1)
-            try: self.pointer("Question", rect=last)
+            try: self.pointer("Question", point=(20, 80))
             finally: self.held(["shift"], 0)
+            self.redraw()
             selected = self.state("Question")["selections"]
             assert selected and "\n" in text[slice(*selected[0])]
         with self.case("copy-paste") as receipt:
@@ -261,19 +295,20 @@ class Driver:
             self.state("Question", selections=[[0, len(text)]])
         with self.case("wrap-scroll") as receipt:
             self.key("ctrl", "End")
+            self.redraw()
             receipt["bottom"] = self.visible("Question")
             self.key("ctrl", "Home")
+            self.redraw()
             receipt["top"] = self.visible("Question")
             assert receipt["bottom"]["offset"] > receipt["top"]["offset"]
-            # The final JSON padding has no newline: actual character extents
-            # must occupy multiple display lines in the wrapped native view.
+            # Two clicks in distinct display rows of the final long JSON word
+            # must land at increasing offsets without crossing a logical line.
             self.key("ctrl", "End")
-            end = len(text) - 5
-            a = self.nodes["Question"].getCharacterExtents(end - 100, self.atspi.WINDOW_COORDS)
-            b = self.nodes["Question"].getCharacterExtents(end, self.atspi.WINDOW_COORDS)
-            assert a[1] < b[1], "long word did not wrap"
-            receipt.update(wrap_before=dict(offset=end-100, text=text[end-100:end-84], extent=list(a)),
-                           wrap_after=dict(offset=end, text=text[end:end+16], extent=list(b)))
+            self.redraw()
+            a = self.visible("Question")
+            b = self.visible("Question", (20, 52))
+            assert a["offset"] < b["offset"] and "\n" not in text[a["offset"]:b["offset"]], "long word did not wrap"
+            receipt.update(wrap_before=a, wrap_after=b)
             self.key("Page_Up"); self.capture("wrapped-scrolled")
         # A small buffer makes newline/IME and repeat boundaries independent of
         # large-paste and viewport assertions. The replacement is physical.
@@ -345,6 +380,7 @@ class Driver:
         return dict(surface={**surface, "presented": bool(observed_surface(surface, self.args.backend))},
                     backend=self.args.backend, scale=self.args.scale, owned_pid=self.app.pid, peer_pid=self.peer.pid,
                     inputs=self.inputs, cases=self.cases, captures=self.captures,
+                    capabilities=self.capabilities,
                     external=self.cases["clipboard"]["external"], clipboard=URL,
                     submissions=[e for e in self.events() if e["type"] == "submit"])
 
@@ -373,9 +409,10 @@ class Driver:
         for _ in range(40): self.key("Down")
         self.key("Home"); self.key("shift", "Down"); self.key("shift", "Down")
         for name, shortcut in [("append", "b"), ("trim", "t"), ("follow-end", "f")]:
+            visible = self.visible("Output")
+            self.key("shift", "Down"); self.key("shift", "Down")
             with self.case(name, "Output") as receipt:
                 before = self.state("Output")
-                visible = self.visible("Output")
                 after_seq = self.events()[-1]["seq"]
                 self.key("ctrl", shortcut)
                 event = self.event("selection", after_seq, action={"b": "batch", "t": "trim", "f": "follow"}[shortcut])
@@ -386,12 +423,17 @@ class Driver:
                 expected_selection = self.expected["Output"][slice(*state["selections"][0])]
                 assert event["selection"]["text"] == expected_selection
                 self.redraw()  # allow GTK line validation and deferred native restoration
+                # Probing the viewport below changes selection. Preserve the
+                # independently observed retention evidence before that input.
+                receipt.update(retained=self.state("Output", caret=state["caret"], selections=state["selections"]), trim=trim)
                 if shortcut != "f":
-                    retained = self.visible("Output", visible["offset"] - trim)
-                    assert retained["text"] == visible["text"] and retained["extent"] == visible["extent"], "viewport anchor moved"
+                    retained = self.visible("Output", tuple(visible["point"]))
+                    assert retained["offset"] == visible["offset"] - trim and retained["text"] == visible["text"], "viewport anchor moved"
                     receipt.update(visible_before=visible, visible_after=retained)
                 else:
-                    end = self.visible("Output", len(self.expected["Output"])-len("END 🐈\n"))
+                    bounds = self.nodes["Output"].getExtents(self.atspi.WINDOW_COORDS)
+                    end = self.visible("Output", (20, bounds.height - 8))
+                    assert end["offset"] >= len(self.expected["Output"]) - len("END 🐈\n"), "followEnd marker outside viewport"
                     receipt["visible_end"] = end
                 receipt["selection"] = event["selection"]
         with self.case("trim-selected", "Output"):
@@ -446,7 +488,8 @@ def drive(args):
         (destination / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
     finally:
         if driver:
-            for filename, value in [("observations.json", driver.observations), ("input.json", driver.inputs), ("cases.json", driver.cases)]:
+            for filename, value in [("observations.json", driver.observations), ("input.json", driver.inputs),
+                                    ("cases.json", driver.cases), ("capabilities.json", driver.capabilities)]:
                 (destination / filename).write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
 
 

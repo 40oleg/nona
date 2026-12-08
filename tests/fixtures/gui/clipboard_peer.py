@@ -48,7 +48,7 @@ def activate(application):
         return True
 
     GLib.io_add_watch(sys.stdin, GLib.IO_IN | GLib.IO_HUP, command)
-    emit("ready")
+    emit("ready", gtk=[Gtk.get_major_version(), Gtk.get_minor_version(), Gtk.get_micro_version()])
 
 
 app.connect("activate", activate)

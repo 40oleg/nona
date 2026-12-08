@@ -34,6 +34,22 @@ def live(state, pid, *, require_focus=True):
         assert 0 <= selection[0] < selection[1] <= len(state["actual"]), "incorrect native selection range"
 
 
+def probe(value, receipt, text):
+    state = value.get("state", {})
+    live(state, receipt["owned_pid"])
+    offset = value.get("offset")
+    assert type(offset) is int and offset == state["caret"] and state["actual"] == text, "unbound native hit test"
+    assert state["selections"] == [] and value.get("text") == text[offset:offset+16], "incorrect visible probe text"
+    point, bounds = value.get("point", []), value.get("bounds", [])
+    assert len(point) == 2 and len(bounds) == 4 and 0 < point[0] < bounds[2] and 0 < point[1] < bounds[3], "probe outside native viewport"
+    index = value.get("input_index")
+    assert type(index) is int and 0 <= index < len(receipt["inputs"]), "missing physical viewport probe"
+    physical = receipt["inputs"][index]
+    assert physical.get("pointer") == state.get("name") and physical.get("pid") == state["pid"], "foreign viewport input"
+    assert physical.get("control_point") == point, "unbound physical hit-test point"
+    assert physical.get("atspi", {}).get("window_bounds") == bounds, "unbound viewport bounds"
+
+
 def validate(receipt):
     assert receipt.get("backend") in ["x11", "wayland"] and receipt.get("scale") in [1, 2], "invalid matrix row"
     assert type(receipt.get("gc")) is bool, "missing GC mode"
@@ -58,6 +74,15 @@ def validate(receipt):
         assert case["before"]["reference"] == case["after"]["reference"], "native control identity changed"
         assert 0 <= case["input_start"] < case["input_end"] <= len(inputs), "missing case input " + name
     cases = receipt["cases"]
+    capabilities = receipt.get("capabilities", {})
+    gtk = capabilities.get("gtk", [])
+    assert len(gtk) == 3 and all(type(v) is int for v in gtk) and gtk[:2] >= [4, 14], "missing GTK baseline capability regression"
+    assert capabilities.get("geometry") == "physical-caret" and capabilities.get("pid") == pid, "incorrect geometry capability evidence"
+    bounds = capabilities.get("bounds", {})
+    assert bounds.get("validation") == "live" and bounds.get("owned_pid") == pid, "missing live component capability"
+    assert bounds.get("reference") == capabilities.get("reference") == cases["paste-8000"]["after"]["reference"], "foreign capability control"
+    if gtk[:2] == [4, 14]:
+        assert capabilities.get("character_extents") == "NotSupported", "missing real GTK 4.14 negative capability check"
     assert cases["paste-8000"]["after"]["actual"] == payload(), "incorrect large Unicode paste"
     steps = cases["navigation"].get("steps", [])
     assert len(steps) == 3, "missing native navigation observations"
@@ -66,13 +91,10 @@ def validate(receipt):
     assert all(step["actual"] == payload() and step["selections"] == [] for step in steps), "navigation changed text/selection"
     scrolling = cases["wrap-scroll"]
     for name in ["top", "bottom", "wrap_before", "wrap_after"]:
-        probe = scrolling.get(name, {})
-        offset, extent = probe.get("offset"), probe.get("extent", [])
-        assert type(offset) is int and 0 <= offset < len(scrolling["after"]["actual"]), "missing native scroll/wrap offset"
-        assert probe.get("text") == scrolling["after"]["actual"][offset:offset+16], "incorrect visible scroll/wrap text"
-        assert len(extent) == 4 and extent[2] > 0 and extent[3] > 0, "missing native glyph extents"
+        probe(scrolling.get(name, {}), receipt, scrolling["after"]["actual"])
     assert scrolling["bottom"]["offset"] > scrolling["top"]["offset"], "scroll did not move visible content"
-    assert scrolling["wrap_after"]["extent"][1] > scrolling["wrap_before"]["extent"][1], "long word did not wrap"
+    a, b = scrolling["wrap_before"], scrolling["wrap_after"]
+    assert a["bounds"] == b["bounds"] and a["point"][0] == b["point"][0] and a["point"][1] < b["point"][1] and a["offset"] < b["offset"], "long word did not wrap"
     assert "\n" not in scrolling["after"]["actual"][scrolling["wrap_before"]["offset"]:scrolling["wrap_after"]["offset"]], "line break mistaken for word wrapping"
     for name in ["keyboard-selection", "pointer-selection"]:
         state = cases[name]["after"]
@@ -88,12 +110,25 @@ def validate(receipt):
         live(external, receipt.get("peer_pid"))
         expected = receipt.get("clipboard") if name == "clipboard" else cases[name]["after"]["actual"]
         assert external["actual"] == expected, "incorrect physical copy/paste " + name
+    for name in ["append", "trim", "follow-end"]:
+        case = cases[name]
+        retained = case.get("retained", {})
+        live(retained, pid)
+        trim = case.get("trim")
+        assert type(trim) is int and trim >= 0, "missing trim count"
+        assert retained["actual"] == case["after"]["actual"] and retained["reference"] == case["before"]["reference"], "foreign retention observation"
+        assert retained["caret"] == max(0, case["before"]["caret"] - trim), "caret moved during update"
+        assert retained["selections"] == [[max(0, a-trim), max(0, b-trim)] for a, b in case["before"]["selections"]], "selection moved during update"
     for name in ["append", "trim"]:
         case = cases[name]
         before, after = case.get("visible_before", {}), case.get("visible_after", {})
+        probe(before, receipt, case["before"]["actual"])
+        probe(after, receipt, case["after"]["actual"])
         assert before.get("text") and before.get("text") == after.get("text"), "missing retained visible content"
-        assert len(before.get("extent", [])) == 4 and before["extent"] == after.get("extent"), "viewport moved"
-    assert "END 🐈" in cases["follow-end"].get("visible_end", {}).get("text", ""), "missing visible followEnd marker"
+        assert before["point"] == after["point"] and before["bounds"] == after["bounds"] and after["offset"] == before["offset"] - case["trim"], "viewport moved"
+    follow = cases["follow-end"]
+    probe(follow.get("visible_end", {}), receipt, follow["after"]["actual"])
+    assert follow["after"]["actual"].endswith("END 🐈\n") and follow["visible_end"]["offset"] >= len(follow["after"]["actual"]) - len("END 🐈\n"), "missing visible followEnd marker"
     assert cases["trim-selected"]["after"]["caret"] == 0 and cases["trim-selected"]["after"]["selections"] == [], "removed selection did not clamp"
     boundary = cases["capacity"].get("boundary", {})
     assert boundary.get("length") == 65535 and boundary.get("rejected") == 4 and boundary.get("unchanged") is True, "missing atomic boundary rejection"
