@@ -831,8 +831,10 @@ accessible text/selection, rendering and desktop clipboard transfer. Focused
 [managed and native CPU probes](../tests/gui-text.test.ts) exercise the UTF-16,
 mutation, ownership and viewport-operation contract in both GC modes. These
 probes replace GTK calls and do not prove actual layout or desktop transfer.
-Real X11/Wayland composition, selection, accessibility and cross-window clipboard
-acceptance remain the next part of #692.
+The [runnable multiline/output sample](../site/samples/gui-multiline.linux.mjs)
+demonstrates these APIs. Dedicated [physical desktop acceptance](gui.md#multiline-desktop-acceptance-692)
+checks X11/Wayland composition, selection, accessibility and cross-window clipboard
+transfer; successful hosted receipts for the final revision remain required.
 
 #### Clipboard writing
 

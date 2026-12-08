@@ -38,6 +38,7 @@ struct driver {
     struct wl_event_source *source;
     int fd;
     char path[108];
+    char title[128];
 };
 
 static struct weston_view *main_view(struct driver *d) {
@@ -45,7 +46,7 @@ static struct weston_view *main_view(struct driver *d) {
     wl_list_for_each(v, &d->compositor->view_list, link) {
         if (!weston_view_is_mapped(v) || !weston_surface_is_desktop_surface(v->surface)) continue;
         const char *title = weston_desktop_surface_get_title(weston_surface_get_desktop_surface(v->surface));
-        if (title && strcmp(title, "Nona desktop acceptance") == 0) return v;
+        if (title && strcmp(title, d->title) == 0) return v;
     }
     return NULL;
 }
@@ -111,7 +112,9 @@ static int command(int fd, uint32_t mask, void *data) {
     unsigned code, state;
     double x, y;
     struct weston_view *v = main_view(d);
-    if (strcmp(line, "ping") == 0) {
+    if (strncmp(line, "target ", 7) == 0 && strlen(line + 7) < sizeof(d->title)) {
+        strcpy(d->title, line + 7);
+    } else if (strcmp(line, "ping") == 0) {
         snprintf(reply, sizeof(reply), "ok weston-13 native seat");
     } else if (sscanf(line, "key %u %u", &code, &state) == 2 && code < 768 && state < 2) {
         notify_key(&d->seat, &now, code, state, STATE_UPDATE_AUTOMATIC);
@@ -179,6 +182,7 @@ WL_EXPORT int wet_module_init(struct weston_compositor *compositor, int *argc, c
     struct driver *d = calloc(1, sizeof(*d));
     if (!d) return -1;
     d->compositor = compositor;
+    strcpy(d->title, "Nona desktop acceptance");
     if (getenv("NONA_WESTON_LIVE_SCALE") && configure_scale_outputs(d) < 0) {
         free(d); return -1;
     }

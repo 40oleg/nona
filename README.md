@@ -145,6 +145,10 @@ The multiline [`textview`](docs/gui-elements.md#multiline-textview) supports
 editable or selectable read-only text up to 65,535 UTF-16 units, selection
 snapshots, incremental append/trim and Unicode clipboard writing; its hosted
 desktop acceptance is pending.
+The runnable [multiline/output example](site/samples/gui-multiline.linux.mjs)
+shows Ctrl+Enter submission, selectable logs/SQL/diffs/cells, batched append,
+head trimming, explicit follow-to-end and a Unicode clipboard button. See its
+[build command and hosted acceptance protocol](docs/gui.md#multiline-desktop-acceptance-692).
 `Window.inspectControl` reads actual GTK control borders and clipping viewports
 independently of retained layout.
 The baseline is Ubuntu 24.04 x64 with GTK 4.14; GUI libraries are opt-in.
