@@ -118,16 +118,21 @@ const view=new DataView(buffer,64,128);if(view.getUint32(0,true)!==13)throw Erro
 for(let i=0;i<14;i++)if(view.getFloat64(8+i*8,true)!==args[i])throw Error('operand');
 const session=new Uint32Array(6144);session[0]=1;session[3]=640;session[4]=480;
 if(globalThis.guiNative(session)!==0)throw Error('open');
+let revision=0;
 function scene(text,flags){
  const bytes=new TextEncoder().encode(text),p=new Uint32Array(Math.ceil((769+bytes.length)/4));
  p[0]=6;p[1]=session[1];p[2]=session[2];p[10]=1;p[11]=p.byteLength;
- const values=[1,1,0,0,240,120,0,1,1,0,0,240,120,flags];
+ const values=[1,1,0,0,240,120,0,1,++revision,0,0,240,120,flags];
  if(!globalThis.guiWriteRecord(p.subarray(160),0,13,values))throw Error('writer');
  p[161]=768;new Uint8Array(p.buffer).set(bytes,768);return p;
 }
 if(globalThis.guiNative(scene('Привет\\n🐈',3))!==0)throw Error('valid textview');
+for(const text of ['x'.repeat(8000),'x'.repeat(8001),'界'.repeat(65535),'🐈'.repeat(32767)+'Ж']){
+ const before=globalThis.guiControlStat(8);
+ if(globalThis.guiNative(scene(text,3))!==0||globalThis.guiControlStat(8)!==before+1)throw Error('valid textview boundary');
+}
 const sets=globalThis.guiControlStat(8);
-for(const candidate of [scene('seed',4),scene('seed',1.5),scene('x'.repeat(8001),3)])
+for(const candidate of [scene('seed',4),scene('seed',1.5),scene('x'.repeat(65536),3),scene('🐈'.repeat(32768),3)])
  if(globalThis.guiNative(candidate)!==-3||globalThis.guiControlStat(8)!==sets)throw Error('invalid packet changed buffer');
 session[0]=2;if(globalThis.guiNative(session)!==0)throw Error('close');
 console.log('textview packet true');`;

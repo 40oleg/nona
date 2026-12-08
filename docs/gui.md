@@ -275,7 +275,7 @@ with at least 160 elements over a fixed, nonshared, attached ArrayBuffer,
 borrowed only for a synchronous call. A view with a nonzero byte offset is
 valid; the bridge borrows that view's bytes. Other element types, undersized,
 detached, shared and resizable backing stores throw before GTK is touched.
-Window commands supply 6144 elements (24 KiB) to fit complete multiline input;
+Window commands supply 49,168 words (196,672 bytes) to fit complete multiline input;
 scene commands supply a larger packet. Service-only calls still use 160 words. Words:
 0 operation; 1 slot (0..31); 2 generation; 3 width; 4 height; 5 timeout ms;
 6 event type; 7 observed width; 8 observed height; 9 observed integer scale.
