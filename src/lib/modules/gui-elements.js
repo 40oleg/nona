@@ -15,8 +15,14 @@ const kinds = [
     "button",
     "entry",
     "toggle",
+    "textview",
 ];
-const controlRoles = { button: "button", entry: "textbox", toggle: "checkbox" };
+const controlRoles = {
+    button: "button",
+    entry: "textbox",
+    toggle: "checkbox",
+    textview: "textbox",
+};
 const elementEvents = [
     "activate",
     "input",
@@ -174,6 +180,10 @@ function properties(kind, input, previous, keys) {
     const out = previous
         ? { ...previous }
         : { ...defaultProperties, role: controlRoles[kind] || "" };
+    if (!previous && kind === "textview") {
+        out.editable = true;
+        out.wrap = true;
+    }
     // A text-only patch cannot change the already validated sizing fields.
     // Copy before reading text: its getter can publish the old snapshot or
     // reenter rendering. Never mutate that object, even on native failure.
@@ -226,6 +236,12 @@ function properties(kind, input, previous, keys) {
                 typeof value !== "boolean"
             )
                 throw new TypeError("Invalid GUI control state");
+            out[key] = value;
+        } else if (key === "editable" || key === "wrap") {
+            if (kind !== "textview" || typeof value !== "boolean")
+                throw new TypeError(
+                    "editable and wrap require a textview boolean",
+                );
             out[key] = value;
         } else if (["color", "background", "borderColor"].includes(key))
             out[key] = color(value);
@@ -286,6 +302,27 @@ function properties(kind, input, previous, keys) {
         throw new RangeError("Inconsistent GUI sizing constraints");
     if (kind === "entry" && Array.from(out.text).length > 1024)
         throw new RangeError("GUI entry text exceeds 1024 Unicode characters");
+    if (kind === "textview" && (!previous || out.text !== previous.text)) {
+        if (out.text.length > 8000)
+            throw new RangeError(
+                "GUI textview text exceeds 8000 UTF-16 code units",
+            );
+        // GTK stores Unicode scalar values; reject lone surrogates instead of
+        // silently replacing them during UTF-8 serialization.
+        for (let i = 0; i < out.text.length; i++) {
+            const code = out.text.charCodeAt(i);
+            if (code >= 0xd800 && code <= 0xdbff) {
+                const low = out.text.charCodeAt(++i);
+                if (!(low >= 0xdc00 && low <= 0xdfff))
+                    throw new TypeError(
+                        "GUI textview text must be well-formed Unicode",
+                    );
+            } else if (code >= 0xdc00 && code <= 0xdfff)
+                throw new TypeError(
+                    "GUI textview text must be well-formed Unicode",
+                );
+        }
+    }
     // Constructor state and updated text stay private until the properties
     // getter publishes them. Avoid walking every field of unobserved snapshots.
     // Padding and copied drawing commands are already frozen independently.
@@ -473,7 +510,8 @@ export class Element {
         s.props = properties(s.kind, patch, old, keys);
         s.propsFrozen = s.kind !== "text";
         if (
-            (s.kind === "entry" && patch.text !== undefined) ||
+            ((s.kind === "entry" || s.kind === "textview") &&
+                patch.text !== undefined) ||
             (s.kind === "toggle" && patch.checked !== undefined)
         )
             s.revision++;

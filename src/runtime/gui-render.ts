@@ -591,7 +591,7 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.load("rax", { base: "r10" }, 32);
         a.cmp("rax", 1);
         a.jcc("b", invalid);
-        a.cmp("rax", 12);
+        a.cmp("rax", 13);
         a.jcc("a", invalid);
         const notSave = a.unique("notSave"),
             notRestore = a.unique("notRestore");
@@ -643,6 +643,30 @@ function sceneRenderer(b: RuntimeBuilder) {
             a.label(end);
             a.label(empty);
         }
+        // Opcode 13 extends controls with editable/wrap bits in scalar 13.
+        // Prove the bounded text contract before any GTK buffer is changed.
+        a.load("r10", slot(112));
+        a.load("rax", { base: "r10" }, 32);
+        const ordinary = a.unique("ordinary");
+        a.cmp("rax", 13);
+        a.jcc("ne", ordinary);
+        a.movsd("xmm0", command(13));
+        a.cvttsd2si("rax", "xmm0");
+        a.cmp("rax", 3);
+        a.jcc("a", invalid);
+        a.cvtsi2sd("xmm1", "rax");
+        a.ucomisd("xmm0", "xmm1");
+        a.jcc("ne", invalid);
+        a.load("rcx", { base: "r10", disp: 4 }, 32);
+        a.test("rcx", "rcx");
+        a.jcc("e", ordinary);
+        a.load("rax", slot(72));
+        a.add("rcx", "rax");
+        a.mov("rdx", -1);
+        a.call("gui.input.textUnits");
+        a.cmp("rax", 8000);
+        a.jcc("a", invalid);
+        a.label(ordinary);
         a.label(checked);
         a.load("rax", slot(112));
         a.add("rax", 128);

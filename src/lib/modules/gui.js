@@ -21,7 +21,8 @@ export { Element };
 // Private, synchronous buffer borrowing. No managed pointers escape to GTK.
 const native = __nonaGui;
 delete globalThis.__nonaGui;
-const scratch = new Uint32Array(2048);
+// 64-byte event header + at most 24000 UTF-8 bytes + NUL, rounded up.
+const scratch = new Uint32Array(6144);
 const servicePacket = new Uint32Array(160);
 servicePacket[0] = 12;
 const scratchView = new DataView(scratch.buffer);
@@ -471,7 +472,13 @@ export class Window {
                     s = bounds.control,
                     p = s.props;
                 const kind =
-                    s.kind === "button" ? 0 : s.kind === "entry" ? 1 : 2;
+                    s.kind === "button"
+                        ? 0
+                        : s.kind === "entry"
+                          ? 1
+                          : s.kind === "toggle"
+                            ? 2
+                            : 3;
                 if (
                     attached.size >= 128 ||
                     s.id > 2147483647 ||
@@ -530,6 +537,9 @@ export class Window {
                     y,
                     width,
                     height,
+                    s.kind === "textview"
+                        ? (p.editable ? 1 : 0) + (p.wrap ? 2 : 0)
+                        : 0,
                 ];
                 if (result.writer)
                     result.writer.push(

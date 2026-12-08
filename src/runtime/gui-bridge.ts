@@ -762,6 +762,8 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("rcx", slot(72));
         a.load("rdx", slot(112));
         a.call("gui.input.take");
+        // A textview payload can need 24065 bytes including header/NUL. An
+        // undersized private caller receives -2 with the FIFO record retained.
         a.test("rax", "rax");
         a.jcc("ne", done);
         // Overflow lives outside the FIFO and terminal close storage.

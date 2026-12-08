@@ -49,7 +49,7 @@ window.dispose();
 ## Trees and transactions
 
 `new Element(kind, properties = {}, children = [])` supports `row`, `column`,
-`stack`, `text`, `image`, `drawing`, `button`, `entry` and `toggle`. Only the
+`stack`, `text`, `image`, `drawing`, `button`, `entry`, `toggle` and `textview`. Only the
 three containers accept children.
 `id` is a process-unique monotonically increasing safe integer, never reused,
 and remains readable after disposal. `kind`, `properties`, `children`, `bounds`
@@ -681,7 +681,7 @@ const removeShortcut = window.addShortcut(115, 4, () =>
 );
 ```
 
-GTK `GtkButton`, `GtkEntry` and `GtkCheckButton` own control painting, native
+GTK `GtkButton`, `GtkEntry`, `GtkCheckButton` and `GtkTextView` own control painting, native
 editing, selection, clipboard, focus and IME preedit/commit. Nona does not
 reimplement text entry from raw key events. Entries hold at most 1024 Unicode
 characters. Default control extent is 120 by 36 logical pixels (entry width
@@ -703,6 +703,81 @@ published via GTK's accessible label property. GTK supplies the actual role,
 checked/disabled/focus state and text interfaces to the native accessibility
 tree. The hosted input probe queries AT-SPI rather than inferring a tree from
 the JavaScript properties.
+
+### Multiline textview
+
+```js
+const question = new Element("textview", {
+    text: '{\n  "question": "Привет 🐈"\n}',
+    width: "fill",
+    height: 160,
+    editable: true,
+    wrap: true,
+    accessibleName: "Question",
+});
+const output = new Element("textview", {
+    editable: false,
+    height: 180,
+    accessibleName: "Output",
+});
+question.on("input", (event) => console.log(event.text));
+// Install on the owning window, including when question has input focus.
+const removeSubmit = window.addShortcut(65293, 4, () => {
+    console.log(question.properties.text); // Ctrl+Return
+});
+// Optional numeric-keypad equivalent: window.addShortcut(65421, 4, submit).
+```
+
+`textview` is a leaf native control with one `GtkTextBuffer` and one
+[`GtkTextView`](https://docs.gtk.org/gtk4/class.TextView.html). `editable` and
+`wrap` are booleans, both defaulting to true and accepted only for this kind.
+The default extent is 240 by 120 logical pixels, constrained by available width.
+Wrapping prefers words and also breaks long words. Setting `wrap: false` enables
+horizontal scrolling. GTK supplies automatic scrollbars, pointer and keyboard
+selection across lines, caret navigation, copy/cut/paste shortcuts and input
+methods. Enter inserts a newline; it never activates a textview. Read-only mode
+keeps the widget focusable and selectable, including native copy shortcuts and
+GTK's accessible text interface. `enabled: false` separately disables interaction.
+The inner scroller stays inside the existing ancestor-clipped control viewport;
+it does not change an ancestor's retained `scrollX` or `scrollY`.
+
+`text` accepts well-formed Unicode without NUL, up to **8,000 UTF-16 code units**
+in both modes. Newlines count as one unit; a supplementary character such as
+`🐈` counts as two. This is JavaScript string-length indexing, not GTK's Unicode
+character offsets. Lone surrogates and over-limit programmatic updates throw
+before native work. Native insertion that would exceed the limit is rejected
+as a whole, without truncating a character. GTK may already have deleted a
+selection before a replacement paste's insertion is rejected. The text-event
+bridge carries up to 24,000 UTF-8 bytes plus its terminator, so every accepted
+string fits, including 8,000 three-byte BMP characters.
+
+An `input` event owns a complete committed buffer snapshot, including empty
+edits, and updates `properties.text` before listeners. IM preedit is not committed
+text. Explicit `update({text})` replaces the whole native buffer, may reset its
+caret/selection/scroll position, emits no user input event, and invalidates older
+queued input by revision, even for the same string. Layout, caption paints,
+`editable` and `wrap` updates reuse the existing view/buffer and do not write its
+text. Earlier property/scene snapshots stay immutable and a failed candidate
+does not change the committed native buffer. Close/reopen restores managed text
+in a new native view; unpolled edits discarded by close are not restored.
+
+The submission pattern uses synchronous native window capture: a matched
+Ctrl+Return or Ctrl+KP_Enter is consumed before GTK inserts a newline and queues
+one callback until that key is released. Focus loss clears the repeat latch.
+While the focused textview reports nonempty GTK
+[`preedit-changed`](https://docs.gtk.org/gtk4/signal.TextView.preedit-changed.html)
+text, shortcuts propagate to its input method without submitting. A Ctrl+Enter
+press used during composition stays suppressed until release, even if its
+commit clears preedit before an auto-repeat arrives. Use this
+window shortcut rather than trying to cancel a deferred `keydown` listener.
+As with other shortcuts, FIFO overflow can drop the callback after consumption.
+
+Programmatic selection access, incremental append/front trimming and standalone
+clipboard writing are subsequent parts of #692. This step's CPU regressions
+cover the buffer/packet contract in both GC modes; real X11/Wayland composition,
+selection, accessibility and cross-window clipboard acceptance remain pending.
+
+### Shared control events and ownership
 
 At most 128 controls may be attached to a window. Control IDs, attachment
 generations and state revisions must fit positive signed 32-bit integers;
@@ -745,7 +820,7 @@ GTK changes committed text. GTK can emit multiple intermediate changes for one
 edit; each copied snapshot is delivered separately. Ordinary observed keys
 propagate to GTK. Return/KP_Enter on buttons/toggles invoke GTK activation and
 consume the press at native capture, so default handling cannot activate again;
-entries retain GTK propagation and IME handling. Gestures do not claim sequences,
+entries and textviews retain GTK propagation and IME handling. Gestures do not claim sequences,
 and JS listener return values are ignored. There is no `preventDefault`, synchronous JS propagation decision,
 DOM bubbling or promise that the current native state equals an older queued
 snapshot. Listener additions take effect on the next event; removals/disposal

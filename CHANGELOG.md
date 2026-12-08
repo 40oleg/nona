@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add the native `nona:gui` multiline `textview` with editable/read-only modes,
+  wrapping, scrolling and lossless input up to 8,000 UTF-16 units. Preserve
+  single-line entry behavior and provide composition-aware Ctrl+Enter submission
+  ([#692](https://github.com/40oleg/nona/issues/692), step 1).
+
 ## v0.37.0 — 2026-12-03
 
 - Discard stale socket inactivity events when I/O renews a deadline or a

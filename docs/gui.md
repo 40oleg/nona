@@ -275,7 +275,8 @@ with at least 160 elements over a fixed, nonshared, attached ArrayBuffer,
 borrowed only for a synchronous call. A view with a nonzero byte offset is
 valid; the bridge borrows that view's bytes. Other element types, undersized,
 detached, shared and resizable backing stores throw before GTK is touched.
-Window commands supply 2048 elements; scene commands supply a larger packet. Words:
+Window commands supply 6144 elements (24 KiB) to fit complete multiline input;
+scene commands supply a larger packet. Service-only calls still use 160 words. Words:
 0 operation; 1 slot (0..31); 2 generation; 3 width; 4 height; 5 timeout ms;
 6 event type; 7 observed width; 8 observed height; 9 observed integer scale.
 Bytes 64..575 hold a NUL-terminated UTF-8 title (512 bytes). Operations are
@@ -346,9 +347,15 @@ Integers and floats are little-endian, matching the supported x64 backend;
 the JS encoder bulk-copies numeric arguments into the aligned record area.
 UTF-8 NUL-terminated strings follow all records; zero offset means empty.
 Opcodes are save, restore, rounded clip, rounded fill, rounded stroke, text,
-PNG, line, circle (1..9), button, entry, checkbox (10..12). Control scalar slots
+PNG, line, circle (1..9), button, entry, checkbox (10..12), textview (13). Control scalar slots
 are ID, element generation, x/y/width/height, checked, enabled, state revision,
-clip x/y/width/height. Strings are text and accessible label; font is unused.
+clip x/y/width/height. Scalar 13 contains textview flags (bit 0 editable, bit 1
+wrap); other controls write zero. Strings are text and accessible label; font is unused.
+The full writer, retained subtree writer and geometry reflow all serialize the
+same opcode/flags. Native validation checks textview flags and the 8,000-unit
+text limit before staging. Opcode 13 is a scene record, independent of bridge
+operation 13 (control inspection). This extends private version 4 within the
+same compiled image; packets are not a cross-version public interface.
 Native validation bounds counts/offsets, requires
 terminated strings, finite scalar slots within 2^30 and a balanced save stack
 of at most 65 before allocating graphics resources. Native records hold only
@@ -367,12 +374,21 @@ so nested signals cannot revive a session. Slots are reused only after cleanup.
 Input uses a separate 256-record process-wide FIFO. Each window's 256 control
 slots support 128 live plus 128 staged widgets; a separate native record owns
 its shortcut controller. Native handlers copy scalar
-event data and duplicate transient UTF-8 entry text before returning; they never
+event data and own UTF-8 entry/text-buffer snapshots before returning; they never
 retain a GTK text pointer or a managed address. A record carries the window
 generation, element ID/generation and state revision. Poll copies text into the
 borrowed output buffer and frees native ownership before JS delivery. Each entry
-is limited to 1024 Unicode characters (up to 4096 UTF-8 bytes); no truncation is
-used. Focus/key/pointer and semantic events preserve native signal order.
+is limited to 1024 Unicode characters (up to 4096 UTF-8 bytes); that behavior is
+unchanged. A textview supports 8,000 UTF-16 units and at most 24,000 UTF-8 bytes.
+Text transport is bounded at 24,000 bytes plus NUL, without truncation. Input
+takes require enough room for the complete payload at byte 64 plus NUL (24,065
+bytes for the largest payload). A short private caller gets -2, no partial
+payload and retains the same FIFO record/ownership for retry. The public wrapper
+always provides enough storage. Native GtkTextBuffer snapshots use GLib-owned
+allocations; take, stale generation discard, purge and rollback never leave a
+managed address in native storage. Snapshot allocation failure reports input
+overflow rather than fabricating an empty edit.
+Focus/key/pointer and semantic events preserve native signal order.
 Window notifications precede this FIFO; Promise checkpoints follow each JS
 event through `runReady`. Pointer coordinates are control-local logical pixels.
 
@@ -384,11 +400,17 @@ records, so neither can be lost to input pressure. Close purges owned queued
 text synchronously. Holes left by another window's purge consume FIFO capacity
 until extraction; if no events remain the FIFO resets immediately. Stale
 generations/removed controls are ignored; their payloads are still freed.
-No native slot holds a managed pointer. Retained entry widgets survive layout
-updates, preserving GTK selection, caret and IME composition. Programmatic entry
+No native slot holds a managed pointer. Retained entry and textview widgets survive layout
+updates, preserving GTK selection, caret and IME composition. Textviews retain
+one buffer/view and an inner automatic scroller inside the ancestor-clipping
+wrapper. Buffer insertion/changed and view preedit handlers are disconnected
+before destruction, including off-tree staged rollback. Programmatic entry/textview
 `text` or toggle `checked` updates intentionally replace state, suppress their
 synchronous GTK notifications and invalidate older queued state events by revision.
 Toggle caption (`text`) updates preserve checked state and queued change events.
+Textview mode/geometry updates leave its text revision and native buffer intact.
+See [multiline textview](gui-elements.md#multiline-textview) for Unicode limits,
+whole-buffer update semantics and the composition-aware Ctrl+Enter pattern.
 
 Folder command 8 places request ID in word 15, title at byte 64, initial path
 at byte 640 (4096 bytes). Completion code 20 reports request ID in word 15,

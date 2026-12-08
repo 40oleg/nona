@@ -528,7 +528,14 @@ export function reflowScenePacket(result, retained, previous, session) {
             prior = c.previousProps,
             word = 160 + (result.drawCount + i) * 32,
             at = 1 + (result.drawCount + i) * 16,
-            op = s.kind === "button" ? 10 : s.kind === "entry" ? 11 : 12;
+            op =
+                s.kind === "button"
+                    ? 10
+                    : s.kind === "entry"
+                      ? 11
+                      : s.kind === "toggle"
+                        ? 12
+                        : 13;
         if (
             !prior ||
             previous[word] !== op ||
@@ -590,6 +597,8 @@ export function reflowScenePacket(result, retained, previous, session) {
             0,
             Math.min(c.y + c.height, clip.y + clip.height) - y,
         );
+        scalars[at + 13] =
+            s.kind === "textview" ? (p.editable ? 1 : 0) + (p.wrap ? 2 : 0) : 0;
     }
     if (bytes > 8388608) return null;
     if (bytes > packet.byteLength) {
