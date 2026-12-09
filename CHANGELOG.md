@@ -8,8 +8,10 @@
   focus restoration, including after owner close and request-buffer reuse.
   Add media/model samples, translations, managed/native regressions and required
   isolated hosted X11/Wayland scenarios at scales 1/2 with GC off/on; desktop
-  receipts verify the requested compiler GC mode and lifecycle actions. Desktop
-  receipts and full validation remain required on the final revision
+  receipts verify the requested compiler GC mode and lifecycle actions.
+  Pending-owner cancellation uses application-driven close after observing the
+  modal; document GTK compositor-close suppression and application-wide modality.
+  Desktop receipts and full validation remain required on the final revision
   ([#698](https://github.com/40oleg/nona/issues/698), step 3).
 
 - Add asynchronous modal GUI confirmation with safe default/dismissal, explicit

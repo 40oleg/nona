@@ -8,6 +8,7 @@ def receipt(scenario="enter", backend="x11", scale=1):
               dict(type="invoked", attempts=1), dict(type="progress", timer=True, promise=True, io=True)]
     if scenario in ["detached", "disposed", "disabled", "reattached"]: events.append(dict(type="invoker-changed", scenario=scenario))
     if scenario in ["owner-close", "owner-dispose"]: events.append(dict(type=scenario))
+    if scenario == "owner-close": events[-1]["source"] = "application"
     if accept: events.append(dict(type="destructive", actions=1))
     events.extend([dict(type="result", result="accept" if accept else "cancel", actions=int(accept), attempts=1, background=0), dict(type="done")])
     return dict(scenario=scenario, backend=backend, scale=scale, pid=42, exit_code=0, trapped_focus=["Cancel", "Accept"] * 2,
@@ -17,6 +18,16 @@ def receipt(scenario="enter", backend="x11", scale=1):
 
 
 class ConfirmationReceipts(unittest.TestCase):
+    def test_pending_owner_close_requires_application_close_after_progress(self):
+        for source in [None, "compositor"]:
+            value = receipt("owner-close")
+            next(e for e in value["events"] if e["type"] == "owner-close")["source"] = source
+            with self.assertRaisesRegex(AssertionError, "application close"): validate(value)
+        value = receipt("owner-close")
+        next(e for e in value["events"] if e["type"] == "owner-close")["seq"] = 2.5
+        value["events"].sort(key=lambda e: e["seq"])
+        with self.assertRaisesRegex(AssertionError, "application close"): validate(value)
+
     def test_all_scenarios_on_each_actual_backend(self):
         for backend in ["x11", "wayland"]:
             for scale in [1,2]:

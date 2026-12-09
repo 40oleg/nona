@@ -105,6 +105,15 @@ async function select() {
 }
 invoker.on("activate", select);
 window.setRoot(root).open();
+if (scenario === "owner-close") {
+    // EOF is a lifecycle signal after the driver observes the native chooser;
+    // compositor delete events can be suppressed while GTK owns the modal grab.
+    process.stdin.once("end", () => {
+        window.close();
+        trace("owner-close", { source: "application" });
+    });
+    process.stdin.resume();
+}
 trace("ready", { scenario, surface: window.inspectSurface() });
 const deadline = setTimeout(() => {
     trace("deadline");

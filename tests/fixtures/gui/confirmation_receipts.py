@@ -37,3 +37,5 @@ def validate(receipt):
         next(e for e in events if e["type"] == "invoker-changed" and e["scenario"] == receipt["scenario"])
     if receipt["scenario"] in ["owner-close", "owner-dispose"]:
         next(e for e in events if e["type"] == receipt["scenario"] and e["seq"] < result["seq"])
+    if receipt["scenario"] == "owner-close":
+        assert any(e["type"] == "owner-close" and e.get("source") == "application" and progress["seq"] < e["seq"] < result["seq"] for e in events), "missing application close after modal progress"

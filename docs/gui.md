@@ -172,7 +172,11 @@ request for the same session remains outstanding, even after requesting its
 cancellation. Arbitration lasts until completion is consumed, so another chooser
 cannot steal modality. Existing overlapping folder requests and their 32-request
 capacity are preserved. Confirmation has a separate pool of 32 native records.
-Other windows continue processing their own actions.
+All Nona windows use GTK's [default window group](https://docs.gtk.org/gtk4/class.WindowGroup.html),
+so native modality is application-wide: the alert also blocks user interaction
+with peer Nona windows. Request/cancellation ownership remains per window;
+timers, Promise jobs and I/O continue across windows. Stubbed native probes of
+independent owner bookkeeping do not establish physical peer interaction.
 
 Before showing the alert, the runtime queries the actual GTK focused widget,
 including an entry's internal child, and captures its control ID and attachment
@@ -197,7 +201,16 @@ This API has the same Ubuntu 24.04/GTK 4.14 baseline on X11 and Wayland; there i
 no host-tool fallback. Compositor placement, decoration and focus presentation
 can differ. The [hosted fixtures](../tests/fixtures/gui/confirmation.py) exercise
 real Enter/Escape, Tab confinement, repeated owner pointer/hotkey input, explicit
-acceptance exactly once, invoker removal/disposal/reattachment and owner close.
+acceptance exactly once, invoker removal/disposal/reattachment and application-driven
+owner close while the alert is pending. The driver signals stdin EOF after
+observing the alert, trapped focus, repeated input and event-loop progress; the
+application calls `Window.close()` and records its cancellation result.
+GTK 4.14 [filters compositor delete events while a modal grab belongs to another window](https://github.com/GNOME/gtk/blob/4.14.5/gtk/gtkmain.c#L1543-L1551),
+so an owner decoration/WM/compositor close can be suppressed before Nona receives
+a close event. Dismiss the dialog before requesting compositor close, or use
+application-driven `Window.close()`/`dispose()` to cancel it while pending. This
+also applies to file and folder choosers; Nona cannot promise a cancellation
+result for a compositor close that GTK never delivers.
 Their X11/Wayland receipts at scales 1/2 in both GC modes remain pending hosted execution;
 CPU probes do not establish window-system behavior.
 
@@ -301,9 +314,14 @@ packets, Unicode, kind-scoped cancellation, errors, focus and stale completions.
 
 The independent [file chooser desktop scenarios](../tests/fixtures/gui/file_choice.py)
 observe matching/nonmatching files, pattern/MIME switching, Unicode selection,
-Escape/API cancellation, owner close/disposal/reopen, detached invokers and timer/
+Escape/API cancellation, application-driven owner close/disposal/reopen, detached invokers and timer/
 Promise/I/O progress. Required hosted `gui-desktop` rows cover X11/Wayland, scales
-1/2 and compiler GC off/on. Each receipt binds the binary hash and compiler mode
+1/2 and compiler GC off/on. The pending-owner-close driver first observes the native
+chooser and event-loop progress, then signals stdin EOF for the application's
+`Window.close()`; its receipt requires the application close before null completion.
+GTK host chooser modality uses the same default window group and compositor-close
+suppression described for [confirmation](#asynchronous-modal-confirmation);
+portal behavior depends on the host. Each receipt binds the binary hash and compiler mode
 to the tested commit, requires the requested GC row and records the actual GDK
 backend and scale. These fixtures pin the GTK host chooser with
 `GDK_DEBUG=no-portals`; the older `GTK_USE_PORTAL`/`GIO_USE_PORTALS` switches alone

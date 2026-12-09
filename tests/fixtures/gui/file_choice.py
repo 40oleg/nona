@@ -1,7 +1,8 @@
 """Real GTK single-file acceptance on private X11/Wayland desktops.
 
 The host chooser is pinned for this fixture. No accessibility DoAction or
-application handler is invoked: AT-SPI observes, XTest/Weston seat sends input.
+selection handler is invoked: AT-SPI observes, XTest/Weston seat sends input.
+Pending-owner close uses stdin EOF to request application-owned Window.close().
 Portals are host-dependent and remain a documented capability limit.
 """
 import base64
@@ -94,7 +95,7 @@ def drive(binary, destination, backend, scenario):
             assert node is None and observation["status"] == "target-absent" and not observation["errors"], "incomplete absence observation"
         receipt["visible"].append(visible); receipt["hidden"].append(hidden)
     with path.open("w") as stdout, (destination/(scenario+".stderr.txt")).open("w") as stderr, \
-         owned([binary,scenario,directory],stdout=stdout,stderr=stderr) as app:
+         owned([binary,scenario,directory],stdin=subprocess.PIPE if scenario == "owner-close" else subprocess.DEVNULL,stdout=stdout,stderr=stderr) as app:
         receipt["pid"] = app.pid
         try:
             await_value(lambda:seen("ready"),"production ELF",35)
@@ -127,7 +128,10 @@ def drive(binary, destination, backend, scenario):
                 observe_files(["model.gguf"] if scenario=="switch" else ["model.gguf","note.txt"],["match.png","猫 café.png"])
             if expected:
                 click(expected); click("Open","push button")
-            elif scenario == "owner-close": close_owner()
+            elif scenario == "owner-close":
+                await_value(lambda:lookup(chooser,"dialog"),"native chooser before application close")
+                receipt["inputs"].append(dict(lifecycle="Window.close",transport="stdin-eof"))
+                app.stdin.close()
             elif scenario not in ["owner-dispose","cancel-request"]:
                 key("ctrl+d"); key("Escape")
             await_value(lambda:seen("result",2 if scenario=="reopen" else 1),"file result")
@@ -145,6 +149,7 @@ def drive(binary, destination, backend, scenario):
                 close_owner()
             receipt["exit_code"] = app.wait(timeout=15)
         finally:
+            if app.stdin and not app.stdin.closed: app.stdin.close()
             receipt["events"] = events()
             (destination/(scenario+"-receipt.json")).write_text(json.dumps(receipt,indent=2))
     validate(receipt)

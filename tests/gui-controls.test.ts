@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
+import { PassThrough } from "node:stream";
 import {
     guiManagedSource,
     guiWrapper,
@@ -1712,6 +1713,92 @@ w.dispose();`;
         },
     );
 }
+
+for (const [fixture, requestCode, resultCode, progressDelay] of [
+    ["confirmation", 19, 21, 100],
+    ["file-choice", 21, 22, 250],
+] as const)
+    test(`GUI hosted ${fixture} owner close waits for its lifecycle signal and late cancellation`, async () => {
+        const m = managed(),
+            stdin = new PassThrough(),
+            timers = new Map<number, () => any>(),
+            events: any[] = [];
+        const { window, invoker } = runInNewContext(
+            readFileSync(`tests/fixtures/gui/${fixture}.mjs`, "utf8").replace(
+                /^import .*;\r?\n/gm,
+                "",
+            ) + "\n;({window, invoker});",
+            {
+                Window: m.Window,
+                Element: m.Element,
+                process: {
+                    argv: ["nona", "fixture", "owner-close", "/tmp"],
+                    pid: 42,
+                    stdin,
+                },
+                // Only the /proc progress read and application timers are isolated.
+                readFile: async () => new Uint8Array([1]),
+                setTimeout(callback: () => any, delay: number) {
+                    timers.set(delay, callback);
+                    return delay;
+                },
+                clearTimeout: (delay: number) => timers.delete(delay),
+                console: {
+                    log: (line: string) => events.push(JSON.parse(line)),
+                },
+            },
+        );
+        try {
+            m.events.push({ code: 4, id: invoker.id });
+            m.drain();
+            const request = m.calls.find(
+                (p: Uint32Array) => p[0] === requestCode,
+            )![15];
+            await timers.get(progressDelay)!();
+            assert.ok(events.some((event) => event.type === "progress"));
+            assert.ok(
+                window._session,
+                "owner stays open until the driver signal",
+            );
+            assert.ok(!events.some((event) => event.type === "result"));
+            await new Promise<void>((resolve) => {
+                stdin.once("end", resolve);
+                stdin.end();
+            });
+            assert.ok(
+                window._session === null,
+                "EOF calls the real Window.close()",
+            );
+            assert.equal(events.at(-1).type, "owner-close");
+            assert.equal(events.at(-1).source, "application");
+            assert.equal(
+                m.poller.total(),
+                1,
+                "retain the pending native completion",
+            );
+            assert.ok(!events.some((event) => event.type === "result"));
+            m.events.push({
+                code: resultCode,
+                request,
+                value: 1,
+                text: "/tmp/stale.png",
+            });
+            m.drain();
+            // Drain the fixture's cross-realm async continuation after delivery.
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            const result = events.find((event) => event.type === "result");
+            assert.ok(result, JSON.stringify(events));
+            if (fixture === "confirmation") {
+                assert.equal(result.result, "cancel");
+                assert.equal(result.actions, 0);
+            } else assert.equal(result.path, null);
+            assert.equal(events.at(-1).type, "done");
+            assert.equal(m.poller.total(), 0);
+        } finally {
+            stdin.destroy();
+            window.dispose();
+        }
+    });
 
 test("GUI confirmation validates text, rejects overlaps and arbitrates choosers", async () => {
     const m = managed(),

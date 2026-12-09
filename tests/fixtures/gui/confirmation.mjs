@@ -84,6 +84,15 @@ invoker.on("activate", async () => {
     if (scenario === "owner-close" || scenario === "owner-dispose") finish();
 });
 window.setRoot(root).open();
+if (scenario === "owner-close") {
+    // The driver sends EOF only after observing and exercising the native alert.
+    // GTK suppresses compositor delete events for an owner with a modal grab.
+    process.stdin.once("end", () => {
+        window.close();
+        trace("owner-close", { source: "application" });
+    });
+    process.stdin.resume();
+}
 trace("ready", { scenario, surface: window.inspectSurface() });
 const deadline = setTimeout(() => {
     trace("deadline");

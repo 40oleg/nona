@@ -12,6 +12,7 @@ def receipt(scenario="matching",backend="x11",scale=1,gc=False):
         if scenario=="reopen" and request==1: events += [dict(type="reopened",surface=dict(session=2))]
         action={"detached":"invoker-detached","cancel-request":"cancel-request","owner-close":"owner-close","owner-dispose":"owner-dispose"}.get(scenario)
         if action: events += [dict(type=action)]
+        if action == "owner-close": events[-1]["source"] = "application"
         events += [dict(type="result",request=request,path=None if scenario=="reopen" and request==1 else selected)]
     events += [dict(type="done")]
     visible,hidden=[],[]
@@ -28,6 +29,16 @@ def receipt(scenario="matching",backend="x11",scale=1,gc=False):
 
 
 class FileChoiceReceipts(unittest.TestCase):
+    def test_pending_owner_close_requires_application_close_after_progress(self):
+        for source in [None, "compositor"]:
+            changed = receipt("owner-close")
+            next(e for e in changed["events"] if e["type"] == "owner-close")["source"] = source
+            with self.assertRaisesRegex(AssertionError, "application close"): validate(changed)
+        changed = receipt("owner-close")
+        next(e for e in changed["events"] if e["type"] == "owner-close")["seq"] = 2.5
+        changed["events"].sort(key=lambda e: e["seq"])
+        with self.assertRaisesRegex(AssertionError, "application close"): validate(changed)
+
     def test_reject_wrong_compiler_gc_row(self):
         for gc in [False,True]:
             changed=receipt(gc=gc);changed["compiler"]["gcStress"]=not gc

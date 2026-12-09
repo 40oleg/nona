@@ -1,7 +1,8 @@
 """Real GTK alert acceptance on private hosted X11/Wayland desktops.
 
-Only physical XTest/libweston seat input is sent. No JS handler or accessibility
+Confirmation actions use physical XTest/libweston seat input. No JS handler or accessibility
 DoAction invokes a destructive action. Failures retain partial event/input logs.
+Pending-owner close uses stdin EOF to request application-owned Window.close().
 """
 import hashlib
 import json
@@ -53,7 +54,7 @@ def drive(binary, destination, backend, scenario):
         result = subprocess.run(["xdotool", "search", "--onlyvisible", "--all", "--pid", str(app.pid), "--name", "^" + title + "$"], capture_output=True, text=True, timeout=3)
         return result.stdout.splitlines()[0] if result.returncode == 0 else None
     with event_path.open("w") as stdout, (destination / (scenario + ".stderr.txt")).open("w") as stderr, \
-         owned([binary, scenario], stdout=stdout, stderr=stderr) as app:
+         owned([binary, scenario], stdin=subprocess.PIPE if scenario == "owner-close" else subprocess.DEVNULL, stdout=stdout, stderr=stderr) as app:
         receipt["pid"] = app.pid
         try:
             await_value(lambda: seen("ready"), "ready production ELF", 35)
@@ -85,8 +86,10 @@ def drive(binary, destination, backend, scenario):
             if scenario in ["detached", "disposed", "disabled", "reattached"]:
                 await_value(lambda: seen("invoker-changed"), "changed invoker")
             if scenario == "owner-close":
-                if backend == "x11": run(["wmctrl", "-ic", hex(int(wid))])
-                else: weston("close-title " + title)
+                # GTK's modal grab filters owner compositor delete events.
+                # Signal the application only after native modality and progress.
+                receipt["inputs"].append(dict(lifecycle="Window.close", transport="stdin-eof"))
+                app.stdin.close()
             elif scenario != "owner-dispose":
                 if scenario == "accept":
                     for _ in range(3):
@@ -113,6 +116,7 @@ def drive(binary, destination, backend, scenario):
                 else: weston("close-title " + title)
             receipt["exit_code"] = app.wait(timeout=15)
         finally:
+            if app.stdin and not app.stdin.closed: app.stdin.close()
             receipt["events"] = events()
             (destination / (scenario + "-receipt.json")).write_text(json.dumps(receipt, indent=2))
     validate(receipt)

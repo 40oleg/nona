@@ -32,6 +32,8 @@ def validate(receipt):
     action = {"detached":"invoker-detached", "cancel-request":"cancel-request", "owner-close":"owner-close", "owner-dispose":"owner-dispose"}.get(receipt["scenario"])
     if action:
         assert any(e["type"] == action and invoked[0]["seq"] < e["seq"] < results[0]["seq"] for e in events), "missing lifecycle action"
+    if receipt["scenario"] == "owner-close":
+        assert any(e["type"] == "owner-close" and e.get("source") == "application" and progress["seq"] < e["seq"] < results[0]["seq"] for e in events), "missing application close after modal progress"
     if receipt["scenario"] in ["matching","unicode","switch","mime"]:
         assert receipt["visible"][0] == ["match.png", "猫 café.png"] and receipt["hidden"][0] == ["model.gguf", "note.txt"], "initial filter"
     if receipt["scenario"] in ["switch","mime"]:
