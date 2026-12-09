@@ -109,6 +109,17 @@ function string(value) {
 }
 export function unicodeText(value) {
     string(value);
+    // Large UTF-16 inputs use the native UTF-8 encoder and decoder. A round
+    // trip changes a lone surrogate but preserves literal U+FFFD and U+FEFF.
+    if (value.length > 4096) {
+        const bytes = new TextEncoder().encode(value);
+        if (
+            new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) !==
+            value
+        )
+            throw new TypeError("GUI text must be well-formed Unicode");
+        return value;
+    }
     for (let i = 0; i < value.length; i++) {
         const code = value.charCodeAt(i);
         if (code >= 0xd800 && code <= 0xdbff) {

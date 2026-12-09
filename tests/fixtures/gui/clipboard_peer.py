@@ -30,6 +30,13 @@ def activate(application):
     scroller.set_child(view)
     window.set_child(scroller)
     window.present()
+    clipboard = Gdk.Display.get_default().get_clipboard()
+
+    def offer_read(source, result):
+        try:
+            emit("offer", local=source.is_local(), text=source.read_text_finish(result))
+        except GLib.Error as error:
+            emit("offer", local=source.is_local(), error=error.message)
 
     def command(source, condition):
         if condition & GLib.IO_HUP:
@@ -41,8 +48,13 @@ def activate(application):
             return False
         message = json.loads(line)
         if "clipboard" in message:
-            Gdk.Display.get_default().get_clipboard().set(message["clipboard"])
+            clipboard.set(message["clipboard"])
             emit("clipboard", text=message["clipboard"])
+        elif message == {"readOffer": True}:
+            if clipboard.is_local():
+                emit("offer", local=True)
+            else:
+                clipboard.read_text_async(None, offer_read)
         else:
             raise ValueError("unknown peer command")
         return True

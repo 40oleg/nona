@@ -226,15 +226,10 @@ p[14]=1;raw[64]=255;raw[65]=0;if(globalThis.guiNative(p)!==-2)throw Error('nativ
 p[14]=0;raw[64]=0;p[9]=rev;if(globalThis.guiNative(p)!==-2)throw Error('native revision validation');
 const short=new Uint32Array(160);short[0]=16;short[1]=w._session.slot;short[2]=w._session.generation;short[10]=v.id;short[11]=state(v).epoch;
 short[11]++;if(globalThis.guiNative(short)>=0)throw Error('native epoch validation');
-${
-    stress
-        ? ""
-        : `
 v.appendText('界'.repeat(65532));if(v.properties.text.length!==65535||v.getSelection().text!=='🐈界')throw Error('capacity/supplementary');
 const sets=globalThis.guiTextStat(32);let failed=false;try{v.appendText('x');}catch(e){failed=true;}if(!failed||globalThis.guiTextStat(32)!==sets)throw Error('capacity rejection');
 v.appendText('🐈',{trimStart:2});if(v.properties.text.length!==65535)throw Error('capacity after trim');
-globalThis.guiTextFlush();`
-}
+globalThis.guiTextFlush();
 w.writeClipboardText('first');w.writeClipboardText('https://example.invalid/Ж/🐈\\n');
 v.getSelection();w.close();globalThis.guiTextClipboardCheck();
 if(globalThis.guiTextStat(64)!==2)throw Error('clipboard replacement');

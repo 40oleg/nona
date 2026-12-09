@@ -214,6 +214,29 @@ class Driver:
         self.activate(self.peer.pid, PEER_TITLE)
         self.state("Clipboard peer")
 
+    def wait_for_peer_offer(self, value):
+        # Weston ownership and Gtk focus can both precede GDK consuming the
+        # receiving client's new data offer. Leave the physical paste intact.
+        seen = len(json_lines(self.peer_path))
+        pending = False
+
+        def received():
+            nonlocal seen, pending
+            events = json_lines(self.peer_path)
+            for event in events[seen:]:
+                if event["type"] == "offer" and event["pid"] == self.peer.pid:
+                    pending = False
+                    if event.get("local") is False and event.get("text") == value:
+                        return True
+            seen = len(events)
+            if not pending:
+                self.peer.stdin.write('{"readOffer":true}\n')
+                self.peer.stdin.flush()
+                pending = True
+            return False
+
+        self.observe(received, "matching remote offer in GTK clipboard peer")
+
     def copy_to_peer(self, value):
         def clipboard_owner():
             return json.loads(shared.weston("clipboard-owner").removeprefix("ok "))
@@ -227,6 +250,8 @@ class Driver:
                 return current["pid"] == self.app.pid and current["serial"] != before["serial"]
             self.observe(owned, "Wayland source clipboard ownership")
         self.focus_peer()
+        if before is not None:
+            self.wait_for_peer_offer(value)
         self.key("ctrl", "a", peer=True)
         self.key("ctrl", "v", peer=True)
         self.expected["Clipboard peer"] = value
@@ -394,6 +419,8 @@ class Driver:
             self.pointer("Copy URL", "push button")
             self.event("clipboard", text=URL)
             self.focus_peer()
+            if self.args.backend == "wayland":
+                self.wait_for_peer_offer(URL)
             self.key("ctrl", "a", peer=True); self.key("ctrl", "v", peer=True)
             self.expected["Clipboard peer"] = URL
             receipt["external"] = self.state("Clipboard peer")

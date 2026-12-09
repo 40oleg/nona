@@ -207,6 +207,7 @@ class MultilineGeometry(unittest.TestCase):
         calls = []
         driver.key = lambda *keys, **kwargs: calls.append(("key", keys))
         driver.activate = lambda pid, title: calls.append(("activate", pid))
+        driver.wait_for_peer_offer = lambda value: calls.append(("offer", value))
         owners = iter([(102, 11), (102, 11), (101, 12)])
         def selection(command):
             self.assertEqual(command, "clipboard-owner")
@@ -219,6 +220,30 @@ class MultilineGeometry(unittest.TestCase):
             ("owner", 102, 11), ("key", ("ctrl", "c")), ("owner", 102, 11),
             ("owner", 101, 12), ("activate", 102),
         ])
+        self.assertEqual(calls[5:8], [
+            ("offer", "Ж🐈"), ("key", ("ctrl", "a")), ("key", ("ctrl", "v")),
+        ])
+
+    def test_peer_offer_rejects_local_or_stale_data_before_exact_remote_text(self):
+        driver = Driver.__new__(Driver)
+        driver.app = SimpleNamespace(poll=lambda: None)
+        driver.peer_path, driver.errors = None, []
+        events = [dict(type="offer", pid=102, local=False, text="Ж🐈")]
+        responses = iter([
+            dict(type="offer", pid=102, local=True, text="Ж🐈"),
+            dict(type="offer", pid=102, local=False, text="old"),
+            dict(type="offer", pid=102, local=False, text="Ж🐈"),
+        ])
+        commands = []
+
+        def write(command):
+            commands.append(command)
+            events.append(next(responses))
+
+        driver.peer = SimpleNamespace(pid=102, stdin=SimpleNamespace(write=write, flush=lambda: None))
+        with patch("multiline_desktop.json_lines", return_value=events):
+            driver.wait_for_peer_offer("Ж🐈")
+        self.assertEqual(commands, ['{"readOffer":true}\n'] * 3)
 
     def test_paste_commits_with_native_caret_before_newline_input(self):
         driver = Driver.__new__(Driver)
