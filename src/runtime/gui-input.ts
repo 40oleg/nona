@@ -2,6 +2,7 @@ import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler } from "../backend/machine/context.js";
 import { guiSystemCall } from "./gui-abi.js";
 import { renderCall as call } from "./gui-render-api.js";
+import { guiPointer, guiPointerCalls } from "./gui-pointer.js";
 
 // All storage is native, process owned. No managed Value crosses a callback.
 export const GuiControl = {
@@ -60,6 +61,7 @@ const narrow = (a: Assembler) => {
     a.shr("rax", 32);
 };
 export const guiInputCalls: [string, string, string][] = [
+    ...guiPointerCalls,
     ...[
         ["gtk_overlay_new", ""],
         ["gtk_overlay_set_child", "pp"],
@@ -136,6 +138,7 @@ export const guiInputCalls: [string, string, string][] = [
 export function guiInput(b: RuntimeBuilder): void {
     for (const [lib, name, sig] of guiInputCalls)
         guiSystemCall(b, lib, name, sig);
+    guiPointer(b);
     b.data(
         "gui.input.controls",
         new Uint8Array(32 * guiControlSlots * C.size),
@@ -359,7 +362,7 @@ function inspectControl(b: RuntimeBuilder) {
 function inputQueue(b: RuntimeBuilder) {
     // RCX=control, RDX=code. Reserve before copying any transient text. A full
     // queue drops the newest event and increments an out-of-band overflow count.
-    b.fn("gui.input.reserve", 8, (a) => {
+    b.fn("gui.input.reserve", 40, (a) => {
         const no = a.unique("no"),
             full = a.unique("full"),
             done = a.unique("done");
@@ -413,6 +416,10 @@ function inputQueue(b: RuntimeBuilder) {
         a.load("rax", { base: "r11", disp: 96 });
         a.add("rax", 1);
         a.store({ base: "r11", disp: 96 }, "rax");
+        // Overflow is a native cancellation boundary, independent of whether
+        // JS ever receives a pointer release or the overflow notification.
+        a.mov("rcx", "r11");
+        a.call("gui.pointer.clear");
         a.label(no);
         a.mov("rax", 0);
         a.label(done);
@@ -822,6 +829,8 @@ function inputControls(b: RuntimeBuilder) {
         a.load("r10", slot(48));
         a.load("rcx", f(0));
         call(a, "gtk_widget_add_controller", ["rcx", slot(64)]);
+        a.load("rcx", slot(48));
+        a.call("gui.pointer.initialize");
     });
     b.fn("gui.input.remove", 88, (a) => {
         a.store(slot(48), "rcx");
@@ -869,6 +878,8 @@ function inputControls(b: RuntimeBuilder) {
     });
     b.fn("gui.input.destroy", 88, (a) => {
         a.store(slot(48), "rcx");
+        a.call("gui.pointer.destroy");
+        a.load("rcx", slot(48));
         a.load("rax", { base: "rcx", disp: 112 });
         a.store(slot(56), "rax");
         a.mov("rax", guiControlSlots);
@@ -984,6 +995,8 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.load("rax", f(0), 32);
         a.cmp("rax", 10);
         a.jcc("b", next);
+        a.cmp("rax", 12);
+        a.jcc("a", next);
         a.load("rax", slot(80));
         a.cmp("rax", 128);
         a.jcc("ae", failed);

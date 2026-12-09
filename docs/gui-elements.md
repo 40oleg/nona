@@ -662,6 +662,107 @@ remain on the main runtime thread and perform no managed allocation. Future
 helpers retaining Values across allocation must use the documented
 [runtime rooting rules](runtime-memory.md).
 
+## Scene pointer routing and capture
+
+Non-native elements (`row`, `column`, `stack`, `text`, `image`, `drawing`) accept
+`pointerEvents` and `dragCapture`, both boolean and false by default.
+`dragCapture: true` requires `pointerEvents: true`; disabling eligibility must
+also disable capture in the same patch. These properties reject on native
+controls, which keep their existing GTK input behavior. Listener registration
+does not change eligibility and may precede attachment or enabling input.
+
+```js
+const splitter = new Element("drawing", {
+    width: 8,
+    height: "fill",
+    pointerEvents: true,
+    dragCapture: true,
+});
+let startX = 0;
+splitter.on("pointerdown", (event) => {
+    startX = event.x;
+});
+splitter.on("pointermove", (event) => {
+    if (event.modifiers & 256) console.log("drag delta", event.x - startX);
+});
+splitter.on("pointerup", (event) => console.log("released", event.x));
+```
+
+Scene subscriptions support `pointerdown`, `pointerup`, `pointermove`,
+`pointerenter` and `pointerleave`. Each detail owns `{ type, target, x, y,
+button, modifiers }`; the listener receiver is `target`. Scene `x`/`y` are
+window-content logical coordinates, shared with retained `bounds`, after
+ancestor scroll offsets. They are not element-local or device pixels and are
+not multiplied by the scale factor. Coordinates may be fractional or outside
+the window during a captured drag; transport rounds them to float32, as for
+native control pointer records. `button` is the GDK button number on press/up
+(1 primary, 2 middle, 3 secondary), otherwise zero. `modifiers` is the native
+GDK modifier mask at that input: Shift 1, Control 4, Alt 8, button 1 held 256,
+with other GDK bits preserved. Press/release masks describe the state reported
+by GDK, rather than a JavaScript-maintained pressed-button state.
+
+Layout supplies rectangular border-box hit regions intersected with the window
+and every ancestor clip/scroll viewport. Empty regions cannot be hit. Radius,
+transparent paint, drawing paths and image alpha do not alter hit testing.
+The last eligible element in scene paint order wins, including an eligible
+descendant over its ancestor; ineligible elements do not intercept input.
+Native-control clipping viewports take precedence over every scene element,
+including an eligible ancestor of a native control and disabled controls.
+Events target one element with no bubbling to ancestors.
+
+On uncaptured input, a target change queues old `pointerleave`, then new
+`pointerenter`, then the press, release or motion record. A native surface
+enter/leave updates these boundaries without an extra motion record. On press,
+the target's declarative `dragCapture` policy takes effect **during native
+dispatch**, before queueing the press or running any JavaScript. Subsequent
+motion, additional button presses and releases target that attachment across
+element bounds, clipped areas and native-control regions. Hover stays on the
+captured attachment until the initiating button is released. Release queues
+`pointerup`, clears capture, then queues leave/enter for the actual hit target.
+Releasing a different button does not end the initiating drag. There is one
+mouse-pointer capture per window; windows keep independent routing state.
+This is pointer dragging, not native file drag-and-drop or multi-touch support.
+
+Capture and hover clear synchronously on a broken GDK grab, `Window.hide()`,
+native unmap, close request, close or disposal. A successful detach, subtree
+disposal or eligibility removal retires the corresponding routing identity;
+turning off `dragCapture` clears that element's capture. Cancellation does not
+synthesize `pointerup` or promise a final boundary event. An application must
+not rely on receiving a release after cancellation. Queue overflow also clears
+capture before returning from native dispatch, even when the release record
+cannot fit. Existing `{ type: "overflow", dropped }` window notifications report
+lost input. Capturing again requires another press.
+
+The native renderer copies validated hit records into bounded native storage,
+stages them beside the candidate recording and controls, and publishes all
+three in the same successful synchronous scene transaction. At most 4096 scene
+regions and 128 native-overlay regions are retained per window; scene hit
+records share the existing 16384-command/8 MiB packet limits. Allocation,
+recording, asset or control-preparation failure preserves the old paint, hit
+table, attachments and capture. Detach/re-attach increments the attachment
+generation; window reopen increments the session generation. Deferred records
+are revalidated at delivery, so an earlier listener can detach/dispose/reopen
+without later stale records reaching a replacement attachment. Property-only
+commits keep a surviving attachment's capture, even when its geometry moves.
+
+JavaScript listeners run later through the bounded input FIFO; return values
+cannot change targeting, capture, GTK propagation or default actions. The
+window-level [GTK capture-phase controller](https://docs.gtk.org/gtk4/input-handling.html#event-propagation)
+consumes routed scene input, including captured input above native controls;
+uncaptured native-control input propagates normally. Existing native controls
+retain control-local pointer coordinates and keyboard/IME behavior. Scene
+pointer eligibility supplies no focus, Tab traversal, activation semantics or
+accessibility peer; those are subsequent parts of #695.
+
+Retained text-only paint updates preserve the committed hit table. Pointer
+scenes use full layout for geometry/scroll changes so clipping and hit regions
+cannot lag behind paint. This does not change the optimized reflow/scroll paths
+for scenes without pointer regions. [Pointer tests](../tests/gui-pointer.test.ts)
+exercise the managed contract and production native routing/queue/callback
+machine code in both compiler GC modes with GTK service doubles. These CPU
+probes are not real desktop, compositor or AT-SPI acceptance; the desktop and
+accessibility validation belongs to the later #695 steps.
+
 ## Native controls and input
 
 ```js
@@ -717,7 +818,8 @@ so replacing an entire tree at the public limit does not exhaust staging.
 
 `element.on(type, listener)` returns an idempotent unsubscribe function. Events
 are `activate`, `input`, `change`, `focus`, `blur`, `keydown`, `keyup`,
-`pointerdown`, `pointerup`. Only native controls accept these subscriptions.
+`pointerdown`, `pointerup`. Native controls accept these subscriptions; scene
+pointer subscriptions follow the [scene pointer contract](#scene-pointer-routing-and-capture).
 The receiver and `event.target` are the element. `input` supplies `text`,
 `change` supplies `checked`, key events supply a GDK `keyval` and `modifiers`,
 pointer events supply `button`, control-local logical `x`/`y` and `modifiers`.

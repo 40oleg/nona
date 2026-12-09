@@ -181,13 +181,15 @@ export function guiHelpers(): RuntimeBuilder {
         a.mov("rax", 0);
     });
 
-    b.fn("gui.recordClose", 8, (a) => {
+    b.fn("gui.recordClose", 40, (a) => {
         const done = a.unique("done");
         a.load("rax", { base: "rdx", disp: R.window });
         a.cmp("rax", "rcx");
         a.jcc("ne", done);
         a.mov("rax", 1);
         a.store({ base: "rdx", disp: R.close }, "rax");
+        a.mov("rcx", "rdx");
+        a.call("gui.pointer.clear");
         a.label(done);
         a.mov("rax", 1); // inhibit GTK default destruction; defer to the poller
     });
@@ -376,6 +378,7 @@ export function guiHelpers(): RuntimeBuilder {
             poll = a.unique("poll"),
             destroy = a.unique("destroy"),
             present = a.unique("present"),
+            hide = a.unique("hide"),
             resize = a.unique("resize"),
             scene = a.unique("scene");
         a.jcc("ne", wrongThread);
@@ -429,6 +432,7 @@ export function guiHelpers(): RuntimeBuilder {
             [11, inspect],
             [13, inspectControl],
             [15, inspectControl],
+            [16, hide],
         ] as const) {
             a.cmp("rax", op);
             a.jcc("e", label);
@@ -530,6 +534,10 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("r10", slot(80));
         a.load("rcx", field(R.window));
         api(a, "gtk_window_present");
+        a.jmp(success);
+        a.label(hide);
+        a.load("rcx", slot(80));
+        a.call("gui.pointer.hide");
         a.jmp(success);
         const validSize = (a: Assembler) => {
             a.load("r10", slot(72));

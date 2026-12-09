@@ -15,6 +15,7 @@
                 "gui-first-settings",
                 "gui-input-trace",
                 "gui-packet",
+                "gui-pointer",
                 "gui-poll-bookkeeping",
                 "gui-service-cost",
                 "gui-service-trace",

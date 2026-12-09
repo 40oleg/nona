@@ -42,6 +42,9 @@ export function scenePacket(result, session) {
     const assets = { executable: null };
     serviceScene();
     for (const c of result.controls || []) result.commands.push(c);
+    for (const c of result.pointers || []) result.commands.push(c);
+    if (result.commands.length > 16384)
+        throw new RangeError("GUI scene command capacity exceeded");
     const recordsEnd = 640 + result.commands.length * 128;
     let bytes = recordsEnd;
     const strings = [],
@@ -217,6 +220,7 @@ export function scenePacket(result, session) {
             bounds: result.bounds,
             executable: assets.executable,
             controlCount: (result.controls || []).length,
+            pointerCount: (result.pointers || []).length,
             stringRanges,
             bytes,
         },
@@ -440,6 +444,7 @@ export function createSceneWriter(
         if (result.controls !== result.controlBounds)
             for (const c of result.controls || [])
                 push(c.op, c.args, c.text, c.family, c.font);
+        for (const c of result.pointers || []) push(c.op, c.args);
         const recordsEnd = 640 + count * 128,
             bytes = recordsEnd + used;
         if (bytes > 8388608) throw fullSceneLimit;
@@ -476,6 +481,7 @@ export function createSceneWriter(
                 bounds: result.bounds,
                 executable: assets.executable,
                 controlCount: (result.controls || []).length,
+                pointerCount: (result.pointers || []).length,
                 stringRanges,
                 bytes,
             },
@@ -650,6 +656,7 @@ export function reflowScenePacket(result, retained, previous, session) {
 // every control record stay byte-identical. Each translated leaf gets its full
 // paint range, new logical bounds and effective clip, including offscreen leaves.
 export function scrollScenePacket(result, previous, element, props) {
+    if (result.pointerCount) return null;
     const region = result.scrollRecords.get(element);
     if (!region) return null;
     serviceScene();

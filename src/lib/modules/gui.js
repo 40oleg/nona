@@ -7,7 +7,11 @@ import {
     invalidateLayout,
     deliverElementEvent,
 } from "nona:internal/gui-elements";
-import { scene, publishBounds } from "nona:internal/gui-layout";
+import {
+    scene,
+    publishBounds,
+    scenePointerBounds,
+} from "nona:internal/gui-layout";
 import {
     scenePacket,
     createSceneWriter,
@@ -179,8 +183,14 @@ function captureEvent() {
                   )
                 : "",
         // reserve() zeros coordinates; only pointer callbacks write them.
-        x: code === 11 || code === 13 ? scratchView.getFloat32(28, true) : 0,
-        y: code === 11 || code === 13 ? scratchView.getFloat32(32, true) : 0,
+        x:
+            code === 11 || code === 13 || (code >= 16 && code <= 18)
+                ? scratchView.getFloat32(28, true)
+                : 0,
+        y:
+            code === 11 || code === 13 || (code >= 16 && code <= 18)
+                ? scratchView.getFloat32(32, true)
+                : 0,
     };
 }
 function deliverEvent(event) {
@@ -236,10 +246,18 @@ function deliverEvent(event) {
         deliverElementEvent(element, inputTypes[code - 4], event, s);
         return;
     }
-    if (code === 13) {
+    if (code === 13 || (code >= 16 && code <= 18)) {
         const target = window._attached.get(event.id);
         if (target && target.epoch === event.epoch && !target.element.disposed)
-            deliverElementEvent(target.element, "pointerup", event);
+            deliverElementEvent(
+                target.element,
+                code === 13
+                    ? "pointerup"
+                    : ["pointermove", "pointerenter", "pointerleave"][
+                          code - 16
+                      ],
+                event,
+            );
         return;
     }
     if (code === 14) {
@@ -472,11 +490,7 @@ export class Window {
                     p = s.props;
                 const kind =
                     s.kind === "button" ? 0 : s.kind === "entry" ? 1 : 2;
-                if (
-                    attached.size >= 128 ||
-                    s.id > 2147483647 ||
-                    s.revision > 2147483647
-                )
+                if (i >= 128 || s.id > 2147483647 || s.revision > 2147483647)
                     throw new RangeError("GUI control capacity exceeded");
                 const old = this._attached.get(s.id),
                     epoch = old ? old.epoch : s.epoch + 1;
@@ -548,6 +562,33 @@ export class Window {
                         font: "",
                     });
             }
+        const pointers = scenePointerBounds(result);
+        result.pointers = [];
+        for (const region of pointers) {
+            const s = region.state,
+                old = this._attached.get(s.id),
+                epoch = old ? old.epoch : s.epoch + 1;
+            if (s.id > 2147483647 || epoch > 2147483647)
+                throw new RangeError("GUI pointer generations exhausted");
+            attached.set(s.id, {
+                element: region.element,
+                epoch,
+                props: s.props,
+            });
+            const c = region.clip;
+            result.pointers.push({
+                op: 13,
+                args: [
+                    s.id,
+                    epoch,
+                    c.x,
+                    c.y,
+                    c.width,
+                    c.height,
+                    s.props.dragCapture ? 1 : 0,
+                ],
+            });
+        }
         let candidate =
             result.packet &&
             reflowScenePacket(
@@ -567,6 +608,8 @@ export class Window {
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         publishBounds(result);
+        for (const region of pointers)
+            region.state.epoch = attached.get(region.state.id).epoch;
         if (!prepared)
             for (let i = 0; i < result.controlBounds.length; i++) {
                 const s = result.controlBounds[i].control;
@@ -770,6 +813,12 @@ export class Window {
     show() {
         this._requireOpen();
         command(4, this._session);
+        call();
+        return this;
+    }
+    hide() {
+        this._requireOpen();
+        command(16, this._session);
         call();
         return this;
     }

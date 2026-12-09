@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add opt-in scene pointer events, clipped hit testing, native drag capture and
+  `Window.hide()` to `nona:gui`, preserving transactional scene replacement and
+  native-control overlay precedence
+  ([#695](https://github.com/40oleg/nona/issues/695), pointer-routing step).
+
 ## v0.37.0 — 2026-12-03
 
 - Discard stale socket inactivity events when I/O renews a deadline or a

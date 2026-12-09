@@ -696,6 +696,9 @@ export function scene(
     previous = null,
     writer = null,
 ) {
+    // Pointer regions are rebuilt from the same complete layout as their paint.
+    // Existing geometry-only certificates describe draw/control records only.
+    if (retained && retained.pointerCount) return null;
     if (retained && retained.layoutPlan) {
         const result = plannedScene(root, width, height, retained, previous);
         if (result) return result;
@@ -1294,6 +1297,27 @@ export function publishBounds(result) {
         const b = result.bounds[i];
         state(b.element).bounds = b;
     }
+}
+// Preorder is paint order: a later sibling or eligible descendant wins. Bounds
+// are candidate-owned; inherited clipping includes scrolling ancestor viewports.
+export function scenePointerBounds(result) {
+    const regions = [];
+    for (const frame of result.bounds) {
+        const s = state(frame.element);
+        if (!s.props.pointerEvents) continue;
+        regions.push({
+            element: frame.element,
+            state: s,
+            clip: sceneClip(
+                frame.inheritedClip,
+                frame.x,
+                frame.y,
+                frame.width,
+                frame.height,
+            ),
+        });
+    }
+    return regions;
 }
 // Cover a logical rectangle with integer device pixels, including negative origins.
 export function deviceBounds(bounds, scale) {

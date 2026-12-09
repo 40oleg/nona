@@ -27,6 +27,9 @@ const elementEvents = [
     "keyup",
     "pointerdown",
     "pointerup",
+    "pointermove",
+    "pointerenter",
+    "pointerleave",
 ];
 const numeric = [
     "x",
@@ -78,6 +81,8 @@ const defaultProperties = Object.freeze({
     checked: false,
     enabled: true,
     accessibleName: "",
+    pointerEvents: false,
+    dragCapture: false,
 });
 function finite(value, min = 0, max = 1048576) {
     if (
@@ -227,6 +232,12 @@ function properties(kind, input, previous, keys) {
             )
                 throw new TypeError("Invalid GUI control state");
             out[key] = value;
+        } else if (key === "pointerEvents" || key === "dragCapture") {
+            if (controlRoles[kind] || typeof value !== "boolean")
+                throw new TypeError(
+                    "Scene pointer properties require a boolean and a non-native element",
+                );
+            out[key] = value;
         } else if (["color", "background", "borderColor"].includes(key))
             out[key] = color(value);
         else if (key === "padding") {
@@ -284,6 +295,8 @@ function properties(kind, input, previous, keys) {
         out.lineHeight <= 0
     )
         throw new RangeError("Inconsistent GUI sizing constraints");
+    if (out.dragCapture && !out.pointerEvents)
+        throw new TypeError("GUI drag capture requires pointerEvents");
     if (kind === "entry" && Array.from(out.text).length > 1024)
         throw new RangeError("GUI entry text exceeds 1024 Unicode characters");
     // Constructor state and updated text stay private until the properties
@@ -305,27 +318,26 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
     // but need neither a public detail object nor a listener snapshot.
     const listeners = s.listeners.get(type);
     if (!listeners || listeners.size === 0) return;
-    const detail =
-        type === "pointerup"
-            ? {
-                  type,
-                  target: element,
-                  button: event.value,
-                  modifiers: event.modifiers,
-                  x: event.x,
-                  y: event.y,
-              }
-            : {
-                  type,
-                  target: element,
-                  text: event.text,
-                  checked: !!event.value,
-                  keyval: event.value,
-                  button: event.value,
-                  modifiers: event.modifiers,
-                  x: event.x,
-                  y: event.y,
-              };
+    const detail = type.startsWith("pointer")
+        ? {
+              type,
+              target: element,
+              button: event.value,
+              modifiers: event.modifiers,
+              x: event.x,
+              y: event.y,
+          }
+        : {
+              type,
+              target: element,
+              text: event.text,
+              checked: !!event.value,
+              keyval: event.value,
+              button: event.value,
+              modifiers: event.modifiers,
+              x: event.x,
+              y: event.y,
+          };
     if (listeners.size === 1) {
         // Returning after the captured listener excludes additions made by it.
         // No user code runs between selecting it and the call.
@@ -515,7 +527,11 @@ export class Element {
     on(type, listener) {
         const s = state(this);
         if (
-            !controlRoles[s.kind] ||
+            (!controlRoles[s.kind] && !type.startsWith("pointer")) ||
+            (controlRoles[s.kind] &&
+                ["pointermove", "pointerenter", "pointerleave"].includes(
+                    type,
+                )) ||
             !elementEvents.includes(type) ||
             typeof listener !== "function"
         )

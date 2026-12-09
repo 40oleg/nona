@@ -60,6 +60,7 @@ const window = new Window({
 window.open(); // creates and presents; returns this
 window.resize(800, 600); // requests a logical size, compositor decides final size
 // window.show();    // present an already open window
+// window.hide();    // unmap without closing; cancels scene pointer capture
 // window.close();   // silently destroy this session; may reopen
 // window.dispose(); // silently close and permanently reject open/updates
 ```
@@ -69,7 +70,10 @@ integers 1..16384, in GTK logical pixels. Defaults are Nona / 640 / 480.
 `onEvent` is an optional function. Invalid options throw before native work.
 `isOpen` reflects the managed session. Up to 32 simultaneous windows are
 supported, each independently owned. Opening an open/disposed instance throws.
-`show()` and `resize()` require an open instance. `close()` and `dispose()`
+`show()`, `hide()` and `resize()` require an open instance. Hiding keeps the
+session, tree and event-loop reference; `isOpen` stays true. `show()` presents
+the same session again. Hiding/unmap synchronously clears pointer capture and
+hover without synthesizing a release. `close()` and `dispose()`
 are idempotent. A failed creation disconnects handlers and destroys the
 partial window before releasing its slot; another open may be attempted.
 
@@ -110,6 +114,11 @@ IDs are stable; elements belong to their first window until disposal, including
 while detached. Closing retains the tree; window disposal releases all owned
 elements. See [native controls and input](gui-elements.md#native-controls-and-input)
 for editing, focus, accessibility and native propagation policies.
+Scene elements can opt into [pointer routing and drag capture](gui-elements.md#scene-pointer-routing-and-capture)
+with `pointerEvents: true` and `dragCapture: true`. Routing/capture decisions
+run synchronously during native dispatch, before deferred JavaScript listeners.
+Scene pointer support does not yet add keyboard focus or accessibility peers;
+the composite-control and scene-accessibility parts of #695 are separate work.
 
 The [retained API reference](gui-elements.md) specifies typed properties,
 layout and clipping rules, scale conversion, drawing commands, native storage,
