@@ -1,0 +1,491 @@
+"""Hosted-only GTK password contract probe, using a separate raw AT-SPI observer.
+
+Run only on an isolated GitHub-hosted Ubuntu 24.04 Xvfb + D-Bus session. A leak
+fails the job AFTER collecting the other surfaces, never as an expected failure.
+"""
+import json
+import os
+from pathlib import Path
+import selectors
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+from password_contract import ALTERNATE, CONTROL, SECRET, Evidence
+
+PREFIX = "org.a11y.atspi."
+PROPERTIES = "org.freedesktop.DBus.Properties"
+
+
+def pump():
+    while GLib.MainContext.default().iteration(False):
+        pass
+
+
+def wait(predicate, seconds=5):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        pump()
+        value = predicate()
+        if value:
+            return value
+        time.sleep(0.01)
+    raise TimeoutError("password probe observation deadline")
+
+
+class Application:
+    def __init__(self, evidence):
+        self.evidence = evidence
+        # Private, automatically deleted capture; raw diagnostics are checked in
+        # memory and only redacted evidence is included in the uploaded artifact.
+        self.errors = tempfile.TemporaryFile()
+        self.process = subprocess.Popen(
+            [sys.executable, "-B", str(Path(__file__).with_name("password_entry_fixture.py"))],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors,
+            env={**os.environ, "GTK_A11Y": "atspi", "GTK_IM_MODULE": "simple",
+                 "G_MESSAGES_DEBUG": "all"}, bufsize=0)
+        self.selector = selectors.DefaultSelector()
+        self.selector.register(self.process.stdout, selectors.EVENT_READ)
+
+    def receive(self):
+        wait(lambda: self.selector.select(0))
+        line = self.process.stdout.readline()
+        if not line:
+            raise RuntimeError("GTK fixture ended before its reply")
+        # GLib debug output can share stdout; observe it before discarding it.
+        while not line.startswith(b"{"):
+            self.evidence.observe("fixture-stdout-diagnostic", line.decode("utf-8", "replace"))
+            wait(lambda: self.selector.select(0))
+            line = self.process.stdout.readline()
+            if not line:
+                raise RuntimeError("GTK fixture ended in diagnostic output")
+        return json.loads(line)
+
+    def ask(self, op="state", name="secret", **kwargs):
+        self.process.stdin.write((json.dumps(dict(op=op, name=name, **kwargs)) + "\n").encode())
+        self.process.stdin.flush()
+        return self.receive()
+
+    def close(self):
+        try:
+            if self.process.poll() is None:
+                self.ask("quit")
+                self.process.wait(timeout=3)
+        finally:
+            if self.process.poll() is None:
+                self.process.kill()
+                self.process.wait(timeout=3)
+            self.errors.seek(0)
+            self.evidence.observe("fixture-stderr-diagnostics", self.errors.read().decode("utf-8", "replace"))
+            self.errors.close()
+            self.selector.close()
+            self.process.stdin.close()
+            self.process.stdout.close()
+            self.evidence.check("fixture-clean-exit", self.process.returncode == 0)
+
+
+class Observer:
+    def __init__(self, evidence, pid):
+        self.evidence, self.pid = evidence, pid
+        address = dbus.Interface(dbus.SessionBus().get_object("org.a11y.Bus", "/org/a11y/bus"),
+                                 "org.a11y.Bus").GetAddress(timeout=3)
+        self.bus = dbus.bus.BusConnection(str(address))
+        self.owner = None
+        self.events = []
+        self.secret_refs = set()
+        self.bus.add_signal_receiver(self.event, dbus_interface=PREFIX + "Event.Object",
+                                     path_keyword="path", sender_keyword="sender", member_keyword="member")
+        self.registry = ("org.a11y.atspi.Registry", "/org/a11y/atspi/registry")
+        self.call(self.registry, PREFIX + "Registry", "RegisterEvent", "object:text-changed",
+                  dbus.Array([], signature="s"), "")
+
+    def call(self, ref, interface, method, *args):
+        remote = self.bus.get_object(str(ref[0]), str(ref[1]), introspect=False)
+        result = remote.get_dbus_method(method, interface)(*args, timeout=1)
+        return self.evidence.observe(interface + "." + method, result)
+
+    def query(self, ref, interface, method, *args, text=False, character=False):
+        stage = str(ref[1]) + ":" + method
+        try:
+            raw = self.call(ref, PREFIX + interface, method, *args)
+        except dbus.DBusException as error:
+            self.evidence.observe(stage + ":error", str(error))
+            self.evidence.denied(stage, error.get_dbus_name())
+            return None
+        if text:
+            self.evidence.text(stage, raw[0] if isinstance(raw, tuple) else raw)
+        if character:
+            self.evidence.character(stage, raw)
+        return raw
+
+    def event(self, *args, path, sender, member):
+        if sender != self.owner:
+            return
+        self.evidence.observe("event:" + member, list(args))
+        self.events.append((str(path), str(member), args))
+        if member == "TextChanged" and path in self.secret_refs:
+            self.evidence.text("secret-event-payload", args[3])
+
+    def application(self):
+        root = ("org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root")
+        for ref in self.call(root, PREFIX + "Accessible", "GetChildren"):
+            pid = self.call(("org.freedesktop.DBus", "/org/freedesktop/DBus"),
+                            "org.freedesktop.DBus", "GetConnectionUnixProcessID", str(ref[0]))
+            if pid == self.pid:
+                self.owner = str(ref[0])
+                return tuple(ref)
+        return None
+
+    def tree(self, root):
+        pending, found = [(tuple(root), False)], {}
+        while pending:
+            ref, protected = pending.pop()
+            if ref in found:
+                raise RuntimeError("duplicate accessible subtree reference")
+            if len(found) >= 128 or str(ref[0]) != self.owner:
+                raise RuntimeError("incomplete or foreign accessible subtree")
+            props = self.call(ref, PROPERTIES, "GetAll", PREFIX + "Accessible")
+            interfaces = list(self.call(ref, PREFIX + "Accessible", "GetInterfaces"))
+            name = str(props["Name"])
+            protected = protected or name == "secret"
+            role = int(self.call(ref, PREFIX + "Accessible", "GetRole"))
+            attributes = self.call(ref, PREFIX + "Accessible", "GetAttributes")
+            relations = self.call(ref, PREFIX + "Accessible", "GetRelationSet")
+            children = self.call(ref, PREFIX + "Accessible", "GetChildren")
+            self.evidence.check("complete-child-count", int(props["ChildCount"]) == len(children))
+            sensitive_text = protected and (name == "secret" or PREFIX + "EditableText" in interfaces)
+            if sensitive_text:
+                self.secret_refs.add(str(ref[1]))
+            found[ref] = dict(name=name, role=role, interfaces=interfaces, protected=protected,
+                              sensitive_text=sensitive_text,
+                              metadata=[props, attributes, relations],
+                              children=[tuple(child) for child in children])
+            pending.extend((tuple(child), protected) for child in reversed(children))
+        # Publish only fixed names whose raw values have already been inspected.
+        # Preserve roles and topology without emitting arbitrary accessible text.
+        indices = {ref: i for i, ref in enumerate(found)}
+        self.evidence.rows.append(dict(stage="complete-accessible-subtree", nodes=[
+            dict(index=indices[ref], role=node["role"], protected=node["protected"],
+                 children=[indices[child] for child in node["children"]],
+                 name=node["name"] if node["name"] in ["regular", "secret", "sink", "Copy", "Cut", "Paste", "Show Text"] else "<redacted>")
+            for ref, node in found.items()]))
+        return found
+
+    def text(self, tree, expected, selected=None):
+        self.evidence.check("regular-text-interface-present", any(
+            node["name"] == "regular" and PREFIX + "Text" in node["interfaces"] for node in tree.values()))
+        for ref, node in tree.items():
+            if PREFIX + "Text" not in node["interfaces"]:
+                continue
+            # Menu labels remain readable; only the editable input delegates
+            # carry secret text. All other replies still undergo canary checks.
+            protected = node.get("sensitive_text", node["protected"])
+            properties = self.call(ref, PROPERTIES, "GetAll", PREFIX + "Text")
+            count = int(properties["CharacterCount"])
+            if count > 128 or count < 0:
+                raise RuntimeError("unbounded text response")
+            full = self.query(ref, "Text", "GetText", 0, count, text=protected)
+            self.query(ref, "Text", "GetText", 0, -1, text=protected)
+            if node["name"] == "regular":
+                self.evidence.check("regular-character-count", count == len(expected))
+                self.evidence.control("regular-text", full, expected)
+            for offset in range(count):
+                self.query(ref, "Text", "GetText", offset, offset + 1, text=protected)
+                char = self.query(ref, "Text", "GetCharacterAtOffset", offset, character=protected)
+                if node["name"] == "regular" and offset < len(expected):
+                    self.evidence.control("regular-character", int(char) if char is not None else None, ord(expected[offset]))
+                for method in ["GetStringAtOffset", "GetTextAtOffset", "GetTextBeforeOffset", "GetTextAfterOffset"]:
+                    for boundary in range(5 if method == "GetStringAtOffset" else 7):
+                        self.query(ref, "Text", method, offset, dbus.UInt32(boundary), text=protected)
+            number = self.query(ref, "Text", "GetNSelections")
+            if node["name"] == "regular" and selected == "regular":
+                self.evidence.check("regular-selection-present", number == 1)
+            if number is None:
+                continue
+            if int(number) not in [0, 1]:
+                raise RuntimeError("unexpected selection count")
+            for index in range(int(number)):
+                start, end = self.query(ref, "Text", "GetSelection", index)
+                raw = self.query(ref, "Text", "GetText", int(start), int(end), text=protected)
+                if node["name"] == "regular" and selected == "regular":
+                    self.evidence.control("regular-selected-text", raw, expected)
+
+    def close(self):
+        try:
+            self.call(self.registry, PREFIX + "Registry", "DeregisterEvent", "object:text-changed")
+        finally:
+            self.bus.close()
+
+
+def key(*names):
+    subprocess.run(["xdotool", "key", "--clearmodifiers", *names], check=True,
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3)
+
+
+def focus(app, wid, name):
+    row = app.ask(name=name)
+    x, y, width, height = row["bounds"]
+    subprocess.run(["xdotool", "windowfocus", str(wid), "mousemove", "--window", str(wid),
+                    str(round(x + width / 2)), str(round(y + height / 2)), "click", "1"],
+                   check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3)
+    wait(lambda: app.ask(name=name)["focused"])
+
+
+def read_clipboard(clipboard):
+    result = []
+    def finished(source, response, *_):
+        try:
+            result.append((True, source.read_text_finish(response)))
+        except GLib.Error as error:
+            result.append((False, str(error)))
+    clipboard.read_text_async(None, finished)
+    wait(lambda: result)
+    if not result[0][0]:
+        raise RuntimeError("clipboard read failed")
+    return result[0][1] or ""
+
+
+def set_clipboard(clipboard, value):
+    clipboard.set(GObject.Value(GObject.TYPE_STRING, value))
+
+
+def compatibility(app, observer, root, wid, evidence):
+    display = Gdk.Display.get_default()
+    clipboard, primary = display.get_clipboard(), display.get_primary_clipboard()
+    for name, value in [("regular", CONTROL), ("secret", SECRET)]:
+        protected = name == "secret"
+        app.ask("set", name, value=value)
+        focus(app, wid, name)
+        key("End", "ctrl+a")
+        tree = observer.tree(root)
+        matches = [ref for ref, node in tree.items() if node["name"] == name]
+        if len(matches) != 1:
+            raise RuntimeError("entry not uniquely present in complete subtree")
+        ref = matches[0]
+        if protected:
+            evidence.check("password-role", tree[ref]["role"] == int(Atspi.Role.PASSWORD_TEXT))
+            app.ask("set", name, value=ALTERNATE)
+            changed = observer.tree(root)
+            evidence.check("metadata-independent-of-secret-value",
+                           {r: n["metadata"] for r, n in tree.items()} ==
+                           {r: n["metadata"] for r, n in changed.items()})
+            app.ask("set", name, value=value)
+        observer.text(tree, "" if protected else CONTROL, selected=name)
+        # Register before all mutations, then require actual plaintext insert AND
+        # delete events from the control. A silent observer cannot certify secrecy.
+        before = len(observer.events)
+        app.ask("set", name, value="")
+        app.ask("set", name, value=value)
+        wait(lambda: any(member == "TextChanged" and str(args[0]) == "insert"
+                         for path, member, args in observer.events[before:]))
+        if not protected:
+            for kind in ["insert", "delete"]:
+                evidence.check("regular-event-" + kind, any(
+                    member == "TextChanged" and str(args[0]) == kind and str(args[3]) == value
+                    for path, member, args in observer.events[before:]))
+
+        def live(committed):
+            observer.text(observer.tree(root), "" if protected else committed)
+
+        # Native paste, including Cyrillic, must reach only the application API.
+        app.ask("set", name, value="")
+        set_clipboard(clipboard, value)
+        key("ctrl+v")
+        wait(lambda: app.ask(name=name)["value"] == value)
+        evidence.check(name + ":native-paste-cyrillic", True)
+        live(value)
+        key("End", "ctrl+shift+u", "4", "1", "6")
+        wait(lambda: app.ask(name=name)["counters"]["preedit"] > 0)
+        evidence.check(name + ":preedit-uncommitted", app.ask(name=name)["value"] == value)
+        live(value)
+        key("Return")
+        wait(lambda: app.ask(name=name)["value"] == value + "Ж")
+        live(value + "Ж")
+        key("ctrl+shift+u", "4", "2", "Escape")
+        evidence.check(name + ":preedit-cancel", app.ask(name=name)["value"] == value + "Ж")
+        live(value + "Ж")
+        before_activate = app.ask(name=name)["counters"]["activated"]
+        key("Return")
+        wait(lambda: app.ask(name=name)["counters"]["activated"] == before_activate + 1)
+        key("Tab")
+        wait(lambda: not app.ask(name=name)["focused"])
+        key("shift+Tab")
+        wait(lambda: app.ask(name=name)["focused"])
+        evidence.check(name + ":focus-and-activation", True)
+        live(value + "Ж")
+
+        def exported(stage):
+            for selection, peer in [("clipboard", clipboard), ("primary", primary)]:
+                raw = read_clipboard(peer)
+                evidence.observe(stage + ":" + selection, raw)
+                if protected:
+                    evidence.check(stage + ":" + selection + ":no-value", raw in ["", "peer-marker"])
+                elif selection == "clipboard":
+                    evidence.control(stage + ":clipboard-control", raw, value)
+
+        # Both peers start with a known unrelated value. Check PRIMARY directly
+        # AND via middle-button paste into another native entry.
+        app.ask("set", name, value=value)
+        set_clipboard(primary, "peer-marker")
+        key("ctrl+a")
+        raw = read_clipboard(primary)
+        if protected:
+            evidence.check("secret-primary-selection", raw in ["", "peer-marker"])
+        else:
+            evidence.control("regular-primary-selection", raw, value)
+        app.ask("set", "sink", value="")
+        focus(app, wid, "sink")
+        subprocess.run(["xdotool", "click", "2"], check=True, timeout=3,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        wait(lambda: app.ask(name="sink")["value"] != "")
+        raw = app.ask(name="sink")["value"]
+        if protected:
+            evidence.check("secret-primary-middle-paste", raw == "peer-marker")
+        else:
+            evidence.control("regular-primary-middle-paste", raw, value)
+        app.ask("set", "sink", value="")
+        focus(app, wid, name)
+
+        for operation in ["copy", "cut"]:
+            for route in ["keyboard", "context-menu", "atspi"]:
+                app.ask("set", name, value=value)
+                set_clipboard(clipboard, "peer-marker")
+                set_clipboard(primary, "peer-marker")
+                key("End", "ctrl+a")
+                if route == "keyboard":
+                    key("ctrl+c" if operation == "copy" else "ctrl+x")
+                elif route == "atspi":
+                    observer.query(ref, "EditableText", "CopyText" if operation == "copy" else "CutText", 0, len(value))
+                else:
+                    key("shift+F10")
+                    menu = wait(lambda: menu_nodes(observer.tree(root)))
+                    live(value)
+                    candidates = [(r, n) for r, n in menu if n["name"].lower() == operation]
+                    evidence.check(name + ":menu-" + operation + ":present", len(candidates) == 1)
+                    if len(candidates) == 1:
+                        target, _ = candidates[0]
+                        activated = activate_menu(observer, target)
+                        if not protected:
+                            evidence.check("regular-context-action-activated", activated)
+                    key("Escape")
+                # A fresh pipe round trip is an application-side dispatch barrier.
+                row = app.ask(name=name)
+                if not protected:
+                    evidence.control("regular-" + route + ":" + operation + ":value",
+                                     row["value"], "" if operation == "cut" else value)
+                exported(name + ":" + route + ":" + operation)
+                live(row["value"])
+
+        if protected:
+            app.ask("set", name, value=value)
+            key("shift+F10")
+            menu = wait(lambda: menu_nodes(observer.tree(root)))
+            live(value)
+            reveal = [(r, n) for r, n in menu if "show text" in n["name"].lower()]
+            for target, _ in reveal:
+                activate_menu(observer, target)
+            key("Escape")
+            row = app.ask(name=name)
+            evidence.check("revealing-disabled-including-context-menu", not row["visible"] and not row["peek"])
+            evidence.check("password-input-purpose", row["purpose"] == int(Gtk.InputPurpose.PASSWORD))
+            live(value)
+        app.ask("set", name, value="")
+        evidence.check(name + ":clear", app.ask(name=name)["value"] == "")
+        observer.text(observer.tree(root), "")
+
+    app.ask("dispose", "secret")
+    evidence.check("secret-disposal", not any(node["name"] == "secret" for node in observer.tree(root).values()))
+    app.ask("set", "regular", value=CONTROL)
+    focus(app, wid, "regular")
+    key("End", "x")
+    wait(lambda: app.ask(name="regular")["value"] == CONTROL + "x")
+    observer.text(observer.tree(root), CONTROL + "x")
+    evidence.check("regular-entry-after-secret-disposal", True)
+
+
+def menu_nodes(tree):
+    return [(ref, node) for ref, node in tree.items()
+            if node["role"] in [int(Atspi.Role.MENU_ITEM), int(Atspi.Role.CHECK_MENU_ITEM)]]
+
+
+def activate_menu(observer, ref):
+    # GTK 4.14 does not report ENABLED and has no usable SCREEN origin for
+    # popover items. Invoke the native model button's click action instead.
+    interfaces = observer.call(ref, PREFIX + "Accessible", "GetInterfaces")
+    if PREFIX + "Action" not in interfaces:
+        raise RuntimeError("native menu item has no Action interface")
+    if observer.call(ref, PREFIX + "Action", "GetName", 0) != "click":
+        raise RuntimeError("unexpected native menu action")
+    states = observer.call(ref, PREFIX + "Accessible", "GetState")
+    flag = int(Atspi.StateType.SENSITIVE)
+    if not int(states[flag // 32]) & (1 << (flag % 32)):
+        return False
+    activated = bool(observer.call(ref, PREFIX + "Action", "DoAction", 0))
+    observer.evidence.check("sensitive-native-menu-action-activated", activated)
+    return activated
+
+
+def main():
+    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise RuntimeError("desktop password probe is GitHub-hosted only")
+    if 'VERSION_ID="24.04"' not in Path("/etc/os-release").read_text():
+        raise RuntimeError("password contract requires actual Ubuntu 24.04 packages")
+    global GLib, Gdk, Gtk, GObject, Atspi, dbus
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import GLib, Gdk, Gtk, GObject, Atspi
+    import dbus
+    from dbus.mainloop.glib import DBusGMainLoop
+    DBusGMainLoop(set_as_default=True)
+    Gtk.init()
+    destination = Path(sys.argv[1])
+    destination.mkdir(parents=True, exist_ok=True)
+    evidence, app, observer = Evidence(), None, None
+    environment = dict(os_release=Path("/etc/os-release").read_text(),
+                       image=os.environ.get("ImageVersion"), revision=os.environ.get("GITHUB_SHA"),
+                       gtk=[Gtk.get_major_version(), Gtk.get_minor_version(), Gtk.get_micro_version()],
+                       packages=subprocess.check_output([
+                           "dpkg-query", "-W", "-f=${Package}=${Version}\n", "libgtk-4-1", "gir1.2-gtk-4.0",
+                           "libglib2.0-0t64", "at-spi2-core", "libatspi2.0-0t64", "python3-gi", "python3-dbus"], text=True))
+    (destination / "environment.json").write_text(json.dumps(environment, indent=2))
+    complete = False
+    def deadline(*_):
+        raise TimeoutError("password compatibility probe deadline")
+    signal.signal(signal.SIGALRM, deadline)
+    signal.signal(signal.SIGTERM, deadline)
+    signal.alarm(150)
+    try:
+        app = Application(evidence)
+        ready = app.receive()
+        evidence.check("GTK-4.14-baseline", ready["gtk"][:2] == [4, 14])
+        observer = Observer(evidence, ready["pid"])
+        root = wait(observer.application)
+        observer.tree(root)
+        compatibility(app, observer, root, ready["wid"], evidence)
+        complete = True
+    except Exception as error:
+        evidence.rows.append(dict(stage="probe-exception-type", error_type=type(error).__name__))
+        evidence.observe("probe-exception", str(error))
+        evidence.check("complete-observations", False)
+    finally:
+        signal.alarm(0)
+        for subject in [app, observer]:
+            if subject:
+                try:
+                    subject.close()
+                except Exception as error:
+                    evidence.observe("cleanup-exception", str(error))
+                    evidence.check("clean-teardown", False)
+        receipt = dict(complete=complete, compatible=complete and not evidence.failures,
+                       failures=evidence.failures, observations=evidence.rows)
+        (destination / "contract.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+    print("GTK password contract: " + ("compatible" if receipt["compatible"] else "BLOCKED; see redacted contract.json"))
+    return 0 if receipt["compatible"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

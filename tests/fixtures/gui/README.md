@@ -1,5 +1,20 @@
 # Retained GUI fixtures
 
+`password_entry_probe.py` is a separate, hosted-only GTK compatibility gate for
+[#693](https://github.com/40oleg/nona/issues/693), before production integration.
+The `password-contract` job in `gui-desktop.yml` owns its private Xvfb/D-Bus
+session and uploads package versions and redacted confidentiality/input results.
+It uses only fixed synthetic values; no real credential input is accepted.
+Any exposure fails the job even when other surfaces pass. Upstream GTK 4.14.5
+has text/clipboard and context-menu reveal blockers; a successful password role
+check does not approve that backend. See the
+[contract and evidence limits](../../../docs/gui.md#password-backend-compatibility-contract-693).
+The small evidence-handler regressions can run without GTK or a display:
+
+```sh
+python3 -B -m unittest discover -s tests/fixtures/gui -p test_password_contract.py -v
+```
+
 The small controls driver uses its complete independently live 29-node snapshot
 to prove startup control presence and retain only reference/ancestry hints.
 Normal observations and input still perform fresh native validation; known

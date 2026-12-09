@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add a hosted Ubuntu 24.04 GTK password compatibility gate with synthetic input,
+  raw accessibility/clipboard confidentiality checks and ordinary-entry controls.
+  Document upstream protection blockers before adding a public password API
+  ([#693](https://github.com/40oleg/nona/issues/693)).
+
 ## v0.37.0 — 2026-12-03
 
 - Discard stale socket inactivity events when I/O renews a deadline or a

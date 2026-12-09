@@ -45,6 +45,97 @@ The compiler includes the GUI provider for explicit imports or literal
 alone excludes this provider so console programs do not acquire GTK dependencies.
 A computed lookup can use the GUI module after an explicit request links it.
 
+## Password backend compatibility contract (#693)
+
+Password entries are **not yet a supported `nona:gui` API**. The candidate for
+the implementation in [#693](https://github.com/40oleg/nona/issues/693) is
+`GtkPasswordEntry`, with `show-peek-icon` false, masked display and password input
+purpose. An ordinary `GtkEntry` with visibility disabled is insufficient:
+[GTK 4.14.5's role mapping](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspiutils.c)
+special-cases `GtkPasswordEntry` as AT-SPI `PASSWORD_TEXT`. A role alone does not
+establish confidentiality.
+
+There are concrete upstream design blockers to approving the unmodified widget
+on this baseline:
+
+- The editable implementation of
+  [AT-SPI text queries](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspitext.c)
+  reads the application text for `GetText` and `GetCharacterAtOffset`.
+- [AT-SPI editable clipboard methods](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspieditabletext.c)
+  obtain characters directly for `CopyText` and `CutText`, without a password
+  visibility check.
+- [The password widget](https://github.com/GNOME/gtk/blob/4.14.5/gtk/gtkpasswordentry.c)
+  adds a context-menu “Show Text” action independently of the peek icon. Hiding
+  the icon does not remove that action.
+
+These are source findings against upstream 4.14.5, **not a claim that a particular
+Ubuntu package build has passed or failed the native probe**. Ubuntu may carry
+patches. The separate `password-contract` job in
+[GUI desktop acceptance](../.github/workflows/gui-desktop.yml) installs actual
+Ubuntu 24.04 packages using the existing authenticated APT installer. It records
+the OS, runner image, tested revision, runtime GTK version and installed GTK,
+GLib, AT-SPI and observer package versions in `gui-password-contract/environment.json`.
+It requires GTK 4.14 on the supported baseline. Native execution stays hosted;
+there is no local desktop execution or successful hosted receipt for this new
+probe in this change. The job fails on exposure or incomplete observations;
+it does not accept a known leak as an expected failure.
+
+The [compatibility subject](../tests/fixtures/gui/password_entry_fixture.py) is a
+small GTK application, separate from the compiler/runtime. Its private pipe is
+the **trusted application input boundary**, through which the observer checks
+the committed dummy value. Nona's later integration must limit secret values to
+its documented application input API, avoid values in scene/accessibility labels
+and diagnostics, and preserve update, clear and disposal behavior. This contract
+does not promise protection from application code that reads/logs a value,
+process memory inspection, a compromised display session or clipboard ownership
+of a value explicitly supplied by another application for paste.
+
+The [independent observer](../tests/fixtures/gui/password_entry_probe.py) walks the
+complete live application accessibility subtree, including internal children
+and open menus. It checks names, descriptions, attributes, relations, text
+ranges, individual characters, boundary/granularity queries, selection ranges
+and their text, and raw text-change signal payloads. It checks keyboard and
+context-menu copy/cut, AT-SPI `CopyText`/`CutText`, X11 PRIMARY selection and
+middle-button paste into another native entry. It attempts the context-menu
+reveal action and requires the value to remain masked. The ordinary entry is a
+positive control for plaintext range/character queries, insert/delete event
+payloads, clipboard copy/cut and PRIMARY export. Missing control observations,
+timeouts, invalid method signatures and incomplete trees cannot certify secrecy.
+Context menus are opened by keyboard and their native model-button `click`
+actions are invoked through AT-SPI `Action`, with sensitivity and activation
+receipts. GTK 4.14's unsupported screen-coordinate origin is not used to infer
+that a menu action ran. These calls exercise the actual menu commands separately
+from the `EditableText` clipboard methods; ordinary cut must also delete the value.
+
+Native XTest input checks password paste with Cyrillic, GTK's simple input method
+composition commit/cancellation, keyboard focus traversal and Enter activation
+for both entry types. It also checks updates, clearing, removal of the secret
+widget and continued ordinary-entry editing. This focused compatibility job uses
+an isolated X11 display at 1×; it does not replace the later Nona integration's
+X11/Wayland, scale, GC, event/API and diagnostic tests.
+
+Raw replies and peer clipboard contents are compared **before** redaction. Text
+exports may contain only masks or be empty; character exports may contain a mask
+or zero. Explicit access/not-supported refusals are recorded; unexpected errors
+fail. The emitted `contract.json` retains operation names, boolean assertions,
+roles, subtree counts and redacted response shapes, never the synthetic value or
+its individual character codes. Debug output is captured privately, checked and
+redacted before artifact emission. The
+[display-free evidence regressions](../tests/fixtures/gui/test_password_contract.py)
+verify that full/partial plaintext, single characters, numeric codepoints and
+observer failures cannot be hidden by redaction or mistaken for a passing control.
+Fresh text queries run while native paste, composition, focus and menu states
+are still live. Joined character/codepoint responses are checked before scrubbing;
+accessible metadata must also stay identical across two same-length dummy secret
+updates, detecting value-dependent names/descriptions even when only a fragment
+is exported. Readable menu labels remain ordinary accessibility metadata.
+
+The backend remains **unapproved for step 2** until the exact Ubuntu package
+receipts satisfy this contract. A failing receipt requires an explicit dependency
+or backend design decision that preserves protected accessibility and normal
+input. Do not substitute masking alone, disable accessibility, weaken these
+assertions or silently increase the supported platform baseline.
+
 ## Window API
 
 ```js
