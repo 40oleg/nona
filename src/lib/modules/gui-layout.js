@@ -881,6 +881,7 @@ export function scene(
                               width: current.width,
                               height: current.height,
                               inheritedClip: current.inheritedClip,
+                              viewport: current.viewport,
                               control: current.control,
                               clip: current.clip,
                           }

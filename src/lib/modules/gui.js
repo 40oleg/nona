@@ -113,27 +113,30 @@ const poller = {
                 Math.max(0, Math.ceil(deadline - performance.now())),
             );
         scratch[5] = viewportChanges.size ? 0 : budget;
-        if (call() === 0) {
-            if (!viewportChanges.size) return 0;
-            ready = [];
+        const hasNative = call() !== 0,
+            first = hasNative ? captureEvent() : null,
+            batch = [];
+        // Pending viewports precede new input, even while the native queue
+        // stays populated. Reserve room for both in the eight-record batch.
+        // A terminal event remains exclusive because poll released its slot.
+        if (!first || first.code !== 1) {
+            const limit = hasNative ? 4 : 8;
             for (const [element, event] of viewportChanges) {
                 viewportChanges.delete(element);
-                ready.push(event);
-                if (ready.length === 8) break;
+                batch.push(event);
+                if (batch.length === limit) break;
             }
-            readyIndex = 0;
-            return ready.length;
         }
-        const batch = [];
         // Only the first operation services GTK/samples allocations/waits.
         // Buffered takes cannot create work: copy at most eight owned records
         // before any callback, including text borrowed from native storage.
-        for (let i = 0; i < 8; i++) {
-            const event = captureEvent();
+        for (let i = 0; hasNative && i < 8; i++) {
+            const event = i === 0 ? first : captureEvent();
             if (event) batch.push(event);
             // Ordinary poll alone may release a terminal slot. Dispatch it
             // exclusively, so no earlier callback can reuse that ownership.
-            if (i === 7 || (event && event.code === 1)) break;
+            if (batch.length === 8 || i === 7 || (event && event.code === 1))
+                break;
             scratch[0] = 14;
             if (call() === 0) break;
         }

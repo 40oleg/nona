@@ -77,6 +77,10 @@ visibility changes. Delivery is deferred to the I/O loop, after the transaction
 has installed its tree and properties. Multiple changes before delivery coalesce
 to the latest snapshot per element. The event supplies `target` and a copied
 `viewport`; listener changes/disposal follow the ordinary element event rules.
+The managed poller reserves space for pending viewport notifications alongside
+native input in each bounded batch, so sustained wheel/touchpad input does not
+delay notifications until idle. Pending snapshots precede newly taken input;
+terminal close events remain exclusive and discard that window's notifications.
 Failed recordings publish neither geometry nor notifications. Closing a window
 discards its pending notifications. Virtualizers can use this snapshot without
 mutating layout from inside native dispatch. The focused regressions are in

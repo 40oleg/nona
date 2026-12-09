@@ -10,7 +10,7 @@ import {
 import { guiScrollProbe } from "./helpers/gui-scroll-native.js";
 
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
-function managed() {
+function managed(takeEvent = (_packet: Uint32Array) => 0) {
     let failure = false;
     const context: any = {
         TextEncoder,
@@ -27,6 +27,7 @@ function managed() {
                 packet[1] = 0;
                 packet[2] = 1;
             }
+            if (packet[0] === 3 || packet[0] === 14) return takeEvent(packet);
             return 0;
         },
     };
@@ -142,6 +143,98 @@ test("viewport notifications are deferred, coalesced and rollback-safe", () => {
     remove();
     root.scrollTo(0, 40);
     assert.equal(m.poller.poll(0), 0);
+    window.dispose();
+});
+
+test("viewport notifications interleave with continuously populated native scroll batches", () => {
+    let nativeEvents = 0;
+    const m = managed((packet) => {
+            nativeEvents++;
+            packet[1] = 0;
+            packet[2] = 1;
+            packet[6] = 15;
+            packet[12] = 1; // surface units
+            packet[13] = 0;
+            const view = new DataView(packet.buffer);
+            view.setFloat32(28, 20, true);
+            view.setFloat32(32, 20, true);
+            view.setFloat64(64, 0, true);
+            view.setFloat64(72, 1, true);
+            return 1; // Neither poll nor buffered take ever observes an idle queue.
+        }),
+        child = new m.Element("text", { height: 10000 }),
+        root = new m.Element("column", { scroll: true }, [child]),
+        events: any[] = [];
+    root.on("viewportchange", (event: any) => events.push(event));
+    const window = new m.Window({ width: 200, height: 100 })
+        .setRoot(root)
+        .open();
+    for (let turn = 0; turn < 100; turn++) {
+        const before = root.viewport.scrollY,
+            n = m.poller.poll(0);
+        assert.ok(n > 0 && n <= 8, "ready batches stay bounded");
+        for (let i = 0; i < n; i++) m.poller.run(i);
+        assert.equal(
+            events.length,
+            turn + 1,
+            "notify without waiting for idle",
+        );
+        assert.equal(events[turn].viewport.scrollY, before);
+        assert.ok(
+            root.viewport.scrollY > before,
+            "native input also progresses",
+        );
+    }
+    assert.equal(root.viewport.scrollY, nativeEvents);
+    window.dispose();
+});
+
+test("terminal close stays exclusive when viewport notifications are pending", () => {
+    let takes = 0;
+    const m = managed((packet) => {
+            takes++;
+            packet[1] = 0;
+            packet[2] = 1;
+            packet[6] = 1;
+            return 1;
+        }),
+        root = new m.Element("column", { scroll: true }),
+        events: string[] = [];
+    root.on("viewportchange", () => events.push("viewport"));
+    const window = new m.Window({
+        onEvent(event: any) {
+            events.push(event.type);
+        },
+    })
+        .setRoot(root)
+        .open();
+    assert.equal(m.poller.poll(0), 1);
+    m.poller.run(0);
+    assert.deepEqual(events, ["close"]);
+    assert.equal(takes, 1, "terminal delivery never takes a buffered event");
+    assert.equal(window.isOpen, false);
+    assert.equal(m.poller.poll(0), 0);
+    window.dispose();
+});
+
+test("retained native controls preserve their viewport after a sibling repaint", () => {
+    const m = managed(),
+        control = new m.Element("entry", { scroll: true }),
+        sibling = new m.Element("text", { text: "sibling" }),
+        root = new m.Element("column", {}, [control, sibling]),
+        window = new m.Window().setRoot(root).open(),
+        before = plain(control.viewport),
+        frame = window._scene.bounds.find((b: any) => b.element === control);
+    assert.ok(before);
+    assert.equal(window._scenePacket[13], 1);
+    sibling.update({ color: "#112233" });
+    const current = window._scene.bounds.find(
+        (b: any) => b.element === control,
+    );
+    assert.notEqual(current, frame, "reuse stages a new native-control frame");
+    assert.deepEqual(plain(control.viewport), before);
+    assert.equal(current.viewport, frame.viewport);
+    assert.equal(window._scenePacket[13], 1);
     window.dispose();
 });
 
