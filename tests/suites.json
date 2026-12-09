@@ -19,6 +19,7 @@
                 "gui-service-cost",
                 "gui-service-trace",
                 "gui-render-service",
+                "gui-scroll",
                 "gui-text-redraw",
                 "gui-throughput",
                 "gui-startup",

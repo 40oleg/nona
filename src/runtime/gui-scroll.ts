@@ -1,15 +1,21 @@
 import { RuntimeBuilder, slot } from "./abi.js";
-import {
-    GuiControl as C,
-    GuiEvent as E,
-    windowControl,
-    connect,
+import type {
+    GuiControl,
+    GuiEvent,
+    windowControl as EmitWindowControl,
+    connect as EmitSignalConnection,
 } from "./gui-input.js";
 import { renderCall as call } from "./gui-render-api.js";
 
 // Window-owned GTK controllers queue scalar input only. Geometry ownership and
 // user callbacks stay in the managed event-loop phase, never in GTK dispatch.
-export function guiScrolling(b: RuntimeBuilder): void {
+export function guiScrolling(
+    b: RuntimeBuilder,
+    C: typeof GuiControl,
+    E: typeof GuiEvent,
+    windowControl: typeof EmitWindowControl,
+    connect: typeof EmitSignalConnection,
+): void {
     b.fn("gui.scroll.initialize", 72, (a) => {
         a.store(slot(48), "rcx");
         for (const [factory, args, field, signals] of [

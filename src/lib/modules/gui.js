@@ -40,7 +40,7 @@ const inputTypes = [
     "pointerdown",
 ];
 const choosers = new Map();
-const viewportChanges = new Map();
+let viewportChanges = null;
 let nextChooser = 1;
 const sessions = [];
 for (let i = 0; i < 32; i++) sessions[i] = null;
@@ -112,20 +112,28 @@ const poller = {
                 budget,
                 Math.max(0, Math.ceil(deadline - performance.now())),
             );
-        scratch[5] = viewportChanges.size ? 0 : budget;
-        const hasNative = call() !== 0,
-            first = hasNative ? captureEvent() : null,
+        const viewports = viewportChanges;
+        let hasNative = true;
+        if (viewports) {
+            scratch[5] = 0;
+            hasNative = call() !== 0;
+        } else {
+            scratch[5] = budget;
+            if (call() === 0) return 0;
+        }
+        const first = hasNative ? captureEvent() : null,
             batch = [];
         // Pending viewports precede new input, even while the native queue
         // stays populated. Reserve room for both in the eight-record batch.
         // A terminal event remains exclusive because poll released its slot.
-        if (!first || first.code !== 1) {
+        if (viewports && (!first || first.code !== 1)) {
             const limit = hasNative ? 4 : 8;
-            for (const [element, event] of viewportChanges) {
-                viewportChanges.delete(element);
+            for (const [element, event] of viewports) {
+                viewports.delete(element);
                 batch.push(event);
                 if (batch.length === limit) break;
             }
+            if (!viewports.size) viewportChanges = null;
         }
         // Only the first operation services GTK/samples allocations/waits.
         // Buffered takes cannot create work: copy at most eight owned records
@@ -209,6 +217,13 @@ function captureEvent() {
         y: code === 11 || code === 13 ? scratchView.getFloat32(32, true) : 0,
     };
 }
+function clearViewportChanges(elements) {
+    const viewports = viewportChanges;
+    if (!viewports) return;
+    for (const element of elements) viewports.delete(element);
+    if (!viewports.size) viewportChanges = null;
+}
+
 function deliverEvent(event) {
     const code = event.code;
     if (code === 20) {
@@ -254,7 +269,7 @@ function deliverEvent(event) {
         window._attached.clear();
         window._scrollDrag = null;
         window._scrollFocus = null;
-        for (const element of window._elements) viewportChanges.delete(element);
+        clearViewportChanges(window._elements);
     }
     if (code >= 4 && code <= 12) {
         if (code === 12) {
@@ -727,13 +742,15 @@ export class Window {
                 continue;
             if (next) this._sceneProps.set(b.element, s.props);
             const listeners = s.listeners.get("viewportchange");
-            if (listeners && listeners.size)
+            if (listeners && listeners.size) {
+                if (!viewportChanges) viewportChanges = new Map();
                 viewportChanges.set(b.element, {
                     code: 21,
                     session: this._session,
                     element: b.element,
                     viewport: next,
                 });
+            }
         }
     }
     _focus(element) {
@@ -1052,7 +1069,7 @@ export class Window {
         this._attached.clear();
         this._scrollDrag = null;
         this._scrollFocus = null;
-        for (const element of this._elements) viewportChanges.delete(element);
+        clearViewportChanges(this._elements);
         count--;
         // Keep the enumeration intact for other windows. Identity checks at
         // dispatch reject this session's remaining records after close/reopen.
