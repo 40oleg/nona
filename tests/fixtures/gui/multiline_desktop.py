@@ -188,12 +188,30 @@ class Driver:
         self.inputs.append(dict(pid=self.app.pid, transport="weston-seat" if self.args.backend == "wayland" else "XTest",
                                 held=names, pressed=pressed, replies=replies))
 
+    def wayland_clipboard_owner(self):
+        return json.loads(shared.weston("clipboard-owner").removeprefix("ok "))
+
+    def wait_for_wayland_owner(self, pid, serial):
+        def owned():
+            current = self.wayland_clipboard_owner()
+            return current["pid"] == pid and current["serial"] != serial
+        self.observe(owned, "new Wayland clipboard ownership for PID " + str(pid))
+
     def clipboard(self, value):
+        owner = self.wayland_clipboard_owner() if self.args.backend == "wayland" else None
+        if owner is not None:
+            # A local GDK provider can exist even when Weston rejected its
+            # stale input serial. Publish after fresh input to the peer seat.
+            self.focus_peer()
+            self.key("shift", peer=True)
         before = len(json_lines(self.peer_path))
         self.peer.stdin.write(json.dumps(dict(clipboard=value), ensure_ascii=False) + "\n")
         self.peer.stdin.flush()
         self.observe(lambda: any(e.get("type") == "clipboard" and e.get("text") == value
-            and e.get("pid") == self.peer.pid for e in json_lines(self.peer_path)[before:]), "peer clipboard ownership")
+            and e.get("pid") == self.peer.pid for e in json_lines(self.peer_path)[before:]), "peer clipboard update")
+        if owner is not None:
+            self.wait_for_wayland_owner(self.peer.pid, owner["serial"])
+            self.activate(self.app.pid, TITLE)
 
     def paste(self, value):
         self.clipboard(value)
@@ -238,17 +256,12 @@ class Driver:
         self.observe(received, "matching remote offer in GTK clipboard peer")
 
     def copy_to_peer(self, value):
-        def clipboard_owner():
-            return json.loads(shared.weston("clipboard-owner").removeprefix("ok "))
-        before = clipboard_owner() if self.args.backend == "wayland" else None
+        before = self.wayland_clipboard_owner() if self.args.backend == "wayland" else None
         self.key("ctrl", "c")
         if before is not None:
             # Wait until the compositor accepts the source's new selection
             # while it still has focus. Both copy and paste remain physical.
-            def owned():
-                current = clipboard_owner()
-                return current["pid"] == self.app.pid and current["serial"] != before["serial"]
-            self.observe(owned, "Wayland source clipboard ownership")
+            self.wait_for_wayland_owner(self.app.pid, before["serial"])
         self.focus_peer()
         if before is not None:
             self.wait_for_peer_offer(value)

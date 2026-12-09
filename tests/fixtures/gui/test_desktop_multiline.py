@@ -245,6 +245,37 @@ class MultilineGeometry(unittest.TestCase):
             driver.wait_for_peer_offer("Ж🐈")
         self.assertEqual(commands, ['{"readOffer":true}\n'] * 3)
 
+    def test_wayland_peer_claims_clipboard_with_fresh_input_before_returning_focus(self):
+        driver = Driver.__new__(Driver)
+        driver.app = SimpleNamespace(pid=101, poll=lambda: None)
+        driver.args, driver.errors, driver.peer_path = SimpleNamespace(backend="wayland"), [], None
+        calls = []
+        events = []
+        driver.focus_peer = lambda: calls.append("focus peer")
+        driver.key = lambda *keys, **kwargs: calls.append((keys, kwargs))
+        driver.activate = lambda pid, title: calls.append(("activate", pid))
+
+        def publish(command):
+            calls.append(command)
+            events.append(dict(type="clipboard", pid=102, text="witness"))
+
+        driver.peer = SimpleNamespace(pid=102, stdin=SimpleNamespace(write=publish, flush=lambda: None))
+        owners = iter([(101, 5), (0, 5), (102, 6)])
+
+        def selection(command):
+            self.assertEqual(command, "clipboard-owner")
+            pid, serial = next(owners)
+            calls.append(("owner", pid, serial))
+            return 'ok {"pid":%d,"serial":%d}' % (pid, serial)
+
+        with (patch("multiline_desktop.shared.weston", side_effect=selection),
+              patch("multiline_desktop.json_lines", return_value=events)):
+            driver.clipboard("witness")
+        self.assertEqual(calls, [
+            ("owner", 101, 5), "focus peer", (("shift",), dict(peer=True)),
+            '{"clipboard": "witness"}\n', ("owner", 0, 5), ("owner", 102, 6), ("activate", 101),
+        ])
+
     def test_paste_commits_with_native_caret_before_newline_input(self):
         driver = Driver.__new__(Driver)
         driver.expected = {"Question": ""}
