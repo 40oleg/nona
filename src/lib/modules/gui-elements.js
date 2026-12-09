@@ -473,9 +473,9 @@ export function state(element) {
 // Preorder is paint order: a later sibling or eligible descendant wins. Bounds
 // are candidate-owned; inherited clipping includes scrolling ancestor viewports.
 export function sceneInputBounds(result, clip) {
-    const pointers = [],
-        accessibleBounds = [];
-    let viewportCount = 0;
+    const accessibleBounds = [];
+    let pointers = null,
+        viewportCount = 0;
     for (let i = 0; i < result.bounds.length; i++) {
         const frame = result.bounds[i];
         if (frame.viewport) viewportCount++;
@@ -484,7 +484,7 @@ export function sceneInputBounds(result, clip) {
             p = s.props;
         if (s.kind === "text" || p.role) accessibleBounds.push(frame);
         if (!p.pointerEvents) continue;
-        pointers.push({
+        (pointers ||= []).push({
             element: frame.element,
             state: s,
             clip: clip(

@@ -749,8 +749,9 @@ export class Window {
             result,
             sceneClip,
         );
-        result.pointers = pointers.length ? [] : null;
-        for (let i = 0; i < pointers.length; i++) {
+        const pointerCount = pointers ? pointers.length : 0;
+        result.pointers = pointerCount ? [] : null;
+        for (let i = 0; i < pointerCount; i++) {
             const region = pointers[i],
                 s = region.state,
                 old = this._attached.get(s.id),
@@ -803,7 +804,7 @@ export class Window {
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         const viewports = publishBounds(result);
-        for (let i = 0; i < pointers.length; i++) {
+        for (let i = 0; i < pointerCount; i++) {
             const region = pointers[i];
             region.state.epoch = attached.get(region.state.id).epoch;
         }
@@ -863,13 +864,15 @@ export class Window {
             return;
         }
         serviceScene();
-        let submission;
+        let status;
         try {
-            submission = editAccessibleScenePacket(
-                candidate,
-                this._scenePacket,
-                element,
-                props,
+            status = native(
+                editAccessibleScenePacket(
+                    candidate,
+                    this._scenePacket,
+                    element,
+                    props,
+                ),
             );
         } catch (error) {
             if (!sceneWriterOverflow(error)) throw error;
@@ -877,7 +880,6 @@ export class Window {
             this._render(false, true);
             return;
         }
-        const status = native(submission);
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         this._scene = candidate.scene;

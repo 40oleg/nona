@@ -1335,6 +1335,10 @@ The existing native overlay precedence, nested scene hit testing and FIFO event
 ordering therefore continue to apply. Scene press/motion/release notifications
 do not add bubbling or synchronous JS propagation decisions.
 
+The scene builder reuses bounded scratch storage for accessible geometry.
+Each native submission owns the copied trailer, so another layout or a failed
+recording cannot overwrite a committed accessibility snapshot.
+
 [Accessibility tests](../tests/gui-accessibility.test.ts) check managed validation,
 candidate rollback, Unicode, retained/scroll geometry and native construction
 failure in both GC modes. The synthetic

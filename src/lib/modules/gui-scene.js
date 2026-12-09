@@ -46,6 +46,7 @@ export function sceneClip(clip, x, y, width, height) {
 // The trailer belongs to an immutable draw packet. Text-only candidates reuse
 // its topology and geometry, and never mutate the previous submission.
 const sceneAccessibility = new WeakMap();
+let accessibilityScratch = null;
 function sceneParents(structure) {
     const ancestry = new Map();
     for (const [parent, node] of structure)
@@ -56,12 +57,47 @@ function sceneParents(structure) {
     return ancestry;
 }
 export function accessibleScenePacket(packet, bounds, textRecords, structure) {
+    if (!bounds.length) return packet;
+    const size = Math.min(bounds.length, 4096) * 64;
+    let scratch = accessibilityScratch;
+    if (!scratch || scratch.records.byteLength < size) {
+        const records = new ArrayBuffer(size);
+        scratch = {
+            records,
+            words: new Uint32Array(records),
+            geometry: new Float64Array(records),
+        };
+    }
+    // Borrow only temporary scalar storage. Each submission owns its trailer
+    // and a reentrant build gets disjoint storage until this one returns.
+    accessibilityScratch = null;
+    try {
+        return buildAccessibleScenePacket(
+            packet,
+            bounds,
+            textRecords,
+            structure,
+            scratch,
+        );
+    } finally {
+        if (
+            !accessibilityScratch ||
+            accessibilityScratch.records.byteLength < scratch.records.byteLength
+        )
+            accessibilityScratch = scratch;
+    }
+}
+function buildAccessibleScenePacket(
+    packet,
+    bounds,
+    textRecords,
+    structure,
+    scratch,
+) {
     const spans = [],
         indices = new Map();
     const source = new Uint8Array(packet.buffer),
-        records = new ArrayBuffer(Math.min(bounds.length, 4096) * 64),
-        words = new Uint32Array(records),
-        geometry = new Float64Array(records);
+        { records, words, geometry } = scratch;
     // setChildren publishes parent links only AFTER native success. Derive
     // ancestry from candidate links only when semantic containers need it.
     let ancestry,
@@ -86,17 +122,23 @@ export function accessibleScenePacket(packet, bounds, textRecords, structure) {
                     "GUI option requires a direct listbox parent",
                 );
         }
-        const clip = sceneClip(
-            frame.inheritedClip,
-            frame.x,
-            frame.y,
-            frame.width,
-            frame.height,
-        );
+        // Write the clipped coordinates directly into the trailer. A full
+        // resize needs no temporary rectangle for each accessible peer.
+        const clip = frame.inheritedClip,
+            x = Math.max(clip.x, frame.x),
+            y = Math.max(clip.y, frame.y),
+            width = Math.max(
+                0,
+                Math.min(clip.x + clip.width, frame.x + frame.width) - x,
+            ),
+            height = Math.max(
+                0,
+                Math.min(clip.y + clip.height, frame.y + frame.height) - y,
+            );
         // Role containers may have overflowing visible descendants even when
         // their own box is empty. Keep the parent needed by those descendants.
         if (
-            (clip.width <= 0 || clip.height <= 0) &&
+            (width <= 0 || height <= 0) &&
             p.role !== "group" &&
             p.role !== "listbox"
         )
@@ -135,10 +177,10 @@ export function accessibleScenePacket(packet, bounds, textRecords, structure) {
         words[word + 1] = ancestor ? ancestor.index : 0;
         words[word + 2] = length;
         words[word + 4] = p.selected === null ? -1 : p.selected ? 1 : 0;
-        geometry[position + 4] = clip.x - (ancestor ? ancestor.x : 0);
-        geometry[position + 5] = clip.y - (ancestor ? ancestor.y : 0);
-        geometry[position + 6] = clip.width;
-        geometry[position + 7] = clip.height;
+        geometry[position + 4] = x - (ancestor ? ancestor.x : 0);
+        geometry[position + 5] = y - (ancestor ? ancestor.y : 0);
+        geometry[position + 6] = width;
+        geometry[position + 7] = height;
         if (text) (texts ||= [])[index] = text;
         if (name) (names ||= new Map()).set(index, name);
         spans[index] = packed;
@@ -146,8 +188,8 @@ export function accessibleScenePacket(packet, bounds, textRecords, structure) {
             parents ||= new Map();
             parents.set(frame.element, {
                 index: index + 1,
-                x: clip.x,
-                y: clip.y,
+                x,
+                y,
             });
         }
         if (isText) indices.set(frame.element, index);

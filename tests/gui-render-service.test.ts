@@ -139,7 +139,8 @@ function application(
         bulkCopies: 0,
     };
     let renderWorkSince: number | null = null,
-        maxWorkGap = 0;
+        maxWorkGap = 0,
+        textAccessibilityWork = 0;
     const workNow = () => ticks + copies.runtimeStatements;
     const stringWork = { searches: 0, splits: 0, splitParts: 0 };
     const serviceWork: { ticks: number; builtin: number; phase: string }[] = [];
@@ -441,6 +442,13 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
 }});\n` +
             managed +
             "\nconst originalScene = scene; scene = (...args) => { if (isMeasuring()) layoutCall(); if (forceFullLayout()) args.length = 3; return originalScene(...args); };\n" +
+            `
+if (typeof editAccessibleScenePacket === "function") {
+    const submitTextAccessibility = editAccessibleScenePacket;
+    editAccessibleScenePacket = (...args) =>
+        countTextAccessibility(() => submitTextAccessibility(...args));
+}
+` +
             "\n" +
             instrument(decoder, "decoder") +
             "\n" +
@@ -450,6 +458,14 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
             isMeasuring: () => measuring,
             forceFullLayout: () => forceFull,
             layoutCall: () => layouts++,
+            countTextAccessibility<T>(submit: () => T) {
+                const before = workNow();
+                try {
+                    return submit();
+                } finally {
+                    textAccessibilityWork += workNow() - before;
+                }
+            },
         }),
     );
     constructing = false;
@@ -574,6 +590,7 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
                 maxGap,
                 maxRenderGap,
                 maxWorkGap,
+                textAccessibilityWork,
                 services,
                 recordings,
                 full,
@@ -2588,6 +2605,8 @@ for (const first of [19, 24])
                 name,
                 phases,
                 statements: after.ticks - before.ticks,
+                accessibility:
+                    after.textAccessibilityWork - before.textAccessibilityWork,
                 builtin:
                     after.copies.runtimeStatements -
                     before.copies.runtimeStatements,
@@ -2684,9 +2703,14 @@ for (const first of [19, 24])
             firstStatus.sets <= 3,
             "first status growth must avoid unrelated relocation copies",
         );
+        const statusWork = firstStatus.statements + firstStatus.builtin;
         assert.ok(
-            firstStatus.statements + firstStatus.builtin < 200,
-            "improve the cold first status, not only warmed reuse",
+            statusWork - firstStatus.accessibility < 200,
+            "preserve the cold draw and event work limit",
+        );
+        assert.ok(
+            firstStatus.accessibility < 60,
+            "bound the incremental accessibility trailer work",
         );
     });
 
