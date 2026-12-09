@@ -19,6 +19,8 @@ export function guiControlProbe(
         controlStrings?: string[];
         failSecondRecording?: boolean;
         fixedClock?: boolean;
+        selection?: boolean;
+        selectionFailRowAt?: number;
     } = {},
 ) {
     const program = guiProbe(source, stress, {
@@ -234,6 +236,231 @@ export function guiControlProbe(
     }
     replace("gtk_check_button_get_active", (a) => a.mov("rax", 1));
     replace("gtk_check_button_set_active", (a) => bump(a, 16));
+    if (options.selection) {
+        // CPU-only GTK stand-ins. Production snapshot parsing, ownership,
+        // callbacks, revision stamps and deferred FIFO remain unmodified.
+        b.data(
+            "gui.test.selectionArena",
+            new Uint8Array(8 * 1024 * 1024),
+            ".data",
+        );
+        b.data("gui.test.selectionState", new Uint8Array(48), ".data");
+        const sm = (n: number) => ({
+            rip: "gui.test.selectionState",
+            addend: n,
+        });
+        replace("g_try_malloc0", (a) => {
+            a.load("rax", sm(16));
+            a.add("rax", 1);
+            a.store(sm(16), "rax");
+            a.load("rax", sm(0));
+            a.mov("r10", "rax");
+            a.add("r10", "rdi");
+            a.add("r10", 7);
+            a.and("r10", -8);
+            a.cmp("r10", 8 * 1024 * 1024);
+            failIf(a, "ae");
+            a.store(sm(0), "r10");
+            a.lea("r10", { rip: "gui.test.selectionArena" });
+            a.add("rax", "r10");
+        });
+        replace("g_utf8_validate", (a) => a.mov("rax", 1));
+        for (const [name, delta] of [
+            ["g_object_ref", 1],
+            ["g_object_unref", -1],
+        ] as const)
+            replace(name, (a) => {
+                const done = a.unique("done");
+                a.lea("r10", { rip: "gui.test.objects" });
+                a.cmp("rdi", "r10");
+                a.jcc("b", done);
+                a.add("r10", 65536);
+                a.cmp("rdi", "r10");
+                a.jcc("ae", done);
+                a.load("rax", { base: "rdi", disp: 8 });
+                a.cmp("rax", 42);
+                a.jcc("ne", done);
+                a.load("rax", { base: "rdi" });
+                a.add("rax", delta);
+                failIf(a, "s");
+                a.store({ base: "rdi" }, "rax");
+                a.test("rax", "rax");
+                a.jcc("ne", done);
+                a.load("rax", sm(40));
+                a.sub("rax", 1);
+                a.store(sm(40), "rax");
+                a.label(done);
+                a.mov("rax", "rdi");
+            });
+        replace("g_strcmp0", (a) => {
+            const loop = a.unique("loop"),
+                done = a.unique("done"),
+                different = a.unique("different");
+            a.label(loop);
+            a.load("rax", { base: "rdi" }, 8);
+            a.load("r10", { base: "rsi" }, 8);
+            a.cmp("rax", "r10");
+            a.jcc("ne", different);
+            a.test("rax", "rax");
+            a.jcc("e", done);
+            a.add("rdi", 1);
+            a.add("rsi", 1);
+            a.jmp(loop);
+            a.label(different);
+            a.mov("rax", 1);
+            a.label(done);
+        });
+        for (const name of [
+            "gtk_list_box_new",
+            "gtk_list_box_row_new",
+            "gtk_label_new",
+            "g_object_new",
+            "gtk_popover_new",
+        ])
+            replace(name, (a) => {
+                if (name === "g_object_new" && options.selectionFailRowAt) {
+                    const ready = a.unique("ready"),
+                        done = a.unique("done");
+                    a.cmp("rdx", 42);
+                    a.jcc("ne", ready);
+                    a.load("rax", sm(32));
+                    a.add("rax", 1);
+                    a.store(sm(32), "rax");
+                    a.cmp("rax", options.selectionFailRowAt);
+                    a.jcc("ne", ready);
+                    a.mov("rax", 0);
+                    a.jmp(done);
+                    a.label(ready);
+                    bump(a, 0);
+                    a.shl("rax", 4);
+                    a.lea("r10", { rip: "gui.test.objects" });
+                    a.add("rax", "r10");
+                    a.label(done);
+                } else {
+                    bump(a, 0);
+                    a.shl("rax", 4);
+                    a.lea("r10", { rip: "gui.test.objects" });
+                    a.add("rax", "r10");
+                }
+                if (name === "g_object_new") {
+                    const done = a.unique("done");
+                    a.test("rax", "rax");
+                    a.jcc("e", done);
+                    a.cmp("rdx", 42);
+                    a.jcc("ne", done);
+                    a.mov("r10", 42);
+                    a.store({ base: "rax", disp: 8 }, "r10");
+                    a.mov("r10", 1);
+                    a.store({ base: "rax" }, "r10");
+                    a.load("r10", sm(40));
+                    a.add("r10", 1);
+                    a.store(sm(40), "r10");
+                    a.label(done);
+                }
+            });
+        for (const name of ["gtk_list_box_row_get_index"])
+            replace(name, (a) => {
+                a.load("rax", sm(8));
+                a.sub("rax", 1);
+            });
+        prependFunctionBuiltin(
+            b,
+            "gui.select",
+            "guiSelect",
+            2,
+            "rt.globalObject",
+        );
+        b.fn("gui.select.code", 88, (a) => {
+            a.store(slot(48), "rcx");
+            a.movsd("xmm0", { base: "r8", disp: 8 });
+            a.cvttsd2si("r9", "xmm0");
+            a.movsd("xmm0", { base: "r8", disp: 24 });
+            a.cvttsd2si("rax", "xmm0");
+            a.store(sm(8), "rax");
+            a.load("r10", { rip: "gui.records", addend: 112 });
+            a.mov("r11", guiControlSlots);
+            const loop = a.unique("loop"),
+                found = a.unique("found"),
+                next = a.unique("next"),
+                done = a.unique("done"),
+                dropdown = a.unique("dropdown");
+            a.label(loop);
+            a.load("rax", { base: "r10" });
+            a.test("rax", "rax");
+            a.jcc("e", next);
+            a.load("rax", { base: "r10", disp: C.kind });
+            a.cmp("rax", "r9");
+            a.jcc("e", found);
+            a.label(next);
+            a.add("r10", C.size);
+            a.sub("r11", 1);
+            a.jcc("ne", loop);
+            failIf(a, "e");
+            a.label(found);
+            a.load("rdi", { base: "r10" });
+            a.cmp("r9", 13);
+            a.jcc("e", dropdown);
+            a.mov("rdx", "r10");
+            a.mov("rsi", 0x6000);
+            a.call("gui.selection.listCallback");
+            a.jmp(done);
+            a.label(dropdown);
+            a.mov("rdx", "r10");
+            a.mov("rsi", 0x6000);
+            a.call("gui.selection.dropdownCallback");
+            a.label(done);
+            a.load("rcx", slot(48));
+            a.mov("rax", 0);
+            a.store({ base: "rcx" }, "rax");
+        });
+        prependFunctionBuiltin(
+            b,
+            "gui.selectionRow",
+            "guiSelectionRow",
+            2,
+            "rt.globalObject",
+        );
+        b.fn("gui.selectionRow.code", 40, (a) => {
+            a.movsd("xmm0", { base: "r8", disp: 8 });
+            a.cvttsd2si("r9", "xmm0");
+            a.movsd("xmm0", { base: "r8", disp: 24 });
+            a.cvttsd2si("rdx", "xmm0");
+            const counter = a.unique("counter"),
+                loop = a.unique("loop"),
+                next = a.unique("next"),
+                found = a.unique("found"),
+                done = a.unique("done");
+            a.test("r9", "r9");
+            a.jcc("e", counter);
+            a.load("r10", { rip: "gui.records", addend: 112 });
+            a.mov("r11", guiControlSlots);
+            a.label(loop);
+            a.load("rax", { base: "r10", disp: C.kind });
+            a.cmp("rax", "r9");
+            a.jcc("e", found);
+            a.label(next);
+            a.add("r10", C.size);
+            a.sub("r11", 1);
+            a.jcc("ne", loop);
+            failIf(a, "e");
+            a.label(found);
+            a.load("r10", { base: "r10", disp: C.selection });
+            a.shl("rdx", 6);
+            a.add("r10", "rdx");
+            a.load("rax", { base: "r10", disp: 32 });
+            a.jmp(done);
+            a.label(counter);
+            a.shl("rdx", 3);
+            a.lea("r10", sm(16));
+            a.add("r10", "rdx");
+            a.load("rax", { base: "r10" });
+            a.label(done);
+            a.cvtsi2sd("xmm0", "rax");
+            a.mov("rax", 3);
+            a.store({ base: "rcx" }, "rax");
+            a.storesd({ base: "rcx", disp: 8 }, "xmm0");
+        });
+    }
     replace("g_strdup", (a) => {
         a.load("rax", m(24));
         a.cmp("rax", 512);
@@ -259,6 +486,20 @@ export function guiControlProbe(
         const done = a.unique("done");
         a.test("rdi", "rdi");
         a.jcc("e", done);
+        if (options.selection) {
+            const outside = a.unique("outside");
+            a.lea("r10", { rip: "gui.test.selectionArena" });
+            a.cmp("rdi", "r10");
+            a.jcc("b", outside);
+            a.add("r10", 8 * 1024 * 1024);
+            a.cmp("rdi", "r10");
+            a.jcc("ae", outside);
+            const count = { rip: "gui.test.selectionState", addend: 24 };
+            a.load("rax", count);
+            a.add("rax", 1);
+            a.store(count, "rax");
+            a.label(outside);
+        }
         // Font environments use the probe's separate native arena; this stat
         // continues to count only copied control/event strings.
         const string = a.unique("string");

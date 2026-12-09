@@ -15,8 +15,66 @@ const kinds = [
     "button",
     "entry",
     "toggle",
+    "dropdown",
+    "list",
 ];
-const controlRoles = { button: "button", entry: "textbox", toggle: "checkbox" };
+const controlRoles = {
+    button: "button",
+    entry: "textbox",
+    toggle: "checkbox",
+    dropdown: "combobox",
+    list: "listbox",
+};
+export function selectionKind(kind) {
+    return kind === "dropdown" || kind === "list";
+}
+// The private UTF-8 wire format reserves these two separators. IDs and labels
+// are Unicode scalar strings, so distinct IDs cannot collapse during encoding.
+function selectionString(value, limit) {
+    string(value);
+    let bytes = 0;
+    for (let i = 0; i < value.length; i++) {
+        const c = value.charCodeAt(i);
+        if (c === 30 || c === 31)
+            throw new TypeError("Invalid GUI selection separator");
+        if (c >= 0xd800 && c <= 0xdbff) {
+            const low = value.charCodeAt(++i);
+            if (!(low >= 0xdc00 && low <= 0xdfff))
+                throw new TypeError("Invalid GUI selection Unicode");
+            bytes += 4;
+        } else {
+            if (c >= 0xdc00 && c <= 0xdfff)
+                throw new TypeError("Invalid GUI selection Unicode");
+            bytes += c < 128 ? 1 : c < 2048 ? 2 : 3;
+        }
+    }
+    if (bytes > limit)
+        throw new RangeError("GUI selection string exceeds UTF-8 limit");
+    return value;
+}
+function selectionItems(items) {
+    if (!Array.isArray(items) || items.length > 256)
+        throw new RangeError("Expected at most 256 GUI choices");
+    const copy = [],
+        ids = new Set();
+    for (const item of items) {
+        if (!item || typeof item !== "object")
+            throw new TypeError("Expected GUI choice");
+        const id = selectionString(item.id, 255),
+            label = selectionString(item.label, 1024);
+        if (!id || ids.has(id))
+            throw new TypeError("GUI choice IDs must be unique and nonempty");
+        ids.add(id);
+        copy.push(Object.freeze({ id, label }));
+    }
+    return Object.freeze(copy);
+}
+export function selectionPayload(props) {
+    let result = "";
+    for (const item of props.items)
+        result += item.id + "\x1f" + item.label + "\x1e";
+    return result;
+}
 const elementEvents = [
     "activate",
     "input",
@@ -78,6 +136,8 @@ const defaultProperties = Object.freeze({
     checked: false,
     enabled: true,
     accessibleName: "",
+    items: Object.freeze([]),
+    selectedId: null,
 });
 function finite(value, min = 0, max = 1048576) {
     if (
@@ -188,7 +248,18 @@ function properties(kind, input, previous, keys) {
     }
     for (const key of keys || Object.keys(input)) {
         const value = input[key];
-        if (numeric.includes(key)) {
+        if (key === "items") {
+            if (!selectionKind(kind))
+                throw new TypeError("items requires a selection control");
+            out.items = selectionItems(value);
+        } else if (key === "selectedId") {
+            if (
+                !selectionKind(kind) ||
+                (value !== null && typeof value !== "string")
+            )
+                throw new TypeError("Invalid GUI selectedId");
+            out.selectedId = value;
+        } else if (numeric.includes(key)) {
             if ((key === "fontSize" || key === "lineHeight") && kind !== "text")
                 throw new TypeError("Font properties require a text element");
             if (
@@ -278,6 +349,15 @@ function properties(kind, input, previous, keys) {
         } else throw new TypeError("Unknown GUI property: " + key);
     }
     if (
+        selectionKind(kind) &&
+        out.selectedId !== null &&
+        !out.items.some((item) => item.id === out.selectedId)
+    ) {
+        if ((keys || Object.keys(input)).includes("selectedId"))
+            throw new RangeError("Unknown GUI selectedId");
+        out.selectedId = null;
+    }
+    if (
         out.minWidth > out.maxWidth ||
         out.minHeight > out.maxHeight ||
         out.fontSize <= 0 ||
@@ -294,6 +374,8 @@ function properties(kind, input, previous, keys) {
 export function acceptControlState(element, event, s = state(element)) {
     if (event.code === 5) s.props = { ...s.props, text: event.text };
     if (event.code === 6) s.props = { ...s.props, checked: !!event.value };
+    if (event.code === 15)
+        s.props = { ...s.props, selectedId: event.selectedId };
     // Native state is private until properties publishes an immutable snapshot,
     // just like constructor/text-update state. Always copy: published older
     // snapshots must retain their original committed text/checked value.
@@ -305,27 +387,30 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
     // but need neither a public detail object nor a listener snapshot.
     const listeners = s.listeners.get(type);
     if (!listeners || listeners.size === 0) return;
-    const detail =
-        type === "pointerup"
-            ? {
-                  type,
-                  target: element,
-                  button: event.value,
-                  modifiers: event.modifiers,
-                  x: event.x,
-                  y: event.y,
-              }
-            : {
-                  type,
-                  target: element,
-                  text: event.text,
-                  checked: !!event.value,
-                  keyval: event.value,
-                  button: event.value,
-                  modifiers: event.modifiers,
-                  x: event.x,
-                  y: event.y,
-              };
+    const detail = Object.freeze(
+        event.code === 15
+            ? { type, target: element, selectedId: event.selectedId }
+            : type === "pointerup"
+              ? {
+                    type,
+                    target: element,
+                    button: event.value,
+                    modifiers: event.modifiers,
+                    x: event.x,
+                    y: event.y,
+                }
+              : {
+                    type,
+                    target: element,
+                    text: event.text,
+                    checked: !!event.value,
+                    keyval: event.value,
+                    button: event.value,
+                    modifiers: event.modifiers,
+                    x: event.x,
+                    y: event.y,
+                },
+    );
     if (listeners.size === 1) {
         // Returning after the captured listener excludes additions made by it.
         // No user code runs between selecting it and the call.
@@ -474,7 +559,9 @@ export class Element {
         s.propsFrozen = s.kind !== "text";
         if (
             (s.kind === "entry" && patch.text !== undefined) ||
-            (s.kind === "toggle" && patch.checked !== undefined)
+            (s.kind === "toggle" && patch.checked !== undefined) ||
+            (selectionKind(s.kind) &&
+                (keys.includes("items") || keys.includes("selectedId")))
         )
             s.revision++;
         try {

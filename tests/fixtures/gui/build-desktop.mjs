@@ -29,6 +29,7 @@ mkdirSync(directory, { recursive: true });
 const images = {};
 for (const [source, name] of [
     ["site/samples/gui.linux.mjs", "desktop"],
+    ["tests/fixtures/gui/selection.mjs", "selection"],
     ["tests/fixtures/gui/no-display.mjs", "no-display"],
 ]) {
     const result = compile(readFileSync(source, "utf8"), {

@@ -10,6 +10,7 @@
                 "gui-controls-receipt",
                 "gui-elements",
                 "gui-controls",
+                "gui-selection",
                 "gui-desktop",
                 "gui-desktop-diagnostic",
                 "gui-first-settings",

@@ -485,6 +485,14 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("rcx", { base: "r11", disp: GuiControl.widget });
         a.test("rcx", "rcx");
         a.jcc("e", invalid);
+        a.load("rax", { base: "r11", disp: GuiControl.kind });
+        const ordinaryFocus = a.unique("ordinaryFocus");
+        a.cmp("rax", 13);
+        a.jcc("b", ordinaryFocus);
+        a.mov("rcx", "r11");
+        a.call("gui.selection.focus");
+        a.jmp(success);
+        a.label(ordinaryFocus);
         api(a, "gtk_widget_grab_focus");
         a.jmp(success);
         a.label(focusNext);

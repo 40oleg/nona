@@ -1,5 +1,7 @@
 import {
     Element,
+    selectionKind,
+    selectionPayload,
     setWindowRoot,
     disposeWindowElements,
     state,
@@ -213,7 +215,7 @@ function deliverEvent(event) {
         count--;
         window._attached.clear();
     }
-    if (code >= 4 && code <= 12) {
+    if ((code >= 4 && code <= 12) || code === 15) {
         if (code === 12) {
             const shortcut = window._shortcuts.get(event.value);
             if (shortcut)
@@ -229,11 +231,28 @@ function deliverEvent(event) {
             return;
         const element = target.element,
             s = state(element),
-            stateEvent = code === 5 || code === 6;
+            stateEvent = code === 5 || code === 6 || code === 15;
         if (stateEvent && event.revision && event.revision !== s.revision)
             return;
+        if (code === 15) {
+            if (
+                !selectionKind(s.kind) ||
+                event.revision !== s.revision ||
+                event.value > s.props.items.length
+            )
+                return;
+            event.selectedId = event.value
+                ? s.props.items[event.value - 1].id
+                : null;
+            if (event.selectedId === s.props.selectedId) return;
+        }
         if (stateEvent) acceptControlState(element, event, s);
-        deliverElementEvent(element, inputTypes[code - 4], event, s);
+        deliverElementEvent(
+            element,
+            code === 15 ? "change" : inputTypes[code - 4],
+            event,
+            s,
+        );
         return;
     }
     if (code === 13) {
@@ -426,6 +445,20 @@ export class Window {
     }
     _renderCandidate(geometryOnly, fresh) {
         if (!this._session) return;
+        const hasSelection = (element) => {
+            if (!element) return false;
+            const s = state(element);
+            return selectionKind(s.kind) || s.children.some(hasSelection);
+        };
+        if (
+            hasSelection(this._root) ||
+            Array.from(this._attached.values()).some((c) =>
+                selectionKind(state(c.element).kind),
+            )
+        ) {
+            fresh = true;
+            geometryOnly = false;
+        }
         // Empty windows need no drawing widget until their first root.
         if (!this._root && !this._hasScene) return;
         serviceScene();
@@ -471,7 +504,15 @@ export class Window {
                     s = bounds.control,
                     p = s.props;
                 const kind =
-                    s.kind === "button" ? 0 : s.kind === "entry" ? 1 : 2;
+                    s.kind === "button"
+                        ? 0
+                        : s.kind === "entry"
+                          ? 1
+                          : s.kind === "toggle"
+                            ? 2
+                            : s.kind === "dropdown"
+                              ? 3
+                              : 4;
                 if (
                     attached.size >= 128 ||
                     s.id > 2147483647 ||
@@ -523,7 +564,13 @@ export class Window {
                     bounds.y,
                     bounds.width,
                     bounds.height,
-                    p.checked ? 1 : 0,
+                    selectionKind(s.kind)
+                        ? p.items.findIndex(
+                              (item) => item.id === p.selectedId,
+                          ) + 1
+                        : p.checked
+                          ? 1
+                          : 0,
                     p.enabled ? 1 : 0,
                     s.revision,
                     x,
@@ -537,7 +584,7 @@ export class Window {
                         args,
                         p.text,
                         p.accessibleName || p.text,
-                        "",
+                        selectionKind(s.kind) ? selectionPayload(p) : "",
                     );
                 else
                     result.controls.push({
@@ -545,7 +592,7 @@ export class Window {
                         args,
                         text: p.text,
                         family: p.accessibleName || p.text,
-                        font: "",
+                        font: selectionKind(s.kind) ? selectionPayload(p) : "",
                     });
             }
         let candidate =
@@ -596,6 +643,12 @@ export class Window {
         this._sceneScaleFactor = this._scaleFactor;
     }
     _renderText(element) {
+        if (
+            Array.from(this._attached.values()).some((c) =>
+                selectionKind(state(c.element).kind),
+            )
+        )
+            return this._render(false, true);
         if (!this._session) return;
         // A resize observation updates dimensions before recording can fail.
         // Retry layout rather than reusing geometry from the older viewport.
@@ -633,6 +686,12 @@ export class Window {
         this._sceneProps.set(element, props);
     }
     _renderScroll(element) {
+        if (
+            Array.from(this._attached.values()).some((c) =>
+                selectionKind(state(c.element).kind),
+            )
+        )
+            return this._render(false, true);
         if (!this._session) return;
         const props = state(element).props,
             candidate =

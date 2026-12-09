@@ -39,3 +39,16 @@ libraries are installed but a usable display is absent. GUI library loading stil
 requires the system packages. Console ELF dependencies remain unchanged.
 
 <<< ../../samples/gui.linux.mjs{js}
+
+## Selection controls
+
+The [dropdown/list API](/reference/gui-elements#dropdown-and-visible-list-selection)
+uses stable IDs, preserves surviving selection/focus, and supports dependent
+repository/branch choices. Build this Ubuntu 24.04 example with:
+
+```sh
+node dist/cli.js build site/samples/gui-selection.linux.mjs --target linux-x64 -o work/gui-selection
+./work/gui-selection
+```
+
+<<< ../../samples/gui-selection.linux.mjs{js}

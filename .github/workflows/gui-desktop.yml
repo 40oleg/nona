@@ -40,8 +40,9 @@ jobs:
                   script: |
                       const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: context.issue.number});
                       const issue664 = /(?:^|\/)issue-664(?:-|$)/.test(pr.head.ref) || /(?:closes|fixes|resolves|part of)\s+(?:40oleg\/nona)?#664\b/i.test(pr.body || '');
-                      if (!issue664) return core.info('Reusable GUI regression: issue #664 metadata requirements do not apply to this PR.');
-                      const {data: issue} = await github.rest.issues.get({...context.repo, issue_number: 664});
+                      const issue697 = /(?:^|\/)issue-697(?:-|$)/.test(pr.head.ref) || /(?:closes|fixes|resolves|part of)\s+(?:40oleg\/nona)?#697\b/i.test(pr.body || '');
+                      if (!issue664 && !issue697) return core.info('Reusable GUI regression: issue metadata requirements do not apply to this PR.');
+                      const {data: issue} = await github.rest.issues.get({...context.repo, issue_number: issue697 ? 697 : 664});
                       const labels = pr.labels.map(x => x.name);
                       for (const required of ['enhancement', 'complex', 'full-ci', 'gc-stress']) {
                         if (!labels.includes(required)) core.setFailed(`Missing PR label: ${required}`);
@@ -95,6 +96,10 @@ jobs:
                   live=()
                   if test '${{ matrix.backend }}-${{ matrix.scale }}' = wayland-1; then live=(--live-scale); fi
                   python3 tests/fixtures/gui/desktop.py launch --backend '${{ matrix.backend }}' --scale '${{ matrix.scale }}' --binary work/gui-evidence/app/desktop --output 'work/gui-evidence/${{ matrix.backend }}-${{ matrix.scale }}-${{ matrix.gc }}' --allocation-negatives "${live[@]}"
+            - name: Native selection input and AT-SPI acceptance
+              timeout-minutes: 8
+              run: |
+                  python3 tests/fixtures/gui/desktop.py launch --selection --backend '${{ matrix.backend }}' --scale '${{ matrix.scale }}' --binary work/gui-evidence/app/selection --output 'work/gui-evidence/selection-${{ matrix.backend }}-${{ matrix.scale }}-${{ matrix.gc }}'
             - name: Separate full lifecycle diagnostic after canonical app deadline (not acceptance)
               id: lifecycle_diagnostic
               # The driver still waits at most 360s; allow display setup and

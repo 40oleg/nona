@@ -591,7 +591,7 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.load("rax", { base: "r10" }, 32);
         a.cmp("rax", 1);
         a.jcc("b", invalid);
-        a.cmp("rax", 12);
+        a.cmp("rax", 14);
         a.jcc("a", invalid);
         const notSave = a.unique("notSave"),
             notRestore = a.unique("notRestore");
@@ -643,6 +643,32 @@ function sceneRenderer(b: RuntimeBuilder) {
             a.label(end);
             a.label(empty);
         }
+        a.load("rax", { base: "r10" }, 32);
+        const noSelection = a.unique("noSelection");
+        a.cmp("rax", 13);
+        a.jcc("b", noSelection);
+        a.movsd("xmm0", { base: "r10", disp: 56 });
+        a.cvttsd2si("rdx", "xmm0");
+        a.cvtsi2sd("xmm1", "rdx");
+        a.ucomisd("xmm0", "xmm1");
+        a.jcc("ne", invalid);
+        a.cmp("rdx", 256);
+        a.jcc("a", invalid);
+        a.load("rcx", { base: "r10", disp: 124 }, 32);
+        const nonempty = a.unique("nonempty"),
+            payloadReady = a.unique("payloadReady");
+        a.test("rcx", "rcx");
+        a.jcc("ne", nonempty);
+        a.lea("rcx", { rip: "gui.render.empty" });
+        a.jmp(payloadReady);
+        a.label(nonempty);
+        a.load("rax", slot(72));
+        a.add("rcx", "rax");
+        a.label(payloadReady);
+        a.call("gui.selection.validate");
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.label(noSelection);
         a.label(checked);
         a.load("rax", slot(112));
         a.add("rax", 128);

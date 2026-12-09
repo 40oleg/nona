@@ -229,7 +229,8 @@ def wayland_click(bounds, weston):
 def physical_keys(backend, names, run, weston, inputs):
     # Linux evdev codes go through the real Weston seat; X11 uses keysyms.
     keycodes = {"Tab": 15, "Return": 28, "space": 57, "Escape": 1, "ctrl": 29, "shift": 42,
-                "End": 107, "Left": 105, "Right": 106, "7": 8,
+                "End": 107, "Home": 102, "Up": 103, "Down": 108, "Left": 105, "Right": 106, "7": 8,
+                "d": 32, "e": 18, "p": 25, "o": 24,
                 "s": 31, "l": 38, "r": 19, "u": 22, "x": 45, "1": 2, "f": 33, "4": 5, "0": 11, "8": 9}
     replies = []
     if backend == "wayland":
@@ -440,6 +441,7 @@ def launch(args):
                 driver = ["dbus-run-session", "--", "/usr/bin/python3", __file__, "drive",
                           "--backend", args.backend, "--scale", str(args.scale), "--binary", str(binary),
                           "--output", str(evidence)]
+                if getattr(args, "selection", False): driver.append("--selection")
                 if fault: driver += ["--expect-allocation-failure", fault]
                 elif args.live_scale: driver.append("--live-scale")
                 if getattr(args, "service_diagnostic", False): driver.append("--service-diagnostic")
@@ -559,8 +561,8 @@ def drive(args):
         inputs.append({"focus": name, "role": role, "atspi_focused": True, "application_focus": True})
     def key(*names):
         physical_keys(args.backend, names, run, weston, inputs)
-    def click(name, role=None):
-        node = accessible(name, role)
+    def click(name, role=None, within=None):
+        node = accessible(name, role, within)
         receipt = component_receipt(node, pyatspi.WINDOW_COORDS, pid=app.pid)
         inputs.append({"atspi": receipt})
         bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], receipt["window_bounds"])))
@@ -645,6 +647,11 @@ def drive(args):
                 # Forced collections during synchronous module/scene setup can
                 # take tens of seconds before the first ready trace exists.
                 observe(lambda: seen("ready"), "application ready", seconds=60)
+                if getattr(args, "selection", False):
+                    from selection import exercise
+                    exercise(destination, app, events, observe, accessible, key, click, inputs, trace,
+                             backend=args.backend)
+                    return
                 lifecycle.require_ready_contract(events(), app.pid, selected)
                 if timing:
                     # Hard cumulative driver cap, independent of a busy JS
@@ -833,6 +840,7 @@ def main():
     parser.add_argument("--module", default="work/gui-evidence/weston-input.so")
     parser.add_argument("--live-scale", action="store_true")
     parser.add_argument("--allocation-negatives", action="store_true")
+    parser.add_argument("--selection", action="store_true")
     parser.add_argument("--service-diagnostic", action="store_true")
     parser.add_argument("--lifecycle-diagnostic", action="store_true")
     parser.add_argument("--canonical-output")

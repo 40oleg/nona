@@ -102,7 +102,7 @@ export function scenePacket(result, session) {
         const values = [
             c.op === 7 ? assetPath(c.text, assets) : c.text,
             c.family,
-            assetPath(c.font, assets),
+            c.op >= 13 ? c.font : assetPath(c.font, assets),
         ];
         const offsets = [];
         for (const value of values) {
@@ -217,6 +217,13 @@ export function scenePacket(result, session) {
             bounds: result.bounds,
             executable: assets.executable,
             controlCount: (result.controls || []).length,
+            hasSelection: (result.controls || []).some(
+                (c) =>
+                    c.op >= 13 ||
+                    (c.control &&
+                        (c.control.kind === "dropdown" ||
+                            c.control.kind === "list")),
+            ),
             stringRanges,
             bytes,
         },
@@ -334,7 +341,10 @@ export function createSceneWriter(
                 encode(op === 7 ? assetPath(text, assets) : text),
             );
         if (family) records[word + 30] = string(encode(family));
-        if (font) records[word + 31] = string(encode(assetPath(font, assets)));
+        if (font)
+            records[word + 31] = string(
+                encode(op >= 13 ? font : assetPath(font, assets)),
+            );
         if (text || family || font) range(index, 1);
     };
     const text = (props, args) => {
@@ -505,6 +515,15 @@ export function createSceneWriter(
 export function reflowScenePacket(result, retained, previous, session) {
     const controls = result.controls;
     if (
+        retained.hasSelection ||
+        controls.some(
+            (c) =>
+                c.control &&
+                (c.control.kind === "dropdown" || c.control.kind === "list"),
+        )
+    )
+        return null;
+    if (
         (retained.executable !== null &&
             retained.executable !== process.execPath) ||
         controls.length !== retained.controlCount ||
@@ -650,6 +669,7 @@ export function reflowScenePacket(result, retained, previous, session) {
 // every control record stay byte-identical. Each translated leaf gets its full
 // paint range, new logical bounds and effective clip, including offscreen leaves.
 export function scrollScenePacket(result, previous, element, props) {
+    if (result.hasSelection) return null;
     const region = result.scrollRecords.get(element);
     if (!region) return null;
     serviceScene();
@@ -795,6 +815,7 @@ function repeatSceneRecords(raw, first, count) {
     serviceScene();
 }
 export function textScenePacket(result, previous, element, props) {
+    if (result.hasSelection) return null;
     serviceScene();
     const record = result.textRecords.get(element),
         text = props.text;

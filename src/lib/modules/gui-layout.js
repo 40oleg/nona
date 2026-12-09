@@ -31,11 +31,26 @@ function extent(s, axis, available) {
     // String keys avoid allocating numeric property names in its native lookup.
     const before = p.padding[axis === 0 ? "3" : "0"],
         after = p.padding[axis === 0 ? "1" : "2"];
-    if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle")
+    if (
+        s.kind === "button" ||
+        s.kind === "entry" ||
+        s.kind === "toggle" ||
+        s.kind === "dropdown" ||
+        s.kind === "list"
+    )
         value =
             axis === 0
-                ? Math.min(available, s.kind === "entry" ? 240 : 120)
-                : 36;
+                ? Math.min(
+                      available,
+                      s.kind === "entry" ||
+                          s.kind === "dropdown" ||
+                          s.kind === "list"
+                          ? 240
+                          : 120,
+                  )
+                : s.kind === "list"
+                  ? 180
+                  : 36;
     else if (s.kind === "text")
         value =
             axis === 0
@@ -93,10 +108,23 @@ function measureRule(s, children, axis, lines) {
     }
     const before = p.padding[axis === 0 ? "3" : "0"],
         after = p.padding[axis === 0 ? "1" : "2"];
-    if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle") {
-        if (axis === 1) return clamp(36 + (before + after), min, max);
+    if (
+        s.kind === "button" ||
+        s.kind === "entry" ||
+        s.kind === "toggle" ||
+        s.kind === "dropdown" ||
+        s.kind === "list"
+    ) {
+        if (axis === 1)
+            return clamp(
+                (s.kind === "list" ? 180 : 36) + (before + after),
+                min,
+                max,
+            );
         return controlMeasureRule(
-            s.kind === "entry" ? 240 : 120,
+            s.kind === "entry" || s.kind === "dropdown" || s.kind === "list"
+                ? 240
+                : 120,
             before + after,
             min,
             max,
@@ -464,7 +492,13 @@ function plannedScene(root, width, height, retained, previous) {
             frame = { element, x, y, width: w, height: h, inheritedClip },
             first = count;
         bounds.push(frame);
-        if (kind === "button" || kind === "entry" || kind === "toggle") {
+        if (
+            kind === "button" ||
+            kind === "entry" ||
+            kind === "toggle" ||
+            kind === "dropdown" ||
+            kind === "list"
+        ) {
             frame.control = s;
             frame.clip = clip;
             controlBounds.push(frame);
@@ -885,7 +919,13 @@ export function scene(
             first = count;
         bounds.push(frame);
         if (!retained) structure.set(element, frame);
-        if (kind === "button" || kind === "entry" || kind === "toggle") {
+        if (
+            kind === "button" ||
+            kind === "entry" ||
+            kind === "toggle" ||
+            kind === "dropdown" ||
+            kind === "list"
+        ) {
             frame.control = s;
             frame.clip = clip;
             controlBounds.push(frame);

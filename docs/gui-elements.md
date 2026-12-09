@@ -49,7 +49,7 @@ window.dispose();
 ## Trees and transactions
 
 `new Element(kind, properties = {}, children = [])` supports `row`, `column`,
-`stack`, `text`, `image`, `drawing`, `button`, `entry` and `toggle`. Only the
+`stack`, `text`, `image`, `drawing`, `button`, `entry`, `toggle`, `dropdown` and `list`. Only the
 three containers accept children.
 `id` is a process-unique monotonically increasing safe integer, never reused,
 and remains readable after disposal. `kind`, `properties`, `children`, `bounds`
@@ -664,6 +664,92 @@ helpers retaining Values across allocation must use the documented
 
 ## Native controls and input
 
+### Dropdown and visible list selection
+
+```js
+const repositories = new Element("dropdown", {
+    accessibleName: "Repository",
+    items: [
+        { id: "nona", label: "Nona" },
+        { id: "пример", label: "Пример" },
+    ],
+});
+const branches = new Element("list", {
+    accessibleName: "Branch",
+    items: [],
+    selectedId: null,
+    height: 180,
+});
+repositories.on("change", (event) => {
+    branches.update({ items: branchesFor(event.selectedId) });
+});
+```
+
+Both controls accept `items: [{ id, label }]` and `selectedId: string | null`.
+The default is an empty list with no selection, including after adding the first
+items. IDs are unique, nonempty strings; labels may be empty or identical.
+Labels never serve as identities. Item arrays and their `{id, label}` records
+are copied and frozen. Previously published property/event snapshots remain
+unchanged after native input, replacement or disposal.
+
+Each control holds at most **256 items**. IDs occupy at most **255 UTF-8 bytes**,
+labels at most **1024 UTF-8 bytes**. Both must contain well-formed Unicode and
+exclude NUL, U+001E and U+001F. The shared 128-control/window, 4096-element/tree,
+64-level depth and 8 MiB scene limits still apply. Invalid or duplicate IDs,
+invalid labels and an explicitly supplied unknown `selectedId` reject the entire
+candidate, preserving properties, revisions, native rows and the prior scene.
+
+Replacing `items` without `selectedId` preserves the selected ID if it survives,
+otherwise clears selection to `null`. Supplying `selectedId: null` explicitly
+clears selection. Reordering or renaming a surviving ID preserves selection.
+Programmatic updates, including removal/empty-list clearing, emit no `change`.
+Keyboard focus is independent: a surviving focused row keeps its ID and native
+row, even when selection changes. Removing that row focuses the item at its
+former position, clamped to the remaining range. An empty list retains focus on
+the control, without selecting an item. Replacement never takes focus from
+another control. `focus()` also preserves selection.
+
+The visible list supports pointer selection and GTK keyboard navigation. Tab and
+Shift+Tab traverse controls. The dropdown uses a native GTK menu button with a
+combobox accessible role and a native popover/listbox with option rows. Enter or
+Space opens it; arrows move provisional focus/selection inside the popup. Enter,
+Space or a pointer activation accepts the choice and closes it. Escape or
+outside dismissal cancels provisional navigation and restores the accepted
+selection. Replacing options keeps an open popup and surviving native rows;
+removing its focused item uses the same clamped focus rule. No table
+virtualization is provided. Default extents are 240 by 36 logical pixels for
+dropdowns and 240 by 180 for lists; normal size/clip properties apply. Set
+`accessibleName`; optional `role` assertions are `combobox` and `listbox`.
+
+User acceptance/selection queues one deferred, frozen
+`{type: "change", target, selectedId}` event. Properties update **before** listeners,
+even if no listener subscribes. Reaccepting the already selected ID emits no
+duplicate change. FIFO delivery, attachment epochs and window sessions follow
+the existing controls contract. An item/selection update advances the state
+revision; queued old ordinals are discarded rather than interpreted against a
+replacement list. Listener additions wait for the next event; removals/disposal
+take effect during delivery. A listener may replace a dependent list safely.
+
+The managed wrapper establishes snapshots, validation, replacement and event
+semantics; the native bridge validates payload bounds before mutation, stages
+owned snapshots/new rows, then reconciles surviving rows in place. GTK sorting
+uses only native state. Callbacks retain no managed Values and execute no JS.
+Rollback, removal, window close and disposal release staged/live item references
+and disconnect native signals. Selection scenes deliberately use full
+serialization for reflow, scroll and text redraw, preserving live revisions and
+options until an equivalent retained encoding is implemented.
+
+See the runnable [dependent-selector sample](../site/samples/gui-selection.linux.mjs)
+and [focused regressions](../tests/gui-selection.test.ts). Physical input and
+live AT-SPI acceptance run in the hosted GUI bridge/desktop workflows. New
+selection acceptance is pending successful hosted receipts at the tested commit;
+the earlier #664 desktop receipts do not certify these controls.
+Acceptance requires successful hosted `check`, `compare`, GUI bridge and all
+eight X11/Wayland × scale 1/2 × GC off/on desktop rows at that revision. Retain
+`selection-input.json`, the complete live accessibility snapshots and
+`SELECTION-PASS.json` with the executable/source receipts. The harness must apply
+`full-ci` and `gc-stress` to the PR before its CI-triggering push.
+
 ```js
 const name = new Element("entry", {
     text: "Service",
@@ -779,7 +865,7 @@ callback and prevents that key from editing a control. Rules are restored on
 reopen. A removed rule's queued callback is ignored. This explicit native
 policy works even though its JS callback runs after dispatch. Input overflow
 can drop the queued callback after the key was consumed; see the
-[bounded event transport](gui.md#private-bridge-protocol-version-4).
+[bounded event transport](gui.md#private-bridge-protocol-version-5).
 
 See [folder selection](gui.md#asynchronous-folder-selection) for asynchronous
 chooser ownership and cancellation during parent close/disposal. Actual IME

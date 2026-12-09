@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add accessible `nona:gui` dropdown and visible list controls with stable item
+  IDs, transactional dependent-option replacement, preserved keyboard focus and
+  deferred selection events. Add a runnable dependent-selector example and
+  hosted physical-input/AT-SPI acceptance coverage; native matrix receipts remain
+  pending ([#697](https://github.com/40oleg/nona/issues/697)).
+
 ## v0.37.0 — 2026-12-03
 
 - Discard stale socket inactivity events when I/O renews a deadline or a
