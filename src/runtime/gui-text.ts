@@ -566,6 +566,15 @@ function textAttributes(a: Assembler, fail: string) {
             a.mov("r11", 257);
             a.imul(reg as "rcx" | "rdx" | "r8", "r11");
         }
+        if (alpha) {
+            // PangoCairo treats zero as an unset alpha. Its smallest nonzero
+            // value quantizes to transparent on the 8-bit desktop surface.
+            const set = a.unique("alphaSet");
+            a.test("rcx", "rcx");
+            a.jcc("ne", set);
+            a.mov("rcx", 1);
+            a.label(set);
+        }
         // Arguments already in Win64 registers. The typed thunk owns conversion.
         a.call(
             "gui.abi." +

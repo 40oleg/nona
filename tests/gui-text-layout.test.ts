@@ -7,6 +7,7 @@ import {
     guiProbe,
     runGuiProbe,
     canRunGuiProbe,
+    guiPangoForegroundAlphaStat,
 } from "./helpers/gui-native.js";
 import {
     fontWorkCalls,
@@ -309,6 +310,10 @@ for (const gcStress of [false, true])
             const source = `${guiWrapper}
 const p=measureText('Привет 🦊 é',{width:64,textAlign:'center',spans:[{start:7,end:9,color:'#ff008080'}]});
 console.log(p.logical.width,p.logical.height,p.baseline,p.lineCount,globalThis.guiStat(6));
+for(const color of ['#ff000000','#ff000001','#ff000080','#ff0000ff']) {
+ const m=measureText('Wi',{spans:[{start:0,end:2,color}]});
+ console.log('alpha',globalThis.guiStat(${guiPangoForegroundAlphaStat}),m.logical.width);
+}
 const raw=new Uint32Array(200);raw[0]=16;raw[11]=800;raw[160]=6;raw[161]=900;
 console.log('invalid',globalThis.guiNative(raw));
 raw[161]=768;const values=new Float64Array(raw.buffer,648,14);values.set([0,0,30,0,16,20,400,0,0,0,1,1,796,4096]);
@@ -319,7 +324,10 @@ console.log('table',globalThis.guiNative(raw));
             );
             assert.equal(run.error, undefined);
             assert.equal(run.status, 0, run.stderr);
-            assert.equal(run.stdout, "32 19.2 15 1 0\ninvalid -6\ntable -6\n");
+            assert.equal(
+                run.stdout,
+                "32 19.2 15 1 0\nalpha 1 32\nalpha 257 32\nalpha 32896 32\nalpha 65535 32\ninvalid -6\ntable -6\n",
+            );
         },
     );
 
@@ -411,6 +419,11 @@ for(const patch of [{text:'x'},{spans:[{start:0,end:9,color:'#fff000'}]},{width:
  ok(label.properties===props&&JSON.stringify(label.bounds)===bounds&&packet===w._scenePacket&&globalThis.guiFingerprint()===stable,'rollback visible');
 }
 label.update({spans:[{start:0,end:2,color:'#0000ffff'},{start:0,end:2,color:'#ff000000'}]});cap(1);ok(edge(4)===0,'transparent overlapping span');
+const mixed='Wi🦊é';
+label.update({text:mixed,spans:[]});const mixedBounds=JSON.stringify(label.bounds);
+cap(2);ok(edge(4)>0,'unmasked Unicode glyphs');
+label.update({spans:[{start:0,end:mixed.length,color:'#00ff0000'}]});
+cap(2);ok(edge(4)===0&&JSON.stringify(label.bounds)===mixedBounds,'transparent Unicode preserves layout');
 const zero=measureText('Wi\\nя',{...base,width:0,wrap:'char'});ok(zero.lineCount===2&&zero.logical.width===0&&zero.ink.width===0,'zero width');
 // A nonempty border clip must not let glyphs leak into the padding when
 // padding consumes the content width. A positive-width control catches

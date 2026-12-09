@@ -147,6 +147,8 @@ type Options = {
     drawOnIteration?: boolean;
     surface?: boolean;
 };
+export const guiPangoForegroundAlphaStat = 23;
+
 // Executable native doubles isolate Nona's machine code from GTK. Stats are
 // test-only builtins, never production exports. The real GTK fixture is separate.
 export function guiProbe(
@@ -521,13 +523,15 @@ export function guiProbe(
                     a.mov("rax", 0xfeedbeef00000000n);
                 else if (name === "FcConfigAppFontAddFile")
                     a.mov("rax", 0xfeedbeef00000001n);
-                else if (
+                else if (name === "pango_attr_foreground_alpha_new") {
+                    a.store(stat(guiPangoForegroundAlphaStat), "rdi");
+                    a.lea("rax", { rip: "gui.test.textLayout" });
+                } else if (
                     [
                         "pango_layout_get_iter",
                         "pango_layout_iter_get_line_readonly",
                         "pango_attr_list_new",
                         "pango_attr_foreground_new",
-                        "pango_attr_foreground_alpha_new",
                     ].includes(name)
                 )
                     a.lea("rax", { rip: "gui.test.textLayout" });
