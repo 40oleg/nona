@@ -134,13 +134,25 @@ jobs:
         needs: metadata
         runs-on: ubuntu-24.04
         timeout-minutes: 25
+        strategy:
+            max-parallel: 1
+            matrix:
+                gc: ["off", "on"]
         steps:
             - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
             - name: Install distribution GTK and raw accessibility observer
               timeout-minutes: 20
               run: |
                   test '${{ runner.environment }}' = github-hosted
                   sudo /usr/bin/python3 tests/fixtures/gui/install_ubuntu_deps.py libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-dbus gir1.2-atspi-2.0 at-spi2-core xvfb xdotool dbus-x11
+            - run: npm ci
+            - run: npm run build
+            - name: Build the production Nona password application
+              run: node tests/fixtures/gui/build-password.mjs work/gui-evidence/password-contract '${{ matrix.gc }}'
             - name: Check fail-closed evidence handling without a display
               run: /usr/bin/python3 -B -m unittest discover -s tests/fixtures/gui -p test_password_contract.py -v
             - name: Verify the protected GTK contract with synthetic values
@@ -153,11 +165,11 @@ jobs:
                   GSK_RENDERER: cairo
                   GSETTINGS_BACKEND: memory
               run: |
-                  dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -ac' /usr/bin/python3 -B tests/fixtures/gui/password_entry_probe.py work/gui-evidence/password-contract
+                  dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -ac' /usr/bin/python3 -B tests/fixtures/gui/password_entry_probe.py work/gui-evidence/password-contract work/gui-evidence/password-contract/password-entry
             - uses: actions/upload-artifact@v4
               if: always()
               with:
-                  name: gui-password-contract
+                  name: gui-password-contract-${{ matrix.gc }}
                   path: work/gui-evidence/password-contract
                   if-no-files-found: error
     xtest-input:

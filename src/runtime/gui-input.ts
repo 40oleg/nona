@@ -2,6 +2,7 @@ import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler } from "../backend/machine/context.js";
 import { guiSystemCall } from "./gui-abi.js";
 import { renderCall as call } from "./gui-render-api.js";
+import { guiSecret, guiSecretCalls } from "./gui-secret.js";
 
 // All storage is native, process owned. No managed Value crosses a callback.
 export const GuiControl = {
@@ -21,6 +22,12 @@ export const GuiControl = {
     click: 96,
     attached: 104,
     layout: 112,
+    secret: 192,
+    delegate: 200,
+    secretMirror: 208,
+    secretInsert: 216,
+    secretDelete: 224,
+    secretVisibility: 232,
 } as const;
 export const GuiEvent = {
     size: 128,
@@ -60,6 +67,7 @@ const narrow = (a: Assembler) => {
     a.shr("rax", 32);
 };
 export const guiInputCalls: [string, string, string][] = [
+    ...guiSecretCalls,
     ...[
         ["gtk_overlay_new", ""],
         ["gtk_overlay_set_child", "pp"],
@@ -162,6 +170,7 @@ export function guiInput(b: RuntimeBuilder): void {
     b.data("gui.input.zero", new Uint8Array(8));
     b.data("gui.input.empty", new Uint8Array(1));
     inputQueue(b);
+    guiSecret(b, C);
     inputCallbacks(b);
     inputControls(b);
     inspectControl(b);
@@ -602,7 +611,17 @@ function inputCallbacks(b: RuntimeBuilder) {
             a.jcc("e", done);
             a.store(slot(64), "rax");
             if (code === 5) {
+                const ordinary = a.unique("ordinary"),
+                    read = a.unique("read");
+                a.load("r10", slot(56));
+                a.load("rcx", f(C.secret));
+                a.test("rcx", "rcx");
+                a.jcc("e", ordinary);
+                call(a, "gtk_entry_buffer_get_text", ["rcx"]);
+                a.jmp(read);
+                a.label(ordinary);
                 call(a, "gtk_editable_get_text", [slot(48)]);
+                a.label(read);
                 call(a, "g_strdup", ["rax"]);
                 a.load("r10", slot(64));
                 a.store(f(E.text), "rax");
@@ -650,6 +669,8 @@ function inputCallbacks(b: RuntimeBuilder) {
                 a.load("r10", slot(48));
                 a.load("rax", f(C.kind));
                 a.cmp("rax", 11);
+                a.jcc("e", done);
+                a.cmp("rax", 13);
                 a.jcc("e", done);
                 a.load("rcx", f(C.widget));
                 call(a, "gtk_widget_activate", ["rcx"]);
@@ -829,6 +850,8 @@ function inputControls(b: RuntimeBuilder) {
         a.store(slot(56), "rax");
         a.mov("rax", 0);
         a.store({ base: "rcx" }, "rax");
+        // The private buffer never outlives the GTK control or a reused slot.
+        a.call("gui.secret.dispose");
         // Disconnect every source before removing ownership, including
         // controllers temporarily retained by in-flight native dispatch.
         for (const [off, start] of [
@@ -1059,6 +1082,12 @@ function controlsTransaction(b: RuntimeBuilder) {
             C.click,
             C.revision,
             C.attached,
+            C.secret,
+            C.delegate,
+            C.secretMirror,
+            C.secretInsert,
+            C.secretDelete,
+            C.secretVisibility,
             128,
             136,
             144,
@@ -1085,16 +1114,22 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.load("rax", { base: "r11" }, 32);
         a.store(f(C.kind), "rax");
         const entry = a.unique("entry"),
+            password = a.unique("password"),
             toggle = a.unique("toggle"),
             made = a.unique("made");
         a.cmp("rax", 11);
         a.jcc("e", entry);
         a.cmp("rax", 12);
         a.jcc("e", toggle);
+        a.cmp("rax", 13);
+        a.jcc("e", password);
         call(a, "gtk_button_new", []);
         a.jmp(made);
         a.label(entry);
         call(a, "gtk_entry_new", []);
+        a.jmp(made);
+        a.label(password);
+        call(a, "gtk_password_entry_new", []);
         a.jmp(made);
         a.label(toggle);
         call(a, "gtk_check_button_new", []);
@@ -1105,6 +1140,16 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.store(f(C.widget), "rax");
         a.store(slot(120), "rax");
         call(a, "g_object_ref_sink", ["rax"]);
+        const notPassword = a.unique("notPassword");
+        a.load("r10", slot(112));
+        a.load("rax", f(C.kind));
+        a.cmp("rax", 13);
+        a.jcc("ne", notPassword);
+        a.mov("rcx", "r10");
+        a.call("gui.secret.initialize");
+        a.test("rax", "rax");
+        a.jcc("e", failed);
+        a.label(notPassword);
         call(a, "gtk_scrolled_window_new", []);
         a.load("r10", slot(112));
         a.store(f(C.wrapper), "rax");
@@ -1147,6 +1192,7 @@ function controlsTransaction(b: RuntimeBuilder) {
         for (const [kind, signal, callback] of [
             [10, "clicked", "activate"],
             [11, "changed", "changed"],
+            [13, "changed", "changed"],
             [12, "toggled", "toggled"],
         ] as const) {
             const skip = a.unique("skip");
@@ -1160,8 +1206,12 @@ function controlsTransaction(b: RuntimeBuilder) {
         const skipActivate = a.unique("skipActivate");
         a.load("r10", slot(112));
         a.load("rax", f(C.kind));
+        const activateEntry = a.unique("activateEntry");
         a.cmp("rax", 11);
+        a.jcc("e", activateEntry);
+        a.cmp("rax", 13);
         a.jcc("ne", skipActivate);
+        a.label(activateEntry);
         connect(a, 120, "activate", "activate", 112, 136);
         a.label(skipActivate);
         for (const [factory, offset, signals] of [
@@ -1338,6 +1388,15 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.jcc("ne", noEntry);
         call(a, "gtk_editable_set_text", [slot(96), slot(112)]);
         a.label(noEntry);
+        a.load("r10", slot(80));
+        a.load("rax", f(C.kind));
+        const noPassword = a.unique("noPassword");
+        a.cmp("rax", 13);
+        a.jcc("ne", noPassword);
+        a.mov("rcx", "r10");
+        a.load("rdx", slot(112));
+        a.call("gui.secret.set");
+        a.label(noPassword);
         a.load("r10", slot(80));
         a.load("rax", f(C.kind));
         a.cmp("rax", 12);

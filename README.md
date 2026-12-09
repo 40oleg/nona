@@ -141,6 +141,9 @@ keeps a background timer running, discards cancelled drafts and reopens safely.
 Ubuntu x64 also has an experimental [native GTK GUI](docs/gui.md) with retained
 rows, columns and stacks, styled text/PNG images, clipping, scrolling and custom
 drawing, native buttons/text entry/toggles and asynchronous folder selection.
+Native `password` entries expose committed values through the application
+`text`/`input` API while GTK accessibility and clipboard queries see only masks
+or empty text ([password reference](docs/gui.md#native-password-entry-693)).
 `Window.inspectControl` reads actual GTK control borders and clipping viewports
 independently of retained layout.
 The baseline is Ubuntu 24.04 x64 with GTK 4.14; GUI libraries are opt-in.

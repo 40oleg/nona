@@ -528,7 +528,14 @@ export function reflowScenePacket(result, retained, previous, session) {
             prior = c.previousProps,
             word = 160 + (result.drawCount + i) * 32,
             at = 1 + (result.drawCount + i) * 16,
-            op = s.kind === "button" ? 10 : s.kind === "entry" ? 11 : 12;
+            op =
+                s.kind === "button"
+                    ? 10
+                    : s.kind === "entry"
+                      ? 11
+                      : s.kind === "password"
+                        ? 13
+                        : 12;
         if (
             !prior ||
             previous[word] !== op ||
@@ -538,8 +545,13 @@ export function reflowScenePacket(result, retained, previous, session) {
             return null;
         let textEncoding = null;
         for (let j = 0; j < 2; j++) {
-            const value = j ? p.accessibleName || p.text : p.text,
-                before = j ? prior.accessibleName || prior.text : prior.text;
+            const value = j
+                    ? p.accessibleName || (s.kind === "password" ? "" : p.text)
+                    : p.text,
+                before = j
+                    ? prior.accessibleName ||
+                      (s.kind === "password" ? "" : prior.text)
+                    : prior.text;
             if (value === before) continue;
             const field = word + (j ? 30 : 1);
             let offset = 0;

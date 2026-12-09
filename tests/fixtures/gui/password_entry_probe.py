@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 
-from password_contract import ALTERNATE, CONTROL, SECRET, Evidence
+from password_contract import ALTERNATE, CONTROL, SECRET, Evidence, masked
 
 PREFIX = "org.a11y.atspi."
 PROPERTIES = "org.freedesktop.DBus.Properties"
@@ -36,13 +36,13 @@ def wait(predicate, seconds=5):
 
 
 class Application:
-    def __init__(self, evidence):
+    def __init__(self, evidence, binary):
         self.evidence = evidence
         # Private, automatically deleted capture; raw diagnostics are checked in
         # memory and only redacted evidence is included in the uploaded artifact.
         self.errors = tempfile.TemporaryFile()
         self.process = subprocess.Popen(
-            [sys.executable, "-B", str(Path(__file__).with_name("password_entry_fixture.py"))],
+            [str(Path(binary).resolve())],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors,
             env={**os.environ, "GTK_A11Y": "atspi", "GTK_IM_MODULE": "simple",
                  "G_MESSAGES_DEBUG": "all"}, bufsize=0)
@@ -256,7 +256,10 @@ def compatibility(app, observer, root, wid, evidence):
     clipboard, primary = display.get_clipboard(), display.get_primary_clipboard()
     for name, value in [("regular", CONTROL), ("secret", SECRET)]:
         protected = name == "secret"
+        initial_inputs = app.ask(name=name)["counters"]["changed"]
         app.ask("set", name, value=value)
+        evidence.check(name + ":programmatic-update-no-input-event",
+                       app.ask(name=name)["counters"]["changed"] == initial_inputs)
         focus(app, wid, name)
         key("End", "ctrl+a")
         tree = observer.tree(root)
@@ -295,13 +298,41 @@ def compatibility(app, observer, root, wid, evidence):
         key("ctrl+v")
         wait(lambda: app.ask(name=name)["value"] == value)
         evidence.check(name + ":native-paste-cyrillic", True)
+        evidence.check(name + ":input-event-application-api", app.ask(name=name)["lastInput"] == value)
         live(value)
+        # Exercise GTK's real character positions and selection replacement,
+        # including a cursor beyond Cyrillic text. This also checks that a
+        # delete followed by an insert updates the private buffer in order.
+        key("Home", "Right", "Right", "Right", "x")
+        inserted = value[:3] + "x" + value[3:]
+        wait(lambda: app.ask(name=name)["value"] == inserted)
+        evidence.check(name + ":middle-insertion-input", app.ask(name=name)["lastInput"] == inserted)
+        key("BackSpace")
+        wait(lambda: app.ask(name=name)["value"] == value)
+        key("Delete")
+        shortened = value[:3] + value[4:]
+        wait(lambda: app.ask(name=name)["value"] == shortened)
+        evidence.check(name + ":middle-deletion-input", app.ask(name=name)["lastInput"] == shortened)
+        key("Home", "Right", "Right", "shift+Right", "shift+Right")
+        set_clipboard(clipboard, "Жя")
+        key("ctrl+v")
+        replaced = shortened[:2] + "Жя" + shortened[4:]
+        wait(lambda: app.ask(name=name)["value"] == replaced)
+        evidence.check(name + ":selection-replacement-input", app.ask(name=name)["lastInput"] == replaced)
+        live(replaced)
+        app.ask("set", name, value=value)
         key("End", "ctrl+shift+u", "4", "1", "6")
-        wait(lambda: app.ask(name=name)["counters"]["preedit"] > 0)
+        # Exercise the production input API: preedit must not commit input.
+        # The following Return must commit Ж, so ignored IM keys cannot pass.
+        composing = app.ask(name=name)
+        before_commit = composing["counters"]["changed"]
         evidence.check(name + ":preedit-uncommitted", app.ask(name=name)["value"] == value)
         live(value)
         key("Return")
         wait(lambda: app.ask(name=name)["value"] == value + "Ж")
+        evidence.check(name + ":composition-event-application-api", app.ask(name=name)["lastInput"] == value + "Ж")
+        evidence.check(name + ":composition-input-event",
+                       app.ask(name=name)["counters"]["changed"] == before_commit + 1)
         live(value + "Ж")
         key("ctrl+shift+u", "4", "2", "Escape")
         evidence.check(name + ":preedit-cancel", app.ask(name=name)["value"] == value + "Ж")
@@ -321,7 +352,7 @@ def compatibility(app, observer, root, wid, evidence):
                 raw = read_clipboard(peer)
                 evidence.observe(stage + ":" + selection, raw)
                 if protected:
-                    evidence.check(stage + ":" + selection + ":no-value", raw in ["", "peer-marker"])
+                    evidence.check(stage + ":" + selection + ":no-value", raw == "peer-marker" or masked(raw))
                 elif selection == "clipboard":
                     evidence.control(stage + ":clipboard-control", raw, value)
 
@@ -332,7 +363,7 @@ def compatibility(app, observer, root, wid, evidence):
         key("ctrl+a")
         raw = read_clipboard(primary)
         if protected:
-            evidence.check("secret-primary-selection", raw in ["", "peer-marker"])
+            evidence.check("secret-primary-selection", raw == "peer-marker" or masked(raw))
         else:
             evidence.control("regular-primary-selection", raw, value)
         app.ask("set", "sink", value="")
@@ -342,7 +373,7 @@ def compatibility(app, observer, root, wid, evidence):
         wait(lambda: app.ask(name="sink")["value"] != "")
         raw = app.ask(name="sink")["value"]
         if protected:
-            evidence.check("secret-primary-middle-paste", raw == "peer-marker")
+            evidence.check("secret-primary-middle-paste", raw == "peer-marker" or masked(raw))
         else:
             evidence.control("regular-primary-middle-paste", raw, value)
         app.ask("set", "sink", value="")
@@ -385,17 +416,22 @@ def compatibility(app, observer, root, wid, evidence):
             live(value)
             reveal = [(r, n) for r, n in menu if "show text" in n["name"].lower()]
             for target, _ in reveal:
-                activate_menu(observer, target)
+                evidence.check("native-reveal-action-disabled", not activate_menu(observer, target))
             key("Escape")
             row = app.ask(name=name)
-            evidence.check("revealing-disabled-including-context-menu", not row["visible"] and not row["peek"])
-            evidence.check("password-input-purpose", row["purpose"] == int(Gtk.InputPurpose.PASSWORD))
+            evidence.check("revealing-disabled-including-context-menu",
+                           not row["protection"]["visible"] and not row["protection"]["peek"])
+            evidence.check("password-input-purpose", row["protection"]["purpose"] == int(Gtk.InputPurpose.PASSWORD))
+            evidence.check("password-undo-disabled", not row["protection"]["undo"])
+            evidence.check("password-value-after-reveal-attempt", row["value"] == value)
+            tree = observer.tree(root)
+            evidence.check("protected-role-after-reveal-attempt", tree[ref]["role"] == int(Atspi.Role.PASSWORD_TEXT))
             live(value)
         app.ask("set", name, value="")
         evidence.check(name + ":clear", app.ask(name=name)["value"] == "")
         observer.text(observer.tree(root), "")
 
-    app.ask("dispose", "secret")
+    disposed = app.ask("dispose", "secret")
     evidence.check("secret-disposal", not any(node["name"] == "secret" for node in observer.tree(root).values()))
     app.ask("set", "regular", value=CONTROL)
     focus(app, wid, "regular")
@@ -403,6 +439,7 @@ def compatibility(app, observer, root, wid, evidence):
     wait(lambda: app.ask(name="regular")["value"] == CONTROL + "x")
     observer.text(observer.tree(root), CONTROL + "x")
     evidence.check("regular-entry-after-secret-disposal", True)
+    evidence.check("no-password-input-after-disposal", app.ask("status")["inputs"] == disposed["inputs"])
 
 
 def menu_nodes(tree):
@@ -459,13 +496,18 @@ def main():
     signal.signal(signal.SIGTERM, deadline)
     signal.alarm(150)
     try:
-        app = Application(evidence)
+        app = Application(evidence, sys.argv[2])
         ready = app.receive()
-        evidence.check("GTK-4.14-baseline", ready["gtk"][:2] == [4, 14])
+        evidence.check("production-nona-application", ready["implementation"] == "nona:gui")
+        evidence.check("GTK-4.14-baseline", environment["gtk"][:2] == [4, 14])
+        wid = subprocess.check_output(["xdotool", "search", "--sync", "--pid", str(ready["pid"]),
+                                       "--name", "^Nona synthetic password compatibility$"],
+                                      text=True, timeout=10).strip().splitlines()
+        evidence.check("unique-production-window", len(wid) == 1)
         observer = Observer(evidence, ready["pid"])
         root = wait(observer.application)
         observer.tree(root)
-        compatibility(app, observer, root, ready["wid"], evidence)
+        compatibility(app, observer, root, int(wid[0]), evidence)
         complete = True
     except Exception as error:
         evidence.rows.append(dict(stage="probe-exception-type", error_type=type(error).__name__))

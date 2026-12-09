@@ -12,6 +12,7 @@ const source = (file: string) =>
         .replace(/^export /gm, "");
 const layout = runInNewContext(
     source("src/runtime/gui-input.ts") + "\n({C:GuiControl,E:GuiEvent})",
+    { guiSecretCalls: [] },
 );
 const emit = runInNewContext(
     source("tests/helpers/gui-input-trace.ts") + "\ntraceInput",

@@ -15,8 +15,14 @@ const kinds = [
     "button",
     "entry",
     "toggle",
+    "password",
 ];
-const controlRoles = { button: "button", entry: "textbox", toggle: "checkbox" };
+const controlRoles = {
+    button: "button",
+    entry: "textbox",
+    toggle: "checkbox",
+    password: "password",
+};
 const elementEvents = [
     "activate",
     "input",
@@ -284,7 +290,10 @@ function properties(kind, input, previous, keys) {
         out.lineHeight <= 0
     )
         throw new RangeError("Inconsistent GUI sizing constraints");
-    if (kind === "entry" && Array.from(out.text).length > 1024)
+    if (
+        (kind === "entry" || kind === "password") &&
+        Array.from(out.text).length > 1024
+    )
         throw new RangeError("GUI entry text exceeds 1024 Unicode characters");
     // Constructor state and updated text stay private until the properties
     // getter publishes them. Avoid walking every field of unobserved snapshots.
@@ -473,7 +482,8 @@ export class Element {
         s.props = properties(s.kind, patch, old, keys);
         s.propsFrozen = s.kind !== "text";
         if (
-            (s.kind === "entry" && patch.text !== undefined) ||
+            ((s.kind === "entry" || s.kind === "password") &&
+                patch.text !== undefined) ||
             (s.kind === "toggle" && patch.checked !== undefined)
         )
             s.revision++;

@@ -1,14 +1,17 @@
 # Retained GUI fixtures
 
-`password_entry_probe.py` is a separate, hosted-only GTK compatibility gate for
-[#693](https://github.com/40oleg/nona/issues/693), before production integration.
+`password_entry_probe.py` is an independent hosted-only AT-SPI/XTest observer for
+the compiled [`password-entry.mjs`](password-entry.mjs) Nona application,
+[#693](https://github.com/40oleg/nona/issues/693). `build-password.mjs` uses the
+production compiler in both GC modes; no Python GTK subject substitutes for it.
 The `password-contract` job in `gui-desktop.yml` owns its private Xvfb/D-Bus
 session and uploads package versions and redacted confidentiality/input results.
 It uses only fixed synthetic values; no real credential input is accepted.
-Any exposure fails the job even when other surfaces pass. Upstream GTK 4.14.5
-has text/clipboard and context-menu reveal blockers; a successful password role
-check does not approve that backend. See the
-[contract and evidence limits](../../../docs/gui.md#password-backend-compatibility-contract-693).
+Any exposure or incomplete input/lifecycle observation fails the job. A
+private native buffer keeps plaintext out of the widget's accessible editable;
+the observer checks masks before redaction and uses ordinary-entry positive
+controls. Test-only FFI getters read the live native protection flags. See the
+[contract and evidence limits](../../../docs/gui.md#native-password-entry-693).
 The small evidence-handler regressions can run without GTK or a display:
 
 ```sh

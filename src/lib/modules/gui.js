@@ -471,7 +471,13 @@ export class Window {
                     s = bounds.control,
                     p = s.props;
                 const kind =
-                    s.kind === "button" ? 0 : s.kind === "entry" ? 1 : 2;
+                    s.kind === "button"
+                        ? 0
+                        : s.kind === "entry"
+                          ? 1
+                          : s.kind === "password"
+                            ? 3
+                            : 2;
                 if (
                     attached.size >= 128 ||
                     s.id > 2147483647 ||
@@ -536,7 +542,8 @@ export class Window {
                         10 + kind,
                         args,
                         p.text,
-                        p.accessibleName || p.text,
+                        p.accessibleName ||
+                            (s.kind === "password" ? "" : p.text),
                         "",
                     );
                 else
@@ -544,7 +551,9 @@ export class Window {
                         op: 10 + kind,
                         args,
                         text: p.text,
-                        family: p.accessibleName || p.text,
+                        family:
+                            p.accessibleName ||
+                            (s.kind === "password" ? "" : p.text),
                         font: "",
                     });
             }

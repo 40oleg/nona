@@ -3,9 +3,12 @@
 Ubuntu x64 programs can opt into `Window` and `Element` from `nona:gui` for a
 retained native GTK scene. See the [window/lifecycle reference](gui.md) and
 [element, layout, asset, drawing and native control reference](gui-elements.md).
-Buttons, native text entry, toggles, deferred input and asynchronous system
+Buttons, native text/password entry, toggles, deferred input and asynchronous system
 folder selection require Ubuntu 24.04 x64/GTK 4.14. Complete desktop acceptance
 receipts remain pending; unrelated ELF programs keep their dependency baseline.
+Password values use the documented application `text`/`input` API; GTK stores
+only masks in its accessible editable buffer. See the
+[password behavior and confidentiality boundary](gui.md#native-password-entry-693).
 The [service-console sample](../site/samples/gui.linux.mjs) covers service/log and
 settings screens, local assets, real child stdout, IM composition, folder
 selection/cancellation and disposal. See its [build and installation commands](gui.md#acceptance-application)

@@ -45,107 +45,104 @@ The compiler includes the GUI provider for explicit imports or literal
 alone excludes this provider so console programs do not acquire GTK dependencies.
 A computed lookup can use the GUI module after an explicit request links it.
 
-## Password backend compatibility contract (#693)
+## Native password entry (#693)
 
-Password entries are **not yet a supported `nona:gui` API**. The candidate for
-the implementation in [#693](https://github.com/40oleg/nona/issues/693) is
-`GtkPasswordEntry`, with `show-peek-icon` false, masked display and password input
-purpose. An ordinary `GtkEntry` with visibility disabled is insufficient:
-[GTK 4.14.5's role mapping](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspiutils.c)
-special-cases `GtkPasswordEntry` as AT-SPI `PASSWORD_TEXT`. A role alone does not
-establish confidentiality.
+`new Element("password", properties)` creates a protected native
+`GtkPasswordEntry` with masked display, password input purpose and AT-SPI
+`PASSWORD_TEXT` semantics. It uses the same layout, focus, enabled state and
+deferred input/activation API as an ordinary entry:
 
-There are concrete upstream design blockers to approving the unmodified widget
-on this baseline:
+```js
+const password = new Element("password", {
+    accessibleName: "Database password",
+    text: "", // application-supplied initial value
+});
+password.on("input", (event) => {
+    usePassword(event.text); // committed application input
+});
+// password.properties.text reads the last application-delivered value.
+password.update({ text: "" }); // clear; no application input event
+password.dispose();
+```
 
-- The editable implementation of
-  [AT-SPI text queries](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspitext.c)
-  reads the application text for `GetText` and `GetCharacterAtOffset`.
-- [AT-SPI editable clipboard methods](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspieditabletext.c)
-  obtain characters directly for `CopyText` and `CutText`, without a password
-  visibility check.
-- [The password widget](https://github.com/GNOME/gtk/blob/4.14.5/gtk/gtkpasswordentry.c)
-  adds a context-menu “Show Text” action independently of the peek icon. Hiding
-  the icon does not remove that action.
+The documented application input boundary is `properties.text` and the `text`
+field of an `input` event. The application can initialize/update the value
+through `text`. Values are strings without NUL, limited to 1,024 Unicode
+characters, like an ordinary entry. Paste, Cyrillic, native input-method
+composition/commit/cancellation, selection, deletion, Tab/Shift+Tab focus and
+Enter activation use GTK. Selection positions and the visible mask count are
+in Unicode characters; the value and its length are not concealed from the
+application. Programmatic updates use the existing revision checks to reject
+older queued input. Disposal disconnects the native edit handlers, clears and
+releases the private buffer, and invalidates delivery to the disposed element.
 
-These are source findings against upstream 4.14.5, **not a claim that a particular
-Ubuntu package build has passed or failed the native probe**. Ubuntu may carry
-patches. The separate `password-contract` job in
-[GUI desktop acceptance](../.github/workflows/gui-desktop.yml) installs actual
-Ubuntu 24.04 packages using the existing authenticated APT installer. It records
-the OS, runner image, tested revision, runtime GTK version and installed GTK,
-GLib, AT-SPI and observer package versions in `gui-password-contract/environment.json`.
-It requires GTK 4.14 on the supported baseline. Native execution stays hosted;
-there is no local desktop execution or successful hosted receipt for this new
-probe in this change. The job fails on exposure or incomplete observations;
-it does not accept a known leak as an expected failure.
+The native bridge owns a separate `GtkPasswordEntryBuffer` which is **never
+attached to a widget or accessible object**. It intercepts the editable
+delegate's insert/delete signals before GTK's default handler runs. Only masks
+enter the displayed buffer, including while accessibility text-change events
+are emitted. A nested mask write cannot reinsert masks into the private value.
+Native buffer limits bound paste without splitting UTF-8 characters. GTK's
+password buffer uses its secure-allocation implementation; this API makes no
+additional process-memory or paging guarantees.
 
-The [compatibility subject](../tests/fixtures/gui/password_entry_fixture.py) is a
-small GTK application, separate from the compiler/runtime. Its private pipe is
-the **trusted application input boundary**, through which the observer checks
-the committed dummy value. Nona's later integration must limit secret values to
-its documented application input API, avoid values in scene/accessibility labels
-and diagnostics, and preserve update, clear and disposal behavior. This contract
-does not promise protection from application code that reads/logs a value,
-process memory inspection, a compromised display session or clipboard ownership
-of a value explicitly supplied by another application for paste.
+This separation addresses the GTK 4.14 source findings recorded during #693:
+[AT-SPI text queries](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspitext.c)
+and [accessible clipboard commands](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspieditabletext.c)
+can read the widget's actual editable text. In this control that text contains
+only masks. Keyboard/context-menu copy and cut remain subject to GTK's native
+password restrictions; AT-SPI copy/cut and selection queries may export masks
+or empty text, and a cut may delete the selected value. They cannot export its
+plaintext. Pasting reads a clipboard value explicitly supplied by another
+application. The peek icon and native reveal action are disabled, visibility
+is reasserted if changed, and undo is disabled. Native input purpose and
+accessibility remain enabled. Ordinary entries keep their plaintext behavior.
 
-The [independent observer](../tests/fixtures/gui/password_entry_probe.py) walks the
-complete live application accessibility subtree, including internal children
-and open menus. It checks names, descriptions, attributes, relations, text
-ranges, individual characters, boundary/granularity queries, selection ranges
-and their text, and raw text-change signal payloads. It checks keyboard and
-context-menu copy/cut, AT-SPI `CopyText`/`CutText`, X11 PRIMARY selection and
-middle-button paste into another native entry. It attempts the context-menu
-reveal action and requires the value to remain masked. The ordinary entry is a
-positive control for plaintext range/character queries, insert/delete event
-payloads, clipboard copy/cut and PRIMARY export. Missing control observations,
-timeouts, invalid method signatures and incomplete trees cannot certify secrecy.
-Context menus are opened by keyboard and their native model-button `click`
-actions are invoked through AT-SPI `Action`, with sensitivity and activation
-receipts. GTK 4.14's unsupported screen-coordinate origin is not used to infer
-that a menu action ran. These calls exercise the actual menu commands separately
-from the `EditableText` clipboard methods; ordinary cut must also delete the value.
+An omitted `accessibleName` stays empty for a password control; it never falls
+back to its value, including on incremental scene updates. Applications must
+not copy a value into an accessible name, ordinary label, drawing, log or
+diagnostic. Values are available to application code and may remain in
+application-owned strings, previously read snapshots and managed memory.
+This is not protection against application code, process memory inspection,
+a compromised display session, screen/input capture, or the originating
+clipboard owner. It does not promise secure erasure of managed strings.
 
-Native XTest input checks password paste with Cyrillic, GTK's simple input method
-composition commit/cancellation, keyboard focus traversal and Enter activation
-for both entry types. It also checks updates, clearing, removal of the secret
-widget and continued ordinary-entry editing. This focused compatibility job uses
-an isolated X11 display at 1×; it does not replace the later Nona integration's
-X11/Wayland, scale, GC, event/API and diagnostic tests.
+The hosted `password-contract` job in
+[GUI desktop acceptance](../.github/workflows/gui-desktop.yml) builds the
+[actual Nona application](../tests/fixtures/gui/password-entry.mjs) with both
+compiler GC modes. No Python GTK application stands in for the control.
+The private stdin/stdout pipe carries only application API requests/replies;
+the independent [AT-SPI/XTest observer](../tests/fixtures/gui/password_entry_probe.py)
+checks native paste, IM commit/cancellation, focus/activation, updates, clearing,
+disposal and ordinary-entry regression. Test-only FFI getters inspect the live
+native widget's visibility, peek, purpose and undo properties without adding a
+production test hook. The complete accessible subtree, text queries, single
+characters, selections, raw text-change signals, clipboard/cut routes, PRIMARY
+and middle-button paste are checked before redaction. Ordinary entries provide
+positive controls for readable text, text-change events and clipboard export.
 
-Raw replies and peer clipboard contents are compared **before** redaction. Text
-exports may contain only masks or be empty; character exports may contain a mask
-or zero. Explicit access/not-supported refusals are recorded; unexpected errors
-fail. The emitted `contract.json` retains operation names, boolean assertions,
-roles, subtree counts and redacted response shapes, never the synthetic value or
-its individual character codes. Debug output is captured privately, checked and
+The job retains the production ELF hash, GC mode, tested revision and exact
+Ubuntu/GTK/GLib/AT-SPI package versions. It runs on an isolated Ubuntu 24.04 X11
+display at 1×; the existing desktop matrix covers the ordinary GUI's other
+backends/scales. Password-specific Wayland/scale receipts are not claimed.
+Missing observations, timeouts, errors and plaintext exposure fail the job;
+there is no expected-leak exception. New hosted receipts must pass before
+claiming native desktop acceptance for this control. Local Windows validation
+can compile the ELF and check the emitted native callback logic, but cannot
+certify the installed GTK package's behavior.
+
+Debug stdout/stderr is captured privately, checked against dummy values and
 redacted before artifact emission. The
 [display-free evidence regressions](../tests/fixtures/gui/test_password_contract.py)
-verify that full/partial plaintext, single characters, numeric codepoints and
-observer failures cannot be hidden by redaction or mistaken for a passing control.
-Fresh text queries run while native paste, composition, focus and menu states
-are still live. Joined character/codepoint responses are checked before scrubbing;
-accessible metadata must also stay identical across two same-length dummy secret
-updates, detecting value-dependent names/descriptions even when only a fragment
-is exported. Readable menu labels remain ordinary accessibility metadata.
-
-The backend remains **unapproved for step 2** until the exact Ubuntu package
-receipts satisfy this contract. A failing receipt requires an explicit dependency
-or backend design decision that preserves protected accessibility and normal
-input. Do not substitute masking alone, disable accessibility, weaken these
-assertions or silently increase the supported platform baseline.
-
-The fixture-only native input diagnostic records control/widget identity,
-ownership, generations, revisions, event codes and queue state. It does not read
-GTK setter text or record entry text, text lengths or event values, including
-printable Unicode keyvals. These exclusions apply to ordinary controls too;
-there is no secret-mode detection on which diagnostic confidentiality depends.
-The [emitter regressions](../tests/gui-input-trace.test.ts) check identical
-records across different payloads and an inaccessible setter-text pointer.
-The [linked diagnostic checks](../tests/gui-service-trace.test.ts) verify that
-the service composition uses this restricted schema in both compiler GC modes.
-This diagnostic hardening does not approve the GTK backend or add a password API.
+check that plaintext fragments, individual characters, codepoints and observer
+errors cannot be scrubbed into a passing result. The fixture-only native input
+diagnostic records identity, ownership, generations, revisions, event codes and
+queue state. It reads no setter text and records no entry text, lengths or
+printable keyvals, for either entry kind. The
+[diagnostic emitter regressions](../tests/gui-input-trace.test.ts) and
+[linked diagnostic regressions](../tests/gui-service-trace.test.ts) enforce
+that restricted schema. The [managed API tests](../tests/gui-password.test.ts)
+and [native callback tests](../tests/gui-password-native.test.ts) cover the
+label boundary, Unicode edits, limits, recursive masks, clearing and cleanup.
 
 ## Window API
 
@@ -330,7 +327,7 @@ decoration extents; retained `Element.bounds` uses content coordinates. Device
 fixture conversion multiplies logical bounds by the measured integer scale.
 
 `window.inspectControl(element)` requires an open window and an attached native
-button, entry or toggle. It returns copied `id`, `epoch`, `border`, `viewport`
+button, entry, password or toggle. It returns copied `id`, `epoch`, `border`, `viewport`
 and `contentOrigin` fields. Both rectangles have `{x, y, width, height}` in the
 real `GtkWindow`'s logical coordinate system. Native command 13 validates the
 window slot/session and element ID/epoch, requires mapped widgets in that root,
@@ -448,9 +445,12 @@ Integers and floats are little-endian, matching the supported x64 backend;
 the JS encoder bulk-copies numeric arguments into the aligned record area.
 UTF-8 NUL-terminated strings follow all records; zero offset means empty.
 Opcodes are save, restore, rounded clip, rounded fill, rounded stroke, text,
-PNG, line, circle (1..9), button, entry, checkbox (10..12). Control scalar slots
+PNG, line, circle (1..9), button, entry, checkbox, password (10..13). Control scalar slots
 are ID, element generation, x/y/width/height, checked, enabled, state revision,
 clip x/y/width/height. Strings are text and accessible label; font is unused.
+For a password record, text is borrowed only by the private buffer setter;
+the native bridge never passes it to the displayed GTK editable. A password
+label never defaults to that text.
 Native validation bounds counts/offsets, requires
 terminated strings, finite scalar slots within 2^30 and a balanced save stack
 of at most 65 before allocating graphics resources. Native records hold only
