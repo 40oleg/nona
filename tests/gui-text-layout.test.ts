@@ -374,6 +374,25 @@ const label=new Element('text',{...base,text:'Wi я é',width:'fill'});
 const root=new Element('column',{align:'stretch'},[label]);
 const w=new Window({width:64,height:64}).setRoot(root).open();
 const edge=globalThis.guiInkEdge, cap=globalThis.guiCapture;
+function checkForegroundSpans() {
+ label.update({text:'Wi',spans:[{start:0,end:2,color:'#ff000080'}]});cap(1);
+ ok(edge(4)>0&&edge(4)<=128,'span alpha');
+ const stable=globalThis.guiFingerprint(),props=label.properties,bounds=JSON.stringify(label.bounds),packet=w._scenePacket;
+ for(const patch of [{text:'x'},{spans:[{start:0,end:9,color:'#fff000'}]},{width:-1},{font:'/missing-nona-696.ttf'}]) {
+  let rejected=false;try{label.update(patch);}catch(e){rejected=true;}ok(rejected,'rollback rejected');cap(1);
+  ok(label.properties===props&&JSON.stringify(label.bounds)===bounds&&packet===w._scenePacket&&globalThis.guiFingerprint()===stable,'rollback visible');
+ }
+ label.update({spans:[{start:0,end:2,color:'#0000ffff'},{start:0,end:2,color:'#ff000000'}]});
+ cap(1);ok(edge(4)===0,'transparent overlapping span');
+ const mixed='Wi🦊é';
+ label.update({text:mixed,spans:[]});const mixedBounds=JSON.stringify(label.bounds);
+ cap(2);ok(edge(4)>0,'unmasked Unicode glyphs');
+ label.update({spans:[{start:0,end:mixed.length,color:'#00ff0000'}]});
+ cap(2);ok(edge(4)===0&&JSON.stringify(label.bounds)===mixedBounds,'transparent Unicode preserves layout');
+}
+let foregroundFailure;
+try{checkForegroundSpans();console.log('foreground spans passed');}
+catch(error){foregroundFailure=error;console.log('foreground spans failed',error.message);}
 function compare(text,options,lines) {
  label.update({text,wrap:'none',ellipsis:'none',textAlign:'start',spans:[],...options});
  const p=measureText(text,{...base,width:label.bounds.width,...options});
@@ -382,7 +401,14 @@ function compare(text,options,lines) {
  for(const scale of [1,2]) {
   cap(scale);const observed=[edge(0),edge(1),edge(2),edge(3)];
   const wanted=[p.ink.x,p.ink.y,p.ink.x+p.ink.width,p.ink.y+p.ink.height];
-  for(let i=0;i<4;i++)ok(Math.abs(observed[i]-wanted[i]*scale)<=1.01,'ink geometry '+i);
+  for(let i=0;i<4;i++)if(Math.abs(observed[i]-wanted[i]*scale)>1.01) {
+   const packet=w._scenePacket,draw=[];
+   for(let index=0;index<packet[10];index++) {
+    const word=160+index*32;
+    if(packet[word]===6)draw.push(Array.from(new Float64Array(packet.buffer,word*4+8,14)));
+   }
+   throw new Error('ink geometry '+i+' '+JSON.stringify({text,options,scale,bounds:label.bounds,measured:p,observed,draw}));
+  }
  }
 }
 for(const width of [56,32]) {
@@ -411,19 +437,7 @@ for(const width of [56,32]) {
  compare('A🦊é',{textAlign:'start'});
  for(const ellipsis of ['start','middle','end'])compare('A very long Привет 🦊 é',{ellipsis});
 }
-label.update({wrap:'none',ellipsis:'none',textAlign:'start',text:'Wi',spans:[{start:0,end:2,color:'#ff000080'}]});cap(1);
-ok(edge(4)>0&&edge(4)<=128,'span alpha');
-const stable=globalThis.guiFingerprint(), props=label.properties, bounds=JSON.stringify(label.bounds), packet=w._scenePacket;
-for(const patch of [{text:'x'},{spans:[{start:0,end:9,color:'#fff000'}]},{width:-1},{font:'/missing-nona-696.ttf'}]) {
- let rejected=false;try{label.update(patch);}catch(e){rejected=true;}ok(rejected,'rollback rejected');cap(1);
- ok(label.properties===props&&JSON.stringify(label.bounds)===bounds&&packet===w._scenePacket&&globalThis.guiFingerprint()===stable,'rollback visible');
-}
-label.update({spans:[{start:0,end:2,color:'#0000ffff'},{start:0,end:2,color:'#ff000000'}]});cap(1);ok(edge(4)===0,'transparent overlapping span');
-const mixed='Wi🦊é';
-label.update({text:mixed,spans:[]});const mixedBounds=JSON.stringify(label.bounds);
-cap(2);ok(edge(4)>0,'unmasked Unicode glyphs');
-label.update({spans:[{start:0,end:mixed.length,color:'#00ff0000'}]});
-cap(2);ok(edge(4)===0&&JSON.stringify(label.bounds)===mixedBounds,'transparent Unicode preserves layout');
+if(foregroundFailure)throw foregroundFailure;
 const zero=measureText('Wi\\nя',{...base,width:0,wrap:'char'});ok(zero.lineCount===2&&zero.logical.width===0&&zero.ink.width===0,'zero width');
 // A nonempty border clip must not let glyphs leak into the padding when
 // padding consumes the content width. A positive-width control catches
@@ -466,6 +480,9 @@ for (const gcStress of [false, true])
             );
             assert.equal(run.error, undefined);
             assert.equal(run.status, 0, run.stderr + run.stdout);
-            assert.equal(run.stdout, "text geometry passed\n");
+            assert.equal(
+                run.stdout,
+                "foreground spans passed\ntext geometry passed\n",
+            );
         },
     );
