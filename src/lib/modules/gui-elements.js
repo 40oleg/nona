@@ -53,11 +53,17 @@ function selectionString(value, limit) {
     return value;
 }
 function selectionItems(items) {
-    if (!Array.isArray(items) || items.length > 256)
+    if (!Array.isArray(items))
+        throw new TypeError("Expected GUI choices array");
+    const length = items.length;
+    if (!Number.isInteger(length) || length < 0 || length > 256)
         throw new RangeError("Expected at most 256 GUI choices");
     const copy = [],
         ids = new Set();
-    for (const item of items) {
+    // Capture the indexed array extent before getters can grow it. Custom
+    // iterators cannot bypass the bound or run an unbounded copy loop.
+    for (let i = 0; i < length; i++) {
+        const item = items[i];
         if (!item || typeof item !== "object")
             throw new TypeError("Expected GUI choice");
         const id = selectionString(item.id, 255),
@@ -387,9 +393,13 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
     // but need neither a public detail object nor a listener snapshot.
     const listeners = s.listeners.get(type);
     if (!listeners || listeners.size === 0) return;
-    const detail = Object.freeze(
+    const detail =
         event.code === 15
-            ? { type, target: element, selectedId: event.selectedId }
+            ? freezeProperties({
+                  type,
+                  target: element,
+                  selectedId: event.selectedId,
+              })
             : type === "pointerup"
               ? {
                     type,
@@ -409,8 +419,7 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
                     modifiers: event.modifiers,
                     x: event.x,
                     y: event.y,
-                },
-    );
+                };
     if (listeners.size === 1) {
         // Returning after the captured listener excludes additions made by it.
         // No user code runs between selecting it and the call.

@@ -650,7 +650,7 @@ def drive(args):
                 if getattr(args, "selection", False):
                     from selection import exercise
                     exercise(destination, app, events, observe, accessible, key, click, inputs, trace,
-                             backend=args.backend)
+                             backend=args.backend, scale=args.scale)
                     return
                 lifecycle.require_ready_contract(events(), app.pid, selected)
                 if timing:

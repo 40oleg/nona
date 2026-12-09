@@ -2,7 +2,8 @@
 // selection listeners or supplies a synthetic semantic selection event.
 import { Window, Element } from "nona:gui";
 let seq = 0,
-    session = 1;
+    session = 1,
+    inspectedSession = 0;
 function log(type, detail = {}) {
     console.log(
         JSON.stringify({
@@ -124,10 +125,37 @@ window.addShortcut(111, 4, () => {
 finish.on("activate", () => {
     window.dispose();
     clearTimeout(watchdog);
+    clearInterval(observations);
     log("done");
 });
+// Observe the real surface after mapping/presentation, including after reopen.
+// Requested GDK_SCALE/GDK_BACKEND values alone are not acceptance evidence.
+const observations = setInterval(() => {
+    if (!window.isOpen || inspectedSession === session) return;
+    const surface = window.inspectSurface();
+    if (
+        !surface.mapped ||
+        surface.width <= 1 ||
+        surface.height <= 1 ||
+        (surface.backend === "GdkWaylandDisplay" &&
+            (!surface.complete || surface.presentationTime <= 0))
+    )
+        return;
+    log("surface", surface);
+    log("control-allocation", {
+        slot: surface.slot,
+        surface: surface.surface,
+        scaleFactor: surface.scaleFactor,
+        controls: {
+            repository: window.inspectControl(dropdown),
+            branch: window.inspectControl(list),
+        },
+    });
+    inspectedSession = session;
+}, 150);
 const watchdog = setTimeout(() => {
     log("deadline");
+    clearInterval(observations);
     window.dispose();
 }, 120000);
 log("ready");

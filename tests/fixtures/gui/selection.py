@@ -5,23 +5,53 @@ Snapshots retain live roles, references and Parent edges; separate option
 receipts record the observed selected and focused states.
 """
 import json
-from desktop_accessibility import reference, write_snapshot, validate_input, budget
+from desktop_accessibility import reference, write_snapshot, validate_input, budget, component_receipt
+from desktop_receipts import observed_surface, validate_control_allocations
 
 
-def exercise(destination, app, events, observe, accessible, key, click, inputs, trace, *, backend):
+def validate_geometry(surface, native, raw, frame, *, backend, scale, pid):
+    """Require measured matrix identity and exact native selection allocations."""
+    expected_backend = "GdkX11Display" if backend == "x11" else "GdkWaylandDisplay"
+    assert surface["backend"] == expected_backend, "selection backend mismatch"
+    assert surface["pid"] == pid and surface["session"] > 0, "foreign selection surface"
+    assert surface["scaleFactor"] == scale, "selection measured scale mismatch"
+    assert surface["surface"] != "0:0" and observed_surface(surface, backend), "selection surface not mapped/presented"
+    logical = dict(repository=[12, 12, 300, 36], branch=[12, 60, 300, 180])
+    fixture = dict(contentSize=[400, 390], logical=logical,
+                   device={str(scale): {name: [value * scale for value in bounds]
+                                        for name, bounds in logical.items()}})
+    return validate_control_allocations(native, raw, frame, fixture, surface, identities=(
+        ("repository", "Repository", "combo box"), ("branch", "Branch", "list box")))
+
+
+def exercise(destination, app, events, observe, accessible, key, click, inputs, trace, *, backend, scale):
     import pyatspi
-    receipts = []
+    receipts, geometry_receipts = [], []
 
     def snapshot(stage):
         frame = accessible("Nona desktop acceptance", "frame")
         with budget(8):
-            write_snapshot(destination / ("selection-" + stage + ".json"), frame,
-                           pyatspi.WINDOW_COORDS, pid=app.pid, trace=trace)
+            result = write_snapshot(destination / ("selection-" + stage + ".json"), frame,
+                                    pyatspi.WINDOW_COORDS, pid=app.pid, trace=trace)
+        return result["tree"][0]
 
     def control(name, role):
         node = accessible(name, role)
         validate_input(node)
         return node
+
+    def geometry(stage, session):
+        surface = observe(lambda: next((e for e in events() if e["type"] == "surface" and
+                                        e["session"] == session and observed_surface(e, backend)), None),
+                          "selection mapped surface " + stage)
+        native = observe(lambda: next((e for e in events() if e["type"] == "control-allocation" and
+                                       e["session"] == session and e["surface"] == surface["surface"]), None),
+                         "selection native allocations " + stage)
+        raw = {key: component_receipt(control(name, role), pyatspi.WINDOW_COORDS, pid=app.pid)
+               for key, name, role in [("repository", "Repository", "combo box"), ("branch", "Branch", "list box")]}
+        frame = snapshot(stage)
+        observed = validate_geometry(surface, native, raw, frame, backend=backend, scale=scale, pid=app.pid)
+        geometry_receipts.append(dict(stage=stage, surface=surface, native=native, raw=raw, observed=observed))
 
     def selected(name, label):
         parent = control(name, "list box")
@@ -83,7 +113,7 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         key("ctrl", letter)
         observe(lambda: any(e["seq"] > before and e["type"] == "state" and e["name"] == state for e in events()), state)
 
-    snapshot("initial")
+    geometry("initial", 1)
     control("Repository", "combo box")
     control("Branch", "list box")
     click("Repository", "combo box")
@@ -168,12 +198,12 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
     key("Tab")
     observe(lambda: control("Finish selection", "push button").getState().contains(pyatspi.STATE_FOCUSED), "Tab traversal")
     key("ctrl", "o")
-    observe(lambda: any(e["type"] == "reopen" for e in events()), "close/reopen")
-    snapshot("reopened")
+    reopened = observe(lambda: next((e for e in events() if e["type"] == "reopen"), None), "close/reopen")
+    geometry("reopened", reopened["session"])
     click("Finish selection", "push button")
     observe(lambda: any(e["type"] == "done" for e in events()), "selection disposal")
     assert app.wait(timeout=8) == 0
     destination.joinpath("selection-input.json").write_text(json.dumps(inputs, indent=2))
     destination.joinpath("SELECTION-PASS.json").write_text(json.dumps(dict(
-        pid=app.pid, changes=changes(), receipts=receipts,
+        pid=app.pid, changes=changes(), receipts=receipts, geometry=geometry_receipts,
         native_input=True, live_atspi=True), indent=2))

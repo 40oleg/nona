@@ -90,6 +90,34 @@ const choices = [
 ];
 
 for (const kind of ["dropdown", "list"]) {
+    test(`GUI ${kind} copies bounded indexed choices despite input mutation or iteration overrides`, () => {
+        const m = managed(),
+            input = Array.from({ length: 256 }, (_, i) => ({
+                id: String(i),
+                label: "Choice",
+            }));
+        Object.defineProperty(input[0], "id", {
+            get() {
+                input.push({ id: "overflow", label: "Extra" });
+                return "0";
+            },
+        });
+        const c = new m.Element(kind, { items: input });
+        assert.equal(c.properties.items.length, 256);
+        const overridden = [{ id: "one", label: "One" }];
+        overridden[Symbol.iterator] = function* () {
+            throw new Error(
+                "choice snapshots must not invoke custom iteration",
+            );
+        };
+        c.update({ items: overridden });
+        assert.equal(c.properties.items.length, 1);
+        assert.equal(c.properties.items[0].id, "one");
+        const old = c.properties;
+        assert.throws(() => c.update({ items: input }));
+        assert.equal(c.properties, old);
+        c.dispose();
+    });
     test(`GUI ${kind} validates and owns immutable snapshots atomically`, () => {
         const m = managed(),
             input = choices.map((x) => ({ ...x })),
@@ -299,6 +327,45 @@ test("GUI dependent repository/branch replacement preserves only surviving ident
 
 for (const stress of [false, true]) {
     test(
+        `GUI native selection replacement rollback preserves rows and queued events (GC stress ${stress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const result = runGuiProbe(
+                guiControlProbe(
+                    guiWrapper +
+                        `
+let selectionPoller; globalThis.__nonaIoLoop=p=>{selectionPoller=p};
+const c=new Element('list',{items:[{id:'a',label:'A'},{id:'б',label:'Бета'}]});
+const w=new Window().setRoot(c).open();
+const row=globalThis.guiSelectionRow, select=globalThis.guiSelect;
+const first=row(14,0), survivor=row(14,1), props=c.properties, revision=state(c).revision;
+select(14,2);
+let rejected=false;
+try {c.update({items:[{id:'б',label:'renamed'},{id:'new',label:'New'},{id:'fail',label:'Fail'}]});}
+catch(error) {rejected=true;}
+if(!rejected)throw new Error('expected replacement preparation failure');
+if(c.properties!==props || state(c).revision!==revision)throw new Error('managed rollback changed state');
+if(row(14,0)!==first || row(14,1)!==survivor)throw new Error('rollback changed committed rows');
+if(row(0,3)!==2)throw new Error('rollback leaked staged row references');
+const n=selectionPoller.poll(0); for(let i=0;i<n;i++)selectionPoller.run(i);
+if(c.properties.selectedId!=='б')throw new Error('rollback invalidated a live queued selection');
+c.update({items:[{id:'б',label:'renamed'},{id:'new',label:'New'}]});
+if(row(14,0)!==survivor || c.properties.selectedId!=='б')throw new Error('retry lost surviving identity');
+c.update({items:[]}); c.update({items:[{id:'a',label:'A'}]});
+if(c.properties.selectedId!==null)throw new Error('population selected an item');
+w.setRoot(null); w.close(); w.open(); w.setRoot(c); w.dispose();
+if(row(0,0)!==row(0,1) || row(0,3)!==0)throw new Error('replacement resource leak');
+console.log('replacement rollback');
+`,
+                    stress,
+                    { selection: true, selectionFailRowAt: 4 },
+                ),
+            );
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            assert.equal(result.stdout, "replacement rollback\n");
+        },
+    );
+    test(
         `GUI native selection staging rollback releases snapshots (GC stress ${stress})`,
         { skip: !canRunGuiProbe },
         () => {
@@ -337,6 +404,11 @@ const c=new Element('list',{items:[{id:'a',label:'Один'},{id:'b',label:'Од
 const d=new Element('dropdown',{items:[{id:'я',label:'Ветка'}]});
 const w=new Window().setRoot(new Element('column',{},[c,d])).open();
 const select=globalThis.guiSelect, nativeRow=globalThis.guiSelectionRow;
+let accepted;
+d.on('change',event=>{
+    if(!Object.isFrozen(event) || event.selectedId!==d.properties.selectedId)throw new Error('mutable or stale event snapshot');
+    accepted=event;
+});
 const survivor=nativeRow(14,1), option=nativeRow(13,0);
 if(!survivor || !option)throw new Error('missing native row');
 c.focus(); if(c.properties.selectedId!==null)throw new Error('focus selected an item');
@@ -359,6 +431,8 @@ const q=selectionPoller.poll(0); for(let i=0;i<q;i++)selectionPoller.run(i);
 console.log(c.properties.selectedId);
 select(13,1); const r=selectionPoller.poll(0); for(let i=0;i<r;i++)selectionPoller.run(i);
 console.log(d.properties.selectedId);
+d.update({items:[]});
+if(accepted.selectedId!=='я' || d.properties.selectedId!==null)throw new Error('event snapshot changed after replacement');
 w.close(); w.open(); w.dispose();
 if(nativeRow(0,0)!==nativeRow(0,1))throw new Error('native snapshot leak');
 if(nativeRow(0,3)!==0)throw new Error('native row reference leak');

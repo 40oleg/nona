@@ -689,7 +689,9 @@ Both controls accept `items: [{ id, label }]` and `selectedId: string | null`.
 The default is an empty list with no selection, including after adding the first
 items. IDs are unique, nonempty strings; labels may be empty or identical.
 Labels never serve as identities. Item arrays and their `{id, label}` records
-are copied and frozen. Previously published property/event snapshots remain
+are copied by index using the array length captured before reading records,
+then frozen. Custom iterators are not invoked; getters cannot extend the copy
+beyond that captured length. Previously published property/event snapshots remain
 unchanged after native input, replacement or disposal.
 
 Each control holds at most **256 items**. IDs occupy at most **255 UTF-8 bytes**,
@@ -749,6 +751,9 @@ eight X11/Wayland × scale 1/2 × GC off/on desktop rows at that revision. Retai
 `selection-input.json`, the complete live accessibility snapshots and
 `SELECTION-PASS.json` with the executable/source receipts. The harness must apply
 `full-ci` and `gc-stress` to the PR before its CI-triggering push.
+Selection receipts bind both initial and reopened controls to the owned PID and
+session, a mapped/presented surface, the measured GTK backend/scale and exact
+native allocations corroborated by live AT-SPI identities and ancestry.
 
 ```js
 const name = new Element("entry", {
