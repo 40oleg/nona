@@ -104,7 +104,8 @@ export function guiScrolling(
     });
     // RCX=window, RDX=controller, R8=two doubles. Convert surface coordinates
     // through GtkNative's transform and the canvas's actual window allocation.
-    // GTK 4.14 scroll events have no position, so query their device instead.
+    // GTK 4.14 scroll events have no position. Query the seat's logical
+    // pointer: the XInput position request requires a master pointer.
     b.fn("gui.scroll.position", 136, (a) => {
         a.store(slot(48), "rcx");
         a.store(slot(56), "r8");
@@ -113,7 +114,10 @@ export function guiScrolling(
             done = a.unique("done");
         a.test("rax", "rax");
         a.jcc("e", no);
-        call(a, "gdk_event_get_device", ["rax"]);
+        call(a, "gdk_event_get_seat", ["rax"]);
+        a.test("rax", "rax");
+        a.jcc("e", no);
+        call(a, "gdk_seat_get_pointer", ["rax"]);
         a.test("rax", "rax");
         a.jcc("e", no);
         a.store(slot(112), "rax");
@@ -137,6 +141,29 @@ export function guiScrolling(
         a.lea("rdx", slot(80));
         a.lea("r8", slot(88));
         call(a, "gtk_native_get_surface_transform", ["rcx", "rdx", "r8"]);
+        for (let axis = 0; axis < 2; axis++) {
+            a.movsd("xmm0", slot(64 + axis * 8));
+            a.addsd("xmm0", slot(80 + axis * 8));
+            a.storesd(slot(64 + axis * 8), "xmm0");
+        }
+        // Leave wheel input over a native textview's inner GtkScrolledWindow
+        // to GTK, even when a retained scroll container is also attached.
+        a.load("r10", slot(48));
+        call(a, "gtk_widget_pick", [
+            { base: "r10" },
+            { double: slot(64) },
+            { double: slot(72) },
+            0,
+        ]);
+        const canvas = a.unique("canvas");
+        a.test("rax", "rax");
+        a.jcc("e", canvas);
+        a.store(slot(120), "rax");
+        call(a, "gtk_scrolled_window_get_type", []);
+        call(a, "gtk_widget_get_ancestor", [slot(120), "rax"]);
+        a.test("rax", "rax");
+        a.jcc("ne", no);
+        a.label(canvas);
         a.load("r10", slot(48));
         a.load("rcx", { base: "r10", disp: 64 });
         a.load("rdx", { base: "r10" });
@@ -146,7 +173,6 @@ export function guiScrolling(
         a.jcc("e", no);
         for (let axis = 0; axis < 2; axis++) {
             a.movsd("xmm0", slot(64 + axis * 8));
-            a.addsd("xmm0", slot(80 + axis * 8));
             a.load("rax", slot(96 + axis * 4), 32);
             a.movqToXmm("xmm1", "rax");
             a.cvtss2sd("xmm1", "xmm1");

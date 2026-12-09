@@ -1,6 +1,6 @@
 // Execute production SysV callbacks and the native FIFO against scalar GTK
 // doubles. These probes check ABI/transport, not real compositor input.
-import { RuntimeBuilder, slot } from "../../src/runtime/abi.js";
+import { RuntimeBuilder, slot, failIf } from "../../src/runtime/abi.js";
 import { prependFunctionBuiltin } from "../../src/runtime/function-builtin.js";
 import { guiControlProbe } from "./gui-controls-native.js";
 import type { Assembler } from "../../src/backend/machine/context.js";
@@ -33,9 +33,39 @@ export function guiScrollProbe(source: string, stress: boolean) {
     );
     replace("gtk_widget_get_width", (a) => a.mov("rax", 200));
     replace("gtk_widget_get_height", (a) => a.mov("rax", 100));
-    replace("gtk_widget_pick", (a) =>
-        a.load("rax", { rip: "gui.records", addend: 64 }),
-    );
+    const nativeScroll = { rip: "gui.scroll.test.nativeScroll" };
+    b.data(nativeScroll.rip, new Uint8Array(8), ".data");
+    replace("gtk_widget_pick", (a) => {
+        const canvas = a.unique("canvas"),
+            done = a.unique("done");
+        a.load("rax", nativeScroll);
+        a.test("rax", "rax");
+        a.jcc("e", canvas);
+        for (const [arg, value] of [
+            ["xmm0", 37],
+            ["xmm1", 46],
+        ] as const) {
+            a.cvttsd2si("rax", arg);
+            a.cmp("rax", value);
+            a.jcc("ne", canvas);
+        }
+        a.mov("rax", 0x4c01);
+        a.jmp(done);
+        a.label(canvas);
+        a.load("rax", { rip: "gui.records", addend: 64 });
+        a.label(done);
+    });
+    replace("gtk_scrolled_window_get_type", (a) => a.mov("rax", 0x7100));
+    replace("gtk_widget_get_ancestor", (a) => {
+        const done = a.unique("done");
+        a.mov("rax", 0);
+        a.cmp("rdi", 0x4c01);
+        a.jcc("ne", done);
+        a.cmp("rsi", 0x7100);
+        a.jcc("ne", done);
+        a.mov("rax", 0x4c02);
+        a.label(done);
+    });
     b.data("gui.scroll.test.controlFocus", new Uint8Array(8), ".data");
     replace("gtk_window_get_focus", (a) => {
         const done = a.unique("done");
@@ -46,15 +76,20 @@ export function guiScrollProbe(source: string, stress: boolean) {
         a.load("rax", { rip: "gui.records", addend: 64 });
         a.label(done);
     });
-    // GTK 4.14 exposes scroll coordinates through the device and surface.
-    replace("gdk_event_get_device", (a) => a.mov("rax", 2));
+    // The wheel source and the seat pointer are distinct devices on X11.
+    replace("gdk_event_get_seat", (a) => a.mov("rax", 0x60));
+    replace("gdk_seat_get_pointer", (a) => {
+        a.cmp("rdi", 0x60);
+        failIf(a, "ne");
+        a.mov("rax", 4);
+    });
     replace("gtk_native_get_surface", (a) => a.mov("rax", 3));
     replace("gdk_surface_get_device_position", (a) => {
         const wrongDevice = a.unique("wrongDevice"),
             done = a.unique("done");
         a.cmp("rdi", 3);
         a.jcc("ne", wrongDevice);
-        a.cmp("rsi", 2);
+        a.cmp("rsi", 4);
         a.jcc("ne", wrongDevice);
         a.movsd("xmm0", n(2));
         a.storesd({ base: "rdx" }, "xmm0");
@@ -104,6 +139,13 @@ export function guiScrollProbe(source: string, stress: boolean) {
         a.mov("rax", 0);
         a.jmp(done);
         a.label(key);
+        const ordinary = a.unique("ordinary");
+        a.cmp("r10", 6);
+        a.jcc("ne", ordinary);
+        a.mov("rax", 1);
+        a.store(nativeScroll, "rax");
+        a.mov("r10", 0);
+        a.label(ordinary);
         for (const [kind, callback, x, y] of [
             [0, "wheel", 0, 1],
             [1, "dragBegin", 6, 7],

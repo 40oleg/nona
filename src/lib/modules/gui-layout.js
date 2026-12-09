@@ -1,8 +1,4 @@
-import {
-    state,
-    invalidateLayout,
-    scrollBars,
-} from "nona:internal/gui-elements";
+import { state, scrollBars } from "nona:internal/gui-elements";
 import {
     serviceScene,
     sceneClip,
@@ -75,11 +71,26 @@ function extent(s, axis, available) {
     // String keys avoid allocating numeric property names in its native lookup.
     const before = p.padding[axis === 0 ? "3" : "0"],
         after = p.padding[axis === 0 ? "1" : "2"];
-    if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle")
+    if (
+        s.kind === "button" ||
+        s.kind === "entry" ||
+        s.kind === "toggle" ||
+        s.kind === "textview" ||
+        s.kind === "password"
+    )
         value =
             axis === 0
-                ? Math.min(available, s.kind === "entry" ? 240 : 120)
-                : 36;
+                ? Math.min(
+                      available,
+                      s.kind === "entry" ||
+                          s.kind === "textview" ||
+                          s.kind === "password"
+                          ? 240
+                          : 120,
+                  )
+                : s.kind === "textview"
+                  ? 120
+                  : 36;
     else if (s.kind === "text")
         value =
             axis === 0
@@ -137,10 +148,23 @@ function measureRule(s, children, axis, lines) {
     }
     const before = p.padding[axis === 0 ? "3" : "0"],
         after = p.padding[axis === 0 ? "1" : "2"];
-    if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle") {
-        if (axis === 1) return clamp(36 + (before + after), min, max);
+    if (
+        s.kind === "button" ||
+        s.kind === "entry" ||
+        s.kind === "toggle" ||
+        s.kind === "textview" ||
+        s.kind === "password"
+    ) {
+        if (axis === 1)
+            return clamp(
+                (s.kind === "textview" ? 120 : 36) + (before + after),
+                min,
+                max,
+            );
         return controlMeasureRule(
-            s.kind === "entry" ? 240 : 120,
+            s.kind === "entry" || s.kind === "textview" || s.kind === "password"
+                ? 240
+                : 120,
             before + after,
             min,
             max,
@@ -511,7 +535,13 @@ function plannedScene(root, width, height, retained, previous) {
         bounds.push(frame);
         if (p.scroll && !children.length)
             frame.viewport = scrollGeometry(frame, p, [], [], []);
-        if (kind === "button" || kind === "entry" || kind === "toggle") {
+        if (
+            kind === "button" ||
+            kind === "entry" ||
+            kind === "toggle" ||
+            kind === "textview" ||
+            kind === "password"
+        ) {
             frame.control = s;
             frame.clip = clip;
             controlBounds.push(frame);
@@ -758,7 +788,7 @@ export function scene(
         bounds = [],
         controlBounds = [];
     const textRecords = new Map(),
-        scrollRecords = retained ? retained.scrollRecords : new Map(),
+        scrollRecords = new Map(),
         structure = retained ? retained.structure : new Map();
     const committedProps = writer ? new Map() : null;
     let count = 0,
@@ -942,7 +972,13 @@ export function scene(
         if (p.scroll && !children.length)
             frame.viewport = scrollGeometry(frame, p, [], [], []);
         if (!retained) structure.set(element, frame);
-        if (kind === "button" || kind === "entry" || kind === "toggle") {
+        if (
+            kind === "button" ||
+            kind === "entry" ||
+            kind === "toggle" ||
+            kind === "textview" ||
+            kind === "password"
+        ) {
             frame.control = s;
             frame.clip = clip;
             controlBounds.push(frame);
@@ -1287,7 +1323,9 @@ export function scene(
         if (text) text.after = count;
         // Only leaf text paint can move without native control reconciliation
         // or recomputing descendants' layout/clips. All other shapes fall back.
-        if (
+        const priorRegion = retained && retained.scrollRecords.get(element);
+        if (priorRegion) scrollRecords.set(element, { ...priorRegion, frame });
+        else if (
             !retained &&
             p.scroll &&
             children.length &&
@@ -1363,28 +1401,6 @@ export function scene(
         writer,
         committedProps,
     };
-}
-export function publishBounds(result) {
-    // Frames are complete before native submission and their coordinates never
-    // mutate afterward. The public getter copies only the four rectangle fields.
-    for (let i = 0; i < result.bounds.length; i++) {
-        const b = result.bounds[i];
-        const s = state(b.element);
-        s.bounds = b;
-        if (
-            b.viewport &&
-            (s.props.scrollX !== b.viewport.scrollX ||
-                s.props.scrollY !== b.viewport.scrollY)
-        ) {
-            s.props = {
-                ...s.props,
-                scrollX: b.viewport.scrollX,
-                scrollY: b.viewport.scrollY,
-            };
-            s.propsFrozen = false;
-            invalidateLayout(s);
-        }
-    }
 }
 // Cover a logical rectangle with integer device pixels, including negative origins.
 export function deviceBounds(bounds, scale) {

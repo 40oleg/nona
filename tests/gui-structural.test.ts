@@ -145,7 +145,7 @@ let unsupported=0;const sparse=[1,2];delete sparse[1];
 const getter=[1,2];Object.defineProperty(getter,'1',{get(){throw Error('getter');}});
 for(const value of [sparse,getter,[1,'2'],[1,undefined],{},new Float64Array(2),new Proxy([1],{})]){const before=hex();if(!write(packet,0,1,value)&&before===hex())unsupported++;}
 let rejected=0;
-for(const value of [[packet,2,1,[]],[packet,-1,1,[]],[packet,0,13,[]],[new Uint8Array(256),0,1,[]],[packet,0.5,1,[]],[new Uint32Array(new ArrayBuffer(256,{maxByteLength:512})),0,1,[]]])try{write(...value);}catch(e){rejected++;}
+for(const value of [[packet,2,1,[]],[packet,-1,1,[]],[packet,0,15,[]],[new Uint8Array(256),0,1,[]],[packet,0.5,1,[]],[new Uint32Array(new ArrayBuffer(256,{maxByteLength:512})),0,1,[]]])try{write(...value);}catch(e){rejected++;}
 console.log('records',same,unsupported,rejected);`,
                 false,
             ),

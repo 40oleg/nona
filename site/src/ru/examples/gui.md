@@ -6,3 +6,13 @@ The shared English [example and exact ELF build command](/examples/gui) is the m
 Журнал сохраняет последние 28 логических строк при частичном или объединённом чтении UTF-8 из канала; настоящий дочерний процесс продолжает писать с частотой 10 Гц. Настройка шрифта используется повторно в пределах одной записи сцены; при следующем обновлении ресурсы проверяются заново. Ограничение длины строки описано в поддерживаемом английском примере.
 
 Scroll containers support two-axis wheel/touchpad input, draggable scrollbars, focused keyboard scrolling and [viewport notifications](/reference/gui-elements#scroll-geometry-and-viewport-notifications). The shared reference includes a wide-table and append-to-end sample; hosted interaction receipts remain pending.
+
+## Multiline input and selectable output
+
+The maintained English [multiline example and build command](/examples/gui#multiline-input-and-selectable-output)
+cover editable JSON/questions, read-only selectable logs/SQL/diffs/cell values,
+Ctrl+Enter submission, batched append/head trimming, explicit followEnd and
+Unicode clipboard writing. The sample is `site/samples/gui-multiline.linux.mjs`;
+it needs no external assets or Python child. See the shared [API contract](/reference/gui-elements#multiline-textview)
+and [X11/Wayland acceptance protocol](/reference/gui#multiline-desktop-acceptance-692).
+Hosted acceptance for the final revision remains pending.

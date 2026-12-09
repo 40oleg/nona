@@ -364,7 +364,9 @@ test("GUI ordinary packet allocation receipts preserve all bytes across POSIX ex
                     (line) =>
                         Buffer.from(line.split(" ").at(-1)!, "hex").length,
                 ),
-                [6600, 6600, 6732, 6732, 6732, 6860],
+                [6600, 6600, 6732, 6732, 6732, 6860].map(
+                    (bytes) => bytes + 4 * 128,
+                ),
             );
             assertUpdateFonts(
                 stdout,
@@ -973,9 +975,18 @@ test(
             const result = runGuiProbe(program);
             assert.equal(result.error, undefined, result.stdout);
             assert.equal(result.status, 0, result.stderr + result.stdout);
+            const resultLine = result.stdout
+                .split("\n")
+                .find((line) => line.startsWith("full-result "));
             assert.match(
-                result.stdout,
-                /^full-result 685 28 gateway🐈x 104 820 788$/m,
+                resultLine ?? "",
+                /^full-result 685 28 gateway🐈x 0 820 788$/m,
+                resultLine ??
+                    result.stderr +
+                        result.stdout
+                            .split("\n")
+                            .filter((line) => !line.startsWith("full-receipt "))
+                            .join("\n"),
             );
             const next = result.stdout
                 .split("\n")

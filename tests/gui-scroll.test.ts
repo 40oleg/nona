@@ -419,13 +419,14 @@ guiScrollInject(1);guiScrollInject(2);guiScrollInject(3);flush();
 console.log('drag',root.properties.scrollY);
 console.log('key-consumed',guiScrollInject(4));flush();console.log('home',root.properties.scrollY);
 root.scrollTo(0,100);guiScrollInject(5);console.log('control-key',guiScrollInject(4));flush();console.log('control-offset',root.properties.scrollY);
+console.log('native-scroll-consumed',guiScrollInject(6));flush();console.log('native-scroll-offset',root.properties.scrollY);
 window.dispose();`;
             const result = runGuiProbe(guiScrollProbe(source, stress));
             assert.equal(result.error, undefined);
             assert.equal(result.status, 0, result.stderr);
             assert.equal(
                 result.stdout,
-                "wheel 0.25 1.5\ndrag 500\nkey-consumed 1\nhome 0\ncontrol-key 0\ncontrol-offset 100\n",
+                "wheel 0.25 1.5\ndrag 500\nkey-consumed 1\nhome 0\ncontrol-key 0\ncontrol-offset 100\nnative-scroll-consumed 0\nnative-scroll-offset 100\n",
             );
         },
     );

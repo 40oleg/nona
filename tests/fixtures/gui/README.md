@@ -1,5 +1,48 @@
 # Retained GUI fixtures
 
+For #692, `multiline_desktop.py` runs the separate production-compiled
+[`gui-multiline.linux.mjs`](../../../site/samples/gui-multiline.linux.mjs) sample.
+It reuses `desktop.launch` display/process ownership, bounded live AT-SPI queries
+and XTest/Weston seat input. `clipboard_peer.py` owns a separate GTK window in
+the same private desktop session. Its stdin supplies clipboard source data;
+all pastes into Nona and the peer use real Ctrl+V. No Nona test input endpoint,
+AT-SPI editing action or clipboard read shortcut can satisfy acceptance.
+`multiline_receipts.py` admits the 23 required scenarios only after launcher
+cleanup, native text/selection, observed backend/scale, production image/source,
+physical input and external paste evidence. `test_desktop_multiline.py` rejects
+missing/foreign/incorrect evidence without a display. See the
+[commands, artifacts and pending hosted status](../../../docs/gui.md#multiline-desktop-acceptance-692).
+The existing entry driver and its matrix remain required alongside this fixture.
+
+GTK 4.14's `GtkAccessibleText` dispatcher does not provide character extents
+or point-to-offset queries. The driver clicks inside live Component bounds and
+reads the resulting native caret to observe visible text and word wrapping.
+Append/trim/follow cases verify caret and selection retention before these
+deliberately selection-changing probes. Repeated clicks at the same viewport
+point must resolve to the same retained text, with offsets adjusted for trimming.
+Every hosted row also records `capabilities.json`: on GTK 4.14, a real negative
+`GetCharacterExtents` call must return `NotSupported`; a timeout or other error
+fails. It never sends the unhandled `GetOffsetAtPoint` request. This capability
+check does not skip any physical acceptance scenario.
+
+`password_entry_probe.py` is an independent hosted-only AT-SPI/XTest observer for
+the compiled [`password-entry.mjs`](password-entry.mjs) Nona application,
+[#693](https://github.com/40oleg/nona/issues/693). `build-password.mjs` uses the
+production compiler in both GC modes; no Python GTK subject substitutes for it.
+The `password-contract` job in `gui-desktop.yml` owns its private Xvfb/D-Bus
+session and uploads package versions and redacted confidentiality/input results.
+It uses only fixed synthetic values; no real credential input is accepted.
+Any exposure or incomplete input/lifecycle observation fails the job. A
+private native buffer keeps plaintext out of the widget's accessible editable;
+the observer checks masks before redaction and uses ordinary-entry positive
+controls. Test-only FFI getters read the live native protection flags. See the
+[contract and evidence limits](../../../docs/gui.md#native-password-entry-693).
+The small evidence-handler regressions can run without GTK or a display:
+
+```sh
+python3 -B -m unittest discover -s tests/fixtures/gui -p test_password_contract.py -v
+```
+
 Issue #694 adds `scroll_desktop.py` and `site/samples/gui-scroll.linux.mjs`.
 `desktop.py launch --scroll-acceptance` reuses the isolated display/process-group
 owner and selects the scrolling driver. The `scrolling` hosted job builds the
@@ -270,9 +313,10 @@ no acceptance authority. Its RPCs can perturb scheduling and consume application
 lifetime; canonical runs issue none of these additional text queries.
 `gui-input-trace.ts` adds native scalar snapshots to the existing private recorder:
 control widget/owner/id/epoch/generation/revision/muted state, owner generation/
-closing state, reserve result/count, FIFO head identity/code/revision/text pointer,
-and successful taken packet identity/code/revision/UTF-8 byte count. Empty takes
-never report stale packets. Managed accept/deliver entry/exit phases identify
+closing state, reserve result/count, FIFO head identity/code/revision,
+successful taken packet identity/code/revision and setter widget identity.
+It records no text bytes, text pointers, text lengths or printable key payloads.
+Empty takes never report stale packets. Managed accept/deliver entry/exit phases identify
 progress beyond the actual rejection guards; existing GUI/GLib/timer/child/
 background phases delimit intervening work, including forced-GC cost. No managed
 observer runs inside a native callback. Pointer values are diagnostic identities,
