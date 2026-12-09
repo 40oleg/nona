@@ -77,6 +77,16 @@ test("GUI file filters validate before native work and encode named pattern/MIME
         { filters: [{ name: "x", patterns: ["a/b"] }] },
         { filters: [{ name: "x", mimeTypes: ["image"] }] },
         { filters: [{ name: "x", mimeTypes: ["*/png"] }] },
+        { filters: [{ name: "x", mimeTypes: ["image/*png"] }] },
+        {
+            filters: [
+                {
+                    name: "x",
+                    patterns: ["*.png"],
+                    mimeTypes: new Array(8).fill("image/png"),
+                },
+            ],
+        },
         { filters: [{ name: "x", patterns: new Array(9).fill("*") }] },
         { filters: [{ name: "猫".repeat(43), patterns: ["*"] }] },
         { initialFolder: "relative" },
@@ -242,7 +252,7 @@ const button=new Element('button',{text:'Choose'}),w=new Window().setRoot(button
 function drain(){for(let n=0;n<64;n++){const count=loop.poll(0);if(!count)break;for(let i=0;i<count;i++)loop.run(i);}}
 async function run(){
 drain();button.focus();const focused=guiConfirmStat(40);
-let p=w.chooseFile({initialFolder:'/tmp',filters:[{name:'Images',patterns:['*.png'],mimeTypes:['image/png']},{name:'Models',patterns:['*.gguf']}]});
+let p=w.chooseFile({initialFolder:'/tmp',filters:[{name:'Images 猫',patterns:['*.png'],mimeTypes:['image/png']},{name:'Models',patterns:['*.gguf']}]});
 const raw=filePacket.slice();let rejected=0;
 filePacket[10]=9;if(guiNative(filePacket)<0)rejected++;
 filePacket.set(raw);filePacket[(4800+128)/4]=9;if(guiNative(filePacket)<0)rejected++;
@@ -252,12 +262,14 @@ filePacket.set(raw);if(guiNative(new Uint32Array(filePacket.buffer,0,1200))<0)re
 filePacket.set(raw);new Uint8Array(filePacket.buffer)[4800+144+128]=42;if(guiNative(filePacket)<0)rejected++;
 filePacket.set(raw);filePacket[15]=0;if(guiNative(filePacket)<0)rejected++;
 filePacket.set(raw);new Uint8Array(filePacket.buffer)[640]=120;if(guiNative(filePacket)<0)rejected++;
+filePacket.set(raw);new Uint8Array(filePacket.buffer)[4800+144]=255;if(guiNative(filePacket)<0)rejected++;
 console.log('bounds',rejected,stat(0),stat(16),stat(24),stat(40));
-console.log('strings',stat(48)===3023);console.log('retained',stat(56)===0);complete(1,1);complete(1,1);drain();console.log('file',await p);
+filePacket.fill(255);
+console.log('strings',stat(48)===3597);console.log('retained',stat(56)===0);complete(1,1);complete(1,1);drain();console.log('file',await p);
 console.log('focus',guiConfirmStat(40)===focused,'model freed',stat(56)===1,'packet freed',stat(64)===1);
 p=w.chooseFile();w.cancelFolder();complete(2,1);drain();console.log('kind',await p);
 p=w.chooseFile();complete(3,1);loop.poll(0);w.cancelFile();for(let i=0;i<8;i++)loop.run(i);console.log('extracted cancel',await p);
-for(let status=0;status<4;status++){p=w.chooseFile();const id=nextChooser-1;complete(id,status);drain();try{console.log('result',status,await p);}catch(e){console.log('error',status,e.message.includes('file selection failed'));}}
+for(let status=0;status<7;status++){p=w.chooseFile();const id=nextChooser-1;complete(id,status);drain();try{console.log('result',status,await p);}catch(e){console.log('error',status,e.message.includes('file selection failed'));}}
 p=w.chooseFile();const old=nextChooser-1;w.close();w.open();const newer=w.chooseFile();const current=nextChooser-1;
 complete(old,1);drain();console.log('old',await p,'new retained',loop.total()===2);complete(current,1);drain();console.log('new',await newer);
 p=w.chooseFile();const last=nextChooser-1;w.dispose();console.log('disposed retained',loop.total()===1);complete(last,1);drain();console.log('disposed',await p,'released',loop.total()===0);
@@ -270,7 +282,7 @@ run();
             assert.equal(result.status, 0, result.stderr + result.stdout);
             assert.equal(
                 result.stdout,
-                "bounds 8 1 1 2 1\nstrings true\nretained true\nfile /tmp/日本語\nfocus true model freed true packet freed true\nkind /tmp/日本語\nextracted cancel null\nresult 0 null\nresult 1 /tmp/日本語\nerror 2 true\nerror 3 true\nold null new retained true\nnew /tmp/日本語\ndisposed retained true\ndisposed null released true\n",
+                "bounds 9 1 1 2 1\nstrings true\nretained true\nfile /tmp/日本語\nfocus true model freed true packet freed true\nkind /tmp/日本語\nextracted cancel null\nresult 0 null\nresult 1 /tmp/日本語\nerror 2 true\nerror 3 true\nerror 4 true\nerror 5 true\nerror 6 true\nold null new retained true\nnew /tmp/日本語\ndisposed retained true\ndisposed null released true\n",
             );
         },
     );

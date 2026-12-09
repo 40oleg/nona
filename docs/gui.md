@@ -250,8 +250,8 @@ if (path !== null) console.log(path);
 
 `chooseFile()` requires an open window and returns one absolute local path, at
 most 4095 UTF-8 bytes, or `null` for dismissal, Escape, `cancelFile()` or owner
-close/disposal. Backend errors, nonlocal selections and paths exceeding that
-bound reject the Promise. A portal document exposed as an absolute local path
+close/disposal. Backend errors, nonlocal selections, non-UTF-8 filenames and paths
+exceeding that bound reject the Promise. A portal document exposed as an absolute local path
 can be returned; Nona does not convert remote URIs into paths or download files.
 An absent `filters` or an empty array leaves the chooser unfiltered. Each of at
 most eight filters needs a nonempty `name` and one to eight combined `patterns`
@@ -283,9 +283,11 @@ The bridge uses GTK 4.10+ `GtkFileDialog.open/open_finish` on the supported Ubun
 [list-model filter contract](https://docs.gtk.org/gtk4/method.FileDialog.set_filters.html).
 GTK may delegate to an installed desktop portal/host chooser; without an available
 portal it uses its GTK host chooser. Appearance, filter presentation, MIME support,
-placement and activation depend on that backend and compositor. Portal failures
-reject; Nona has no shell/Zenity fallback, save dialog, multiple-file selection or
-Windows/macOS GUI backend. Ubuntu 20.04's stock GTK cannot provide this API.
+placement and activation depend on that backend and compositor. GTK may fall back
+to its host chooser when a portal request fails; errors reported by GTK's finish
+operation reject the Promise. Nona has no shell/Zenity fallback, save dialog,
+multiple-file selection or Windows/macOS GUI backend. Ubuntu 20.04's stock GTK
+cannot provide this API.
 
 `gui.js` validates and bounds the request; `gui-file-filters.ts` rechecks packet
 and rule bounds before GTK work. `gui-dialogs.ts` copies the borrowed request into
@@ -302,9 +304,11 @@ observe matching/nonmatching files, pattern/MIME switching, Unicode selection,
 Escape/API cancellation, owner close/disposal/reopen, detached invokers and timer/
 Promise/I/O progress. Required hosted `gui-desktop` rows cover X11/Wayland, scales
 1/2 and compiler GC off/on. Each receipt binds the binary hash and compiler mode
-to the tested commit and records the actual GDK backend and scale. These fixtures
-pin the GTK host chooser; they do not establish every portal implementation's
-behavior. Hosted receipts and full validation must pass on the final revision
+to the tested commit, requires the requested GC row and records the actual GDK
+backend and scale. These fixtures pin the GTK host chooser with
+`GDK_DEBUG=no-portals`; the older `GTK_USE_PORTAL`/`GIO_USE_PORTALS` switches alone
+do not pin `GtkFileDialog` on GTK 4.14. They do not establish every portal
+implementation's behavior. Hosted receipts and full validation must pass on the final revision
 before acceptance; local CPU probes alone do not establish desktop behavior.
 
 The [media sample](../site/samples/gui-media.linux.mjs) and

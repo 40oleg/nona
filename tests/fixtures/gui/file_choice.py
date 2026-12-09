@@ -27,12 +27,14 @@ def drive(binary, destination, backend, scenario):
     (directory / "model.gguf").write_text("model\n")
     (directory / "note.txt").write_text("note\n")
     title, chooser = "Nona file choice", "Nona media or model"
+    assert os.environ.get("NONA_GUI_EXPECT_GC") in ["off", "on"], "explicit compiler GC row required"
     path = destination / (scenario + ".jsonl")
     expected = {"matching":"match.png", "unicode":"猫 café.png", "switch":"model.gguf", "mime":"note.txt", "reopen":"match.png"}.get(scenario)
     receipt = dict(scenario=scenario, backend=backend, scale=int(os.environ["GDK_SCALE"]),
                    compiler=json.loads((binary.parent / "compiler.json").read_text()),
                    commit=run(["git","rev-parse","HEAD"],capture_output=True,text=True).stdout.strip(),
                    binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(), inputs=[], visible=[], hidden=[],
+                   expected_gc=os.environ["NONA_GUI_EXPECT_GC"] == "on",
                    absence=[], fallback_focus=None, filter_switch=None, restored_focus=None, expected_path=str(directory / expected) if expected else None)
     root = desktop(pyatspi)
     def events():
@@ -45,7 +47,7 @@ def drive(binary, destination, backend, scenario):
     def seen(kind, request=None):
         return next((e for e in events() if e["type"] == kind and (request is None or e.get("request") == request)), None)
     def lookup(name, role=None):
-        with budget(1): return find(root, name, role, pid=app.pid)
+        with budget(8): return find(root, name, role, pid=app.pid)
     def key(name):
         receipt["inputs"].append(dict(key=name, transport="XTest" if backend=="x11" else "weston-seat"))
         if backend == "x11": run(["xdotool","key","--clearmodifiers",name])
@@ -115,7 +117,9 @@ def drive(binary, destination, backend, scenario):
             if scenario in ["matching","unicode","switch","mime"]:
                 observe_files(["match.png","猫 café.png"],["model.gguf","note.txt"])
             if scenario in ["switch","mime"]:
-                click("Images")
+                # GTK 4.14's drop-down has an explicit accessible label; its
+                # selected filter text is not the combo box's accessible name.
+                click("Filter", "combo box")
                 key("Home"); key("Down")
                 if scenario == "mime": key("Down")
                 key("Return")

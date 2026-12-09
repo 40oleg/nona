@@ -162,6 +162,8 @@ test("GUI PR filters end with the Markdown exclusion and retain regression and m
             "tests/gui-controls-receipt.test.ts",
             "tests/gui-metadata.test.ts",
             "tests/gui-file-choice.test.ts",
+            "site/samples/gui-media.linux.mjs",
+            "site/samples/gui-model.linux.mjs",
             "tests/helpers/gui-file-choice-native.ts",
             "tests/gui-service-trace.test.ts",
             "tests/gui-input-trace.test.ts",
@@ -405,6 +407,8 @@ test("file chooser desktop gate retains every backend, scale and compiler GC row
     assert.match(job, /--scale '\$\{\{ matrix.scale \}\}'/);
     assert.match(job, /python3 -B tests\/fixtures\/gui\/file_choice.py/);
     assert.match(job, /test_file_choice.py/);
+    assert.match(job, /NONA_GUI_EXPECT_GC: \$\{\{ matrix.gc \}\}/);
+    assert.match(job, /GDK_DEBUG: no-portals/);
     assert.match(job, /if: always\(\)/);
     assert.doesNotMatch(
         job,

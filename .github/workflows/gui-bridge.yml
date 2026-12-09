@@ -8,7 +8,7 @@ on:
             - "tests/gui-file-choice.test.ts"
             - "tests/gui-elements.test.ts"
             - "tests/gui-throughput.test.ts"
-            - "site/samples/gui.linux.mjs"
+            - "site/samples/gui*.linux.mjs"
             - "tests/gui-controls.test.ts"
             - "tests/gui-controls-receipt.test.ts"
             - "tests/child-process-fairness.test.ts"

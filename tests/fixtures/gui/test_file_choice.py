@@ -10,6 +10,8 @@ def receipt(scenario="matching",backend="x11",scale=1,gc=False):
     for request in range(1,3 if scenario=="reopen" else 2):
         events += [dict(type="invoked",request=request),dict(type="progress",request=request,timer=True,promise=True,io=True)]
         if scenario=="reopen" and request==1: events += [dict(type="reopened",surface=dict(session=2))]
+        action={"detached":"invoker-detached","cancel-request":"cancel-request","owner-close":"owner-close","owner-dispose":"owner-dispose"}.get(scenario)
+        if action: events += [dict(type=action)]
         events += [dict(type="result",request=request,path=None if scenario=="reopen" and request==1 else selected)]
     events += [dict(type="done")]
     visible,hidden=[],[]
@@ -17,7 +19,7 @@ def receipt(scenario="matching",backend="x11",scale=1,gc=False):
         visible.append(["match.png","猫 café.png"]);hidden.append(["model.gguf","note.txt"])
     if scenario in ["switch","mime"]:
         visible.append(["model.gguf"] if scenario=="switch" else ["model.gguf","note.txt"]);hidden.append(["match.png","猫 café.png"])
-    return dict(scenario=scenario,backend=backend,scale=scale,compiler=dict(commit="abc",sha256="def",gcStress=gc),commit="abc",binary_sha256="def",
+    return dict(scenario=scenario,backend=backend,scale=scale,expected_gc=gc,compiler=dict(commit="abc",sha256="def",gcStress=gc),commit="abc",binary_sha256="def",
                 pid=42,exit_code=0,expected_path=selected,visible=visible,hidden=hidden,filter_switch={"switch":"Models","mime":"Text MIME"}.get(scenario),
                 restored_focus=None if scenario in ["detached","owner-close","owner-dispose"] else "Choose file",
                 absence=[dict(name=name,status="target-absent",errors=[],owned_pid=42) for group in hidden for name in group],
@@ -26,6 +28,19 @@ def receipt(scenario="matching",backend="x11",scale=1,gc=False):
 
 
 class FileChoiceReceipts(unittest.TestCase):
+    def test_reject_wrong_compiler_gc_row(self):
+        for gc in [False,True]:
+            changed=receipt(gc=gc);changed["compiler"]["gcStress"]=not gc
+            with self.assertRaisesRegex(AssertionError,"GC row mismatch"): validate(changed)
+
+    def test_require_lifecycle_actions_before_completion(self):
+        for scenario,action in [("detached","invoker-detached"),("cancel-request","cancel-request"),("owner-close","owner-close"),("owner-dispose","owner-dispose")]:
+            changed=receipt(scenario);changed["events"]=[e for e in changed["events"] if e["type"]!=action]
+            with self.assertRaisesRegex(AssertionError,"lifecycle action"): validate(changed)
+        changed=receipt("reopen");next(e for e in changed["events"] if e["type"]=="reopened")["seq"]=5.5
+        changed["events"].sort(key=lambda e:e["seq"])
+        with self.assertRaisesRegex(AssertionError,"stale session"): validate(changed)
+
     def test_negative_observation_must_complete_without_accessibility_errors(self):
         for status in ["deadline-exhausted","accessibility-query-error","owned-tree-empty"]:
             changed=receipt();changed["absence"]=[dict(name="model.gguf",status=status,errors=[],owned_pid=42),dict(name="note.txt",status="target-absent",errors=[],owned_pid=42)]

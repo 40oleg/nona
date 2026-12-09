@@ -4,9 +4,11 @@
 
 - Add asynchronous single-file GUI selection with bounded named pattern/MIME
   filters, GTK list-model ownership, kind-scoped cancellation and session-safe
-  local-path delivery. Preserve folder selection and reuse modal focus restoration.
+  bounded UTF-8 local-path delivery. Preserve folder selection and reuse modal
+  focus restoration, including after owner close and request-buffer reuse.
   Add media/model samples, translations, managed/native regressions and required
   isolated hosted X11/Wayland scenarios at scales 1/2 with GC off/on; desktop
+  receipts verify the requested compiler GC mode and lifecycle actions. Desktop
   receipts and full validation remain required on the final revision
   ([#698](https://github.com/40oleg/nona/issues/698), step 3).
 

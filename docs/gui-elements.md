@@ -769,7 +769,8 @@ an entry retains GTK's native Enter behavior and emits `activate`. `focus()`
 requires an attached control in an open window. Detached/disposed generations
 cannot receive pending events. Native widget identity survives layout updates,
 so those updates do not cancel composition or reset the caret.
-During [modal confirmation](gui.md#asynchronous-modal-confirmation), owner
+During [modal confirmation](gui.md#asynchronous-modal-confirmation) or
+[file selection](gui.md#asynchronous-filtered-file-selection), owner
 `focus()` requests throw, native keyboard/pointer capture consumes background
 input, and managed delivery suppresses owner control/shortcut events, including
 events already copied into a poll batch. Completion restores the actual native

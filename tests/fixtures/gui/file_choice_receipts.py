@@ -6,7 +6,7 @@ def validate(receipt):
     assert receipt["scenario"] in SCENARIOS
     assert receipt["backend"] in ["x11", "wayland"] and receipt["scale"] in [1, 2]
     assert receipt["compiler"]["commit"] == receipt["commit"] and receipt["compiler"]["sha256"] == receipt["binary_sha256"], "revision mismatch"
-    assert type(receipt["compiler"]["gcStress"]) is bool
+    assert type(receipt["expected_gc"]) is bool and type(receipt["compiler"]["gcStress"]) is bool and receipt["compiler"]["gcStress"] == receipt["expected_gc"], "compiler GC row mismatch"
     events = receipt["events"]
     assert events and all(e["pid"] == receipt["pid"] for e in events), "unowned events"
     assert [e["seq"] for e in events] == sorted(set(e["seq"] for e in events)), "event order"
@@ -27,7 +27,11 @@ def validate(receipt):
     expected = receipt["expected_path"]
     assert results[-1]["path"] == expected, "selected path"
     if receipt["scenario"] == "reopen":
-        assert results[0]["path"] is None and next(e for e in events if e["type"] == "reopened")["surface"]["session"] != ready["surface"]["session"], "stale session"
+        reopened = next(e for e in events if e["type"] == "reopened")
+        assert results[0]["path"] is None and reopened["surface"]["session"] != ready["surface"]["session"] and invoked[0]["seq"] < reopened["seq"] < results[0]["seq"] < invoked[1]["seq"], "stale session"
+    action = {"detached":"invoker-detached", "cancel-request":"cancel-request", "owner-close":"owner-close", "owner-dispose":"owner-dispose"}.get(receipt["scenario"])
+    if action:
+        assert any(e["type"] == action and invoked[0]["seq"] < e["seq"] < results[0]["seq"] for e in events), "missing lifecycle action"
     if receipt["scenario"] in ["matching","unicode","switch","mime"]:
         assert receipt["visible"][0] == ["match.png", "猫 café.png"] and receipt["hidden"][0] == ["model.gguf", "note.txt"], "initial filter"
     if receipt["scenario"] in ["switch","mime"]:

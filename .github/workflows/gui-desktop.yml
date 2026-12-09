@@ -209,6 +209,8 @@ jobs:
             - name: Observe filtered file choice and dialog lifetime
               timeout-minutes: 15
               env:
+                  NONA_GUI_EXPECT_GC: ${{ matrix.gc }}
+                  GDK_DEBUG: no-portals
                   GTK_USE_PORTAL: "0"
                   GIO_USE_PORTALS: "0"
               run: dbus-run-session -- python3 -B tests/fixtures/gui/file_choice.py --backend '${{ matrix.backend }}' --scale '${{ matrix.scale }}' --binaries work/gui-file-app --output 'work/gf-${{ matrix.backend }}-${{ matrix.scale }}-${{ matrix.gc }}'

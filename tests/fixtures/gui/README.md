@@ -557,8 +557,9 @@ completion, cancellation before delivery, unrecycled requests and stale epochs.
 
 `build-file-choice.mjs <directory> off|on` compiles the independent
 `file-choice.mjs` application and records its hash, commit and compiler GC mode.
-`file_choice.py --backend x11|wayland --scale 1|2 --binaries <directory> --output
-work/<row>` owns a private display and runs every scenario in
+`NONA_GUI_EXPECT_GC=off GDK_DEBUG=no-portals python3 -B file_choice.py --backend
+x11 --scale 1 --binaries <directory> --output work/<row>` owns a private display
+and runs every scenario in
 `file_choice_receipts.py`: matching/nonmatching files, Unicode, pattern and MIME
 filter switching, Escape/API cancellation, detached invoker, owner close/disposal
 and close/reopen. Real XTest/Weston seat input chooses files; AT-SPI only observes
@@ -568,10 +569,12 @@ every pending selection.
 
 The hosted `file-choice` job requires all eight X11/Wayland × scales 1/2 × GC
 off/on rows on the final revision. It pins GTK's host chooser with
-`GTK_USE_PORTAL=0` and `GIO_USE_PORTALS=0`; portal-specific behavior remains a
-platform limitation. Each row retains partial logs on failure and rejects a
+`GDK_DEBUG=no-portals` (the older `GTK_USE_PORTAL=0` and `GIO_USE_PORTALS=0`
+switches alone do not pin GTK 4.14's `GtkFileDialog`); portal-specific behavior
+remains a platform limitation. Each row retains partial logs on failure and rejects a
 receipt with another revision/hash, wrong observed backend/scale, stale paths,
-repeated results, missing filter observations, wrong focus or stalled progress.
+repeated results, missing filter/lifecycle observations, a compiler GC mode that
+differs from `NONA_GUI_EXPECT_GC=off|on`, wrong focus or stalled progress.
 `python3 -B -m unittest discover -s tests/fixtures/gui -p test_file_choice.py`
 tests the receipt contract without a display. `tests/gui-file-choice.test.ts`
 also runs managed protocol and emitted native CPU probes in both GC modes,
