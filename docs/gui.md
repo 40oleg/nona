@@ -136,6 +136,17 @@ or backend design decision that preserves protected accessibility and normal
 input. Do not substitute masking alone, disable accessibility, weaken these
 assertions or silently increase the supported platform baseline.
 
+The fixture-only native input diagnostic records control/widget identity,
+ownership, generations, revisions, event codes and queue state. It does not read
+GTK setter text or record entry text, text lengths or event values, including
+printable Unicode keyvals. These exclusions apply to ordinary controls too;
+there is no secret-mode detection on which diagnostic confidentiality depends.
+The [emitter regressions](../tests/gui-input-trace.test.ts) check identical
+records across different payloads and an inaccessible setter-text pointer.
+The [linked diagnostic checks](../tests/gui-service-trace.test.ts) verify that
+the service composition uses this restricted schema in both compiler GC modes.
+This diagnostic hardening does not approve the GTK backend or add a password API.
+
 ## Window API
 
 ```js

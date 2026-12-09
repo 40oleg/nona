@@ -275,9 +275,10 @@ no acceptance authority. Its RPCs can perturb scheduling and consume application
 lifetime; canonical runs issue none of these additional text queries.
 `gui-input-trace.ts` adds native scalar snapshots to the existing private recorder:
 control widget/owner/id/epoch/generation/revision/muted state, owner generation/
-closing state, reserve result/count, FIFO head identity/code/revision/text pointer,
-and successful taken packet identity/code/revision/UTF-8 byte count. Empty takes
-never report stale packets. Managed accept/deliver entry/exit phases identify
+closing state, reserve result/count, FIFO head identity/code/revision,
+successful taken packet identity/code/revision and setter widget identity.
+It records no text bytes, text pointers, text lengths or printable key payloads.
+Empty takes never report stale packets. Managed accept/deliver entry/exit phases identify
 progress beyond the actual rejection guards; existing GUI/GLib/timer/child/
 background phases delimit intervening work, including forced-GC cost. No managed
 observer runs inside a native callback. Pointer values are diagnostic identities,

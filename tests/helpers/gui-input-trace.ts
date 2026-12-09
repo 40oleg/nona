@@ -1,4 +1,5 @@
-// Diagnostic composition only. Values are native scalars, never managed Values.
+// Diagnostic composition only. Record identity, ownership and scheduling state,
+// never text contents/lengths or event values (which can be printable keyvals).
 import type { Assembler } from "../../src/backend/machine/context.js";
 import { slot } from "../../src/runtime/abi.js";
 import { GuiControl as C, GuiEvent as E } from "../../src/runtime/gui-input.js";
@@ -65,7 +66,6 @@ export function traceInput(
             pair("input.head.owner-generation", 104, E.owner, E.generation);
             pair("input.head.id-epoch", 104, E.id, E.epoch);
             pair("input.head.code-revision", 104, E.code, E.revision);
-            pair("input.head.text-value", 104, E.text, E.value);
         } else {
             a.load("rax", slot(80));
             a.cmp("rax", 1);
@@ -73,14 +73,12 @@ export function traceInput(
             pair("input.packet.slot-generation", 48, 4, 8, 32);
             pair("input.packet.id-epoch", 48, 40, 44, 32);
             pair("input.packet.code-revision", 48, 24, 36, 32);
-            pair("input.packet.bytes-value", 48, 56, 48, 32);
             queue();
         }
         a.label(done);
     } else if (kind === "set-text" && edge === "enter") {
         a.load("rdx", slot(48)); // widget identity
-        a.load("r10", slot(56)); // GTK setter always receives a NUL-terminated string
-        a.load("r8", { base: "r10" }, 8);
-        record("input.setter.widget-first-byte");
+        a.mov("r8", 0);
+        record("input.setter.widget");
     }
 }

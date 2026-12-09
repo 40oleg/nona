@@ -6,6 +6,10 @@
   raw accessibility/clipboard confidentiality checks and ordinary-entry controls.
   Document upstream protection blockers before adding a public password API
   ([#693](https://github.com/40oleg/nona/issues/693)).
+- Remove setter text bytes, entry text lengths and printable key payloads from
+  fixture-only native input/service diagnostics, retaining identity and queue
+  state. Password widget integration still awaits the protected-backend gate
+  ([#693](https://github.com/40oleg/nona/issues/693)).
 
 ## v0.37.0 — 2026-12-03
 

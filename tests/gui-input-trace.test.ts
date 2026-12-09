@@ -63,6 +63,9 @@ function machine(
     for (let i = 0; i < ops.length; i++) {
         const [op, x, y, width = 64] = ops[i]!;
         switch (op) {
+            case "mov":
+                registers[x] = value(y);
+                break;
             case "load":
                 registers[x] =
                     width === 8
@@ -180,7 +183,10 @@ test("input diagnostic retains queued identity and empty packet ownership but ne
     });
     assert.ok(queued.some((r) => r.join() === "input.head.id-epoch,1,7"));
     assert.ok(queued.some((r) => r.join() === "input.head.code-revision,5,3"));
-    assert.ok(queued.some((r) => r.join() === "input.head.text-value,24000,0"));
+    assert.equal(
+        queued.some((r) => r[0] === "input.head.text-value"),
+        false,
+    );
     for (const bytes of [0, 21]) {
         const packet = machine("take", "exit", (put) => {
             put(48, 16384);
@@ -196,10 +202,9 @@ test("input diagnostic retains queued identity and empty packet ownership but ne
             packet.some((r) => r.join() === "input.packet.code-revision,5,3"),
         );
         assert.ok(packet.some((r) => r.join() === "input.packet.id-epoch,1,7"));
-        assert.ok(
-            packet.some(
-                (r) => r.join() === `input.packet.bytes-value,${bytes},0`,
-            ),
+        assert.equal(
+            packet.some((r) => r[0] === "input.packet.bytes-value"),
+            false,
         );
     }
     assert.deepEqual(
@@ -216,12 +221,38 @@ test("input diagnostic retains queued identity and empty packet ownership but ne
     );
 });
 
-test("input setter diagnostic reads only the first byte of even an empty string at a memory boundary", () => {
+test("input setter diagnostic records widget identity without reading text", () => {
     assert.deepEqual(
         machine("set-text", "enter", (put) => {
             put(48, 123);
-            put(56, 32767); // last byte of the scalar machine, initially NUL
+            put(56, 32768); // inaccessible: a diagnostic must not dereference it
         }),
-        [["input.setter.widget-first-byte", 123, 0]],
+        [["input.setter.widget", 123, 0]],
     );
+});
+
+test("input diagnostic records stay identical across text and printable key payloads", () => {
+    // Test both queued native records and the copied application packet. The
+    // diagnostic needs ownership/revision data, never text bytes, lengths or
+    // Unicode keyvals, including for ordinary entries and window shortcuts.
+    for (const code of [5, 9, 10, 11]) {
+        for (const edge of ["enter", "exit"]) {
+            const capture = (payload: number) =>
+                machine("take", edge, (put) => {
+                    put(4096, 0);
+                    put(4112, 1);
+                    put(8192 + layout.E.code, code);
+                    put(8192 + layout.E.value, payload);
+                    put(8192 + layout.E.text, payload ? 24000 : 0);
+                    put(48, 16384);
+                    put(80, 1);
+                    put(16384 + 24, code);
+                    put(16384 + 48, payload);
+                    put(16384 + 56, payload);
+                });
+            const empty = capture(0);
+            for (const payload of [65, 0x0100044f, 1024])
+                assert.deepEqual(capture(payload), empty);
+        }
+    }
 });
