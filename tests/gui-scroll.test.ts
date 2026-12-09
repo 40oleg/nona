@@ -273,6 +273,32 @@ test("removed drag owners and closed sessions cannot scroll a replacement tree",
     window.dispose();
 });
 
+test("ancestor scrollbar overlays own drags above nested scrolling content", () => {
+    const m = managed(),
+        content = new m.Element("text", { width: 800, height: 900 }),
+        inner = new m.Element(
+            "column",
+            { scroll: true, width: 300, height: 200 },
+            [content],
+        ),
+        outer = new m.Element("column", { scroll: true }, [inner]),
+        window = new m.Window({ width: 200, height: 100 })
+            .setRoot(outer)
+            .open();
+    const input = (code: number, x: number, y: number) =>
+        m.deliverEvent({ session: window._session, code, x, y });
+    input(16, 195, 5);
+    input(18, 0, 1000);
+    assert.equal(outer.viewport.scrollY, 100);
+    assert.equal(inner.viewport.scrollY, 0);
+    outer.scrollTo(0, 0);
+    input(16, 5, 95);
+    input(18, 1000, 0);
+    assert.equal(outer.viewport.scrollX, 100);
+    assert.equal(inner.viewport.scrollX, 0);
+    window.dispose();
+});
+
 test("native controls retain focus priority when their legacy scroll flag is set", () => {
     const m = managed(),
         control = new m.Element("entry", { scroll: true }),

@@ -105,9 +105,10 @@ Overflowing axes have 10-pixel overlay tracks and proportional thumbs (minimum
 the original thumb; clicking its track pages by 90% of the viewport. A drag uses
 its press-time travel ratio and clamps against current geometry after resize or
 content shrink. Detaching/disposing its owner cancels further managed movement.
-Tracks paint over Cairo content without reserving layout space. Native controls
-remain above the Cairo layer, so keep those edges free of overlapping controls
-when the tracks must remain exposed.
+Tracks paint over Cairo content without reserving layout space. An ancestor's
+visible track owns input over nested scrolling content, matching the overlay
+paint order. Native controls remain above the Cairo layer, so keep those edges
+free of overlapping controls when the tracks must remain exposed.
 
 Clicking painted content gives the shared canvas keyboard focus and selects its
 innermost scroll container. `scrollElement.focus()` selects it programmatically

@@ -773,6 +773,7 @@ export class Window {
             x < r[0] + r[2] &&
             y < r[1] + r[3];
         const hit = () => {
+            let element = null;
             for (let i = scene.bounds.length - 1; i >= 0; i--) {
                 const b = scene.bounds[i],
                     c = b.inheritedClip;
@@ -780,10 +781,24 @@ export class Window {
                     b.viewport &&
                     inside([b.x, b.y, b.width, b.height], event.x, event.y) &&
                     inside([c.x, c.y, c.width, c.height], event.x, event.y)
-                )
-                    return b.element;
+                ) {
+                    element = b.element;
+                    break;
+                }
             }
-            return null;
+            // Ancestor tracks paint after their descendants. Resolve those
+            // overlays last, just as the renderer does, so nested content
+            // cannot steal a press or wheel record on a visible outer track.
+            for (
+                let ancestor = element && state(element).parent;
+                ancestor;
+                ancestor = state(ancestor).parent
+            ) {
+                const b = frameFor(ancestor);
+                if (b && scrollBars(b).some((r) => inside(r, event.x, event.y)))
+                    element = ancestor;
+            }
+            return element;
         };
         const move = (element, dx, dy) => {
             // One owner per gesture record. At an edge, the closest scrolling
