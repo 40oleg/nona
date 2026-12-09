@@ -500,14 +500,19 @@ def main():
         ready = app.receive()
         evidence.check("production-nona-application", ready["implementation"] == "nona:gui")
         evidence.check("GTK-4.14-baseline", environment["gtk"][:2] == [4, 14])
-        wid = subprocess.check_output(["xdotool", "search", "--sync", "--pid", str(ready["pid"]),
-                                       "--name", "^Nona synthetic password compatibility$"],
-                                      text=True, timeout=10).strip().splitlines()
-        evidence.check("unique-production-window", len(wid) == 1)
+        windows = subprocess.check_output([
+            "xdotool", "search", "--all", "--onlyvisible", "--sync", "--pid", str(ready["pid"]),
+            "--name", "^Nona synthetic password compatibility$",
+        ], text=True, timeout=10).splitlines()
+        unique_window = len(windows) == 1
+        evidence.check("unique-production-window", unique_window)
+        if not unique_window:
+            raise RuntimeError("expected one visible production window")
+        wid = int(windows[0])
         observer = Observer(evidence, ready["pid"])
         root = wait(observer.application)
         observer.tree(root)
-        compatibility(app, observer, root, int(wid[0]), evidence)
+        compatibility(app, observer, root, wid, evidence)
         complete = True
     except Exception as error:
         evidence.rows.append(dict(stage="probe-exception-type", error_type=type(error).__name__))
@@ -526,6 +531,8 @@ def main():
                        failures=evidence.failures, observations=evidence.rows)
         (destination / "contract.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
     print("GTK password contract: " + ("compatible" if receipt["compatible"] else "BLOCKED; see redacted contract.json"))
+    if not receipt["compatible"]:
+        print("Failed contract stages: " + ", ".join(receipt["failures"]))
     return 0 if receipt["compatible"] else 1
 
 
