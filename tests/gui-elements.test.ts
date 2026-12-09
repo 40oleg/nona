@@ -551,8 +551,8 @@ for (const gcStress of [false, true])
             const run = runGuiProbe(
                 guiProbe(
                     `
-const raw=globalThis.guiNative, p=new Uint32Array(256), bytes=new Uint8Array(p.buffer), view=new DataView(p.buffer);
-p[0]=1;p[3]=64;p[4]=64;console.log(raw(p));
+const raw=globalThis.guiNative, p=new Uint32Array(new ArrayBuffer(1152),0,256), bytes=new Uint8Array(p.buffer), view=new DataView(p.buffer);
+p[0]=1;p[3]=64;p[4]=64;p[10]=1;p[11]=1;console.log(raw(new Uint32Array(p.buffer)));
 p[0]=6;p[10]=16385;p[11]=p.byteLength;console.log(raw(p));
 p[10]=2;p[160]=1;p[192]=2;view.setFloat64(648,Infinity,true);console.log(raw(p));
 view.setFloat64(648,0,true);p[161]=1023;bytes[1023]=65;console.log(raw(p));

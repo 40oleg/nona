@@ -1470,7 +1470,7 @@ w.open();drain();w.dispose();`;
             // forcing a GC at every allocation remains a short, bounded probe.
             const source = `
 const native=globalThis.guiNative,p=new Uint32Array(4257),v=new DataView(p.buffer);
-p[0]=1;p[3]=640;p[4]=480;native(p);
+p[0]=1;p[3]=640;p[4]=480;p[10]=1;p[11]=1;native(p);
 p[0]=6;p[10]=128;p[11]=p.byteLength;
 for(let i=0;i<128;i++){
  const r=640+i*128;

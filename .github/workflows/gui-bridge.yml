@@ -4,6 +4,7 @@ on:
         paths:
             - "src/**"
             - "tests/gui-bridge.test.ts"
+            - "tests/gui-metadata.test.ts"
             - "tests/gui-elements.test.ts"
             - "tests/gui-throughput.test.ts"
             - "site/samples/gui.linux.mjs"
@@ -85,7 +86,7 @@ jobs:
                   if test "$NONA_GUI_SERVICE_DIAGNOSTIC" = 1; then
                     bridge_timeout=25m
                   fi
-                  tests=(dist/tests/gui-control-geometry.test.js dist/tests/gui-controls-receipt.test.js dist/tests/gui-poll-bookkeeping.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js dist/tests/gui-startup.test.js dist/tests/child-process-fairness.test.js dist/tests/gui-bridge.test.js dist/tests/gui-elements.test.js dist/tests/gui-throughput.test.js dist/tests/gui-controls.test.js)
+                  tests=(dist/tests/gui-control-geometry.test.js dist/tests/gui-controls-receipt.test.js dist/tests/gui-poll-bookkeeping.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js dist/tests/gui-startup.test.js dist/tests/child-process-fairness.test.js dist/tests/gui-bridge.test.js dist/tests/gui-metadata.test.js dist/tests/gui-elements.test.js dist/tests/gui-throughput.test.js dist/tests/gui-controls.test.js)
                   if test "$NONA_GUI_CONTROLS_WITNESS" = 1; then
                     tests=(--test-name-pattern='^(GUI real GTK accessibility,|GUI service diagnostic cross-links real fixture|input diagnostic|input setter diagnostic|GUI stdout|GUI real recording bounds|GUI real shared font)' dist/tests/gui-controls.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js dist/tests/gui-throughput.test.js dist/tests/gui-elements.test.js)
                   fi

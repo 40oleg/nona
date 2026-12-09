@@ -53,12 +53,18 @@ const window = new Window({
     title: "Nona",
     width: 640,
     height: 480,
+    minWidth: 320,
+    minHeight: 240,
+    iconName: "applications-system",
     onEvent(event) {
         console.log(event.type);
     },
 });
 window.open(); // creates and presents; returns this
 window.resize(800, 600); // requests a logical size, compositor decides final size
+window.setTitle("Nona — settings");
+window.setMinimumSize(400, 280);
+window.setIconName("document-open"); // themed icon name; null restores GTK default
 // window.show();    // present an already open window
 // window.close();   // silently destroy this session; may reopen
 // window.dispose(); // silently close and permanently reject open/updates
@@ -66,6 +72,14 @@ window.resize(800, 600); // requests a logical size, compositor decides final si
 
 Title is a string without NUL, at most 511 UTF-8 bytes. Width and height are
 integers 1..16384, in GTK logical pixels. Defaults are Nona / 640 / 480.
+`minWidth` and `minHeight` use the same integer range and default to 1.
+`setTitle`, `setMinimumSize` and `setIconName` return the window, work before
+opening and while open, and reject disposed windows. Read their retained values
+with `title`, `minWidth`, `minHeight` and `iconName`. Validation and native failures
+leave the previous metadata intact. Successful metadata updates survive native
+close/reopen, including a failed creation followed by a retry. Minimum dimensions
+are [GTK widget size requests](https://docs.gtk.org/gtk4/method.Widget.set_size_request.html): content requirements may impose larger minimums,
+and the window manager/compositor controls allocation and placement.
 `onEvent` is an optional function. Invalid options throw before native work.
 `isOpen` reflects the managed session. Up to 32 simultaneous windows are
 supported, each independently owned. Opening an open/disposed instance throws.
@@ -73,13 +87,16 @@ supported, each independently owned. Opening an open/disposed instance throws.
 are idempotent. A failed creation disconnects handlers and destroys the
 partial window before releasing its slot; another open may be attempted.
 
-Events are `{type: "resize", width, height}`, `{type: "scale", scaleFactor}`
+Events are `{type: "resize", width, height}`, `{type: "scale", scaleFactor}`,
+`{type: "activation", active}`
 and `{type: "close"}`. Resize/scale report observations after GLib dispatch;
 their first positive observation is also delivered. Changes coalesce to the
 latest observed value. A request is not evidence that the compositor applied
 it. Retained layout keeps the last observed dimensions until a resize event
 arrives, including element updates after an ignored request. Before the first
-observation it uses the constructor dimensions. Close-request records a terminal
+observation it uses the last successfully requested dimensions, also reused on
+reopen. `resize()` saves its successful request without changing current layout;
+minimum-size updates likewise wait for observed allocations. Close-request records a terminal
 event and inhibits GTK default closing;
 the poller destroys the window before delivering `close`. It detaches the
 session before user code, allowing reopen from a listener. Explicit close or
@@ -146,6 +163,57 @@ a selected path into a reopened window. Closing the last window therefore waits
 for cancelled chooser completion as well as other referenced work.
 
 ## Acceptance application
+
+### Metadata and top-level activity
+
+[`gui-metadata.linux.mjs`](../site/samples/gui-metadata.linux.mjs) is a standalone
+metadata example requiring no assets:
+
+```sh
+mkdir -p work
+node dist/cli.js build site/samples/gui-metadata.linux.mjs --target linux-x64 -o work/gui-metadata
+./work/gui-metadata
+```
+
+`iconName` and `setIconName(name)` implement GTK's
+[named themed icon contract](https://docs.gtk.org/gtk4/method.Window.set_icon_name.html),
+not an image-file loader. Names are nonempty strings without NUL or path
+separators, at most 511 UTF-8 bytes; `null` clears the window override. Install
+custom icons into the desktop's icon theme search path (for example a matching
+name under `~/.local/share/icons/hicolor/`), and install a `.desktop` entry with
+its `Icon=` field for launcher/task-switcher identity. These are deployment steps,
+not files written by Nona. Choosing a themed icon does not establish application
+identity or install desktop integration. This bridge uses standalone `GtkWindow`,
+without a public `GtkApplication`/application-ID API; matching Wayland app IDs and
+desktop-file IDs is not currently configurable. X11 window decorations may use
+the themed icon; Wayland shells commonly use installed desktop application
+identity instead. GTK explicitly allows platforms to ignore the window icon.
+A successful setter confirms the GTK request, not visible icon pixels.
+
+`isActive` starts false and resets on close/reopen. After ordinary GLib dispatch,
+the bridge samples
+[`GtkWindow.is-active`](https://docs.gtk.org/gtk4/property.Window.is-active.html)
+and defers changed activity to `onEvent`, setting `isActive` before the callback.
+The first observed active state is reported; inactive windows do not emit an
+initial false notification. Observations coalesce between polls, and transient
+changes entirely between samples are not reported. No application callback runs
+inside GTK signals or the service-only pump. Slot/generation and managed session
+checks discard stale observations after close/reopen or disposal. Activity is a
+top-level property: Tab/click movement between controls still emits their element
+`focus`/`blur` events without an activation event. Returning from another
+application can refresh access in an `activation` handler. `show()` requests
+presentation; compositor focus-stealing policy can deny activation, particularly
+on Wayland. Activity notifications describe observations, not a focus guarantee.
+
+The hosted **window-metadata** job runs separate `window-focus.mjs` and
+`window-activation.mjs` fixtures under private X11/Openbox and Wayland/Weston
+displays in both GC modes. The latter switches the compositor seat to a separate
+GTK Python application and back. Receipts require both activity edges, distinguish
+control focus from activity, and compare updated titles and minimum allocations
+with native window-system observations. CPU ABI probes do not establish compositor
+behavior. These new acceptance rows require a hosted run on the shipping commit.
+
+### Service console
 
 Install the runtime packages on **Ubuntu 24.04 Desktop x86-64**:
 
@@ -268,7 +336,9 @@ canvas floats remain raw observations and independently corroborate device edges
 they need not have identical bits. See the
 [native extent evidence and raster contract](../tests/fixtures/gui/x11-extent-7a539ba7.md).
 
-## Private bridge protocol, version 4
+<a id="private-bridge-protocol-version-4"></a>
+
+## Private bridge protocol, version 5
 
 The module captures/removes `__nonaGui`. Its single argument is a Uint32Array
 with at least 160 elements over a fixed, nonshared, attached ArrayBuffer,
@@ -283,7 +353,19 @@ Bytes 64..575 hold a NUL-terminated UTF-8 title (512 bytes). Operations are
 7 focus control, 8 choose folder, 9 cancel request, 10 replace shortcuts,
 11 inspect the mapped native surface, 12 service the native context only,
 13 inspect a control's native window allocation, 14 take an already-buffered event,
-15 inspect the same allocation plus semantic canvas coordinates.
+15 inspect the same allocation plus semantic canvas coordinates,
+16 set title, 17 set minimum logical dimensions, 18 set themed icon name.
+Create requires at least 288 words (1152 bytes), reads minimum width/height at
+words 10/11, and a second 512-byte NUL-terminated string at bytes 640..1151 for
+the icon name (empty means GTK's null/default). Title and icon updates use bytes
+64..575; minimum updates use words 3/4. Create and dimension updates validate
+1..16384 limits before GTK; all metadata mutations validate slot/generation.
+GTK copies string arguments during the call; no borrowed pointer survives it.
+Activity event code 15 writes the observed boolean in word 12. The native
+sampler keeps one image-owned activity word per slot, resets it on destruction
+and reports changes through the normal dirty-record path after resize/scale.
+It installs no additional native callbacks. Close dominates pending activity;
+buffered takes and the service pump never resample top-level activity.
 Operation 12 never takes a queued event, samples/removes a window, requests
 sleep or invokes a managed callback. Its caller must retain the ordinary
 poll/take/run path for event delivery and resource cleanup.

@@ -26,6 +26,7 @@ const servicePacket = new Uint32Array(160);
 servicePacket[0] = 12;
 const scratchView = new DataView(scratch.buffer);
 const titleBytes = new Uint8Array(scratch.buffer, 64, 512);
+const iconBytes = new Uint8Array(scratch.buffer, 640, 512);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const inputTypes = [
@@ -57,6 +58,23 @@ function title(value) {
     const bytes = encoder.encode(value);
     if (bytes.length > 511)
         throw new RangeError("GUI title exceeds 511 UTF-8 bytes");
+    return bytes;
+}
+function iconName(value) {
+    if (value === null) return new Uint8Array(0);
+    if (
+        typeof value !== "string" ||
+        !value ||
+        value.includes("\0") ||
+        value.includes("/") ||
+        value.includes("\\")
+    )
+        throw new TypeError(
+            "GUI icon name must be a themed name without NUL or path separators, or null",
+        );
+    const bytes = encoder.encode(value);
+    if (bytes.length > 511)
+        throw new RangeError("GUI icon name exceeds 511 UTF-8 bytes");
     return bytes;
 }
 function command(op, session) {
@@ -162,7 +180,7 @@ function captureEvent() {
     if (code === 2)
         return { session, code, width: scratch[7], height: scratch[8] };
     if (code === 3) return { session, code, scaleFactor: scratch[9] };
-    if (code === 12 || code === 14)
+    if (code === 12 || code === 14 || code === 15)
         return { session, code, value: scratch[12] };
     return {
         session,
@@ -204,6 +222,7 @@ function deliverEvent(event) {
     if (code === 1) {
         sessions[session.slot] = null;
         window._session = null;
+        window._active = false;
         window._hasScene = false;
         window._scene = null;
         window._scenePacket = null;
@@ -246,6 +265,11 @@ function deliverEvent(event) {
         window._onEvent({ type: "overflow", dropped: event.value });
         return;
     }
+    if (code === 15) {
+        window._active = !!event.value;
+        window._onEvent({ type: "activation", active: window._active });
+        return;
+    }
     const detail =
         code === 1
             ? { type: "close" }
@@ -285,6 +309,17 @@ export class Window {
         this._height = size(
             options.height === undefined ? 480 : options.height,
         );
+        this._requestedWidth = this._width;
+        this._requestedHeight = this._height;
+        this._minWidth = size(
+            options.minWidth === undefined ? 1 : options.minWidth,
+        );
+        this._minHeight = size(
+            options.minHeight === undefined ? 1 : options.minHeight,
+        );
+        this._iconName = iconName(
+            options.iconName === undefined ? null : options.iconName,
+        );
         if (
             options.onEvent !== undefined &&
             typeof options.onEvent !== "function"
@@ -292,6 +327,7 @@ export class Window {
             throw new TypeError("Expected GUI onEvent function");
         this._onEvent = options.onEvent || function () {};
         this._session = null;
+        this._active = false;
         this._disposed = false;
         this._scene = null;
         this._scenePacket = null;
@@ -306,6 +342,59 @@ export class Window {
     get isOpen() {
         return this._session !== null;
     }
+    get isActive() {
+        return this._active;
+    }
+    get title() {
+        return decoder.decode(this._title);
+    }
+    get iconName() {
+        return this._iconName.length ? decoder.decode(this._iconName) : null;
+    }
+    get minWidth() {
+        return this._minWidth;
+    }
+    get minHeight() {
+        return this._minHeight;
+    }
+    setTitle(value) {
+        if (this._disposed) throw new Error("GUI Window is disposed");
+        const bytes = title(value);
+        if (this._session) {
+            command(16, this._session);
+            titleBytes.fill(0);
+            titleBytes.set(bytes);
+            call();
+        }
+        this._title = bytes;
+        return this;
+    }
+    setIconName(value) {
+        if (this._disposed) throw new Error("GUI Window is disposed");
+        const bytes = iconName(value);
+        if (this._session) {
+            command(18, this._session);
+            titleBytes.fill(0);
+            titleBytes.set(bytes);
+            call();
+        }
+        this._iconName = bytes;
+        return this;
+    }
+    setMinimumSize(width, height) {
+        if (this._disposed) throw new Error("GUI Window is disposed");
+        size(width);
+        size(height);
+        if (this._session) {
+            command(17, this._session);
+            scratch[3] = width;
+            scratch[4] = height;
+            call();
+        }
+        this._minWidth = width;
+        this._minHeight = height;
+        return this;
+    }
     open() {
         if (this._disposed) throw new Error("GUI Window is disposed");
         if (this.isOpen) throw new Error("GUI Window is already open");
@@ -316,15 +405,22 @@ export class Window {
         }
         const session = { window: this, slot: 0, generation: 0 };
         command(1);
-        scratch[3] = this._width;
-        scratch[4] = this._height;
+        scratch[3] = this._requestedWidth;
+        scratch[4] = this._requestedHeight;
+        scratch[10] = this._minWidth;
+        scratch[11] = this._minHeight;
         titleBytes.fill(0);
         titleBytes.set(this._title);
+        iconBytes.fill(0);
+        iconBytes.set(this._iconName);
         call();
         session.slot = scratch[1];
         session.generation = scratch[2];
         sessions[session.slot] = session;
         this._session = session;
+        this._active = false;
+        this._width = this._requestedWidth;
+        this._height = this._requestedHeight;
         this._scaleFactor = undefined;
         count++;
         try {
@@ -783,6 +879,8 @@ export class Window {
         call();
         // GTK may ignore this request. Only resize observations change the
         // dimensions used by retained layout and subsequent element updates.
+        this._requestedWidth = width;
+        this._requestedHeight = height;
         return this;
     }
     close() {
@@ -801,6 +899,7 @@ export class Window {
         }
         sessions[session.slot] = null;
         this._session = null;
+        this._active = false;
         this._hasScene = false;
         this._scene = null;
         this._scenePacket = null;

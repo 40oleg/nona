@@ -160,6 +160,7 @@ test("GUI PR filters end with the Markdown exclusion and retain regression and m
             "tests/fixtures/gui/test_desktop_accessibility.py",
             "tests/gui-poll-bookkeeping.test.ts",
             "tests/gui-controls-receipt.test.ts",
+            "tests/gui-metadata.test.ts",
             "tests/gui-service-trace.test.ts",
             "tests/gui-input-trace.test.ts",
             "tests/helpers/gui-service-trace.ts",
@@ -179,6 +180,7 @@ test("hosted GUI installers share authenticated Ubuntu archive failover without 
         ],
         "gui-desktop.yml": [
             "libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config",
+            "libgtk-4-1 libpangoft2-1.0-0 python3-gi gir1.2-gtk-4.0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils build-essential pkg-config",
             "libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-xlib xvfb xdotool openbox wmctrl dbus-x11",
             "libgtk-4-1 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core imagemagick weston",
         ],
@@ -322,6 +324,7 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         "dist/tests/gui-startup.test.js",
         "dist/tests/child-process-fairness.test.js",
         "dist/tests/gui-bridge.test.js",
+        "dist/tests/gui-metadata.test.js",
         "dist/tests/gui-elements.test.js",
         "dist/tests/gui-throughput.test.js",
         "dist/tests/gui-controls.test.js",

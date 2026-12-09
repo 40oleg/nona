@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add runtime GUI title updates, themed icon names, minimum logical dimensions
+  and deferred top-level activation independent of control focus. Retain metadata
+  across reopen and register separate hosted X11/Wayland focus and application-return
+  fixtures ([#698](https://github.com/40oleg/nona/issues/698), step 1).
+
 ## v0.37.0 — 2026-12-03
 
 - Discard stale socket inactivity events when I/O renews a deadline or a

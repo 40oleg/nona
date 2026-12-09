@@ -40,14 +40,18 @@ struct driver {
     char path[108];
 };
 
-static struct weston_view *main_view(struct driver *d) {
+static struct weston_view *named_view(struct driver *d, const char *name) {
     struct weston_view *v;
     wl_list_for_each(v, &d->compositor->view_list, link) {
         if (!weston_view_is_mapped(v) || !weston_surface_is_desktop_surface(v->surface)) continue;
         const char *title = weston_desktop_surface_get_title(weston_surface_get_desktop_surface(v->surface));
-        if (title && strcmp(title, "Nona desktop acceptance") == 0) return v;
+        if (title && strcmp(title, name) == 0) return v;
     }
     return NULL;
+}
+
+static struct weston_view *main_view(struct driver *d) {
+    return named_view(d, "Nona desktop acceptance");
 }
 
 static int configure_scale_outputs(struct driver *d) {
@@ -111,7 +115,22 @@ static int command(int fd, uint32_t mask, void *data) {
     unsigned code, state;
     double x, y;
     struct weston_view *v = main_view(d);
-    if (strcmp(line, "ping") == 0) {
+    if (strncmp(line, "focus-title ", 12) == 0) {
+        v = named_view(d, line + 12);
+        if (v) weston_view_activate_input(v, &d->seat, WESTON_ACTIVATE_FLAG_CONFIGURE);
+        else snprintf(reply, sizeof(reply), "error missing named surface");
+    } else if (strncmp(line, "geometry-title ", 15) == 0) {
+        v = named_view(d, line + 15);
+        if (v) {
+            struct weston_geometry g = weston_desktop_surface_get_geometry(weston_surface_get_desktop_surface(v->surface));
+            snprintf(reply, sizeof(reply), "ok {\"geometry\":[%d,%d,%d,%d],\"surface\":[%d,%d]}",
+                     g.x, g.y, g.width, g.height, v->surface->width, v->surface->height);
+        } else snprintf(reply, sizeof(reply), "error missing named surface");
+    } else if (strncmp(line, "close-title ", 12) == 0) {
+        v = named_view(d, line + 12);
+        if (v) weston_desktop_surface_close(weston_surface_get_desktop_surface(v->surface));
+        else snprintf(reply, sizeof(reply), "error missing named surface");
+    } else if (strcmp(line, "ping") == 0) {
         snprintf(reply, sizeof(reply), "ok weston-13 native seat");
     } else if (sscanf(line, "key %u %u", &code, &state) == 2 && code < 768 && state < 2) {
         notify_key(&d->seat, &now, code, state, STATE_UPDATE_AUTOMATIC);
