@@ -147,6 +147,22 @@ class MultilineReceipts(unittest.TestCase):
 
 
 class MultilineGeometry(unittest.TestCase):
+    def test_viewport_settling_includes_a_full_redraw_interval(self):
+        driver = Driver.__new__(Driver)
+        driver.errors = []
+        driver.app = SimpleNamespace(poll=lambda: None)
+        ticks = iter([17, 17, 18, 19])
+        seen = []
+
+        def events():
+            tick = next(ticks)
+            seen.append(tick)
+            return [dict(ticks=16), dict(ticks=tick)]
+
+        driver.events = events
+        driver.redraw(ticks=2)
+        self.assertEqual(seen, [17, 17, 18, 19])
+
     def test_pointer_rechecks_geometry_after_transient_validation_timeout(self):
         driver = Driver.__new__(Driver)
         driver.app = SimpleNamespace(pid=101, poll=lambda: None)

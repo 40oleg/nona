@@ -312,9 +312,9 @@ class Driver:
                     point=list(point), bounds=input_receipt["atspi"]["window_bounds"],
                     state=state, input_index=start)
 
-    def redraw(self):
-        before = max(e.get("ticks", 0) for e in self.events())
-        self.observe(lambda: any(e.get("ticks", 0) > before for e in self.events()), "real sibling redraw during preedit")
+    def redraw(self, *, ticks=1):
+        target = max(e.get("ticks", 0) for e in self.events()) + ticks
+        self.observe(lambda: any(e.get("ticks", 0) >= target for e in self.events()), "real sibling redraw")
 
     def exercise(self):
         self.observe(lambda: any(e["type"] == "ready" for e in self.events()), "production sample ready", 60)
@@ -474,6 +474,9 @@ class Driver:
         self.pointer("Output"); self.key("ctrl", "Home")
         for _ in range(40): self.key("Down")
         self.key("Home"); self.key("shift", "Down"); self.key("shift", "Down")
+        # GTK animates cursor scrolling. Two sample redraws include a complete
+        # 500 ms timer interval before recording the physical viewport baseline.
+        self.redraw(ticks=2)
         for name, shortcut in [("append", "b"), ("trim", "t"), ("follow-end", "f")]:
             visible = self.visible("Output")
             self.key("shift", "Down"); self.key("shift", "Down")
@@ -488,7 +491,7 @@ class Driver:
                                    selections=[[max(0, a-trim), max(0, b-trim)] for a, b in before["selections"]])
                 expected_selection = self.expected["Output"][slice(*state["selections"][0])]
                 assert event["selection"]["text"] == expected_selection
-                self.redraw()  # allow GTK line validation and deferred native restoration
+                self.redraw(ticks=2)  # allow GTK line validation and deferred native restoration
                 # Probing the viewport below changes selection. Preserve the
                 # independently observed retention evidence before that input.
                 receipt.update(retained=self.state("Output", caret=state["caret"], selections=state["selections"]), trim=trim)
