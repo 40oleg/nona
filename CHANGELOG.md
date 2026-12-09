@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add optional image-and-label content to native `nona:gui` buttons, with
+  explicit accessible names, GTK focus/pressed feedback and transactional
+  content replacement ([#695](https://github.com/40oleg/nona/issues/695),
+  composite-button step).
+
 - Add opt-in scene pointer events, clipped hit testing, native drag capture and
   `Window.hide()` to `nona:gui`, preserving transactional scene replacement and
   native-control overlay precedence

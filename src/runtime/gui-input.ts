@@ -22,6 +22,7 @@ export const GuiControl = {
     click: 96,
     attached: 104,
     layout: 112,
+    content: 192, // owned off-tree button candidate; zero outside transactions
 } as const;
 export const GuiEvent = {
     size: 128,
@@ -76,6 +77,13 @@ export const guiInputCalls: [string, string, string][] = [
         ["gtk_scrolled_window_set_policy", "ppp"],
         ["gtk_button_new", ""],
         ["gtk_button_set_label", "pp"],
+        ["gtk_button_set_child", "pp"],
+        ["gtk_box_new", "pp"],
+        ["gtk_box_append", "pp"],
+        ["gtk_image_new_from_paintable", "p"],
+        ["gtk_image_set_pixel_size", "pp"],
+        ["gtk_label_new", "p"],
+        ["gdk_texture_new_from_file", "pp"],
         ["gtk_entry_new", ""],
         ["gtk_entry_set_max_length", "pp"],
         ["gtk_editable_set_text", "pp"],
@@ -931,6 +939,7 @@ function inputControls(b: RuntimeBuilder) {
 }
 
 function controlsTransaction(b: RuntimeBuilder) {
+    buttonContent(b);
     for (const [name, rollback] of [
         ["rollback", true],
         ["retire", false],
@@ -947,6 +956,17 @@ function controlsTransaction(b: RuntimeBuilder) {
             a.load("rax", f(C.widget));
             a.test("rax", "rax");
             a.jcc("e", next);
+            if (rollback) {
+                const noContent = a.unique("noContent");
+                a.load("rcx", f(C.content));
+                a.test("rcx", "rcx");
+                a.jcc("e", noContent);
+                a.mov("rax", 0);
+                a.store(f(C.content), "rax");
+                call(a, "g_object_unref", ["rcx"]);
+                a.load("r10", slot(48));
+                a.label(noContent);
+            }
             a.load("rax", f(C.seen));
             a.cmp("rax", rollback ? 2 : 0);
             a.jcc("ne", next);
@@ -1072,6 +1092,7 @@ function controlsTransaction(b: RuntimeBuilder) {
             C.click,
             C.revision,
             C.attached,
+            C.content,
             128,
             136,
             144,
@@ -1210,6 +1231,22 @@ function controlsTransaction(b: RuntimeBuilder) {
         }
         a.load("r10", slot(112));
         a.label(staged);
+        // Even a reused button receives only independently owned candidate
+        // content here. No GTK mutation of the committed button before commit.
+        a.store(slot(112), "r10");
+        const noContent = a.unique("noContent");
+        a.load("rax", f(C.kind));
+        a.cmp("rax", 10);
+        a.jcc("ne", noContent);
+        a.load("rcx", slot(72));
+        a.load("rdx", slot(56));
+        a.call("gui.input.buttonContent");
+        a.cmp("rax", -1);
+        a.jcc("e", failed);
+        a.load("r10", slot(112));
+        a.store(f(C.content), "rax");
+        a.label(noContent);
+        a.load("r10", slot(112));
         a.load("rax", slot(80));
         a.shl("rax", 4);
         a.lea("r11", mem("pending"));
@@ -1327,6 +1364,18 @@ function controlsTransaction(b: RuntimeBuilder) {
             labelled = a.unique("labelled");
         a.cmp("rax", 10);
         a.jcc("ne", notButton);
+        a.load("rdx", f(C.content));
+        const plainButton = a.unique("plainButton");
+        a.test("rdx", "rdx");
+        a.jcc("e", plainButton);
+        call(a, "gtk_button_set_child", [slot(96), "rdx"]);
+        a.load("r10", slot(80));
+        a.load("rcx", f(C.content));
+        a.mov("rax", 0);
+        a.store(f(C.content), "rax");
+        call(a, "g_object_unref", ["rcx"]);
+        a.jmp(labelled);
+        a.label(plainButton);
         call(a, "gtk_button_set_label", [slot(96), slot(112)]);
         a.jmp(labelled);
         a.label(notButton);
@@ -1362,6 +1411,8 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.label(noToggle);
         a.label(unchanged);
         stringPointer(120);
+        // set_child does not infer the button's name. Always explicitly publish
+        // the effective name after child/label replacement, including empty.
         // GTK_ACCESSIBLE_PROPERTY_LABEL = 4; varargs terminator is signed -1.
         call(a, "gtk_accessible_update_property", [slot(96), 4, "rax", -1]);
         a.load("r10", slot(88));
@@ -1457,6 +1508,85 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.store(slot(64), "rax");
         a.jcc("ne", loop);
         a.label(done);
+    });
+}
+
+// RCX=validated button record, RDX=borrowed packet. Return an owned, sunk
+// GtkBox, zero for text-only, or -1 on failure. All fallible work is off-tree.
+// GTK takes its own reference on commit; neither widgets nor textures retain
+// pointers into the packet. The image is a fixed 20 logical-pixel decoration.
+function buttonContent(b: RuntimeBuilder) {
+    b.fn("gui.input.buttonContent", 120, (a) => {
+        a.store(slot(48), "rcx");
+        a.store(slot(56), "rdx");
+        a.mov("rax", 0);
+        for (const off of [64, 72, 80, 88, 112]) a.store(slot(off), "rax");
+        const failed = a.unique("failed"),
+            cleanup = a.unique("cleanup");
+        a.load("rax", { base: "rcx", disp: 124 }, 32);
+        a.test("rax", "rax");
+        a.jcc("e", cleanup);
+        a.add("rax", "rdx");
+        call(a, "g_file_new_for_path", ["rax"]);
+        a.store(slot(72), "rax");
+        a.test("rax", "rax");
+        a.jcc("e", failed);
+        a.lea("rdx", slot(88));
+        call(a, "gdk_texture_new_from_file", [slot(72), "rdx"]);
+        a.store(slot(80), "rax");
+        a.test("rax", "rax");
+        a.jcc("e", failed);
+        call(a, "gtk_box_new", [0, 6]); // horizontal, six logical-pixel gap
+        a.store(slot(64), "rax");
+        a.test("rax", "rax");
+        a.jcc("e", failed);
+        call(a, "g_object_ref_sink", [slot(64)]);
+        call(a, "gtk_widget_set_focusable", [slot(64), 0]);
+        call(a, "gtk_image_new_from_paintable", [slot(80)]);
+        a.store(slot(96), "rax");
+        a.test("rax", "rax");
+        a.jcc("e", failed);
+        // Parent immediately consumes the image's floating reference; later
+        // label failure can release the complete candidate through the box.
+        call(a, "gtk_box_append", [slot(64), slot(96)]);
+        call(a, "gtk_image_set_pixel_size", [slot(96), 20]);
+        call(a, "gtk_widget_set_focusable", [slot(96), 0]);
+        a.load("r10", slot(48));
+        a.load("rax", { base: "r10", disp: 4 }, 32);
+        const empty = a.unique("empty"),
+            textReady = a.unique("textReady");
+        a.test("rax", "rax");
+        a.jcc("e", empty);
+        a.load("rdx", slot(56));
+        a.add("rax", "rdx");
+        a.jmp(textReady);
+        a.label(empty);
+        a.lea("rax", mem("empty"));
+        a.label(textReady);
+        call(a, "gtk_label_new", ["rax"]);
+        a.store(slot(96), "rax");
+        a.test("rax", "rax");
+        a.jcc("e", failed);
+        call(a, "gtk_box_append", [slot(64), slot(96)]);
+        call(a, "gtk_widget_set_focusable", [slot(96), 0]);
+        a.load("rax", slot(64));
+        a.store(slot(112), "rax");
+        a.mov("rax", 0);
+        a.store(slot(64), "rax"); // transfer owned candidate to caller
+        a.jmp(cleanup);
+        a.label(failed);
+        a.mov("rax", -1);
+        a.store(slot(112), "rax");
+        a.label(cleanup);
+        for (const off of [64, 72, 80, 88]) {
+            const skip = a.unique("skip");
+            a.load("rcx", slot(off));
+            a.test("rcx", "rcx");
+            a.jcc("e", skip);
+            call(a, off === 88 ? "g_error_free" : "g_object_unref", ["rcx"]);
+            a.label(skip);
+        }
+        a.load("rax", slot(112));
     });
 }
 

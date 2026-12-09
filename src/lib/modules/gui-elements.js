@@ -212,8 +212,12 @@ function properties(kind, input, previous, keys) {
                 (key.startsWith("font") && kind !== "text")
             )
                 throw new TypeError("Text properties require a text element");
-            if (key === "src" && kind !== "image")
-                throw new TypeError("src requires an image element");
+            if (key === "src" && kind !== "image" && kind !== "button")
+                throw new TypeError("src requires an image or button element");
+            if (key === "src" && kind === "button" && value === null) {
+                out.src = null;
+                continue;
+            }
             out[key] = string(value);
             if ((key === "font" || key === "src") && !value)
                 throw new TypeError("Empty GUI asset path");

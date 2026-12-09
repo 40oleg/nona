@@ -543,17 +543,35 @@ export function reflowScenePacket(result, retained, previous, session) {
         )
             return null;
         let textEncoding = null;
-        for (let j = 0; j < 2; j++) {
-            const value = j ? p.accessibleName || p.text : p.text,
-                before = j ? prior.accessibleName || prior.text : prior.text;
+        for (let j = 0; j < 3; j++) {
+            const value =
+                    j === 2
+                        ? op === 10
+                            ? p.src || ""
+                            : ""
+                        : j
+                          ? p.accessibleName || p.text
+                          : p.text,
+                before =
+                    j === 2
+                        ? op === 10
+                            ? prior.src || ""
+                            : ""
+                        : j
+                          ? prior.accessibleName || prior.text
+                          : prior.text;
             if (value === before) continue;
-            const field = word + (j ? 30 : 1);
+            const field = word + (j === 2 ? 31 : j ? 30 : 1);
             let offset = 0;
             if (value) {
                 const encoded =
-                    j && value === p.text && textEncoding
+                    j === 1 && value === p.text && textEncoding
                         ? textEncoding
-                        : sceneEncoder.encode(value);
+                        : sceneEncoder.encode(
+                              j === 2
+                                  ? assetPath(value, { executable: null })
+                                  : value,
+                          );
                 if (!j) textEncoding = encoded;
                 if (!old) old = new Uint8Array(previous.buffer);
                 offset = previous[field];
@@ -570,8 +588,11 @@ export function reflowScenePacket(result, retained, previous, session) {
             packet[field] = offset;
         }
         if (
-            !!(previous[word + 1] || previous[word + 30]) !==
-            !!(packet[word + 1] || packet[word + 30])
+            !!(
+                previous[word + 1] ||
+                previous[word + 30] ||
+                previous[word + 31]
+            ) !== !!(packet[word + 1] || packet[word + 30] || packet[word + 31])
         )
             rangesChanged = true;
         const clip = c.clip,
@@ -617,7 +638,7 @@ export function reflowScenePacket(result, retained, previous, session) {
             serviceScene();
             const index = result.drawCount + i,
                 word = 160 + index * 32;
-            if (packet[word + 1] || packet[word + 30]) {
+            if (packet[word + 1] || packet[word + 30] || packet[word + 31]) {
                 const last = stringRanges[stringRanges.length - 1];
                 if (last && last.index + last.count === index) last.count++;
                 else stringRanges.push({ index, count: 1 });

@@ -34,7 +34,14 @@ function extent(s, axis, available) {
     if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle")
         value =
             axis === 0
-                ? Math.min(available, s.kind === "entry" ? 240 : 120)
+                ? Math.min(
+                      available,
+                      s.kind === "entry"
+                          ? 240
+                          : s.kind === "button" && p.src
+                            ? 146
+                            : 120,
+                  )
                 : 36;
     else if (s.kind === "text")
         value =
@@ -78,7 +85,8 @@ function rgba(value) {
 // only extents independent of available space, retaining the original operation
 // order (including padding and clamps) in every variable rule. Text-only edits
 // can change line count only when height is numeric/fill; native control edits
-// do not affect intrinsic sizing. Other property/tree edits build a new plan.
+// do not affect intrinsic sizing, except adding/removing a button image.
+// Other property/tree edits build a new plan.
 function measureRule(s, children, axis, lines) {
     // Keep fixed rules outside the closure-producing function. The managed
     // compiler allocates captured bindings on entry, even for an early return.
@@ -96,7 +104,7 @@ function measureRule(s, children, axis, lines) {
     if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle") {
         if (axis === 1) return clamp(36 + (before + after), min, max);
         return controlMeasureRule(
-            s.kind === "entry" ? 240 : 120,
+            s.kind === "entry" ? 240 : s.kind === "button" && p.src ? 146 : 120,
             before + after,
             min,
             max,

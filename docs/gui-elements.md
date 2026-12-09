@@ -805,6 +805,90 @@ checked/disabled/focus state and text interfaces to the native accessibility
 tree. The hosted input probe queries AT-SPI rather than inferring a tree from
 the JavaScript properties.
 
+### Image-and-label buttons
+
+`button` also accepts an optional `src` image path. Set `src: null` to return
+to a text-only button; empty paths, NUL and non-string values other than null
+are rejected. Relative paths resolve beside `process.execPath`, independently
+of the working directory, just like scene image assets. Use packaged PNG files
+for portable results; the GTK texture loader may support additional formats.
+Construction of an unopened tree does not read the file.
+
+The managed layout reserves 146×36 logical pixels by default for a button with
+an image (120×36 for text-only buttons). The image occupies 20 logical pixels
+with a six-pixel gap before the label. Numeric/fill sizes, available width,
+constraints and padding still apply; long labels should use an explicit width.
+GTK scales the image and content with the window's device scale.
+
+There is exactly one native `GtkButton`, with a passive horizontal image/label
+box as its child. The box, image and label are not independently focusable and
+have no scene IDs, listeners or attachment generations. GTK supplies ordinary
+Tab/Shift+Tab traversal, visible focus, pressed feedback and disabled behavior.
+An image does not add a tab stop. The effective accessible name is always
+`accessibleName || text`; the filename never becomes the name. Give an image-only
+button a nonempty `accessibleName`. On every content replacement Nona explicitly
+sets GTK's accessible label, including when it becomes empty, as required by
+[GTK's child-content contract](https://docs.gtk.org/gtk4/method.Button.set_child.html).
+The native button retains its identity and focus across successful content edits.
+
+The native transaction decodes the image and builds independently owned child
+content before publication. Asset/decoding/widget-construction or recording
+failure releases candidate resources and keeps the committed child, name, state,
+packet and bounds. A failure later in a multi-button candidate also releases
+earlier staged children. Full scene reconciliation rechecks the image file;
+text-only scene repaint paths retain the committed GTK child. Replacing content,
+removing `src`, detaching, closing or disposing releases the old child and its
+texture. Closed windows rebuild content on reopening.
+
+Buttons remain leaf elements: **all** scene children are rejected, including
+passive text/images, containers and other interactive controls. Describe the
+button with properties rather than nesting elements. An interactive scene
+ancestor does not receive a second activation or pointer notification for a
+native button hit. Native controls take precedence over scene hit regions even
+when disabled, so a disabled button cannot activate an interactive ancestor.
+
+Captured pointer notifications (`pointerdown`, then `pointerup` on release)
+precede the button's semantic `activate` in GTK signal order. Nona does not
+synthesize activation from these notifications: GTK's `clicked` signal is the
+single semantic source. Return and KP_Enter first queue `keydown`, request GTK
+activation once and consume the native press. Space propagates to GTK, which
+provides its usual pressed feedback and release activation. `keyup` is queued
+at native capture; GTK may defer `clicked`, so do not assume activation has
+already arrived in a keyup listener. Events are delivered later in FIFO signal
+order, directly to the button, with no bubbling to scene ancestors. Window
+shortcuts still run before target handling and may consume a matching key.
+
+The runnable [image-and-label sample](../site/samples/gui-composite.linux.mjs)
+uses an explicit accessible name and updates passive status text on activation:
+
+```sh
+mkdir -p work/gui-composite/gui-assets
+node dist/cli.js build site/samples/gui-composite.linux.mjs --target linux-x64 -o work/gui-composite/demo
+cp site/samples/gui-assets/pixels.png work/gui-composite/gui-assets/
+./work/gui-composite/demo
+```
+
+The [composite tests](../tests/gui-composite.test.ts) run managed packet checks
+and native CPU probes in both GC modes, including actual GTK argument decoding,
+single activation routing, resource ownership and fault rollback. CPU probes
+replace GTK and do not establish physical keyboard or focus behavior. The
+opt-in [desktop fixture](../tests/fixtures/gui/composite.mjs) and
+[driver](../tests/fixtures/gui/drive-composite.py) check physical pointer,
+Return/KP_Enter/Space activation, mixed entry/button/toggle Tab/Shift+Tab traversal,
+disabled controls, content/name changes and missing-asset rollback through GTK
+and AT-SPI. Run only on a disposable Ubuntu desktop with the
+[desktop dependencies](gui.md#validation-and-acceptance-receipts):
+
+```sh
+xvfb-run -a dbus-run-session -- env NONA_GUI_COMPOSITE_DESKTOP=1 GTK_A11Y=atspi GDK_SCALE=1 node --test --test-concurrency=1 --test-name-pattern='physical GTK composite' dist/tests/gui-composite.test.js
+```
+
+Repeat with `GDK_SCALE=2`. Each invocation selects both compiler GC modes;
+hosted validation supplies real desktop evidence. General passive scene
+accessibility and live scale-change acceptance belong to the following step.
+
+### Native control reconciliation and events
+
 At most 128 controls may be attached to a window. Control IDs, attachment
 generations and state revisions must fit positive signed 32-bit integers;
 exhaustion fails rather than wrapping. New native widgets are staged before

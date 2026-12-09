@@ -326,9 +326,19 @@ export function guiControlProbe(
     replace("gtk_event_controller_get_current_event_state", (a) =>
         a.mov("rax", 4),
     );
-    prependFunctionBuiltin(b, "gui.emit", "guiEmit", 2, "rt.globalObject");
+    prependFunctionBuiltin(b, "gui.emit", "guiEmit", 3, "rt.globalObject");
     b.fn("gui.emit.code", 104, (a) => {
         a.store(slot(48), "rcx");
+        // Optional third argument selects the real GDK keyval. In particular,
+        // Space/Tab must propagate; only Return/KP_Enter are consumed by Nona.
+        a.mov("rax", 65293);
+        const defaultKey = a.unique("defaultKey");
+        a.cmp("rdx", 3);
+        a.jcc("b", defaultKey);
+        a.movsd("xmm0", { base: "r8", disp: 40 });
+        a.cvttsd2si("rax", "xmm0");
+        a.label(defaultKey);
+        a.store(slot(80), "rax");
         // Optional window slot lets probes verify independent synthetic records.
         a.mov("rax", 0);
         const firstWindow = a.unique("firstWindow");
@@ -414,7 +424,7 @@ export function guiControlProbe(
         a.cmp("rax", 8);
         a.jcc("ae", pointer);
         a.label(key);
-        a.mov("rsi", 65293);
+        a.load("rsi", slot(80));
         a.mov("rdx", 36);
         a.mov("rcx", 0);
         a.load("r8", slot(64));
@@ -423,7 +433,18 @@ export function guiControlProbe(
         a.cmp("rax", 11);
         a.jcc("e", releaseKey);
         a.call("gui.input.key-pressedCallback");
-        a.cmp("rax", 1);
+        a.load("r10", slot(80));
+        a.mov("r11", 0);
+        const consumed = a.unique("consumed"),
+            checkKey = a.unique("checkKey");
+        a.cmp("r10", 65293);
+        a.jcc("e", consumed);
+        a.cmp("r10", 65421);
+        a.jcc("ne", checkKey);
+        a.label(consumed);
+        a.mov("r11", 1);
+        a.label(checkKey);
+        a.cmp("rax", "r11");
         failIf(a, "ne");
         a.jmp(done);
         a.label(releaseKey);

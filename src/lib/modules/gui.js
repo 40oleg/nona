@@ -551,7 +551,7 @@ export class Window {
                         args,
                         p.text,
                         p.accessibleName || p.text,
-                        "",
+                        s.kind === "button" ? p.src || "" : "",
                     );
                 else
                     result.controls.push({
@@ -559,7 +559,7 @@ export class Window {
                         args,
                         text: p.text,
                         family: p.accessibleName || p.text,
-                        font: "",
+                        font: s.kind === "button" ? p.src || "" : "",
                     });
             }
         const pointers = scenePointerBounds(result);

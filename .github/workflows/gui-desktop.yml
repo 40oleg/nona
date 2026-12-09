@@ -78,6 +78,12 @@ jobs:
                   sudo python3 tests/fixtures/gui/install_ubuntu_deps.py libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config
             - run: npm ci
             - run: npm run build
+            - name: Composite button physical input and mixed focus traversal
+              if: matrix.backend == 'x11'
+              run: |
+                  stress=false
+                  if test '${{ matrix.gc }}' = on; then stress=true; fi
+                  xvfb-run -a dbus-run-session -- env NONA_GUI_COMPOSITE_DESKTOP=1 GTK_A11Y=atspi GDK_SCALE='${{ matrix.scale }}' node --test --test-concurrency=1 --test-name-pattern="physical GTK composite.*gcStress=$stress" dist/tests/gui-composite.test.js
             - name: Build compositor-seat driver and application
               run: |
                   mkdir -p work/gui-evidence
