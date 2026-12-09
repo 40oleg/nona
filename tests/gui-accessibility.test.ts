@@ -195,6 +195,15 @@ test("scene accessibility preserves full Unicode text and native control authori
     );
     status.update({ text: "A longer updated status\n第二行" });
     assert.equal(peers(m.packet())[0]!.text, status.properties.text);
+    status.update({ text: "Build status" });
+    const shared = m.packet(),
+        statusWord = shared[13]! / 4;
+    assert.equal(shared[statusWord + 2], shared[statusWord + 3]);
+    status.update({ text: "Updated again" });
+    const separate = peers(m.packet());
+    assert.equal(separate[0]!.text, "Updated again");
+    assert.equal(separate[0]!.name, "Build status");
+    assert.deepEqual(separate.slice(1), initial.slice(1));
     option.update({ selected: false, accessibleName: "First choice" });
     assert.equal(peers(m.packet())[2]!.selected, 0);
     assert.equal(peers(m.packet())[2]!.name, "First choice");

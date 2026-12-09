@@ -26,6 +26,10 @@ const sceneRoles = {
     group: 18,
     listbox: 27,
     option: 42,
+    // Native controls expose their own GTK accessible peers.
+    button: 0,
+    textbox: 0,
+    checkbox: 0,
 };
 export function sceneRole(role) {
     return sceneRoles[role || "label"];
@@ -425,14 +429,14 @@ function inspect(element, owner, seen, depth, parent = null) {
         (!parent || state(parent).props.role !== "listbox")
     )
         throw new TypeError("GUI option requires a direct listbox parent");
-    for (const child of s.children)
-        inspect(child, owner, seen, depth + 1, element);
+    for (let i = 0; i < s.children.length; i++)
+        inspect(s.children[i], owner, seen, depth + 1, element);
 }
 function own(element, owner) {
     const s = state(element);
     s.owner = owner;
     owner._elements.add(element);
-    for (const child of s.children) own(child, owner);
+    for (let i = 0; i < s.children.length; i++) own(s.children[i], owner);
 }
 export function setWindowRoot(window, element) {
     if (element !== null) {
@@ -628,7 +632,7 @@ export class Element {
             invalidateLayout(s);
             throw error;
         }
-        for (const child of old) state(child).parent = null;
+        for (let i = 0; i < old.length; i++) state(old[i]).parent = null;
         for (const child of children) {
             state(child).parent = this;
             if (s.owner) own(child, s.owner);

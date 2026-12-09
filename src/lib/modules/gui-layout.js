@@ -216,9 +216,10 @@ function placementRule(s, children, axis, initial, available) {
             ? p.justify !== "start"
             : p.align === "center" || p.align === "end";
     const rules = [];
-    for (const c of children) {
+    for (let i = 0; i < children.length; i++) {
         serviceScene();
-        const q = c.s.props;
+        const c = children[i],
+            q = c.s.props;
         if (along && q[name] === "fill") {
             fills++;
             variable = true;
@@ -1310,8 +1311,9 @@ export function publishBounds(result) {
 // are candidate-owned; inherited clipping includes scrolling ancestor viewports.
 export function scenePointerBounds(result) {
     const regions = [];
-    for (const frame of result.bounds) {
-        const s = state(frame.element);
+    for (let i = 0; i < result.bounds.length; i++) {
+        const frame = result.bounds[i],
+            s = state(frame.element);
         if (!s.props.pointerEvents) continue;
         regions.push({
             element: frame.element,

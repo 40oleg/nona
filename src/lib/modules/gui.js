@@ -20,6 +20,7 @@ import {
     textScenePacket,
     scrollScenePacket,
     accessibleScenePacket,
+    editAccessibleScenePacket,
     serviceScene,
 } from "nona:internal/gui-scene";
 export { Element };
@@ -564,9 +565,10 @@ export class Window {
                     });
             }
         const pointers = scenePointerBounds(result);
-        result.pointers = [];
-        for (const region of pointers) {
-            const s = region.state,
+        result.pointers = pointers.length ? [] : null;
+        for (let i = 0; i < pointers.length; i++) {
+            const region = pointers[i],
+                s = region.state,
                 old = this._attached.get(s.id),
                 epoch = old ? old.epoch : s.epoch + 1;
             if (s.id > 2147483647 || epoch > 2147483647)
@@ -616,8 +618,10 @@ export class Window {
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         publishBounds(result);
-        for (const region of pointers)
+        for (let i = 0; i < pointers.length; i++) {
+            const region = pointers[i];
             region.state.epoch = attached.get(region.state.id).epoch;
+        }
         if (!prepared)
             for (let i = 0; i < result.controlBounds.length; i++) {
                 const s = result.controlBounds[i].control;
@@ -675,11 +679,11 @@ export class Window {
         serviceScene();
         let submission;
         try {
-            submission = accessibleScenePacket(
-                candidate.packet,
-                candidate.scene.bounds,
-                candidate.scene.textRecords,
-                candidate.scene.structure,
+            submission = editAccessibleScenePacket(
+                candidate,
+                this._scenePacket,
+                element,
+                props,
             );
         } catch (error) {
             if (!sceneWriterOverflow(error)) throw error;
