@@ -12,6 +12,138 @@ import {
 } from "./helpers/gui-native.js";
 import { guiControlProbe } from "./helpers/gui-controls-native.js";
 
+test("GUI textview full, retained and both reflow paths agree on Unicode, flags and clips", () => {
+    let generation = 0;
+    const context: any = {
+        TextEncoder,
+        TextDecoder,
+        process: { execPath: "/app/textview" },
+        performance: { now: () => 0 },
+        __nonaIoLoop() {},
+        guiNative(p: Uint32Array) {
+            if (p[0] === 1) {
+                p[1] = 0;
+                p[2] = ++generation;
+            }
+            return 0;
+        },
+    };
+    runInNewContext(
+        guiWrapper +
+            "\nglobalThis.api={Window,Element,state,acceptControlState};",
+        context,
+    );
+    const { Window, Element, state, acceptControlState } = context.api;
+    const view = new Element("textview", {
+            text: '{\n"текст":"🐈"\n}',
+            width: "fill",
+            height: 140,
+        }),
+        label = new Element("text", { text: "state", height: 20 }),
+        clipped = new Element(
+            "column",
+            { x: -12.5, width: 280, clip: true, scroll: true },
+            [view],
+        ),
+        root = new Element("column", { padding: 5.5 }, [clipped, label]),
+        w = new Window().setRoot(root).open();
+    function decoded(p: Uint32Array) {
+        const bytes = new Uint8Array(p.buffer),
+            records: unknown[] = [];
+        for (let i = 0; i < p[10]!; i++) {
+            const at = 640 + i * 128,
+                d = new DataView(p.buffer, at, 128),
+                row: unknown[] = [d.getUint32(0, true)];
+            for (let j = 0; j < 14; j++)
+                row.push(d.getFloat64(8 + j * 8, true));
+            for (const field of [4, 120, 124]) {
+                const offset = d.getUint32(field, true);
+                row.push(
+                    offset
+                        ? new TextDecoder().decode(
+                              bytes.subarray(offset, bytes.indexOf(0, offset)),
+                          )
+                        : "",
+                );
+            }
+            records.push(row);
+        }
+        return records;
+    }
+    const epoch = state(view).epoch;
+    for (const action of [
+        () => view.update({ editable: false, wrap: false }),
+        () => view.update({ text: "Ж\n🐈".repeat(2000), wrap: true }),
+        () => clipped.update({ scrollX: 13.25, scrollY: 27.5 }),
+        () => {
+            acceptControlState(view, { code: 5, text: "界".repeat(8000) });
+            w._width = 222.5;
+            w._render(true);
+        },
+        () => {
+            w._scene = { ...w._scene, layoutPlan: null };
+            w._height = 177.5;
+            w._render(true);
+        },
+        () => root.setChildren([label, clipped]),
+        () => view.update({ text: "", editable: true, wrap: false }),
+    ]) {
+        const previous = w._scenePacket,
+            saved = previous.slice();
+        action();
+        const actual = decoded(w._scenePacket),
+            bounds = { ...view.bounds };
+        assert.deepEqual(previous, saved, "previous packet remains immutable");
+        assert.equal(state(view).epoch, epoch);
+        w._render(false, true);
+        assert.deepEqual(
+            decoded(w._scenePacket),
+            actual,
+            "fresh serialization is the oracle",
+        );
+        assert.deepEqual({ ...view.bounds }, bounds);
+        assert.equal(actual.filter((row: any) => row[0] === 13).length, 1);
+    }
+    w.dispose();
+});
+
+for (const stress of [false, true]) {
+    test(
+        `GUI textview opcode writes all fourteen operands (GC stress ${stress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const source = `const buffer=new ArrayBuffer(320),p=new Uint32Array(buffer,64,32),args=[1,2,-3.5,4,240,120,0,1,5,0,0,200,100,3];
+if(!globalThis.guiWriteRecord(p,0,13,args))throw Error('unsupported');
+const view=new DataView(buffer,64,128);if(view.getUint32(0,true)!==13)throw Error('opcode');
+for(let i=0;i<14;i++)if(view.getFloat64(8+i*8,true)!==args[i])throw Error('operand');
+const session=new Uint32Array(6144);session[0]=1;session[3]=640;session[4]=480;
+if(globalThis.guiNative(session)!==0)throw Error('open');
+let revision=0;
+function scene(text,flags){
+ const bytes=new TextEncoder().encode(text),p=new Uint32Array(Math.ceil((769+bytes.length)/4));
+ p[0]=6;p[1]=session[1];p[2]=session[2];p[10]=1;p[11]=p.byteLength;
+ const values=[1,1,0,0,240,120,0,1,++revision,0,0,240,120,flags];
+ if(!globalThis.guiWriteRecord(p.subarray(160),0,13,values))throw Error('writer');
+ p[161]=768;new Uint8Array(p.buffer).set(bytes,768);return p;
+}
+if(globalThis.guiNative(scene('Привет\\n🐈',3))!==0)throw Error('valid textview');
+for(const text of ['x'.repeat(8000),'x'.repeat(8001),'界'.repeat(65535),'🐈'.repeat(32767)+'Ж']){
+ const before=globalThis.guiControlStat(8);
+ if(globalThis.guiNative(scene(text,3))!==0||globalThis.guiControlStat(8)!==before+1)throw Error('valid textview boundary');
+}
+const sets=globalThis.guiControlStat(8);
+for(const candidate of [scene('seed',4),scene('seed',1.5),scene('x'.repeat(65536),3),scene('🐈'.repeat(32768),3)])
+ if(globalThis.guiNative(candidate)!==-3||globalThis.guiControlStat(8)!==sets)throw Error('invalid packet changed buffer');
+session[0]=2;if(globalThis.guiNative(session)!==0)throw Error('close');
+console.log('textview packet true');`;
+            const run = runGuiProbe(guiControlProbe(source, stress));
+            assert.equal(run.error, undefined);
+            assert.equal(run.status, 0, run.stderr + run.stdout);
+            assert.equal(run.stdout, "textview packet true\n");
+        },
+    );
+}
+
 test(
     "GUI fused ASCII line encoding queries without mutation and preserves the UTF-8 fallback",
     { skip: !canRunGuiProbe },

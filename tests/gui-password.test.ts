@@ -31,7 +31,7 @@ function managed() {
 function control(packet: Uint32Array) {
     for (let i = 0; i < packet[10]!; i++) {
         const word = 160 + i * 32;
-        if (packet[word] === 13) return word;
+        if (packet[word] === 14) return word;
     }
     assert.fail("missing native password opcode");
 }
@@ -98,5 +98,45 @@ test("password application input, Unicode limit, clearing and disposal preserve 
     regular.update({ text: "still-visible" });
     assert.equal(regular.properties.role, "textbox");
     assert.equal(regular.properties.text, "still-visible");
+    window.dispose();
+});
+
+test("password and multiline controls keep distinct scene records across reflow", () => {
+    const m = managed();
+    const log = new m.Element("textview", {
+        text: "First\n第二行",
+        editable: false,
+        wrap: true,
+    });
+    const secret = new m.Element("password", { text: "Synthetic-Ж" });
+    const root = new m.Element("column", {}, [log, secret]);
+    const window = new m.Window().setRoot(root).open();
+    const records = () => {
+        const packet = m.packets.at(-1)!;
+        const view = new DataView(packet.buffer);
+        const rows = [];
+        for (let i = 0; i < packet[10]!; i++) {
+            const word = 160 + i * 32;
+            const opcode = packet[word];
+            if (opcode !== 13 && opcode !== 14) continue;
+            rows.push([
+                opcode,
+                text(packet, word + 1),
+                view.getFloat64(word * 4 + 112, true),
+                text(packet, word + 30),
+            ]);
+        }
+        return rows;
+    };
+    const expected = [
+        [13, "First\n第二行", 2, "First\n第二行"],
+        [14, "Synthetic-Ж", 0, ""],
+    ];
+    assert.deepEqual(records(), expected);
+    const structure = window._scene.structure;
+    window._width += 30;
+    window._render(true);
+    assert.equal(window._scene.structure, structure);
+    assert.deepEqual(records(), expected);
     window.dispose();
 });

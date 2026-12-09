@@ -770,6 +770,14 @@ class WireNode:
     def getText(self, start, end):
         return self.rpc("org.a11y.atspi.Text", "GetText", "(s)", GLib.Variant("(ii)", (start, end)))
 
+    def getCharacterExtents(self, offset, coordinates):
+        return self.checked_call("org.a11y.atspi.Text", "GetCharacterExtents", "(iiii)",
+                                 GLib.Variant("(iu)", (offset, int(coordinates))))
+
+    def getOffsetAtPoint(self, x, y, coordinates):
+        return self.checked_call("org.a11y.atspi.Text", "GetOffsetAtPoint", "(i)",
+                                 GLib.Variant("(iiu)", (x, y, int(coordinates))))
+
     def setTextContents(self, text):
         return self.checked_call("org.a11y.atspi.EditableText", "SetTextContents", "(b)", GLib.Variant("(s)", (text,)))
 

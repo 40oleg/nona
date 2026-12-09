@@ -25,7 +25,6 @@ export const guiSecretCalls: [string, string, string][] = [
         ([name, sig]) =>
             ["libgtk-4.so.1", name!, sig!] as [string, string, string],
     ),
-    ["libgobject-2.0.so.0", "g_signal_stop_emission_by_name", "pp"],
     ["libglib-2.0.so.0", "g_utf8_strlen", "pp"],
 ];
 const field = (base: "r10" | "rcx", disp: number) => ({ base, disp });

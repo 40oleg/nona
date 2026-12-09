@@ -35,15 +35,22 @@ function extent(s, axis, available) {
         s.kind === "button" ||
         s.kind === "entry" ||
         s.kind === "toggle" ||
+        s.kind === "textview" ||
         s.kind === "password"
     )
         value =
             axis === 0
                 ? Math.min(
                       available,
-                      s.kind === "entry" || s.kind === "password" ? 240 : 120,
+                      s.kind === "entry" ||
+                          s.kind === "textview" ||
+                          s.kind === "password"
+                          ? 240
+                          : 120,
                   )
-                : 36;
+                : s.kind === "textview"
+                  ? 120
+                  : 36;
     else if (s.kind === "text")
         value =
             axis === 0
@@ -105,11 +112,19 @@ function measureRule(s, children, axis, lines) {
         s.kind === "button" ||
         s.kind === "entry" ||
         s.kind === "toggle" ||
+        s.kind === "textview" ||
         s.kind === "password"
     ) {
-        if (axis === 1) return clamp(36 + (before + after), min, max);
+        if (axis === 1)
+            return clamp(
+                (s.kind === "textview" ? 120 : 36) + (before + after),
+                min,
+                max,
+            );
         return controlMeasureRule(
-            s.kind === "entry" || s.kind === "password" ? 240 : 120,
+            s.kind === "entry" || s.kind === "textview" || s.kind === "password"
+                ? 240
+                : 120,
             before + after,
             min,
             max,
@@ -481,6 +496,7 @@ function plannedScene(root, width, height, retained, previous) {
             kind === "button" ||
             kind === "entry" ||
             kind === "toggle" ||
+            kind === "textview" ||
             kind === "password"
         ) {
             frame.control = s;
@@ -907,6 +923,7 @@ export function scene(
             kind === "button" ||
             kind === "entry" ||
             kind === "toggle" ||
+            kind === "textview" ||
             kind === "password"
         ) {
             frame.control = s;

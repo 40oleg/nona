@@ -15,12 +15,14 @@ const kinds = [
     "button",
     "entry",
     "toggle",
+    "textview",
     "password",
 ];
 const controlRoles = {
     button: "button",
     entry: "textbox",
     toggle: "checkbox",
+    textview: "textbox",
     password: "password",
 };
 const elementEvents = [
@@ -54,7 +56,8 @@ const numeric = [
 const strings = ["text", "fontFamily", "font", "src"];
 // Copy validated immutable defaults in native object-spread code rather than
 // rebuilding this many-field literal at every element's forced-GC safepoints.
-const defaultProperties = Object.freeze({
+// The private own-data bag uses the same native freeze leaf as publication.
+const defaultProperties = freezeProperties({
     x: 0,
     y: 0,
     minWidth: 0,
@@ -104,6 +107,30 @@ function string(value) {
         throw new TypeError(
             "Expected GUI string without NUL (max 65535 characters)",
         );
+    return value;
+}
+export function unicodeText(value) {
+    string(value);
+    // Large UTF-16 inputs use the native UTF-8 encoder and decoder. A round
+    // trip changes a lone surrogate but preserves literal U+FFFD and U+FEFF.
+    if (value.length > 4096) {
+        const bytes = new TextEncoder().encode(value);
+        if (
+            new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) !==
+            value
+        )
+            throw new TypeError("GUI text must be well-formed Unicode");
+        return value;
+    }
+    for (let i = 0; i < value.length; i++) {
+        const code = value.charCodeAt(i);
+        if (code >= 0xd800 && code <= 0xdbff) {
+            const low = value.charCodeAt(++i);
+            if (!(low >= 0xdc00 && low <= 0xdfff))
+                throw new TypeError("GUI text must be well-formed Unicode");
+        } else if (code >= 0xdc00 && code <= 0xdfff)
+            throw new TypeError("GUI text must be well-formed Unicode");
+    }
     return value;
 }
 function color(value) {
@@ -179,7 +206,14 @@ function properties(kind, input, previous, keys) {
         throw new TypeError("Expected GUI properties");
     const out = previous
         ? { ...previous }
-        : { ...defaultProperties, role: controlRoles[kind] || "" };
+        : kind === "textview"
+          ? {
+                ...defaultProperties,
+                role: "textbox",
+                editable: true,
+                wrap: true,
+            }
+          : { ...defaultProperties, role: controlRoles[kind] || "" };
     // A text-only patch cannot change the already validated sizing fields.
     // Copy before reading text: its getter can publish the old snapshot or
     // reenter rendering. Never mutate that object, even on native failure.
@@ -215,7 +249,10 @@ function properties(kind, input, previous, keys) {
                 throw new TypeError("Text properties require a text element");
             if (key === "src" && kind !== "image")
                 throw new TypeError("src requires an image element");
-            out[key] = string(value);
+            out[key] =
+                kind === "textview" && key === "text"
+                    ? unicodeText(value)
+                    : string(value);
             if ((key === "font" || key === "src") && !value)
                 throw new TypeError("Empty GUI asset path");
         } else if (key === "accessibleName" || key === "role") {
@@ -281,6 +318,12 @@ function properties(kind, input, previous, keys) {
             if (kind !== "drawing")
                 throw new TypeError("commands requires a drawing element");
             out[key] = drawing(value);
+        } else if (key === "editable" || key === "wrap") {
+            if (kind !== "textview" || typeof value !== "boolean")
+                throw new TypeError(
+                    "editable and wrap require a textview boolean",
+                );
+            out[key] = value;
         } else throw new TypeError("Unknown GUI property: " + key);
     }
     if (
@@ -482,7 +525,9 @@ export class Element {
         s.props = properties(s.kind, patch, old, keys);
         s.propsFrozen = s.kind !== "text";
         if (
-            ((s.kind === "entry" || s.kind === "password") &&
+            ((s.kind === "entry" ||
+                s.kind === "textview" ||
+                s.kind === "password") &&
                 patch.text !== undefined) ||
             (s.kind === "toggle" && patch.checked !== undefined)
         )
@@ -520,6 +565,41 @@ export class Element {
             invalidateLayout(s);
             throw error;
         }
+        return this;
+    }
+    getSelection() {
+        const s = state(this);
+        if (s.kind !== "textview" || !s.owner)
+            throw new Error("Expected an attached GUI textview");
+        const snapshot = s.owner._textSnapshot(this),
+            anchor = snapshot.anchor,
+            caret = snapshot.caret,
+            start = Math.min(anchor, caret),
+            end = Math.max(anchor, caret);
+        return {
+            start,
+            end,
+            anchor,
+            caret,
+            text: snapshot.text.slice(start, end),
+        };
+    }
+    appendText(text, options = {}) {
+        const s = state(this);
+        if (s.kind !== "textview" || !s.owner)
+            throw new Error("Expected an attached GUI textview");
+        unicodeText(text);
+        if (!options || typeof options !== "object")
+            throw new TypeError("Expected GUI append options");
+        const trimStart =
+                options.trimStart === undefined ? 0 : options.trimStart,
+            followEnd =
+                options.followEnd === undefined ? false : options.followEnd;
+        if (!Number.isInteger(trimStart) || trimStart < 0 || trimStart > 65535)
+            throw new RangeError("Invalid GUI trimStart");
+        if (typeof followEnd !== "boolean")
+            throw new TypeError("Expected GUI followEnd boolean");
+        s.owner._appendText(this, text, trimStart, followEnd);
         return this;
     }
     on(type, listener) {
