@@ -4,6 +4,9 @@ on:
         paths:
             - "src/**"
             - "tests/gui-bridge.test.ts"
+            - "tests/gui-accessibility.test.ts"
+            - "tests/gui-composite.test.ts"
+            - "tests/gui-pointer.test.ts"
             - "tests/gui-elements.test.ts"
             - "tests/gui-throughput.test.ts"
             - "site/samples/gui.linux.mjs"
@@ -15,6 +18,9 @@ on:
             - "tests/gui-input-trace.test.ts"
             - "tests/gui-startup.test.ts"
             - "tests/helpers/gui-native.ts"
+            - "tests/helpers/gui-accessibility-native.ts"
+            - "tests/helpers/gui-composite-native.ts"
+            - "tests/helpers/gui-pointer-native.ts"
             - "tests/helpers/gui-render-native.ts"
             - "tests/helpers/gui-controls-native.ts"
             - "tests/helpers/gui-service-trace.ts"
@@ -85,7 +91,7 @@ jobs:
                   if test "$NONA_GUI_SERVICE_DIAGNOSTIC" = 1; then
                     bridge_timeout=25m
                   fi
-                  tests=(dist/tests/gui-control-geometry.test.js dist/tests/gui-controls-receipt.test.js dist/tests/gui-poll-bookkeeping.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js dist/tests/gui-startup.test.js dist/tests/child-process-fairness.test.js dist/tests/gui-bridge.test.js dist/tests/gui-elements.test.js dist/tests/gui-throughput.test.js dist/tests/gui-controls.test.js)
+                  tests=(dist/tests/gui-accessibility.test.js dist/tests/gui-composite.test.js dist/tests/gui-pointer.test.js dist/tests/gui-control-geometry.test.js dist/tests/gui-controls-receipt.test.js dist/tests/gui-poll-bookkeeping.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js dist/tests/gui-startup.test.js dist/tests/child-process-fairness.test.js dist/tests/gui-bridge.test.js dist/tests/gui-elements.test.js dist/tests/gui-throughput.test.js dist/tests/gui-controls.test.js)
                   if test "$NONA_GUI_CONTROLS_WITNESS" = 1; then
                     tests=(--test-name-pattern='^(GUI real GTK accessibility,|GUI service diagnostic cross-links real fixture|input diagnostic|input setter diagnostic|GUI stdout|GUI real recording bounds|GUI real shared font)' dist/tests/gui-controls.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js dist/tests/gui-throughput.test.js dist/tests/gui-elements.test.js)
                   fi

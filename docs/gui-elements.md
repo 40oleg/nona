@@ -971,3 +971,99 @@ See [folder selection](gui.md#asynchronous-folder-selection) for asynchronous
 chooser ownership and cancellation during parent close/disposal. Actual IME
 composition and backend-specific desktop evidence remain required acceptance
 receipts; Unicode transport probes alone do not establish them.
+
+## Scene accessibility
+
+Committed passive text is exposed through GTK's AT-SPI Text interface, including
+Unicode, combining characters and embedded newlines. Its default role is `label`
+and its name defaults to the full text. `accessibleName` overrides the name
+without replacing accessible text. An image remains decorative unless it has
+`role: "img"` and an accessible name. Supported passive metadata is deliberately
+limited to these combinations:
+
+| Element kind                | Supported explicit roles               | `selected`                         |
+| --------------------------- | -------------------------------------- | ---------------------------------- |
+| `text`                      | `label`, `heading`, `status`, `option` | Boolean only with `option`         |
+| `image`                     | `img`                                  | Unsupported                        |
+| `row`, `column`, `stack`    | `group`, `listbox`                     | Unsupported                        |
+| `drawing`                   | None                                   | Unsupported                        |
+| `button`, `entry`, `toggle` | Their existing native roles            | Unsupported; toggle uses `checked` |
+
+The empty role resets passive metadata to its default. `selected: null` means
+unspecified; `false` explicitly exposes selectable but unselected, and `true`
+exposes selected. An `option` must be a direct scene child of a `listbox`.
+Names on non-text passive elements require an explicit supported role. Unknown
+roles, invalid types and unsupported role/state combinations throw during managed
+validation; invalid option ancestry rejects publication before submitting the
+candidate to GTK. GTK 4.14 maps `group` to AT-SPI `panel`, `status` to `statusbar`
+and `option` to `option pane`; these are GTK's native role names.
+
+```js
+const status = new Element("text", {
+    text: "Ready\nNo work pending",
+    role: "status",
+    accessibleName: "Build status",
+    height: 56,
+});
+const profile = new Element("text", {
+    text: "Local profile",
+    role: "option",
+    selected: true,
+});
+const profiles = new Element(
+    "column",
+    {
+        role: "listbox",
+        accessibleName: "Profiles",
+    },
+    [profile],
+);
+// After a successful application selection:
+profile.update({ selected: false });
+status.update({ text: "Finished\nNo work pending" });
+```
+
+These roles describe passive content. They add no keyboard handlers, selection
+actions or Tab stops. Applications implement selection policy using their
+controls/shortcuts; use native buttons for keyboard-activatable cards and
+image-and-label navigation. A `status` role exposes current information; automatic
+screen-reader speech and live-region announcement timing are outside this API.
+
+The managed encoder derives accessibility from candidate bounds and private
+validated properties for every publication path: full scenes, retained subtrees,
+geometry/scale reflow, text-only edits and scroll-only edits. Text reuses the
+packet's UTF-8 encoding, restoring line separators for AT-SPI. The native
+`gui-accessibility.ts` module validates a bounded trailer and stages an off-tree
+GTK peer subtree. GTK copies text/names synchronously. Recording, controls,
+pointer regions and peers publish during one synchronous native transaction
+without dispatching GTK or JS between preparation and commit. A failed candidate
+discards its peers and leaves all committed state intact.
+
+There are at most 4096 passive peers per window plus one presentation container;
+the complete submitted packet remains bounded by 8 MiB. Peers follow logical
+clipped bounds; a fully clipped leaf is omitted. Partially clipped text exposes
+its complete text. Detach, root replacement and disposal remove the corresponding
+peers; closing a window releases its subtree and reopening builds fresh peers.
+AT-SPI object paths are snapshot identities and may change on successful updates;
+clients must rediscover current objects. Passive role containers organize passive
+peers; native controls retain their authoritative GTK overlay objects.
+
+Peers cannot target pointer input, paint content or take focus: their presentation
+container has zero opacity and every peer is non-focusable/non-targetable. Cairo
+remains the visual source. Native controls receive no duplicate scene peers;
+GTK's single composite button remains the semantic image-and-label control.
+The existing native overlay precedence, nested scene hit testing and FIFO event
+ordering therefore continue to apply. Scene press/motion/release notifications
+do not add bubbling or synchronous JS propagation decisions.
+
+[Accessibility tests](../tests/gui-accessibility.test.ts) check managed validation,
+candidate rollback, Unicode, retained/scroll geometry and native construction
+failure in both GC modes. The synthetic
+[desktop fixture](../tests/fixtures/gui/interaction.mjs) and
+[physical driver](../tests/fixtures/gui/drive-interaction.py) require actual AT-SPI
+text, roles, names, selected-state changes and removal, physical splitter
+press/motion/release and capture cancellation on hide, detach and close, plus
+pointer/Enter/Space activation and mixed native Tab traversal. Hosted rows cover
+X11/Wayland, scales 1/2 and GC off/on; Wayland scale-1 rows also require another
+presented frame on the same surface after a live transition to scale 2. See the
+[evidence contract](gui.md#scene-interaction-and-accessibility-receipts).

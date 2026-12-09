@@ -230,7 +230,7 @@ def physical_keys(backend, names, run, weston, inputs):
     # Linux evdev codes go through the real Weston seat; X11 uses keysyms.
     keycodes = {"Tab": 15, "Return": 28, "space": 57, "Escape": 1, "ctrl": 29, "shift": 42,
                 "End": 107, "Left": 105, "Right": 106, "7": 8,
-                "s": 31, "l": 38, "r": 19, "u": 22, "x": 45, "1": 2, "f": 33, "4": 5, "0": 11, "8": 9}
+                "s": 31, "l": 38, "r": 19, "u": 22, "x": 45, "1": 2, "2": 3, "3": 4, "f": 33, "4": 5, "0": 11, "8": 9}
     replies = []
     if backend == "wayland":
         for name in names: replies.append(weston("key %d 1" % keycodes[name]))
@@ -383,6 +383,8 @@ def launch(args):
     # Unix socket paths have a small fixed limit; use a short checkout-relative
     # path by changing cwd while keeping every artifact inside this checkout.
     selected = lifecycle.contract(args)
+    if getattr(args, "interaction", False):
+        selected = dict(mode="scene-interaction", deadlines_seconds=dict(action=12,ready=90,application=180,outer=255))
     environment = dict(lifecycle.run_environment(args, os.environ), XDG_RUNTIME_DIR=str(runtime), GTK_A11Y="atspi",
                        GTK_IM_MODULE="gtk-im-context-simple", GSK_RENDERER="cairo",
                        LC_ALL="C.UTF-8", NONA_GUI_FOLDER=str(destination), NONA_GUI_ACCEPTANCE="1")
@@ -402,6 +404,15 @@ def launch(args):
                                               ROOT / "site/samples/gui-assets/pixels.png", ROOT / "site/samples/gui-assets/Abel-Regular.ttf"]}
     if selected["mode"] == "forced-canonical":
         metadata["compiler"] = json.loads(Path(args.binary).with_name("compiler.json").read_text())
+    if getattr(args, "interaction", False):
+        assert not (args.lifecycle_diagnostic or args.service_diagnostic or args.allocation_negatives or args.expect_allocation_failure), "interaction has independent acceptance receipts"
+        metadata["compiler"] = json.loads(Path(args.binary).with_name("compiler.json").read_text())
+        metadata["binary_sha256"] = lifecycle.sha256(Path(args.binary))
+        image = metadata["compiler"]["images"]["interaction"]
+        assert image["sha256"] == metadata["binary_sha256"] and image["build"] == "production" and image["allocation_fault"] is None, "interaction must run the bound production image"
+        metadata["interaction_sources"] = {str(p.relative_to(ROOT)): lifecycle.sha256(p) for p in [
+            ROOT / "tests/fixtures/gui/interaction.mjs", ROOT / "tests/fixtures/gui/drive-interaction.py",
+            ROOT / "tests/fixtures/gui/interaction_receipts.py"]}
     if args.lifecycle_diagnostic:
         metadata["source_sha256"] = {str(p.resolve().relative_to(ROOT)): lifecycle.sha256(p) for p in [
             ROOT / "site/samples/gui.linux.mjs", Path(__file__), ROOT / "tests/fixtures/gui/desktop_lifecycle.py",
@@ -437,7 +448,8 @@ def launch(args):
             wait_display(readiness, environment, destination, display, display_number=display_number)
             def drive_once(binary, evidence, fault=None):
                 evidence.mkdir(parents=True, exist_ok=True)
-                driver = ["dbus-run-session", "--", "/usr/bin/python3", __file__, "drive",
+                driver_script = str(Path(__file__).with_name("drive-interaction.py")) if getattr(args, "interaction", False) else __file__
+                driver = ["dbus-run-session", "--", "/usr/bin/python3", driver_script, "drive",
                           "--backend", args.backend, "--scale", str(args.scale), "--binary", str(binary),
                           "--output", str(evidence)]
                 if fault: driver += ["--expect-allocation-failure", fault]
@@ -832,6 +844,7 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--module", default="work/gui-evidence/weston-input.so")
     parser.add_argument("--live-scale", action="store_true")
+    parser.add_argument("--interaction", action="store_true", help="Synthetic scene interaction/AT-SPI fixture")
     parser.add_argument("--allocation-negatives", action="store_true")
     parser.add_argument("--service-diagnostic", action="store_true")
     parser.add_argument("--lifecycle-diagnostic", action="store_true")

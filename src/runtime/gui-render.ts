@@ -699,6 +699,11 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.test("rax", "rax");
         a.jcc("ne", failed);
         const controlsCommitted = a.unique("controlsCommitted");
+        a.load("rcx", slot(64));
+        a.load("rdx", slot(72));
+        a.call("gui.a11y.prepare");
+        a.test("rax", "rax");
+        a.jcc("ne", failed);
         a.load("r10", slot(72));
         a.load("rax", { base: "r10", disp: 48 }, 32);
         a.test("rax", "rax");
@@ -749,6 +754,8 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.store(slot(184), "rax");
         a.store(slot(160), "rax");
         a.label(controlsCommitted);
+        a.load("rcx", slot(64));
+        a.call("gui.a11y.commit");
         a.load("r10", slot(64));
         a.load("rax", { base: "r10", disp: 72 });
         a.store(slot(152), "rax");
@@ -780,6 +787,8 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.mov("rax", -6);
         a.store(slot(128), "rax");
         a.label(cleanup);
+        a.load("rcx", slot(64));
+        a.call("gui.a11y.rollback");
         call(a, "g_free", [slot(184)]);
         a.load("rcx", slot(168));
         a.call("gui.textFontsFree");

@@ -17,6 +17,19 @@ const kinds = [
     "toggle",
 ];
 const controlRoles = { button: "button", entry: "textbox", toggle: "checkbox" };
+// Concrete GtkAccessibleRole values supported by the passive scene bridge.
+const sceneRoles = {
+    label: 22,
+    heading: 19,
+    status: 61,
+    img: 20,
+    group: 18,
+    listbox: 27,
+    option: 42,
+};
+export function sceneRole(role) {
+    return sceneRoles[role || "label"];
+}
 const elementEvents = [
     "activate",
     "input",
@@ -81,6 +94,7 @@ const defaultProperties = Object.freeze({
     checked: false,
     enabled: true,
     accessibleName: "",
+    selected: null,
     pointerEvents: false,
     dragCapture: false,
 });
@@ -222,12 +236,28 @@ function properties(kind, input, previous, keys) {
             if ((key === "font" || key === "src") && !value)
                 throw new TypeError("Empty GUI asset path");
         } else if (key === "accessibleName" || key === "role") {
-            if (
-                !controlRoles[kind] ||
-                (key === "role" && value !== controlRoles[kind])
-            )
-                throw new TypeError("GUI role must match the native control");
             out[key] = string(value);
+            if (key === "role") {
+                const allowed = controlRoles[kind]
+                    ? [controlRoles[kind]]
+                    : kind === "text"
+                      ? ["", "label", "heading", "status", "option"]
+                      : kind === "image"
+                        ? ["", "img"]
+                        : ["row", "column", "stack"].includes(kind)
+                          ? ["", "group", "listbox"]
+                          : [""];
+                if (!allowed.includes(value))
+                    throw new TypeError(
+                        "Unsupported GUI role for element kind",
+                    );
+            }
+        } else if (key === "selected") {
+            if (typeof value !== "boolean" && value !== null)
+                throw new TypeError(
+                    "GUI selected state must be boolean or null",
+                );
+            out.selected = value;
         } else if (key === "checked" || key === "enabled") {
             if (
                 !controlRoles[kind] ||
@@ -301,6 +331,17 @@ function properties(kind, input, previous, keys) {
         throw new RangeError("Inconsistent GUI sizing constraints");
     if (out.dragCapture && !out.pointerEvents)
         throw new TypeError("GUI drag capture requires pointerEvents");
+    if (out.selected !== null && out.role !== "option")
+        throw new TypeError("GUI selected state requires the option role");
+    if (
+        out.accessibleName &&
+        !controlRoles[kind] &&
+        kind !== "text" &&
+        !out.role
+    )
+        throw new TypeError(
+            "GUI accessibleName requires a supported scene role",
+        );
     if (kind === "entry" && Array.from(out.text).length > 1024)
         throw new RangeError("GUI entry text exceeds 1024 Unicode characters");
     // Constructor state and updated text stay private until the properties
@@ -372,14 +413,20 @@ export function invalidateLayout(s) {
         s = state(s.parent);
     }
 }
-function inspect(element, owner, seen, depth) {
+function inspect(element, owner, seen, depth, parent = null) {
     const s = state(element);
     if (seen.has(element) || depth > 64 || seen.size >= 4096)
         throw new Error("GUI tree cycle, duplicate, depth or capacity limit");
     seen.add(element);
     if (s.owner && s.owner !== owner)
         throw new Error("GUI Element belongs to another window");
-    for (const child of s.children) inspect(child, owner, seen, depth + 1);
+    if (
+        s.props.role === "option" &&
+        (!parent || state(parent).props.role !== "listbox")
+    )
+        throw new TypeError("GUI option requires a direct listbox parent");
+    for (const child of s.children)
+        inspect(child, owner, seen, depth + 1, element);
 }
 function own(element, owner) {
     const s = state(element);

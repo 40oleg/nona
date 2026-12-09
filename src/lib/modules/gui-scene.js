@@ -1,3 +1,4 @@
+import { state, sceneRole } from "nona:internal/gui-elements";
 // This packet is borrowed only while the runtime builds a Cairo recording.
 // Cairo owns all paths, glyphs and image references after the synchronous call.
 const sceneEncoder = new TextEncoder();
@@ -36,6 +37,137 @@ export function sceneClip(clip, x, y, width, height) {
         width: Math.max(0, Math.min(clip.x + clip.width, x + width) - left),
         height: Math.max(0, Math.min(clip.y + clip.height, y + height) - top),
     };
+}
+// Accessibility is a submission-only trailer. Retained draw packets keep their
+// original offsets and command counts, including all optimized reuse paths.
+// Every submission derives peers from candidate bounds/private properties; no
+// service or native call can observe a partially built trailer.
+export function accessibleScenePacket(packet, bounds, textRecords, structure) {
+    const peers = [],
+        parents = new Map(),
+        ancestry = new Map();
+    const source = new Uint8Array(packet.buffer);
+    // setChildren publishes parent links only AFTER native success. Derive
+    // ancestry from the candidate topology, never from those committed links.
+    if (structure)
+        for (const [parent, node] of structure)
+            for (const child of node.children) ancestry.set(child, parent);
+    let bytes = packet.byteLength;
+    for (const frame of bounds) {
+        serviceScene();
+        const s = state(frame.element),
+            p = s.props;
+        const owner = structure ? ancestry.get(frame.element) : s.parent;
+        if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle")
+            continue;
+        if (p.role === "option") {
+            if (!owner || state(owner).props.role !== "listbox")
+                throw new TypeError(
+                    "GUI option requires a direct listbox parent",
+                );
+        }
+        if (s.kind !== "text" && !p.role) continue;
+        const clip = sceneClip(
+            frame.inheritedClip,
+            frame.x,
+            frame.y,
+            frame.width,
+            frame.height,
+        );
+        // Role containers may have overflowing visible descendants even when
+        // their own box is empty. Keep the parent needed by those descendants.
+        if (
+            (clip.width <= 0 || clip.height <= 0) &&
+            p.role !== "group" &&
+            p.role !== "listbox"
+        )
+            continue;
+        let parent = owner,
+            ancestor = null;
+        while (parent) {
+            ancestor = parents.get(parent);
+            if (ancestor) break;
+            parent = structure ? ancestry.get(parent) : state(parent).parent;
+        }
+        // Packed paint text already owns the UTF-8 bytes. Reuse them, restoring
+        // LF separators in the trailer instead of encoding the text again.
+        const span = textRecords && textRecords.get(frame.element);
+        const packed = span && span.packed;
+        const last = packed
+            ? packet[161 + (span.index + span.count - 1) * 32]
+            : 0;
+        const text = packed
+            ? new Uint8Array(
+                  packet.buffer,
+                  span.start,
+                  source.indexOf(0, last) - span.start,
+              )
+            : sceneEncoder.encode(s.kind === "text" ? p.text : "");
+        const name =
+            p.accessibleName && p.accessibleName !== p.text
+                ? sceneEncoder.encode(p.accessibleName)
+                : text;
+        const peer = {
+            frame,
+            clip,
+            text,
+            name,
+            role: sceneRole(p.role),
+            packed,
+            selected: p.selected === null ? -1 : p.selected ? 1 : 0,
+            parent: ancestor ? ancestor.index : 0,
+            ancestor,
+            index: peers.length + 1,
+        };
+        peers.push(peer);
+        parents.set(frame.element, peer);
+        bytes += 64 + text.length + 1 + (name === text ? 0 : name.length + 1);
+    }
+    if (peers.length > 4096 || bytes > 8388608)
+        throw new RangeError("GUI accessibility capacity exceeded");
+    if (!peers.length) return packet;
+    const result = new Uint32Array(Math.ceil(bytes / 4)),
+        raw = new Uint8Array(result.buffer),
+        view = new DataView(result.buffer),
+        start = packet.byteLength;
+    copySceneBytes(packet.buffer, result.buffer, 0, packet.byteLength, 0);
+    result[11] = result.byteLength;
+    result[13] = start;
+    result[14] = peers.length;
+    let at = start + peers.length * 64;
+    for (let i = 0; i < peers.length; i++) {
+        serviceScene();
+        const p = peers[i],
+            offset = start + i * 64;
+        view.setUint32(offset, p.role, true);
+        view.setUint32(offset + 4, p.parent, true);
+        view.setUint32(offset + 8, at, true);
+        raw.set(p.text, at);
+        if (p.packed)
+            for (let j = 0; j < p.text.length; j++)
+                if (raw[at + j] === 0) raw[at + j] = 10;
+        if (p.name === p.text) view.setUint32(offset + 12, at, true);
+        at += p.text.length + 1;
+        if (p.name !== p.text) {
+            view.setUint32(offset + 12, at, true);
+            raw.set(p.name, at);
+            at += p.name.length + 1;
+        }
+        view.setInt32(offset + 16, p.selected, true);
+        view.setFloat64(
+            offset + 32,
+            p.clip.x - (p.ancestor ? p.ancestor.clip.x : 0),
+            true,
+        );
+        view.setFloat64(
+            offset + 40,
+            p.clip.y - (p.ancestor ? p.ancestor.clip.y : 0),
+            true,
+        );
+        view.setFloat64(offset + 48, p.clip.width, true);
+        view.setFloat64(offset + 56, p.clip.height, true);
+    }
+    return result;
 }
 export function scenePacket(result, session) {
     if (result.writer) return result.writer.finish(result, session);

@@ -4,3 +4,5 @@
 
 The shared English [example and exact ELF build command](/examples/gui) is the maintained source for this experimental API. Distribute the local `gui-assets/` directory beside the executable. The sample covers service/log and settings screens while a real child writes stdout. Native acceptance remains open until the hosted artifacts pass.
 The log retains the latest 28 logical lines across partial/coalesced UTF-8 pipe reads; the real child still writes at 10Hz. Font setup is shared within each recording, with assets rechecked on the next update. See the maintained English example for the bounded producer-line contract.
+
+图像和文字组合按钮只有一个 Tab 焦点。被动文本、支持的角色、名称和选中状态通过 AT-SPI 提供，并与场景同步发布；分离的元素会从无障碍树中移除。参见[示例和无障碍契约](/examples/gui#composite-buttons-and-accessible-scene-text)。

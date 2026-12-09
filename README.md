@@ -145,6 +145,9 @@ Scene elements support opt-in pointer events and drag capture; `Window.hide()`
 unmaps a window while retaining its session.
 Buttons can combine an image and text in one native focusable control with an
 explicit accessible name ([example](site/samples/gui-composite.linux.mjs)).
+Committed passive text and supported scene roles, names and option selection
+are exposed through AT-SPI without adding focus stops; see the
+[accessibility contract](docs/gui-elements.md#scene-accessibility).
 `Window.inspectControl` reads actual GTK control borders and clipping viewports
 independently of retained layout.
 The baseline is Ubuntu 24.04 x64 with GTK 4.14; GUI libraries are opt-in.

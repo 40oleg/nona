@@ -117,8 +117,10 @@ for editing, focus, accessibility and native propagation policies.
 Scene elements can opt into [pointer routing and drag capture](gui-elements.md#scene-pointer-routing-and-capture)
 with `pointerEvents: true` and `dragCapture: true`. Routing/capture decisions
 run synchronously during native dispatch, before deferred JavaScript listeners.
-Scene pointer support does not yet add keyboard focus or accessibility peers;
-the composite-control and scene-accessibility parts of #695 are separate work.
+Native composite buttons provide image-and-label activation and ordinary GTK
+focus traversal. Passive text and supported scene roles, names and selection
+metadata are exposed through AT-SPI; see the
+[scene accessibility contract](gui-elements.md#scene-accessibility).
 
 The [retained API reference](gui-elements.md) specifies typed properties,
 layout and clipping rules, scale conversion, drawing commands, native storage,
@@ -362,6 +364,19 @@ Native validation bounds counts/offsets, requires
 terminated strings, finite scalar slots within 2^30 and a balanced save stack
 of at most 65 before allocating graphics resources. Native records hold only
 GTK/Cairo handles; no managed pointers survive the synchronous call.
+
+Scene header words 13/14 optionally describe an accessibility trailer: a byte
+offset and count (at most 4096). Zero count requires zero offset. The table
+follows the complete retained draw packet and contains 64-byte little-endian
+records: u32 GTK role, u32 parent (zero for root, otherwise a preceding peer's
+one-based index), u32 text/name offsets at 8/12, i32 selected at 16 (-1, 0, 1),
+reserved bytes through 31, then f64 relative x/y/width/height at 32/40/48/56.
+Terminated UTF-8 strings follow the table. Role/state/parent combinations,
+finite geometry and string bounds are checked again before any peer creation.
+This submission-only trailer never changes retained drawing indices or string
+offsets. Header word 12's repaint-only mode retains native controls while still
+reconciling the accessibility candidate. GTK owns all peer strings after the
+synchronous call; no borrowed packet address is retained.
 
 Each native slot contains a GTK pointer, signal ID, generation, pending close
 bit, observed dimensions/scale and coalesced dirty bits. There is no unbounded
@@ -3209,3 +3224,33 @@ The hosted native receipts confirmed all four acceptance criteria for #664.
 
 The hosted Nona-owned service-console example passed the P1 input, folder
 selection and cancellation, background progress and disposal checks.
+
+### Scene interaction and accessibility receipts
+
+Issue #695 adds an independent synthetic splitter/composite/status campaign to
+each existing desktop matrix row. `tests/fixtures/gui/interaction.mjs` runs as a
+production ELF, compiled separately with GC stress off/on. The private desktop
+launcher invokes `drive-interaction.py` with the same XTest/Weston-seat transport
+and coordinate conversion used by the existing drivers. Physical press, motion
+outside the original splitter, release, hide/detach/close cancellation and
+reacquisition are required. Native pointer, Enter, Space and Tab/Shift+Tab input
+must produce exactly one activation or the expected native focus transition.
+
+Live AT-SPI observations require full Unicode/multiline text, role/name, selected
+and unselected states, no passive focus stops, one composite announcement and
+removal after detach/disposal. A deliberately failing composite image candidate
+must retain the previous text/tree. All X11/Wayland × scale 1/2 × GC off/on rows
+are required; both Wayland scale-1 rows also require a scale callback and another
+completed, presented frame on the same surface after moving to scale 2, followed
+by another physical drag and text query.
+
+The `interaction-<backend>-<scale>-<gc>` evidence directories retain
+`environment.json` (revision, compiler GC mode, production image hash and fixture
+hashes), raw application/driver logs, `input.json`, `interaction.json`,
+`accessibility.json`, initial/updated tree snapshots and `PASS.json`/`FAIL.txt`.
+A successful receipt proves only the recorded revision/image. Before the PR's
+CI-triggering push, apply `full-ci` and `gc-stress`; after the hosted campaigns,
+retain links to successful runs and their tested commit. Full check/compare and
+physical desktops stay hosted; local checks use focused serial tests. Adding a
+workflow or compiling a Linux ELF on another OS does not establish desktop
+acceptance.

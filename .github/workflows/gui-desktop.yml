@@ -39,9 +39,9 @@ jobs:
               with:
                   script: |
                       const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: context.issue.number});
-                      const issue664 = /(?:^|\/)issue-664(?:-|$)/.test(pr.head.ref) || /(?:closes|fixes|resolves|part of)\s+(?:40oleg\/nona)?#664\b/i.test(pr.body || '');
-                      if (!issue664) return core.info('Reusable GUI regression: issue #664 metadata requirements do not apply to this PR.');
-                      const {data: issue} = await github.rest.issues.get({...context.repo, issue_number: 664});
+                      const issueNumber = [695, 664].find(n => new RegExp(`(?:^|/)issue-${n}(?:-|$)`).test(pr.head.ref) || new RegExp(`(?:closes|fixes|resolves|part of)\\s+(?:40oleg/nona)?#${n}\\b`, 'i').test(pr.body || ''));
+                      if (!issueNumber) return core.info('Reusable GUI regression: scoped metadata requirements do not apply to this PR.');
+                      const {data: issue} = await github.rest.issues.get({...context.repo, issue_number: issueNumber});
                       const labels = pr.labels.map(x => x.name);
                       for (const required of ['enhancement', 'complex', 'full-ci', 'gc-stress']) {
                         if (!labels.includes(required)) core.setFailed(`Missing PR label: ${required}`);
@@ -93,6 +93,13 @@ jobs:
             - name: Focused private Weston output and GTK scale regression
               if: matrix.backend == 'wayland' && matrix.scale == 1
               run: NONA_WESTON_SCALE_TEST=1 python3 -m unittest discover -s tests/fixtures/gui -p test_desktop_scale_native.py
+            - name: Scene capture, composite traversal and AT-SPI publication
+              timeout-minutes: 6
+              shell: bash
+              run: |
+                  live=()
+                  if test '${{ matrix.backend }}-${{ matrix.scale }}' = wayland-1; then live=(--live-scale); fi
+                  python3 tests/fixtures/gui/desktop.py launch --interaction --backend '${{ matrix.backend }}' --scale '${{ matrix.scale }}' --binary work/gui-evidence/app/interaction --output 'work/gui-evidence/interaction-${{ matrix.backend }}-${{ matrix.scale }}-${{ matrix.gc }}' "${live[@]}"
             - name: Isolated native window, input, chooser, progress and lifecycle receipts
               id: canonical
               timeout-minutes: 20

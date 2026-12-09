@@ -19,6 +19,7 @@ import {
     reflowScenePacket,
     textScenePacket,
     scrollScenePacket,
+    accessibleScenePacket,
     serviceScene,
 } from "nona:internal/gui-scene";
 export { Element };
@@ -604,7 +605,14 @@ export class Window {
         if (!candidate) candidate = scenePacket(result, this._session);
         const packet = candidate.packet;
         serviceScene();
-        const status = native(packet);
+        const status = native(
+            accessibleScenePacket(
+                packet,
+                result.bounds,
+                candidate.scene.textRecords,
+                candidate.scene.structure,
+            ),
+        );
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         publishBounds(result);
@@ -665,7 +673,14 @@ export class Window {
             return;
         }
         serviceScene();
-        const status = native(candidate.packet);
+        const status = native(
+            accessibleScenePacket(
+                candidate.packet,
+                candidate.scene.bounds,
+                candidate.scene.textRecords,
+                candidate.scene.structure,
+            ),
+        );
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         this._scene = candidate.scene;
@@ -695,7 +710,14 @@ export class Window {
             return;
         }
         serviceScene();
-        const status = native(candidate.packet);
+        const status = native(
+            accessibleScenePacket(
+                candidate.packet,
+                candidate.bounds,
+                candidate.scene.textRecords,
+                candidate.scene.structure,
+            ),
+        );
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         publishBounds(candidate);

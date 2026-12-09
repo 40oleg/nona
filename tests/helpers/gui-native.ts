@@ -531,12 +531,16 @@ export function guiProbe(
                 ) {
                     bump(a, 20);
                     a.mov("rax", 0x4000);
+                } else if (name === "g_object_unref") {
+                    const peer = a.unique("notFont");
+                    a.cmp("rdi", 0x4000);
+                    a.jcc("ne", peer);
+                    bump(a, 21);
+                    a.label(peer);
                 } else if (
-                    [
-                        "pango_font_description_free",
-                        "g_object_unref",
-                        "FcConfigDestroy",
-                    ].includes(name)
+                    ["pango_font_description_free", "FcConfigDestroy"].includes(
+                        name,
+                    )
                 )
                     bump(a, 21);
                 else a.mov("rax", 0);

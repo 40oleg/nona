@@ -30,6 +30,7 @@ const images = {};
 for (const [source, name] of [
     ["site/samples/gui.linux.mjs", "desktop"],
     ["tests/fixtures/gui/no-display.mjs", "no-display"],
+    ["tests/fixtures/gui/interaction.mjs", "interaction"],
 ]) {
     const result = compile(readFileSync(source, "utf8"), {
         fileName: resolve(source),

@@ -6,6 +6,8 @@
             "files": [
                 "frontend",
                 "gui-bridge",
+                "gui-accessibility",
+                "gui-composite",
                 "gui-control-geometry",
                 "gui-controls-receipt",
                 "gui-elements",

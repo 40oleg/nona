@@ -6,7 +6,12 @@ const launch = new Element("button", {
     accessibleName: "Launch application",
     width: 220,
 });
-const status = new Element("text", { text: "Ready", height: 28 });
+const status = new Element("text", {
+    text: "Ready",
+    role: "status",
+    accessibleName: "Launch status",
+    height: 28,
+});
 const window = new Window({
     title: "Image and label button",
     width: 300,
