@@ -9,7 +9,8 @@ export const guiAccessibilityCalls: [string, string, string][] = [
     ["libgtk-4.so.1", "gtk_fixed_get_type", ""],
     ["libgtk-4.so.1", "gtk_label_get_type", ""],
     ["libgtk-4.so.1", "gtk_label_set_text", "pp"],
-    ["libgtk-4.so.1", "gtk_label_set_ellipsize", "pp"],
+    ["libgtk-4.so.1", "gtk_bin_layout_new", ""],
+    ["libgtk-4.so.1", "gtk_widget_set_layout_manager", "pp"],
     ["libgtk-4.so.1", "gtk_widget_set_can_target", "pp"],
     ["libgtk-4.so.1", "gtk_widget_set_opacity", "pd"],
     ["libgtk-4.so.1", "gtk_accessible_update_state", "pppp"],
@@ -255,12 +256,20 @@ export function guiAccessibility(b: RuntimeBuilder): void {
         a.jcc("e", noText);
         a.cmp("rax", 27);
         a.jcc("e", noText);
+        // These invisible, childless GtkLabels provide AT-SPI text only. An
+        // empty BinLayout measures zero instead of the label's intrinsic text
+        // size, so GtkFixed allocates the committed clipped size request even
+        // for a 1x1 multiline leaf. Ellipsizing cannot constrain its height.
+        // The widget takes ownership; staging-root teardown releases it too.
+        call(a, "gtk_bin_layout_new", []);
+        a.test("rax", "rax");
+        a.jcc("e", fail);
+        call(a, "gtk_widget_set_layout_manager", [slot(128), "rax"]);
         a.load("r10", slot(112));
         a.load("rdx", { base: "r10", disp: 8 }, 32);
         a.load("rax", slot(56));
         a.add("rdx", "rax");
         call(a, "gtk_label_set_text", [slot(128), "rdx"]);
-        call(a, "gtk_label_set_ellipsize", [slot(128), 3]);
         a.label(noText);
         a.load("r10", slot(112));
         a.load("r8", { base: "r10", disp: 12 }, 32);

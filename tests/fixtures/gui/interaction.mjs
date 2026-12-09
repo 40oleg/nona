@@ -98,10 +98,40 @@ const label = new Element("text", {
     height: 28,
     text: "Pointer panel",
 });
+// These allocations are smaller than GtkLabel's intrinsic multiline minimums.
+// The driver queries real AT-SPI extents, including both scroll clip edges.
+const tiny = new Element("text", {
+    x: 300,
+    y: 20,
+    width: 1,
+    height: 1,
+    text: "Tiny\n尾 🐈",
+    accessibleName: "Tiny multiline",
+});
+const clipped = new Element(
+    "column",
+    { x: 300, y: 100, width: 64, height: 20, scroll: true, scrollY: 30 },
+    [
+        new Element("text", {
+            width: 128,
+            height: 40,
+            text: "First line\nПривет 🐈\nLast",
+            accessibleName: "Scrolled first",
+        }),
+        new Element("text", {
+            width: 128,
+            height: 40,
+            text: "Second line\n第二行\nTail 🐈",
+            accessibleName: "Scrolled second",
+        }),
+    ],
+);
 const children = [
     heading,
     image,
     label,
+    tiny,
+    clipped,
     splitter,
     status,
     choices,
@@ -203,6 +233,12 @@ window.addShortcut(0x33, 4, () => {
     emit("reopened");
 });
 window.addShortcut(0x34, 4, reset);
+let clipStep = 0;
+window.addShortcut(0x37, 4, () => {
+    const scrollY = [39, 40, 0, 30][clipStep++ % 4];
+    clipped.update({ scrollY });
+    emit("clip-scroll", { scrollY });
+});
 function stop() {
     clearTimeout(deadline);
     clearInterval(sampling);

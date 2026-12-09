@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
+import { readFileSync } from "node:fs";
 import {
     guiManagedSource,
     guiWrapper,
@@ -9,7 +10,7 @@ import {
 } from "./helpers/gui-native.js";
 import { guiAccessibilityProbe } from "./helpers/gui-accessibility-native.js";
 
-function managed() {
+function managed(extra: Record<string, unknown> = {}) {
     let last: Uint32Array,
         fail = false,
         calls = 0;
@@ -31,6 +32,7 @@ function managed() {
             }
             return 0;
         },
+        ...extra,
     };
     runInNewContext(
         guiManagedSource + "\nglobalThis.api={Window,Element};",
@@ -40,6 +42,7 @@ function managed() {
         ...context.api,
         packet: () => last,
         calls: () => calls,
+        evaluate: (source: string) => runInNewContext(source, context),
         fail() {
             fail = true;
         },
@@ -81,6 +84,63 @@ test("scene accessibility rejects unsupported role/state combinations before nat
     const orphan = new m.Element("text", { role: "option", selected: true });
     assert.throws(() => new m.Window().setRoot(orphan).open(), /listbox/i);
     assert.equal(m.calls(), 0);
+});
+
+test("desktop clipping fixture commits tiny and both scrolled multiline slices", () => {
+    const m = managed({
+        setTimeout: () => 0,
+        setInterval: () => 0,
+        clearTimeout() {},
+        clearInterval() {},
+    });
+    const fixture = readFileSync(
+        "tests/fixtures/gui/interaction.mjs",
+        "utf8",
+    ).replace(/^import .*;\r?\n/gm, "");
+    const { window, clipped } = m.evaluate(fixture + "\n({window,clipped});");
+    const geometry = () =>
+        peers(m.packet())
+            .filter((p) => /Tiny multiline|Scrolled /.test(p.name))
+            .map((p) => [p.name, p.x, p.y, p.width, p.height]);
+    for (const [scrollY, expected] of [
+        [
+            30,
+            [
+                ["Scrolled first", 300, 100, 64, 10],
+                ["Scrolled second", 300, 110, 64, 10],
+            ],
+        ],
+        [
+            39,
+            [
+                ["Scrolled first", 300, 100, 64, 1],
+                ["Scrolled second", 300, 101, 64, 19],
+            ],
+        ],
+        [40, [["Scrolled second", 300, 100, 64, 20]]],
+        [0, [["Scrolled first", 300, 100, 64, 20]]],
+        [
+            30,
+            [
+                ["Scrolled first", 300, 100, 64, 10],
+                ["Scrolled second", 300, 110, 64, 10],
+            ],
+        ],
+    ] as const) {
+        clipped.update({ scrollY });
+        assert.deepEqual(geometry(), [
+            ["Tiny multiline", 300, 20, 1, 1],
+            ...expected,
+        ]);
+        for (const peer of peers(m.packet()).filter((p) =>
+            /Scrolled /.test(p.name),
+        ))
+            assert.ok(
+                peer.text.includes("\n"),
+                "clipping retains multiline text",
+            );
+    }
+    window.dispose();
 });
 
 test("scene accessibility preserves full Unicode text and native control authority", () => {
@@ -374,7 +434,8 @@ for (const field of [0,4,8,12,16,48]) {
     if (guiNative(p) >= 0 || a11yStat(0) !== before || a11yStat(4) !== old)
         throw Error("invalid accessibility packet mutated GTK");
 }
-for (const fail of [1,2]) {
+// Fail the root, text peer, then its layout manager. All are transactional.
+for (const fail of [1,2,3]) {
     a11yFail(fail);
     let caught = false;
     try { label.update({text:"Failed"}); } catch { caught = true; }
@@ -409,7 +470,7 @@ console.log(a11yStat(4), a11yStat(5));
             const sum = Buffer.from("Привет 🐈").reduce((n, b) => n + b, 0);
             assert.equal(
                 r.stdout.replaceAll("\r", ""),
-                `true 0 ${sum}\ntrue true 0 Привет 🐈\ntrue true 0 Привет 🐈\ntrue 711\n1\n0\n733\n1367\n0 0\n0 0\n0 0\n`,
+                `true 0 ${sum}\ntrue true 0 Привет 🐈\ntrue true 0 Привет 🐈\ntrue true 0 Привет 🐈\ntrue 711\n1\n0\n733\n1367\n0 0\n0 0\n0 0\n`,
             );
         },
     );

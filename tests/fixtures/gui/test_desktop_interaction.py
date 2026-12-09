@@ -11,6 +11,34 @@ from interaction_receipts import captured_drag, cancelled
 
 
 class InteractionReceipts(unittest.TestCase):
+    def test_scene_extents_require_exact_logical_clip_at_both_scales(self):
+        with patch.dict(sys.modules, {"pyatspi": SimpleNamespace(WINDOW_COORDS=1)}):
+            driver = runpy.run_path(str(Path(__file__).with_name("drive-interaction.py")))
+        origin = dict(x=7, y=31)
+        for scale in [1, 2]:
+            for expected in [[300, 20, 1, 1], [300, 100, 64, 10], [300, 110, 64, 10]]:
+                with self.subTest(scale=scale, clip=expected):
+                    x, y, width, height = expected
+                    bounds = SimpleNamespace(x=x+origin["x"], y=y+origin["y"], width=width, height=height)
+                    component = SimpleNamespace(getExtents=Mock(return_value=bounds))
+                    node = SimpleNamespace(name="Clipped text", queryComponent=lambda: component)
+                    observations = []
+                    check = lambda: driver["scene_extents"](node, expected, origin, scale, observations, "clip")
+                    self.assertTrue(check())
+                    component.getExtents.assert_called_once_with(1)
+                    self.assertEqual(observations[-1]["actual"], expected)
+                    self.assertEqual(observations[-1]["scale"], scale)
+                    for field in ["x", "y", "width", "height"]:
+                        before = getattr(bounds, field)
+                        setattr(bounds, field, before + 1)
+                        self.assertFalse(check(), field + " drift accepted")
+                        setattr(bounds, field, before)
+                    # Reproduce GtkLabel's intrinsic multiline height winning
+                    # over a tiny minimum request, retaining the failing receipt.
+                    bounds.height = 48
+                    self.assertFalse(check())
+                    self.assertEqual(observations[-1]["actual"][3], 48)
+
     def test_x11_held_drag_converts_point_and_skips_stationary_motion_at_both_scales(self):
         with patch.dict(sys.modules, {"pyatspi": Mock()}):
             driver = runpy.run_path(str(Path(__file__).with_name("drive-interaction.py")))

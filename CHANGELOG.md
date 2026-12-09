@@ -3,8 +3,9 @@
 ## Unreleased
 
 - Expose committed passive `nona:gui` text, supported scene roles/names and
-  option selection through AT-SPI, with transactional peer replacement and
-  removal. Add hosted physical splitter/composite/accessibility checks across
+  option selection through AT-SPI, with transactional peer replacement,
+  clipped allocations independent of intrinsic label size and removal.
+  Add hosted physical splitter/composite/accessibility checks across
   X11/Wayland, scales 1/2, both GC modes and live Wayland scaling
   ([#695](https://github.com/40oleg/nona/issues/695), scene-accessibility step).
 

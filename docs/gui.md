@@ -3238,11 +3238,16 @@ must produce exactly one activation or the expected native focus transition.
 
 Live AT-SPI observations require full Unicode/multiline text, role/name, selected
 and unselected states, no passive focus stops, one composite announcement and
-removal after detach/disposal. A deliberately failing composite image candidate
+removal after detach/disposal. Live `Component.GetExtents` queries must also
+match 1×1 text allocations and the top/bottom clipped bounds of multiline labels
+after scrolling, including a one-pixel remaining slice. Receipts retain raw
+window extents, the content origin, logical expected/actual bounds and scale;
+clipping must preserve full Unicode text and remove fully clipped peers.
+A deliberately failing composite image candidate
 must retain the previous text/tree. All X11/Wayland × scale 1/2 × GC off/on rows
 are required; both Wayland scale-1 rows also require a scale callback and another
 completed, presented frame on the same surface after moving to scale 2, followed
-by another physical drag and text query.
+by another physical drag, clipped-bounds check and text query.
 
 The `interaction-<backend>-<scale>-<gc>` evidence directories retain
 `environment.json` (revision, compiler GC mode, production image hash and fixture

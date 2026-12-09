@@ -64,6 +64,12 @@ export function guiAccessibilityProbe(source: string, stress: boolean) {
         a.store(m(2), "rdx");
     });
     replace("gtk_label_set_text", (a) => {
+        // A text peer must have its intrinsic GTK measurement replaced before
+        // text is assigned. This checks the actual SysV widget argument too;
+        // only the physical desktop can establish its final AT-SPI extents.
+        a.load("rax", { base: "rdi", disp: 8 });
+        a.cmp("rax", 1);
+        failIf(a, "ne");
         a.mov("r10", 0);
         const loop = a.unique("loop"),
             done = a.unique("done");
@@ -76,6 +82,29 @@ export function guiAccessibilityProbe(source: string, stress: boolean) {
         a.jmp(loop);
         a.label(done);
         a.store(m(3), "r10");
+    });
+    replace("gtk_bin_layout_new", (a) => {
+        const create = a.unique("create");
+        a.load("rax", m(6));
+        a.test("rax", "rax");
+        a.jcc("e", create);
+        a.sub("rax", 1);
+        a.store(m(6), "rax");
+        a.jcc("e", create + ".done");
+        a.label(create);
+        a.mov("rax", 0x6000);
+        a.label(create + ".done");
+    });
+    replace("gtk_widget_set_layout_manager", (a) => {
+        a.cmp("rsi", 0x6000);
+        failIf(a, "ne");
+        a.load("rax", { base: "rdi" });
+        for (const role of [18, 27, 43]) {
+            a.cmp("rax", role);
+            failIf(a, "e");
+        }
+        a.mov("rax", 1);
+        a.store({ base: "rdi", disp: 8 }, "rax");
     });
     prependFunctionBuiltin(
         b,

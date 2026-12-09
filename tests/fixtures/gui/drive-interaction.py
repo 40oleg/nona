@@ -25,6 +25,17 @@ def observe(app, check, description, seconds=12):
     return desktop_wait(check, description=description, seconds=seconds, process=app)
 
 
+def scene_extents(node, expected, origin, scale, observations, stage):
+    # Query the actual AT-SPI Component allocation, not the scene packet or a
+    # requested GTK minimum. WINDOW_COORDS are logical at either device scale.
+    b = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+    actual = [b.x-origin["x"], b.y-origin["y"], b.width, b.height]
+    observations.append(dict(stage=stage, name=node.name, scale=scale,
+                             window_extents=[b.x,b.y,b.width,b.height],
+                             origin=origin, expected=expected, actual=actual))
+    return actual == expected
+
+
 def pointer_x11(window, point, bounds, action, inputs, *, pid):
     geometry = dict(line.split("=",1) for line in run(["xdotool","getwindowgeometry","--shell",window],capture_output=True,text=True).stdout.splitlines())
     # x11_point maps the centre of a positive logical rectangle. This tiny
@@ -104,6 +115,22 @@ def drive(args):
                 observations.append(dict(name=name,role=node.getRoleName(),selected=selected))
                 return node
 
+            def clipped_peers(scroll_y, stage):
+                surface = next(e for e in reversed(events()) if e["type"] == "surface" and e.get("origin"))
+                cases = [("Tiny multiline", [300,20,1,1], "Tiny\n尾 🐈")]
+                if scroll_y < 40:
+                    cases.append(("Scrolled first", [300,100,64,min(20,40-scroll_y)], "First line\nПривет 🐈\nLast"))
+                if scroll_y > 20:
+                    cases.append(("Scrolled second", [300,100+max(0,40-scroll_y),64,min(20,scroll_y-20)], "Second line\n第二行\nTail 🐈"))
+                for name, expected, text in cases:
+                    def matches():
+                        node = find(root,name,pid=app.pid)
+                        return node is not None and scene_extents(node,expected,surface["origin"],surface["scaleFactor"],observations,stage)
+                    wait(matches, "clipped AT-SPI GetExtents " + name)
+                    passive(name,"label",text)
+                for name, hidden in [("Scrolled first",scroll_y >= 40),("Scrolled second",scroll_y <= 20)]:
+                    if hidden: wait(lambda: absent(name), "fully clipped peer removed: " + name)
+
             passive("Build status","statusbar","Ready\nПривет 🐈")
             passive("Pointer panel","label","Pointer panel")
             passive("Synthetic launcher","heading","Synthetic launcher")
@@ -114,6 +141,11 @@ def drive(args):
             # Exactly one semantic button, including its decorative image/label.
             accessible("Launch application","push button")
             assert len([n for n in initial["tree"] if n["name"] == "Launch application"]) == 1, "duplicate composite announcement"
+            clipped_peers(30,"initial clip")
+            for scroll_y in [39,40,0,30]:
+                key("ctrl","7")
+                wait(lambda: seen("clip-scroll",scrollY=scroll_y), "scroll clip " + str(scroll_y))
+                clipped_peers(scroll_y,"scroll " + str(scroll_y))
 
             def drag():
                 b = accessible("Panel splitter").queryComponent().getExtents(pyatspi.WINDOW_COORDS)
@@ -155,11 +187,13 @@ def drive(args):
                 key("ctrl","4")  # ordinary physical input requests another scene/frame
                 receipts.append(wait(lambda: live_scale_transition(events(),baseline,baseline["seq"]),"same-surface live scale 1 -> 2"))
                 passive("Build status","statusbar","Ready\nПривет 🐈")
+                clipped_peers(30,"live scale clip")
                 drag()
 
             click("Launch application")
             wait(lambda: seen("activate",actions=1),"pointer activation")
             passive("Build status","statusbar","Launched\n第二行 🐈")
+            clipped_peers(30,"updated scene clip")
             passive("Local profile inactive","option pane","Local profile",False)
             key("Return"); wait(lambda: seen("activate",actions=2) and seen("rollback"),"Return and native rollback")
             passive("Build status","statusbar","Launched\n第二行 🐈")

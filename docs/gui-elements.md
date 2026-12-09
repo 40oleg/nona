@@ -1050,7 +1050,13 @@ scene that exceeds the complete submission limit.
 There are at most 4096 passive peers per window plus one presentation container;
 the complete submitted packet remains bounded by 8 MiB. Peers follow logical
 clipped bounds; a fully clipped leaf is omitted. Partially clipped text exposes
-its complete text. Detach, root replacement and disposal remove the corresponding
+its complete text. Text-only GTK label peers use an empty `GtkBinLayout` to
+replace intrinsic text measurement: their minimum and natural content sizes are
+zero, allowing `GtkFixed` to allocate the requested clipped bounds even for
+one-pixel multiline text. A GTK size request alone is only a minimum, and
+ellipsizing cannot constrain intrinsic height. This layout is confined to
+invisible passive leaves; native controls keep GTK's ordinary measurement.
+Detach, root replacement and disposal remove the corresponding
 peers; closing a window releases its subtree and reopening builds fresh peers.
 AT-SPI object paths are snapshot identities and may change on successful updates;
 clients must rediscover current objects. Passive role containers organize passive
@@ -1071,7 +1077,11 @@ failure in both GC modes. The synthetic
 [physical driver](../tests/fixtures/gui/drive-interaction.py) require actual AT-SPI
 text, roles, names, selected-state changes and removal, physical splitter
 press/motion/release and capture cancellation on hide, detach and close, plus
-pointer/Enter/Space activation and mixed native Tab traversal. Hosted rows cover
+pointer/Enter/Space activation and mixed native Tab traversal. Real
+`Component.GetExtents` must match the clipped logical allocation for 1×1
+multiline text and both edges of partially scrolled multiline labels, including
+a one-pixel remaining slice, while `Text.GetText` still returns their full text.
+Scrolling fully out of view must remove the peer. Hosted rows cover
 X11/Wayland, scales 1/2 and GC off/on; Wayland scale-1 rows also require another
 presented frame on the same surface after a live transition to scale 2. See the
 [evidence contract](gui.md#scene-interaction-and-accessibility-receipts).
