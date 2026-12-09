@@ -1,7 +1,7 @@
 import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler, Mem } from "../backend/machine/context.js";
 import { guiPacketKernels } from "./gui-packet.js";
-import { guiTextLayout } from "./gui-text.js";
+import { guiTextLayout } from "./gui-text-layout.js";
 import {
     registerGuiRenderCalls,
     renderCall as call,
@@ -455,13 +455,30 @@ function textRenderer(b: RuntimeBuilder) {
         a.movsd("xmm0", command(2));
         a.ucomisd("xmm0", constant(0));
         a.jcc("e", cleanup);
+        const ungrouped = a.unique("ungrouped");
+        a.movsd("xmm0", command(10));
+        a.ucomisd("xmm0", constant(0));
+        a.jcc("be", cleanup);
+        a.ucomisd("xmm0", constant(7));
+        a.jcc("ae", ungrouped);
+        call(a, "cairo_push_group", [cr]);
+        a.label(ungrouped);
+        reload(a);
         call(a, "cairo_move_to", [cr, d(command(0)), d(command(1))]);
         reload(a);
         call(a, "cairo_set_source_rgba", [
             cr,
-            ...[7, 8, 9, 10].map((i) => d(command(i))),
+            ...[7, 8, 9].map((i) => d(command(i))),
+            d(constant(7)),
         ]);
         call(a, "pango_cairo_show_layout", [cr, slot(112)]);
+        reload(a);
+        a.movsd("xmm0", command(10));
+        a.ucomisd("xmm0", constant(7));
+        a.jcc("ae", cleanup);
+        call(a, "cairo_pop_group_to_source", [cr]);
+        reload(a);
+        call(a, "cairo_paint_with_alpha", [cr, d(command(10))]);
         a.jmp(cleanup);
         a.label(fail);
         a.mov("rax", -6);
@@ -590,14 +607,14 @@ function imageRenderer(b: RuntimeBuilder) {
 }
 
 function sceneRenderer(b: RuntimeBuilder) {
-    b.fn("gui.scene", 184, (a) => {
+    b.fn("gui.scene", 216, (a) => {
         a.store(slot(64), "rcx");
         a.store(slot(72), "rdx");
         a.store(slot(80), "r8");
         a.mov("rax", 0);
         // Only roll back controls after this invocation staged them. Graphics
         // failures before prepare must not retire a previous committed scene.
-        for (const offset of [88, 96, 104, 112, 120, 128, 160, 168])
+        for (const offset of [88, 96, 104, 112, 120, 128, 160, 168, 184, 192])
             a.store(slot(offset), "rax");
         const invalid = a.unique("invalid"),
             failed = a.unique("failed"),
@@ -613,6 +630,10 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.load("rax", { base: "rdx", disp: 48 }, 32);
         a.cmp("rax", 1);
         a.jcc("a", invalid);
+        a.load("rax", { base: "rdx", disp: 60 }, 32);
+        a.cmp("rax", 4096);
+        a.jcc("a", invalid);
+        a.load("rax", { base: "rdx", disp: 48 }, 32);
         const fullScene = a.unique("fullScene");
         a.test("rax", "rax");
         a.jcc("e", fullScene);
@@ -655,7 +676,7 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.label(notText);
         a.cmp("rax", 1);
         a.jcc("b", invalid);
-        a.cmp("rax", 12);
+        a.cmp("rax", 15);
         a.jcc("a", invalid);
         const notSave = a.unique("notSave"),
             notRestore = a.unique("notRestore");
@@ -707,6 +728,30 @@ function sceneRenderer(b: RuntimeBuilder) {
             a.label(end);
             a.label(empty);
         }
+        // Opcode 13 extends controls with editable/wrap bits in scalar 13.
+        // Prove the bounded text contract before any GTK buffer is changed.
+        a.load("r10", slot(112));
+        a.load("rax", { base: "r10" }, 32);
+        const ordinary = a.unique("ordinary");
+        a.cmp("rax", 13);
+        a.jcc("ne", ordinary);
+        a.movsd("xmm0", command(13));
+        a.cvttsd2si("rax", "xmm0");
+        a.cmp("rax", 3);
+        a.jcc("a", invalid);
+        a.cvtsi2sd("xmm1", "rax");
+        a.ucomisd("xmm0", "xmm1");
+        a.jcc("ne", invalid);
+        a.load("rcx", { base: "r10", disp: 4 }, 32);
+        a.test("rcx", "rcx");
+        a.jcc("e", ordinary);
+        a.load("rax", slot(72));
+        a.add("rcx", "rax");
+        a.mov("rdx", -1);
+        a.call("gui.input.textUnits");
+        a.cmp("rax", 65535);
+        a.jcc("a", invalid);
+        a.label(ordinary);
         a.label(checked);
         a.load("rax", slot(112));
         a.add("rax", 128);
@@ -763,10 +808,22 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.test("rax", "rax");
         a.jcc("ne", failed);
         const controlsCommitted = a.unique("controlsCommitted");
+        a.load("rcx", slot(64));
+        a.load("rdx", slot(72));
+        a.call("gui.a11y.prepare");
+        a.test("rax", "rax");
+        a.jcc("ne", failed);
         a.load("r10", slot(72));
         a.load("rax", { base: "r10", disp: 48 }, 32);
         a.test("rax", "rax");
         a.jcc("ne", controlsCommitted);
+        a.load("rcx", slot(64));
+        a.load("rdx", slot(72));
+        a.call("gui.pointer.prepare");
+        a.cmp("rax", -1);
+        a.jcc("e", failed);
+        a.store(slot(184), "rax");
+        a.store(slot(192), "r8");
         a.load("rcx", slot(64));
         a.load("rdx", slot(72));
         a.call("gui.input.prepare");
@@ -798,9 +855,19 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.load("rcx", slot(64));
         a.load("rdx", slot(72));
         a.call("gui.input.commit");
+        a.load("rcx", slot(64));
+        a.load("rdx", slot(184));
+        a.load("r8", slot(192));
+        a.call("gui.pointer.commit");
         a.mov("rax", 0);
+        a.store(slot(184), "rax");
         a.store(slot(160), "rax");
         a.label(controlsCommitted);
+        a.load("rcx", slot(64));
+        a.call("gui.a11y.commit");
+        a.load("rcx", slot(64));
+        a.load("rdx", slot(72));
+        a.call("gui.scroll.scene");
         a.load("r10", slot(64));
         a.load("rax", { base: "r10", disp: 72 });
         a.store(slot(152), "rax");
@@ -832,6 +899,9 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.mov("rax", -6);
         a.store(slot(128), "rax");
         a.label(cleanup);
+        a.load("rcx", slot(64));
+        a.call("gui.a11y.rollback");
+        call(a, "g_free", [slot(184)]);
         a.load("rcx", slot(168));
         a.call("gui.textFontsFree");
         for (const [offset, name] of [

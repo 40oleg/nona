@@ -35,7 +35,7 @@ function managed(dynamic = false) {
                 packet[1] = 0;
                 packet[2] = 1;
             }
-            if (packet[0] === 16) {
+            if (packet[0] === 20) {
                 const out = new Float64Array(packet.buffer, 64, 10);
                 if (dynamic) {
                     const raw = new Uint8Array(packet.buffer),
@@ -103,7 +103,7 @@ test("GUI measureText is window independent and returns logical pixel geometry",
     );
     assert.deepEqual(
         m.calls.map((p: Uint32Array) => p[0]),
-        [16],
+        [20],
     );
     m.fail();
     assert.throws(() => m.measureText("failure"), /measurement failed/);
@@ -188,6 +188,43 @@ test("GUI layout validation and native failure preserve the committed scene", ()
     w.dispose();
 });
 
+test("GUI layout sizes the same child snapshot it commits", () => {
+    const m = managed(true),
+        wrapped = new m.Element("text", { text: "A\r\nB", lineHeight: 20 }),
+        plain = new m.Element("text", { text: "plain", lineHeight: 20 }),
+        children = [wrapped];
+    let reads = 0;
+    Object.defineProperty(children, 0, {
+        get() {
+            return ++reads === 1 ? wrapped : plain;
+        },
+    });
+    const root = new m.Element("column", {}, children),
+        w = new m.Window({ width: 200, height: 100 }).setRoot(root).open();
+    assert.equal(reads, 1);
+    assert.equal(root.children[0], wrapped);
+    assert.equal(w._scene.hasTextLayout, true);
+    assert.equal(wrapped.bounds.height, 40);
+    w.dispose();
+});
+
+test("GUI text edits before open and between sessions refresh paragraph sizing", () => {
+    const m = managed(true),
+        label = new m.Element("text", { text: "plain", lineHeight: 20 }),
+        root = new m.Element("column", {}, [label]),
+        w = new m.Window({ width: 200, height: 100 }).setRoot(root);
+    label.update({ text: "A\rB" });
+    w.open();
+    assert.equal(label.bounds.height, 40);
+    assert.equal(w._scene.hasTextLayout, true);
+    w.close();
+    label.update({ text: "plain again" });
+    w.open();
+    assert.equal(label.bounds.height, 20);
+    assert.ok(!w._scene.hasTextLayout);
+    w.dispose();
+});
+
 test("GUI width-dependent remeasurement preserves row cross-axis stretch", () => {
     const m = managed();
     for (const options of [
@@ -227,7 +264,7 @@ test("GUI wrapped auto-height follows row fills, resize, text and scroll edits",
         { width: "fill", height: "fill", scroll: true },
         [row, button],
     );
-    const w = new m.Window({ width: 320, height: 240 }).setRoot(root).open();
+    const w = new m.Window({ width: 320, height: 100 }).setRoot(root).open();
     assert.equal(right.bounds.width, 200);
     assert.equal(row.bounds.height, 96);
     assert.equal(button.bounds.y, 96);
@@ -243,6 +280,8 @@ test("GUI wrapped auto-height follows row fills, resize, text and scroll edits",
     root.update({ scrollY: 10 });
     assert.notEqual(w._scenePacket, previous);
     assert.equal(w._scenePacket[12], 0);
+    assert.equal(root.viewport.maxScrollY, 56);
+    assert.equal(root.viewport.scrollY, 10);
     assert.equal(row.bounds.y, -10);
     assert.equal(button.bounds.y, 110);
     w.dispose();
@@ -310,11 +349,13 @@ for (const gcStress of [false, true])
             const source = `${guiWrapper}
 const p=measureText('Привет 🦊 é',{width:64,textAlign:'center',spans:[{start:7,end:9,color:'#ff008080'}]});
 console.log(p.logical.width,p.logical.height,p.baseline,p.lineCount,globalThis.guiStat(6));
+const separates=globalThis.guiHasPangoSeparators;
+console.log('separators',separates(''),separates('я\\n🦊'),separates('a\\r'),separates('a\\u2028'),separates('a\\u2029'));
 for(const color of ['#ff000000','#ff000001','#ff000080','#ff0000ff']) {
  const m=measureText('Wi',{spans:[{start:0,end:2,color}]});
  console.log('alpha',globalThis.guiStat(${guiPangoForegroundAlphaStat}),m.logical.width);
 }
-const raw=new Uint32Array(200);raw[0]=16;raw[11]=800;raw[160]=6;raw[161]=900;
+const raw=new Uint32Array(200);raw[0]=20;raw[11]=800;raw[160]=6;raw[161]=900;
 console.log('invalid',globalThis.guiNative(raw));
 raw[161]=768;const values=new Float64Array(raw.buffer,648,14);values.set([0,0,30,0,16,20,400,0,0,0,1,1,796,4096]);
 console.log('table',globalThis.guiNative(raw));
@@ -326,7 +367,7 @@ console.log('table',globalThis.guiNative(raw));
             assert.equal(run.status, 0, run.stderr);
             assert.equal(
                 run.stdout,
-                "32 19.2 15 1 0\nalpha 1 32\nalpha 257 32\nalpha 32896 32\nalpha 65535 32\ninvalid -6\ntable -6\n",
+                "32 19.2 15 1 0\nseparators false false true true true\nalpha 0 32\nalpha 257 32\nalpha 32896 32\nalpha 65535 32\ninvalid -6\ntable -6\n",
             );
         },
     );
@@ -374,6 +415,15 @@ const label=new Element('text',{...base,text:'Wi я é',width:'fill'});
 const root=new Element('column',{align:'stretch'},[label]);
 const w=new Window({width:64,height:64}).setRoot(root).open();
 const edge=globalThis.guiInkEdge, cap=globalThis.guiCapture;
+function hasColor(scale) {
+ const left=edge(0),top=edge(1),right=edge(2),bottom=edge(3);
+ for(let y=top;y<bottom;y++)for(let x=left;x<right;x++) {
+  const pixel=globalThis.guiPixel(y*64*scale+x);
+  const red=(pixel>>>16)&255,green=(pixel>>>8)&255,blue=pixel&255;
+  if(red!==green||green!==blue)return true;
+ }
+ return false;
+}
 function checkForegroundSpans() {
  label.update({text:'Wi',spans:[{start:0,end:2,color:'#ff000080'}]});cap(1);
  ok(edge(4)>0&&edge(4)<=128,'span alpha');
@@ -389,6 +439,26 @@ function checkForegroundSpans() {
  cap(2);ok(edge(4)>0,'unmasked Unicode glyphs');
  label.update({spans:[{start:0,end:mixed.length,color:'#00ff0000'}]});
  cap(2);ok(edge(4)===0&&JSON.stringify(label.bounds)===mixedBounds,'transparent Unicode preserves layout');
+ label.update({text:'🦊',fontFamily:'Noto Color Emoji',spans:[]});
+ const emojiBounds=JSON.stringify(label.bounds);
+ for(const scale of [1,2]) {
+  label.update({color:'#000000ff',spans:[]});
+  cap(scale);const opaque=edge(4);
+  ok(hasColor(scale),'intrinsic-color emoji fixture at '+scale+'×');
+  label.update({color:'#00000080'});
+  cap(scale);ok(opaque>128&&edge(4)>0&&edge(4)<=128,'partial base emoji opacity at '+scale+'×');
+  label.update({color:'#00000000'});
+  cap(scale);ok(edge(4)===0,'transparent base emoji color at '+scale+'×');
+  label.update({spans:[{start:0,end:2,color:'#00000080'}]});
+  cap(scale);
+  ok(opaque>128&&edge(4)>0&&edge(4)<=128,'partial emoji opacity at '+scale+'×');
+  ok(JSON.stringify(label.bounds)===emojiBounds,'emoji opacity preserves layout');
+ }
+ label.update({text:'Wi',fontFamily:base.fontFamily,color:'#000000ff',spans:[]});
+ cap(2);const latinRight=edge(2);
+ label.update({text:'Wi🦊',color:'#00000000',spans:[{start:0,end:2,color:'#000000ff'}]});
+ cap(2);ok(edge(4)>0&&edge(2)===latinRight,'opaque span on transparent base');
+ label.update({color:'#000000ff',spans:[]});
 }
 let foregroundFailure;
 try{checkForegroundSpans();console.log('foreground spans passed');}
@@ -401,7 +471,9 @@ function compare(text,options,lines) {
  for(const scale of [1,2]) {
   cap(scale);const observed=[edge(0),edge(1),edge(2),edge(3)];
   const wanted=[p.ink.x,p.ink.y,p.ink.x+p.ink.width,p.ink.y+p.ink.height];
-  for(let i=0;i<4;i++)if(Math.abs(observed[i]-wanted[i]*scale)>1.01) {
+  // Cairo can hint a glyph differently at each raster scale. Compare each
+  // captured edge in logical pixels, the units of the measurement API.
+  for(let i=0;i<4;i++)if(Math.abs(observed[i]/scale-wanted[i])>1.01) {
    const packet=w._scenePacket,draw=[];
    for(let index=0;index<packet[10];index++) {
     const word=160+index*32;

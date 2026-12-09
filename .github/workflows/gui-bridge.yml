@@ -4,11 +4,18 @@ on:
         paths:
             - "src/**"
             - "tests/gui-bridge.test.ts"
+            - "tests/gui-accessibility.test.ts"
+            - "tests/gui-composite.test.ts"
+            - "tests/gui-pointer.test.ts"
             - "tests/gui-elements.test.ts"
             - "tests/gui-text-layout.test.ts"
             - "site/samples/gui-text.linux.mjs"
             - "tests/gui-throughput.test.ts"
             - "site/samples/gui.linux.mjs"
+            - "site/samples/gui-multiline.linux.mjs"
+            - "tests/gui-multiline-acceptance.test.ts"
+            - "tests/gui-text.test.ts"
+            - "tests/helpers/gui-text-native.ts"
             - "tests/gui-controls.test.ts"
             - "tests/gui-controls-receipt.test.ts"
             - "tests/child-process-fairness.test.ts"
@@ -17,6 +24,9 @@ on:
             - "tests/gui-input-trace.test.ts"
             - "tests/gui-startup.test.ts"
             - "tests/helpers/gui-native.ts"
+            - "tests/helpers/gui-accessibility-native.ts"
+            - "tests/helpers/gui-composite-native.ts"
+            - "tests/helpers/gui-pointer-native.ts"
             - "tests/helpers/gui-render-native.ts"
             - "tests/helpers/gui-controls-native.ts"
             - "tests/helpers/gui-service-trace.ts"
@@ -57,14 +67,14 @@ jobs:
             - name: Install real GTK and isolated X11 display
               run: |
                   test '${{ runner.environment }}' = github-hosted
-                  sudo python3 tests/fixtures/gui/install_ubuntu_deps.py libgtk-4-1 libpangoft2-1.0-0 xvfb xauth dbus-x11 python3-pyatspi python3-xlib at-spi2-core xdotool
+                  sudo python3 tests/fixtures/gui/install_ubuntu_deps.py libgtk-4-1 libpangoft2-1.0-0 fonts-noto-color-emoji xvfb xauth dbus-x11 python3-pyatspi python3-xlib at-spi2-core xdotool
             - run: npm ci
             - run: npm run build
             - run: python3 -m unittest discover -s tests/fixtures/gui -p 'test_desktop*.py'
             - name: Record environment
               run: |
                   mkdir -p work/gui-evidence
-                  { cat /etc/os-release; uname -m; node --version; dpkg-query -W libgtk-4-1 libglib2.0-0t64 libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 libfontconfig1 libcairo2; git rev-parse HEAD; } > work/gui-evidence/environment.txt
+                  { cat /etc/os-release; uname -m; node --version; dpkg-query -W libgtk-4-1 libglib2.0-0t64 libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 libfontconfig1 libcairo2 fonts-noto-color-emoji; git rev-parse HEAD; } > work/gui-evidence/environment.txt
             - name: Run focused bridge tests and real window in both compiler GC modes
               env:
                   NONA_GTK_GUI_TESTS: "1"
@@ -87,7 +97,7 @@ jobs:
                   if test "$NONA_GUI_SERVICE_DIAGNOSTIC" = 1; then
                     bridge_timeout=27m
                   fi
-                  tests=(dist/tests/gui-control-geometry.test.js dist/tests/gui-controls-receipt.test.js dist/tests/gui-poll-bookkeeping.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js dist/tests/gui-startup.test.js dist/tests/child-process-fairness.test.js dist/tests/gui-bridge.test.js dist/tests/gui-elements.test.js dist/tests/gui-text-layout.test.js dist/tests/gui-throughput.test.js dist/tests/gui-controls.test.js)
+                  tests=(dist/tests/gui-accessibility.test.js dist/tests/gui-composite.test.js dist/tests/gui-pointer.test.js dist/tests/gui-multiline-acceptance.test.js dist/tests/gui-text.test.js dist/tests/gui-control-geometry.test.js dist/tests/gui-controls-receipt.test.js dist/tests/gui-poll-bookkeeping.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js dist/tests/gui-startup.test.js dist/tests/child-process-fairness.test.js dist/tests/gui-bridge.test.js dist/tests/gui-elements.test.js dist/tests/gui-text-layout.test.js dist/tests/gui-throughput.test.js dist/tests/gui-controls.test.js)
                   if test "$NONA_GUI_CONTROLS_WITNESS" = 1; then
                     tests=(--test-name-pattern='^(GUI real GTK accessibility,|GUI service diagnostic cross-links real fixture|input diagnostic|input setter diagnostic|GUI stdout|GUI real recording bounds|GUI real shared font)' dist/tests/gui-controls.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js dist/tests/gui-throughput.test.js dist/tests/gui-elements.test.js)
                   fi

@@ -145,7 +145,7 @@ let unsupported=0;const sparse=[1,2];delete sparse[1];
 const getter=[1,2];Object.defineProperty(getter,'1',{get(){throw Error('getter');}});
 for(const value of [sparse,getter,[1,'2'],[1,undefined],{},new Float64Array(2),new Proxy([1],{})]){const before=hex();if(!write(packet,0,1,value)&&before===hex())unsupported++;}
 let rejected=0;
-for(const value of [[packet,2,1,[]],[packet,-1,1,[]],[packet,0,13,[]],[new Uint8Array(256),0,1,[]],[packet,0.5,1,[]],[new Uint32Array(new ArrayBuffer(256,{maxByteLength:512})),0,1,[]]])try{write(...value);}catch(e){rejected++;}
+for(const value of [[packet,2,1,[]],[packet,-1,1,[]],[packet,0,16,[]],[new Uint8Array(256),0,1,[]],[packet,0.5,1,[]],[new Uint32Array(new ArrayBuffer(256,{maxByteLength:512})),0,1,[]]])try{write(...value);}catch(e){rejected++;}
 console.log('records',same,unsupported,rejected);`,
                 false,
             ),
@@ -206,10 +206,12 @@ test("GUI structural reuse discards reservations when a fresh scene fits the act
         guiWrapper +
             `
 globalThis.__nonaIoLoop=()=>{};
-const label=new Element('text',{text:'first',height:1}),fill=new Element('text',{text:'x',height:1});
-const root=new Element('stack',{},[...Array.from({length:42},()=>new Element('text',{text:'ࠀ'.repeat(65535),height:1})),label,fill]);
+// Keep the recording-capacity filler offscreen: visible accessibility text
+// also occupies the bounded submission, independently of draw reservations.
+const label=new Element('text',{text:'first',height:1}),fill=new Element('text',{text:'x',x:-10,width:1,height:1});
+const root=new Element('stack',{},[...Array.from({length:42},()=>new Element('text',{text:'ࠀ'.repeat(65535),x:-10,width:1,height:1})),label,fill]);
 const window=new Window().setRoot(root).open();
-const n=Math.floor((8388608-window._scene.bytes-6000)/3);
+const n=Math.floor((8388608-window._scene.bytes-8200)/3);
 fill.update({text:'ࠀ'.repeat(n)});window._render(false,true);
 label.update({text:'a'.repeat(2000)});
 const previous=window._scenePacket,saved=Buffer.from(previous.buffer).toString('hex');

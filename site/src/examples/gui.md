@@ -27,8 +27,10 @@ CRLF and whitespace across partial or coalesced pipe deliveries; EOF publishes
 the final unterminated line. A producer line over 4096 UTF-16 code units fails
 explicitly instead of accumulating unlimited pending data. The real child still
 writes every 100 ms. Font setup is shared only within each candidate recording;
-the next recording rechecks its assets. Scroll log changes the retained scroll offset; automatic wheel scrolling
-and scrollbars are not implemented. Ctrl+S switches pages, Ctrl+L scrolls and
+the next recording rechecks its assets. Scroll log changes the retained scroll offset;
+wheel/touchpad input, draggable scrollbars and focused keyboard scrolling are also
+available. See [viewport reporting and interaction rules](/reference/gui-elements#scroll-geometry-and-viewport-notifications)
+and the wide-table/append-to-end sample in that reference. Ctrl+S switches pages, Ctrl+L scrolls and
 Ctrl+R resizes. Tab/Shift+Tab and Enter/Space use GTK focus and activation.
 
 See the shared [window, installation and lifecycle reference](/reference/gui),
@@ -43,3 +45,42 @@ requires the system packages. Console ELF dependencies remain unchanged.
 ## Pango text layout
 
 [Multilingual text sample](https://github.com/40oleg/nona/blob/main/site/samples/gui-text.linux.mjs): measured long labels, wrapped values and highlighted Unicode text. See the [text layout contract](../reference/gui-elements#text-measurement-and-layout).
+
+## Composite buttons and accessible scene text
+
+An image and label can share one native button, one accessible name and one Tab
+stop. Pointer, Enter and Space activation update a passive status below it. The
+status exposes its current full text through AT-SPI without taking focus.
+
+<<< ../../samples/gui-composite.linux.mjs{js}
+
+Scene `text` also supports `label`, `heading` and `option`; `image` supports
+`img`, and layout containers support `group` and `listbox`. An `option` directly
+inside a `listbox` accepts boolean `selected` metadata. Applications own selection
+policy. Successful text, scroll, scale and subtree updates publish matching
+accessibility; failed candidates retain the old tree, and detached peers disappear.
+See the [role/state and interaction contract](/reference/gui-elements#scene-accessibility).
+
+## Multiline input and selectable output
+
+The separate sample uses one native `textview` buffer for editable JSON/questions
+and another in read-only mode for selectable logs, SQL results, diffs and cell
+values. Enter inserts a newline; the window's Ctrl+Enter shortcut submits once
+while the textview owns focus, with GTK composition suppression. Batch append
+and head trimming retain unaffected caret/selection/visible text; Follow end is
+explicit. Copy URL writes a synthetic Unicode URL through GDK for another app.
+
+```sh
+node dist/cli.js build site/samples/gui-multiline.linux.mjs --target linux-x64 -o work/gui-multiline
+./work/gui-multiline
+```
+
+This sample needs no external assets or Python child. Ctrl+B appends a batch,
+Ctrl+T trims ten old lines and appends, Ctrl+F follows the end and Ctrl+I reads
+the current output selection. Capacity demonstrates the 65,535 UTF-16-unit
+ceiling; it replaces both buffers. Copy URL requires a running window/event loop
+while the other application pastes. See the [API contract](/reference/gui-elements#multiline-textview)
+and [eight-row hosted acceptance protocol](/reference/gui#multiline-desktop-acceptance-692).
+Hosted acceptance for this revision remains pending.
+
+<<< ../../samples/gui-multiline.linux.mjs{js}

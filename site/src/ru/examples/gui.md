@@ -8,3 +8,17 @@ The shared English [example and exact ELF build command](/examples/gui) is the m
 ## Pango text layout
 
 [Multilingual text sample](https://github.com/40oleg/nona/blob/main/site/samples/gui-text.linux.mjs): measured long labels, wrapped values and highlighted Unicode text. See the [text layout contract](../../reference/gui-elements#text-measurement-and-layout).
+
+Составная кнопка с изображением и подписью остаётся одной остановкой Tab. Пассивный текст, поддерживаемые роли, имена и выбранное состояние доступны через AT-SPI. Обновления публикуются вместе со сценой; удалённые элементы исчезают из дерева. См. [пример и контракт доступности](/examples/gui#composite-buttons-and-accessible-scene-text).
+
+Scroll containers support two-axis wheel/touchpad input, draggable scrollbars, focused keyboard scrolling and [viewport notifications](/reference/gui-elements#scroll-geometry-and-viewport-notifications). The shared reference includes a wide-table and append-to-end sample; hosted interaction receipts remain pending.
+
+## Multiline input and selectable output
+
+The maintained English [multiline example and build command](/examples/gui#multiline-input-and-selectable-output)
+cover editable JSON/questions, read-only selectable logs/SQL/diffs/cell values,
+Ctrl+Enter submission, batched append/head trimming, explicit followEnd and
+Unicode clipboard writing. The sample is `site/samples/gui-multiline.linux.mjs`;
+it needs no external assets or Python child. See the shared [API contract](/reference/gui-elements#multiline-textview)
+and [X11/Wayland acceptance protocol](/reference/gui#multiline-desktop-acceptance-692).
+Hosted acceptance for the final revision remains pending.

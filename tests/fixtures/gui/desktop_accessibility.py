@@ -770,6 +770,14 @@ class WireNode:
     def getText(self, start, end):
         return self.rpc("org.a11y.atspi.Text", "GetText", "(s)", GLib.Variant("(ii)", (start, end)))
 
+    def getCharacterExtents(self, offset, coordinates):
+        return self.checked_call("org.a11y.atspi.Text", "GetCharacterExtents", "(iiii)",
+                                 GLib.Variant("(iu)", (offset, int(coordinates))))
+
+    def getOffsetAtPoint(self, x, y, coordinates):
+        return self.checked_call("org.a11y.atspi.Text", "GetOffsetAtPoint", "(i)",
+                                 GLib.Variant("(iiu)", (x, y, int(coordinates))))
+
     def setTextContents(self, text):
         return self.checked_call("org.a11y.atspi.EditableText", "SetTextContents", "(b)", GLib.Variant("(s)", (text,)))
 
@@ -1652,14 +1660,17 @@ def x11_point(bounds, frame, geometry):
     return [round(x * scale), round(y * scale)]
 
 
-def x11_click(wid, point, geometry, run, *, pid, title):
+def x11_click(wid, point, geometry, run, *, pid, title, action="click"):
     """One bounded XTest transaction on the fixture's private Xvfb display.
 
     Older xdotool --sync always waits for departure; newer versions guard it
     by comparing old ROOT coordinates/screen with unconverted inputs. Window-
     relative stationary targets can therefore hang. Use root device coordinates
     without that wait, and require current ownership, geometry and focus.
+    The interaction fixture can also hold, move and release the button through
+    this same verified path; each call emits only its requested button action.
     """
+    assert action in ["click", "down", "move", "up"], "invalid X11 pointer action"
     until = time.monotonic() + 3
     receipt = {"stage": "identity"}
 
@@ -1727,8 +1738,9 @@ def x11_click(wid, point, geometry, run, *, pid, title):
         assert pointer["window_point"] == list(point), "X11 pointer did not reach requested client position"
         receipt["stage"] = "focus-before-click"
         assert int(invoke("getwindowfocus", "-f")) == int(wid), "X11 window lost focus"
-        receipt["stage"] = "click"
-        invoke("click", "1", output=False)
+        receipt["stage"] = action
+        if action != "move":
+            invoke({"click": "click", "down": "mousedown", "up": "mouseup"}[action], "1", output=False)
         return {**receipt, "moved": moved, "verified_geometry": current,
                 "verified_pid": pid, "verified_title": title, "verified_focus": str(wid)}
     except Exception as error:

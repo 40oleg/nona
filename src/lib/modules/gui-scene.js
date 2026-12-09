@@ -1,11 +1,17 @@
 import {
-    textLayoutOptions,
+    state,
+    sceneRole,
+    scrollBars,
+    hasPangoSeparators,
     textLayoutFlags,
     textSpanBytes,
 } from "nona:internal/gui-elements";
 // This packet is borrowed only while the runtime builds a Cairo recording.
 // Cairo owns all paths, glyphs and image references after the synchronous call.
 const sceneEncoder = new TextEncoder();
+const accessibilityLimit = new RangeError(
+    "GUI accessibility capacity exceeded",
+);
 const sceneNative = __nonaGui;
 const sceneNow = performance.now.bind(performance);
 const noSceneStrings = [0, 0, 0];
@@ -42,11 +48,306 @@ export function sceneClip(clip, x, y, width, height) {
         height: Math.max(0, Math.min(clip.y + clip.height, y + height) - top),
     };
 }
+// Accessibility is a submission-only trailer. Retained draw packets keep their
+// original offsets and command counts, including all optimized reuse paths.
+// The trailer belongs to an immutable draw packet. Text-only candidates reuse
+// its topology and geometry, and never mutate the previous submission.
+const sceneAccessibility = new WeakMap();
+let accessibilityScratch = null;
+function sceneParents(structure) {
+    const ancestry = new Map();
+    for (const [parent, node] of structure)
+        for (const child of node.children) {
+            serviceScene();
+            ancestry.set(child, parent);
+        }
+    return ancestry;
+}
+export function accessibleScenePacket(packet, bounds, textRecords, structure) {
+    if (!bounds.length) return packet;
+    const size = Math.min(bounds.length, 4096) * 64;
+    let scratch = accessibilityScratch;
+    if (!scratch || scratch.records.byteLength < size) {
+        const records = new ArrayBuffer(size);
+        scratch = {
+            records,
+            words: new Uint32Array(records),
+            geometry: new Float64Array(records),
+        };
+    }
+    // Borrow only temporary scalar storage. Each submission owns its trailer
+    // and a reentrant build gets disjoint storage until this one returns.
+    accessibilityScratch = null;
+    try {
+        return buildAccessibleScenePacket(
+            packet,
+            bounds,
+            textRecords,
+            structure,
+            scratch,
+        );
+    } finally {
+        if (
+            !accessibilityScratch ||
+            accessibilityScratch.records.byteLength < scratch.records.byteLength
+        )
+            accessibilityScratch = scratch;
+    }
+}
+function buildAccessibleScenePacket(
+    packet,
+    bounds,
+    textRecords,
+    structure,
+    scratch,
+) {
+    const spans = [],
+        indices = new Map();
+    const source = new Uint8Array(packet.buffer),
+        { records, words, geometry } = scratch;
+    // setChildren publishes parent links only AFTER native success. Derive
+    // ancestry from candidate links only when semantic containers need it.
+    let ancestry,
+        parents,
+        texts,
+        names,
+        count = 0,
+        bytes = packet.byteLength;
+    for (let i = 0; i < bounds.length; i++) {
+        if ((i & 3) === 0) serviceScene();
+        const frame = bounds[i],
+            s = state(frame.element),
+            p = s.props,
+            isText = s.kind === "text",
+            role = p.role || isText ? sceneRole(p.role) : 0;
+        if (!role) continue;
+        if (p.role === "option") {
+            if (structure && !ancestry) ancestry = sceneParents(structure);
+            const owner = ancestry ? ancestry.get(frame.element) : s.parent;
+            if (!owner || state(owner).props.role !== "listbox")
+                throw new TypeError(
+                    "GUI option requires a direct listbox parent",
+                );
+        }
+        // Write the clipped coordinates directly into the trailer. A full
+        // resize needs no temporary rectangle for each accessible peer.
+        const clip = frame.inheritedClip,
+            x = Math.max(clip.x, frame.x),
+            y = Math.max(clip.y, frame.y),
+            width = Math.max(
+                0,
+                Math.min(clip.x + clip.width, frame.x + frame.width) - x,
+            ),
+            height = Math.max(
+                0,
+                Math.min(clip.y + clip.height, frame.y + frame.height) - y,
+            );
+        // Role containers may have overflowing visible descendants even when
+        // their own box is empty. Keep the parent needed by those descendants.
+        if (
+            (width <= 0 || height <= 0) &&
+            p.role !== "group" &&
+            p.role !== "listbox"
+        )
+            continue;
+        let ancestor;
+        if (parents) {
+            if (structure && !ancestry) ancestry = sceneParents(structure);
+            let parent = ancestry ? ancestry.get(frame.element) : s.parent;
+            while (parent) {
+                ancestor = parents.get(parent);
+                if (ancestor) break;
+                serviceScene();
+                parent = ancestry ? ancestry.get(parent) : state(parent).parent;
+            }
+        }
+        // Packed paint text already owns the UTF-8 bytes. Reuse them, restoring
+        // LF separators in the trailer instead of encoding the text again.
+        const span = textRecords && textRecords.get(frame.element);
+        const packed = span && span.packed ? span : null;
+        const last = packed
+            ? packet[161 + (packed.index + packed.count - 1) * 32]
+            : 0;
+        const text = packed ? null : sceneEncoder.encode(isText ? p.text : ""),
+            length = packed
+                ? source.indexOf(0, last) - packed.start
+                : text.length,
+            name =
+                p.accessibleName && p.accessibleName !== p.text
+                    ? sceneEncoder.encode(p.accessibleName)
+                    : null;
+        const index = count++,
+            word = index * 16,
+            position = index * 8;
+        if (index === 4096) throw accessibilityLimit;
+        words[word] = role;
+        words[word + 1] = ancestor ? ancestor.index : 0;
+        words[word + 2] = length;
+        words[word + 4] = p.selected === null ? -1 : p.selected ? 1 : 0;
+        geometry[position + 4] = x - (ancestor ? ancestor.x : 0);
+        geometry[position + 5] = y - (ancestor ? ancestor.y : 0);
+        geometry[position + 6] = width;
+        geometry[position + 7] = height;
+        if (text) (texts ||= [])[index] = text;
+        if (name) (names ||= new Map()).set(index, name);
+        spans[index] = packed;
+        if (p.role === "group" || p.role === "listbox") {
+            parents ||= new Map();
+            parents.set(frame.element, {
+                index: index + 1,
+                x,
+                y,
+            });
+        }
+        if (isText) indices.set(frame.element, index);
+        bytes += 64 + length + 1 + (name ? name.length + 1 : 0);
+    }
+    // Retained packets can carry reusable string reservations. Let the caller
+    // retry fresh construction when those, plus peers, exceed the shared cap.
+    if (bytes > 8388608) throw accessibilityLimit;
+    if (!count) return packet;
+    const result = new Uint32Array(Math.ceil(bytes / 4)),
+        start = packet.byteLength;
+    copySceneBytes(packet.buffer, result.buffer, 0, packet.byteLength, 0);
+    copySceneBytes(records, result.buffer, 0, count * 64, start);
+    result[11] = result.byteLength;
+    result[13] = start;
+    result[14] = count;
+    let at = start + count * 64,
+        raw;
+    for (let i = 0; i < count; i++) {
+        serviceScene();
+        const packed = spans[i],
+            text = packed ? null : texts[i],
+            name = names && names.get(i),
+            word = start / 4 + i * 16,
+            length = words[i * 16 + 2];
+        result[word + 2] = at;
+        copySceneBytes(
+            packed ? packet.buffer : text.buffer,
+            result.buffer,
+            packed ? packed.start : text.byteOffset,
+            length,
+            at,
+        );
+        if (packed && packed.count > 1) {
+            raw ||= new Uint8Array(result.buffer);
+            const { index, count, start } = packed;
+            for (let line = 1; line < count; line++) {
+                serviceScene();
+                const lineStart = packet[161 + (index + line) * 32];
+                raw[at + lineStart - start - 1] = 10;
+            }
+        }
+        result[word + 3] = name ? at + length + 1 : at;
+        at += length + 1;
+        if (name) {
+            copySceneBytes(
+                name.buffer,
+                result.buffer,
+                name.byteOffset,
+                name.length,
+                at,
+            );
+            at += name.length + 1;
+        }
+    }
+    sceneAccessibility.set(packet, { submission: result, indices, end: at });
+    return result;
+}
+export function editAccessibleScenePacket(candidate, previous, element, props) {
+    const { packet, scene } = candidate;
+    const saved = sceneAccessibility.get(previous);
+    if (!saved)
+        return accessibleScenePacket(
+            packet,
+            scene.bounds,
+            scene.textRecords,
+            scene.structure,
+        );
+    const { submission, indices, end } = saved;
+    const oldStart = submission[13],
+        start = packet.byteLength,
+        count = submission[14],
+        move = start - oldStart,
+        index = indices.get(element);
+    let first = end,
+        after = end,
+        encoded = null;
+    if (index !== undefined) {
+        const word = oldStart / 4 + index * 16;
+        first = submission[word + 2];
+        // An explicit name can begin or cease to share the text's storage.
+        if (
+            props.accessibleName &&
+            (first === submission[word + 3] ||
+                props.accessibleName === props.text)
+        )
+            return accessibleScenePacket(
+                packet,
+                scene.bounds,
+                scene.textRecords,
+                scene.structure,
+            );
+        after = new Uint8Array(submission.buffer).indexOf(0, first) + 1;
+        encoded = candidate.encoded || sceneEncoder.encode(props.text);
+    }
+    const change = encoded ? encoded.length + 1 - (after - first) : 0,
+        bytes = end + move + change;
+    if (bytes > 8388608) throw accessibilityLimit;
+    const result = copyScenePacket(packet, Math.ceil(bytes / 4));
+    serviceScene();
+    copySceneBytes(
+        submission.buffer,
+        result.buffer,
+        oldStart,
+        first - oldStart,
+        start,
+    );
+    if (encoded) {
+        copySceneBytes(
+            encoded.buffer,
+            result.buffer,
+            encoded.byteOffset,
+            encoded.length,
+            first + move,
+        );
+        serviceScene();
+        copySceneBytes(
+            submission.buffer,
+            result.buffer,
+            after,
+            end - after,
+            after + move + change,
+        );
+    }
+    result[11] = result.byteLength;
+    result[13] = start;
+    result[14] = count;
+    if (move || change)
+        for (let word = start / 4; word < start / 4 + count * 16; word += 16) {
+            serviceScene();
+            result[word + 2] =
+                result[word + 2] +
+                move +
+                (result[word + 2] >= after ? change : 0);
+            result[word + 3] =
+                result[word + 3] +
+                move +
+                (result[word + 3] >= after ? change : 0);
+        }
+    sceneAccessibility.set(packet, { submission: result, indices, end: bytes });
+    return result;
+}
 export function scenePacket(result, session) {
     if (result.writer) return result.writer.finish(result, session);
     const assets = { executable: null };
     serviceScene();
     for (const c of result.controls || []) result.commands.push(c);
+    if (result.pointers)
+        for (const c of result.pointers) result.commands.push(c);
+    if (result.commands.length > 16384)
+        throw new RangeError("GUI scene command capacity exceeded");
     const recordsEnd = 640 + result.commands.length * 128;
     let bytes = recordsEnd;
     const strings = [],
@@ -81,7 +382,7 @@ export function scenePacket(result, session) {
             strings.push({ offset: fontAt, encoded: font });
             bytes += font.length + 1;
         }
-        const advanced = textLayoutOptions(text.props);
+        const advanced = text.advanced;
         if (advanced) {
             const spans = textSpanBytes(text.props),
                 at = (bytes + 3) & ~3;
@@ -234,6 +535,7 @@ export function scenePacket(result, session) {
             bounds: result.bounds,
             executable: assets.executable,
             controlCount: (result.controls || []).length,
+            pointerCount: result.pointers ? result.pointers.length : 0,
             stringRanges,
             bytes,
             hasTextLayout: result.hasTextLayout,
@@ -246,7 +548,7 @@ export function scenePacket(result, session) {
 // properties, drawings or mutable application buffers.
 const fullSceneLimit = {};
 export function sceneWriterOverflow(error) {
-    return error === fullSceneLimit;
+    return error === fullSceneLimit || error === accessibilityLimit;
 }
 function copyFullSceneBytes(source, target, start, length, offset) {
     if (length <= 4096) {
@@ -459,6 +761,8 @@ export function createSceneWriter(
         if (result.controls !== result.controlBounds)
             for (const c of result.controls || [])
                 push(c.op, c.args, c.text, c.family, c.font);
+        if (result.pointers)
+            for (const c of result.pointers) push(c.op, c.args);
         const recordsEnd = 640 + count * 128,
             bytes = recordsEnd + used;
         if (bytes > 8388608) throw fullSceneLimit;
@@ -495,6 +799,7 @@ export function createSceneWriter(
                 bounds: result.bounds,
                 executable: assets.executable,
                 controlCount: (result.controls || []).length,
+                pointerCount: result.pointers ? result.pointers.length : 0,
                 stringRanges,
                 bytes,
             },
@@ -547,7 +852,16 @@ export function reflowScenePacket(result, retained, previous, session) {
             prior = c.previousProps,
             word = 160 + (result.drawCount + i) * 32,
             at = 1 + (result.drawCount + i) * 16,
-            op = s.kind === "button" ? 10 : s.kind === "entry" ? 11 : 12;
+            op =
+                s.kind === "button"
+                    ? 10
+                    : s.kind === "entry"
+                      ? 11
+                      : s.kind === "toggle"
+                        ? 12
+                        : s.kind === "textview"
+                          ? 13
+                          : 14;
         if (
             !prior ||
             previous[word] !== op ||
@@ -556,17 +870,37 @@ export function reflowScenePacket(result, retained, previous, session) {
         )
             return null;
         let textEncoding = null;
-        for (let j = 0; j < 2; j++) {
-            const value = j ? p.accessibleName || p.text : p.text,
-                before = j ? prior.accessibleName || prior.text : prior.text;
+        for (let j = 0; j < 3; j++) {
+            const value =
+                    j === 2
+                        ? op === 10
+                            ? p.src || ""
+                            : ""
+                        : j
+                          ? p.accessibleName ||
+                            (s.kind === "password" ? "" : p.text)
+                          : p.text,
+                before =
+                    j === 2
+                        ? op === 10
+                            ? prior.src || ""
+                            : ""
+                        : j
+                          ? prior.accessibleName ||
+                            (s.kind === "password" ? "" : prior.text)
+                          : prior.text;
             if (value === before) continue;
-            const field = word + (j ? 30 : 1);
+            const field = word + (j === 2 ? 31 : j ? 30 : 1);
             let offset = 0;
             if (value) {
                 const encoded =
-                    j && value === p.text && textEncoding
+                    j === 1 && value === p.text && textEncoding
                         ? textEncoding
-                        : sceneEncoder.encode(value);
+                        : sceneEncoder.encode(
+                              j === 2
+                                  ? assetPath(value, { executable: null })
+                                  : value,
+                          );
                 if (!j) textEncoding = encoded;
                 if (!old) old = new Uint8Array(previous.buffer);
                 offset = previous[field];
@@ -583,8 +917,11 @@ export function reflowScenePacket(result, retained, previous, session) {
             packet[field] = offset;
         }
         if (
-            !!(previous[word + 1] || previous[word + 30]) !==
-            !!(packet[word + 1] || packet[word + 30])
+            !!(
+                previous[word + 1] ||
+                previous[word + 30] ||
+                previous[word + 31]
+            ) !== !!(packet[word + 1] || packet[word + 30] || packet[word + 31])
         )
             rangesChanged = true;
         const clip = c.clip,
@@ -609,6 +946,8 @@ export function reflowScenePacket(result, retained, previous, session) {
             0,
             Math.min(c.y + c.height, clip.y + clip.height) - y,
         );
+        scalars[at + 13] =
+            s.kind === "textview" ? (p.editable ? 1 : 0) + (p.wrap ? 2 : 0) : 0;
     }
     if (bytes > 8388608) return null;
     if (bytes > packet.byteLength) {
@@ -630,7 +969,7 @@ export function reflowScenePacket(result, retained, previous, session) {
             serviceScene();
             const index = result.drawCount + i,
                 word = 160 + index * 32;
-            if (packet[word + 1] || packet[word + 30]) {
+            if (packet[word + 1] || packet[word + 30] || packet[word + 31]) {
                 const last = stringRanges[stringRanges.length - 1];
                 if (last && last.index + last.count === index) last.count++;
                 else stringRanges.push({ index, count: 1 });
@@ -669,21 +1008,32 @@ export function reflowScenePacket(result, retained, previous, session) {
 // every control record stay byte-identical. Each translated leaf gets its full
 // paint range, new logical bounds and effective clip, including offscreen leaves.
 export function scrollScenePacket(result, previous, element, props) {
-    if (result.hasTextLayout) return null;
+    if (result.hasTextLayout || result.pointerCount) return null;
     const region = result.scrollRecords.get(element);
     if (!region) return null;
+    const oldViewport = region.frame.viewport,
+        scrollX = Math.min(props.scrollX, oldViewport.maxScrollX),
+        scrollY = Math.min(props.scrollY, oldViewport.maxScrollY),
+        viewport = {
+            ...oldViewport,
+            x: oldViewport.x - oldViewport.scrollX + scrollX,
+            y: oldViewport.y - oldViewport.scrollY + scrollY,
+            scrollX,
+            scrollY,
+        },
+        container = { ...region.frame, viewport };
     serviceScene();
     const packet = copyScenePacket(previous);
     const view = new DataView(packet.buffer),
         textRecords = new Map(result.textRecords),
-        bounds = [];
+        bounds = [container];
     for (const child of region.children) {
         serviceScene();
         const record = result.textRecords.get(child),
             p = record.props,
             old = record.bounds,
-            x = record.originX - props.scrollX + p.x,
-            y = record.originY - props.scrollY + p.y,
+            x = record.originX - scrollX + p.x,
+            y = record.originY - scrollY + p.y,
             frame = { ...old, x, y },
             clip =
                 p.clip || p.scroll
@@ -695,6 +1045,25 @@ export function scrollScenePacket(result, previous, element, props) {
                           old.height,
                       )
                     : record.inheritedClip;
+        if (old.viewport) {
+            const v = old.viewport,
+                cx = x + p.padding[3],
+                cy = y + p.padding[0],
+                visible = sceneClip(
+                    record.inheritedClip,
+                    cx,
+                    cy,
+                    v.viewportWidth,
+                    v.viewportHeight,
+                );
+            frame.viewport = {
+                ...v,
+                x: Math.min(v.viewportWidth, Math.max(0, visible.x - cx)),
+                y: Math.min(v.viewportHeight, Math.max(0, visible.y - cy)),
+                width: visible.width,
+                height: visible.height,
+            };
+        }
         for (let i = record.first; i < record.after; i++) {
             serviceScene();
             const at = 640 + i * 128,
@@ -731,8 +1100,38 @@ export function scrollScenePacket(result, previous, element, props) {
         bounds.push(frame);
         textRecords.set(child, { ...record, bounds: frame, clip });
     }
+    // Child text spans already include edits which changed their line counts.
+    // Their last restore precedes the container's four fixed overlay records.
+    let index = 0;
+    for (const child of region.children)
+        index = Math.max(index, result.textRecords.get(child).after);
+    for (const r of scrollBars(container)) {
+        const at = 640 + index++ * 128;
+        for (let j = 0; j < 4; j++) view.setFloat64(at + 8 + j * 8, r[j], true);
+    }
     packet[12] = 1;
-    return { packet, scene: { ...result, textRecords }, bounds };
+    const scrollRecords = new Map(result.scrollRecords),
+        replacements = new Map(),
+        nextBounds = [];
+    for (const b of bounds) {
+        serviceScene();
+        replacements.set(b.element, b);
+    }
+    for (const b of result.bounds) {
+        serviceScene();
+        nextBounds.push(replacements.get(b.element) || b);
+    }
+    scrollRecords.set(element, { ...region, frame: container });
+    return {
+        packet,
+        scene: {
+            ...result,
+            textRecords,
+            scrollRecords,
+            bounds: nextBounds,
+        },
+        bounds,
+    };
 }
 
 // Text width uses available width. Intrinsic height depends on the line count;
@@ -815,7 +1214,9 @@ function repeatSceneRecords(raw, first, count) {
     serviceScene();
 }
 export function textScenePacket(result, previous, element, props) {
-    if (result.hasTextLayout || textLayoutOptions(props)) return null;
+    // The caller only changes text. An ordinary committed scene already
+    // rules out layout properties and spans on this element.
+    if (result.hasTextLayout || hasPangoSeparators(props.text)) return null;
     serviceScene();
     const record = result.textRecords.get(element),
         text = props.text;
@@ -891,7 +1292,7 @@ export function textScenePacket(result, previous, element, props) {
         );
         raw[offset + encoded.length] = 0;
         packet[12] = 1;
-        return { packet, scene: result };
+        return { packet, scene: result, encoded };
     }
     if (
         record.count === 1 &&
@@ -931,7 +1332,11 @@ export function textScenePacket(result, previous, element, props) {
             capacity,
             packed: true,
         });
-        return { packet, scene: { ...result, textRecords, bytes: end } };
+        return {
+            packet,
+            scene: { ...result, textRecords, bytes: end },
+            encoded,
+        };
     }
     if (
         record.packed &&
@@ -967,7 +1372,7 @@ export function textScenePacket(result, previous, element, props) {
             serviceScene();
             if (matched) {
                 packet[12] = 1;
-                return { packet, scene: result };
+                return { packet, scene: result, encoded };
             }
         } else {
             let end = encoded.indexOf(10),
@@ -986,7 +1391,7 @@ export function textScenePacket(result, previous, element, props) {
             }
             if (end < 0 && count === record.count) {
                 packet[12] = 1;
-                return { packet, scene: result };
+                return { packet, scene: result, encoded };
             }
         }
         // Count changes use normal relocation below. Neither the encoding nor
@@ -1000,7 +1405,6 @@ export function textScenePacket(result, previous, element, props) {
     let end = encoded.indexOf(10);
     while (end >= 0) {
         serviceScene();
-        encoded[end] = 0;
         lines.push(end + 1);
         end = encoded.indexOf(10, end + 1);
     }
@@ -1101,14 +1505,15 @@ export function textScenePacket(result, previous, element, props) {
             packet[word + 31] = relocate(packet[word + 31]);
         }
     }
+    serviceScene();
+    raw.set(encoded, start);
     for (let i = 0; i < lines.length; i++) {
         serviceScene();
         const word = 160 + (record.index + i) * 32;
         scalars[i * 16 + 2] = y + i * props.lineHeight;
         packet[word + 1] = start + lines[i];
+        if (i) raw[start + lines[i] - 1] = 0;
     }
-    serviceScene();
-    raw.set(encoded, start);
     serviceScene();
     raw[start + encoded.length] = 0;
     copySceneRange(
@@ -1159,5 +1564,9 @@ export function textScenePacket(result, previous, element, props) {
     // Private scene ABI: recording only; retain all committed GTK controls.
     packet[12] = 1;
     serviceScene();
-    return { packet, scene: { ...result, textRecords, stringRanges, bytes } };
+    return {
+        packet,
+        scene: { ...result, textRecords, stringRanges, bytes },
+        encoded,
+    };
 }

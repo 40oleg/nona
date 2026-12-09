@@ -29,6 +29,7 @@ import { hostTarget, linkHost } from "./program.js";
 import type { NativeProgram } from "../../src/backend/machine/model.js";
 import { guiRenderCalls } from "../../src/runtime/gui-render-api.js";
 import { guiInputCalls } from "../../src/runtime/gui-input.js";
+import { guiTextCalls } from "../../src/runtime/gui-text.js";
 import type { Target } from "../../src/target.js";
 
 export const canRunGuiProbe =
@@ -56,10 +57,14 @@ export const guiManagedSource = [
         )
             .replace(/^import [\s\S]*?;\r?\n/gm, "")
             .replace(/^export \{ Element \};\r?\n/gm, "")
-            .replace(/export (class|function) /g, "$1 "),
+            .replace(/export (class|const|function) /g, "$1 "),
     )
     .join("\n");
 export const guiWrapper = guiManagedSource
+    .replace(
+        "const textNative = __nonaGui;",
+        "const textNative = globalThis.guiNative;",
+    )
     .replace(
         "const sceneNative = __nonaGui;",
         "const sceneNative = globalThis.guiNative;",
@@ -71,6 +76,10 @@ export const guiWrapper = guiManagedSource
     // Flattened CPU probes do not have linker-owned builtin module bodies.
     // Supply their native primitives explicitly, like the other GTK test hooks.
     .replaceAll("__nonaGuiFreeze", "globalThis.guiFreezeProperties")
+    .replaceAll(
+        "__nonaGuiHasPangoSeparators",
+        "globalThis.guiHasPangoSeparators",
+    )
     .replaceAll("__nonaGuiCopy", "globalThis.guiCopySceneBytes")
     .replaceAll("__nonaGuiPackLines", "globalThis.guiPackLines")
     .replaceAll("__nonaGuiWriteRecord", "globalThis.guiWriteRecord")
@@ -161,6 +170,7 @@ export function guiProbe(
     b.bundle = program;
     for (const [name, code, length] of [
         ["guiFreezeProperties", "rt.Object.freeze.fn.code", 1],
+        ["guiHasPangoSeparators", "gui.hasPangoSeparators.code", 1],
         ["guiCopySceneBytes", "rt.arrayBufferCopy.fn.code", 5],
         ["guiPackLines", "gui.packLines.code", 5],
         ["guiWriteRecord", "gui.writeRecord.code", 4],
@@ -557,19 +567,23 @@ export function guiProbe(
                 ) {
                     bump(a, 20);
                     a.mov("rax", 0x4000);
+                } else if (name === "g_object_unref") {
+                    const peer = a.unique("notFont");
+                    a.cmp("rdi", 0x4000);
+                    a.jcc("ne", peer);
+                    bump(a, 21);
+                    a.label(peer);
                 } else if (
-                    [
-                        "pango_font_description_free",
-                        "g_object_unref",
-                        "FcConfigDestroy",
-                    ].includes(name)
+                    ["pango_font_description_free", "FcConfigDestroy"].includes(
+                        name,
+                    )
                 )
                     bump(a, 21);
                 else a.mov("rax", 0);
             },
             40,
         );
-    for (const [, name] of guiInputCalls)
+    for (const [, name] of [...guiInputCalls, ...guiTextCalls])
         stub(
             name,
             (a) => {
