@@ -149,7 +149,10 @@ class Driver:
         pid = node.owned_pid
         title = PEER_TITLE if pid == self.peer.pid else TITLE
         wid = self.activate(pid, title)
-        raw = a11y.component_receipt(node, self.atspi.WINDOW_COORDS, pid=pid)
+        raw = self.observe(
+            lambda: a11y.component_receipt(node, self.atspi.WINDOW_COORDS, pid=pid),
+            "live pointer geometry " + name,
+        )
         bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], raw["window_bounds"])))
         if point is not None:
             x, y = point

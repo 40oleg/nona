@@ -196,19 +196,22 @@ class MultilineGeometry(unittest.TestCase):
                 with self.subTest(backend=backend, scale=scale):
                     driver = Driver.__new__(Driver)
                     driver.args, driver.atspi = SimpleNamespace(backend=backend), SimpleNamespace(WINDOW_COORDS=1)
-                    driver.app, driver.peer, driver.inputs = SimpleNamespace(pid=101), SimpleNamespace(pid=102), []
+                    driver.app = SimpleNamespace(pid=101, poll=lambda: None)
+                    driver.peer, driver.inputs, driver.errors = SimpleNamespace(pid=102), [], []
                     # Only Component geometry exists on this baseline node.
                     node = SimpleNamespace(owned_pid=101, getExtents=lambda _: SimpleNamespace(x=0, y=0, width=760, height=690))
                     driver.node, driver.activate = lambda *args: node, lambda *args: "owned-window"
                     focused = []
                     driver.state = lambda name: focused.append((name, len(driver.inputs)))
                     commands = []
-                    with patch("multiline_desktop.a11y.component_receipt", return_value=dict(window_bounds=[10, 20, 700, 140])), \
+                    with patch("multiline_desktop.a11y.component_receipt", side_effect=[
+                            RuntimeError("transient AT-SPI timeout"), dict(window_bounds=[10, 20, 700, 140])]) as geometry, \
                          patch("multiline_desktop.a11y.validate_input"), \
                          patch("multiline_desktop.shared.weston", side_effect=lambda command: commands.append(command)), \
                          patch("multiline_desktop.shared.run", return_value=SimpleNamespace(stdout="WIDTH=%d\nHEIGHT=%d\n" % (760*scale, 690*scale))), \
                          patch("multiline_desktop.a11y.x11_click") as click:
                         record = driver.pointer("Question", point=(20, 52))
+                        self.assertEqual(geometry.call_count, 2)
                         self.assertEqual(focused, [("Question", 1)])
                         self.assertEqual(record["control_point"], [20, 52])
                         if backend == "wayland":

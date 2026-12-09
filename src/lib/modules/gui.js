@@ -22,12 +22,12 @@ export { Element };
 // Private, synchronous buffer borrowing. No managed pointers escape to GTK.
 const native = __nonaGui;
 delete globalThis.__nonaGui;
-// 64-byte header + at most 65535 * 3 UTF-8 bytes + NUL, rounded up.
-const scratch = new Uint32Array(49168);
+const textScratchWords = 49168;
+let scratch = new Uint32Array(2048);
 const servicePacket = new Uint32Array(160);
 servicePacket[0] = 12;
-const scratchView = new DataView(scratch.buffer);
-const titleBytes = new Uint8Array(scratch.buffer, 64, 512);
+let scratchView = new DataView(scratch.buffer);
+let titleBytes = new Uint8Array(scratch.buffer, 64, 512);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const inputTypes = [
@@ -48,6 +48,18 @@ let registered = false,
     ready = null,
     readyIndex = 0,
     count = 0;
+
+function reserveTextScratch() {
+    if (scratch.length === textScratchWords) return;
+    // Header, up to three UTF-8 bytes per UTF-16 unit, and the terminator.
+    const packet = new Uint32Array(textScratchWords);
+    const view = new DataView(packet.buffer);
+    const title = new Uint8Array(packet.buffer, 64, 512);
+    scratch = packet;
+    scratchView = view;
+    titleBytes = title;
+}
+
 function size(value) {
     if (!Number.isInteger(value) || value < 1 || value > 16384)
         throw new RangeError("GUI size must be an integer from 1 to 16384");
@@ -478,6 +490,7 @@ export class Window {
         this._requireOpen();
         unicodeText(text);
         const bytes = encoder.encode(text);
+        if (bytes.length + 65 > scratch.byteLength) reserveTextScratch();
         command(18, this._session);
         scratch[14] = bytes.length;
         const raw = new Uint8Array(scratch.buffer);
@@ -564,6 +577,8 @@ export class Window {
                     epoch = old ? old.epoch : s.epoch + 1;
                 if (epoch > 2147483647)
                     throw new RangeError("GUI control generations exhausted");
+                // Native input can queue a full textview snapshot after attach.
+                if (s.kind === "textview") reserveTextScratch();
                 // Props are immutable snapshots of what this attachment committed,
                 // unlike current state which native input can already have changed.
                 attached.set(

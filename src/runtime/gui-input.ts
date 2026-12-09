@@ -190,7 +190,7 @@ export function guiInput(b: RuntimeBuilder): void {
     textBuffers(b);
     inputCallbacks(b);
     inputControls(b);
-    inspectControl(b);
+    inspectControl(b, C, guiControlSlots);
     folderChooser(b);
 }
 

@@ -1,7 +1,7 @@
 import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler } from "../backend/machine/context.js";
 import { renderCall as call } from "./gui-render-api.js";
-import { GuiControl as C, guiControlSlots } from "./gui-input.js";
+import type { GuiControl } from "./gui-input.js";
 
 const mem = (name: string, addend = 0) => ({
     rip: "gui.input." + name,
@@ -13,7 +13,11 @@ const narrow = (a: Assembler) => {
     a.shr("rax", 32);
 };
 
-export function inspectControl(b: RuntimeBuilder) {
+export function inspectControl(
+    b: RuntimeBuilder,
+    C: typeof GuiControl,
+    controlSlots: number,
+) {
     // RCX holds the window record and RDX the caller's buffer.
     // It copies GTK geometry without allocating on the managed heap.
     b.fn("gui.input.inspect", 136, (a) => {
@@ -29,7 +33,7 @@ export function inspectControl(b: RuntimeBuilder) {
             done = a.unique("done");
         a.test("r10", "r10");
         a.jcc("e", invalid);
-        a.mov("r9", guiControlSlots);
+        a.mov("r9", controlSlots);
         a.label(loop);
         a.load("r11", slot(56));
         a.load("rax", { base: "r11", disp: 40 }, 32);

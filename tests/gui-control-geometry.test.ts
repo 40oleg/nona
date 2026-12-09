@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { GuiControl, guiControlSlots } from "../src/runtime/gui-input.js";
 import { inspectControl } from "../src/runtime/gui-input-inspect.js";
 
 // Only the private native boundary is substituted. No compiler or executable
@@ -135,11 +136,15 @@ function nativeInspection(
             },
         },
     );
-    inspectControl({
-        fn(name: string, _frame: number, body: (a: any) => void) {
-            if (name === "gui.input.inspect") body(assembler);
-        },
-    } as any);
+    inspectControl(
+        {
+            fn(name: string, _frame: number, body: (a: any) => void) {
+                if (name === "gui.input.inspect") body(assembler);
+            },
+        } as any,
+        GuiControl,
+        guiControlSlots,
+    );
     assert.ok(instructions.length, "missing native inspection implementation");
     const memory = new DataView(new ArrayBuffer(200000));
     const packet = 512 + viewOffset;
