@@ -2,15 +2,16 @@ import unittest
 from confirmation_receipts import SCENARIOS, validate
 
 
-def receipt(scenario="enter", backend="x11"):
+def receipt(scenario="enter", backend="x11", scale=1):
     accept = scenario == "accept"
-    events = [dict(type="ready", scenario=scenario, surface=dict(backend={"x11": "GdkX11Display", "wayland": "GdkWaylandDisplay"}[backend])),
+    events = [dict(type="ready", scenario=scenario, surface=dict(backend={"x11": "GdkX11Display", "wayland": "GdkWaylandDisplay"}[backend],scaleFactor=scale)),
               dict(type="invoked", attempts=1), dict(type="progress", timer=True, promise=True, io=True)]
     if scenario in ["detached", "disposed", "disabled", "reattached"]: events.append(dict(type="invoker-changed", scenario=scenario))
     if scenario in ["owner-close", "owner-dispose"]: events.append(dict(type=scenario))
     if accept: events.append(dict(type="destructive", actions=1))
     events.extend([dict(type="result", result="accept" if accept else "cancel", actions=int(accept), attempts=1, background=0), dict(type="done")])
-    return dict(scenario=scenario, backend=backend, pid=42, exit_code=0, trapped_focus=["Cancel", "Accept"] * 2,
+    return dict(scenario=scenario, backend=backend, scale=scale, pid=42, exit_code=0, trapped_focus=["Cancel", "Accept"] * 2,
+                compiler=dict(commit="abc",images={"confirmation":"def"},gcStress=False),commit="abc",binary_sha256="def",
                 restored_focus="Confirm" if scenario in ["enter", "escape", "accept"] else None, pointer_repeats=4, hotkey_repeats=4,
                 events=[dict(e, seq=i+1, pid=42) for i, e in enumerate(events)])
 
@@ -18,7 +19,17 @@ def receipt(scenario="enter", backend="x11"):
 class ConfirmationReceipts(unittest.TestCase):
     def test_all_scenarios_on_each_actual_backend(self):
         for backend in ["x11", "wayland"]:
-            for scenario in SCENARIOS: validate(receipt(scenario, backend))
+            for scale in [1,2]:
+                for scenario in SCENARIOS: validate(receipt(scenario, backend,scale))
+
+    def test_actual_scale_is_required(self):
+        value=receipt();value["scale"]=2
+        with self.assertRaisesRegex(AssertionError,"actual GTK scale"): validate(value)
+
+    def test_compiler_revision_and_binary_must_match(self):
+        for field in ["commit","binary_sha256"]:
+            value=receipt();value[field]="other"
+            with self.assertRaisesRegex(AssertionError,"revision mismatch"): validate(value)
 
     def test_safe_default_requires_cancel_and_accept_requires_one_action(self):
         for scenario in ["enter", "escape", "accept"]:

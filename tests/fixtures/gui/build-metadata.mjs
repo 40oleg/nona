@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { compile } from "../../../dist/src/compiler.js";
 
 const [destination, mode] = process.argv.slice(2);
@@ -27,5 +28,11 @@ for (const name of ["focus", "activation", "confirmation"]) {
 }
 writeFileSync(
     join(directory, "compiler.json"),
-    JSON.stringify({ gcStress: mode === "on", images }),
+    JSON.stringify({
+        gcStress: mode === "on",
+        images,
+        commit: execFileSync("git", ["rev-parse", "HEAD"], {
+            encoding: "utf8",
+        }).trim(),
+    }),
 );

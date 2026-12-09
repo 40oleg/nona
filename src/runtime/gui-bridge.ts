@@ -429,7 +429,9 @@ export function guiHelpers(): RuntimeBuilder {
         const service = a.unique("service");
         a.cmp("rax", 12);
         a.jcc("e", service);
-        const cancel = a.unique("cancel"),
+        const file = a.unique("file"),
+            cancelFile = a.unique("cancelFile"),
+            cancel = a.unique("cancel"),
             folder = a.unique("folder"),
             focus = a.unique("focus"),
             shortcuts = a.unique("shortcuts"),
@@ -444,6 +446,8 @@ export function guiHelpers(): RuntimeBuilder {
         a.jcc("e", cancel);
         a.cmp("rax", 20);
         a.jcc("e", cancelConfirmation);
+        a.cmp("rax", 22);
+        a.jcc("e", cancelFile);
         // Every mutating command validates both slot and generation.
         a.load("rax", { base: "r10", disp: 4 }, 32);
         a.cmp("rax", guiSlots);
@@ -475,6 +479,7 @@ export function guiHelpers(): RuntimeBuilder {
             [17, minimum],
             [18, icon],
             [19, confirm],
+            [21, file],
         ] as const) {
             a.cmp("rax", op);
             a.jcc("e", label);
@@ -498,6 +503,20 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("rdx", { base: "r10", disp: 60 }, 32);
         a.call("gui.confirm.cancelRequest");
         a.jmp(success);
+        a.label(cancelFile);
+        a.load("rdx", { base: "r10", disp: 60 }, 32);
+        a.call("gui.file.cancelRequest");
+        a.jmp(success);
+        a.label(file);
+        a.load("rcx", slot(72));
+        a.load("rdx", slot(112));
+        a.call("gui.file.validate");
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.load("rcx", slot(80));
+        a.load("rdx", slot(72));
+        a.call("gui.file.start");
+        a.jmp(done);
         a.label(confirm);
         a.load("rax", slot(112));
         a.cmp("rax", 1152);
@@ -899,6 +918,11 @@ export function guiHelpers(): RuntimeBuilder {
         a.label(noEvent);
         a.load("rcx", slot(72));
         a.call("gui.confirm.take");
+        a.test("rax", "rax");
+        a.jcc("ne", done);
+        a.load("rcx", slot(72));
+        a.load("rdx", slot(112));
+        a.call("gui.file.take");
         a.test("rax", "rax");
         a.jcc("ne", done);
         a.load("rcx", slot(72));

@@ -1,0 +1,149 @@
+"""Real GTK single-file acceptance on private X11/Wayland desktops.
+
+The host chooser is pinned for this fixture. No accessibility DoAction or
+application handler is invoked: AT-SPI observes, XTest/Weston seat sends input.
+Portals are host-dependent and remain a documented capability limit.
+"""
+import base64
+import hashlib
+import json
+import os
+import subprocess
+import time
+from types import SimpleNamespace
+
+from desktop import owned, run, weston
+from window_metadata import await_value, main
+from desktop_accessibility import desktop, find, focused, budget, x11_point, x11_click, validate_input
+from file_choice_receipts import SCENARIOS, validate
+
+
+def drive(binary, destination, backend, scenario):
+    import pyatspi
+    binary = binary.with_name("file-choice")
+    directory = destination / "files"; directory.mkdir(exist_ok=True)
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII=")
+    for name in ["match.png", "猫 café.png"]: (directory / name).write_bytes(png)
+    (directory / "model.gguf").write_text("model\n")
+    (directory / "note.txt").write_text("note\n")
+    title, chooser = "Nona file choice", "Nona media or model"
+    path = destination / (scenario + ".jsonl")
+    expected = {"matching":"match.png", "unicode":"猫 café.png", "switch":"model.gguf", "mime":"note.txt", "reopen":"match.png"}.get(scenario)
+    receipt = dict(scenario=scenario, backend=backend, scale=int(os.environ["GDK_SCALE"]),
+                   compiler=json.loads((binary.parent / "compiler.json").read_text()),
+                   commit=run(["git","rev-parse","HEAD"],capture_output=True,text=True).stdout.strip(),
+                   binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(), inputs=[], visible=[], hidden=[],
+                   absence=[], fallback_focus=None, filter_switch=None, restored_focus=None, expected_path=str(directory / expected) if expected else None)
+    root = desktop(pyatspi)
+    def events():
+        data = path.read_text(); assert len(data) < 65536, "event flood"
+        result = []
+        for line in data.splitlines():
+            try: result.append(json.loads(line))
+            except json.JSONDecodeError: pass
+        return result
+    def seen(kind, request=None):
+        return next((e for e in events() if e["type"] == kind and (request is None or e.get("request") == request)), None)
+    def lookup(name, role=None):
+        with budget(1): return find(root, name, role, pid=app.pid)
+    def key(name):
+        receipt["inputs"].append(dict(key=name, transport="XTest" if backend=="x11" else "weston-seat"))
+        if backend == "x11": run(["xdotool","key","--clearmodifiers",name])
+        else:
+            codes = {"Tab":15,"space":57,"Escape":1,"Return":28,"Down":108,"Home":102,"End":107}
+            if name == "ctrl+d":
+                weston("key 29 1"); weston("key 32 1"); weston("key 32 0"); weston("key 29 0")
+            else: weston("key %d 1" % codes[name]); weston("key %d 0" % codes[name])
+    def click(name, role=None):
+        node = await_value(lambda: lookup(name, role), "native " + name)
+        bounds = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+        x, y = bounds.x + bounds.width/2, bounds.y + bounds.height/2
+        assert bounds.width > 0 and bounds.height > 0
+        receipt["inputs"].append(dict(click=name, bounds=[bounds.x,bounds.y,bounds.width,bounds.height]))
+        if backend == "x11":
+            wid = await_value(lambda: xid(chooser), "chooser X11 client")
+            frame_node = await_value(lambda: lookup(chooser,"dialog"), "owned chooser dialog")
+            frame = frame_node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+            geometry = dict(line.split("=",1) for line in run(["xdotool","getwindowgeometry","--shell",wid],capture_output=True,text=True).stdout.splitlines())
+            point = x11_point(bounds,frame,SimpleNamespace(width=int(geometry["WIDTH"]),height=int(geometry["HEIGHT"])))
+            validate_input(frame_node,node)
+            x11_click(wid,point,geometry,run,pid=app.pid,title=chooser)
+        else:
+            validate_input(node)
+            weston("move-title %f %f %s" % (x,y,chooser)); weston("button 272 1"); weston("button 272 0")
+    def xid(caption):
+        value = subprocess.run(["xdotool","search","--onlyvisible","--all","--pid",str(app.pid),"--name","^"+caption+"$"],capture_output=True,text=True,timeout=3)
+        return value.stdout.splitlines()[0] if value.returncode == 0 else None
+    def close_owner():
+        if backend == "x11": run(["wmctrl","-ic",hex(int(await_value(lambda:xid(title),"owner window")))])
+        else: weston("close-title " + title)
+    def observe_files(visible, hidden):
+        # Require an observed matching row before testing absence, so a missing
+        # dialog/empty traversal cannot prove a filter rejected every file.
+        for name in visible: await_value(lambda: lookup(name), "visible file " + name)
+        time.sleep(0.15)
+        class Observation:
+            def tree(self, value): self.value = value
+        for name in hidden:
+            trace = Observation()
+            with budget(8): node = find(root, name, pid=app.pid, trace=trace)
+            observation = dict(trace.value, name=name)
+            receipt["absence"].append(observation)
+            assert node is None and observation["status"] == "target-absent" and not observation["errors"], "incomplete absence observation"
+        receipt["visible"].append(visible); receipt["hidden"].append(hidden)
+    with path.open("w") as stdout, (destination/(scenario+".stderr.txt")).open("w") as stderr, \
+         owned([binary,scenario,directory],stdout=stdout,stderr=stderr) as app:
+        receipt["pid"] = app.pid
+        try:
+            await_value(lambda:seen("ready"),"production ELF",35)
+            if backend == "x11": run(["xdotool","windowactivate","--sync",await_value(lambda:xid(title),"mapped owner")])
+            else: await_value(lambda:weston("focus-title "+title),"mapped owner")
+            for _ in range(4):
+                with budget(1): selected=focused(root,"Choose file","push button",pyatspi.STATE_FOCUSED,pid=app.pid)
+                if selected: break
+                key("Tab")
+            assert selected, "live invoking focus"
+            key("space")
+            await_value(lambda:seen("invoked",1),"file request")
+            await_value(lambda:seen("progress",1),"concurrent timer Promise and I/O")
+            if scenario == "reopen":
+                await_value(lambda:seen("result",1),"old cancellation")
+                await_value(lambda:seen("invoked",2),"new session chooser")
+                await_value(lambda:seen("progress",2),"new session progress")
+            if scenario == "detached":
+                await_value(lambda:seen("invoker-detached"),"detached invoker")
+            if scenario in ["matching","unicode","switch","mime"]:
+                observe_files(["match.png","猫 café.png"],["model.gguf","note.txt"])
+            if scenario in ["switch","mime"]:
+                click("Images")
+                key("Home"); key("Down")
+                if scenario == "mime": key("Down")
+                key("Return")
+                receipt["filter_switch"] = "Models" if scenario=="switch" else "Text MIME"
+                observe_files(["model.gguf"] if scenario=="switch" else ["model.gguf","note.txt"],["match.png","猫 café.png"])
+            if expected:
+                click(expected); click("Open","push button")
+            elif scenario == "owner-close": close_owner()
+            elif scenario not in ["owner-dispose","cancel-request"]:
+                key("ctrl+d"); key("Escape")
+            await_value(lambda:seen("result",2 if scenario=="reopen" else 1),"file result")
+            if scenario not in ["owner-close","owner-dispose"]:
+                if scenario != "detached":
+                    await_value(lambda:focused(root,"Choose file","push button",pyatspi.STATE_FOCUSED,pid=app.pid),"restored live invoker")
+                    receipt["restored_focus"]="Choose file"
+                else:
+                    node = await_value(lambda:lookup("Background","push button"),"live fallback control")
+                    with budget(2):
+                        validate_input(node)
+                        state = node.getState()
+                    receipt["fallback_focus"] = dict(name="Background",pid=app.pid,focused=state.contains(pyatspi.STATE_FOCUSED))
+                    assert not receipt["fallback_focus"]["focused"], "fallback focused another action"
+                close_owner()
+            receipt["exit_code"] = app.wait(timeout=15)
+        finally:
+            receipt["events"] = events()
+            (destination/(scenario+"-receipt.json")).write_text(json.dumps(receipt,indent=2))
+    validate(receipt)
+
+
+if __name__ == "__main__": main(driver=drive, fixtures=SCENARIOS)

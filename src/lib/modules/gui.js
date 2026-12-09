@@ -22,6 +22,7 @@ export { Element };
 const native = __nonaGui;
 delete globalThis.__nonaGui;
 const scratch = new Uint32Array(2048);
+const filePacket = new Uint32Array(4096);
 const servicePacket = new Uint32Array(160);
 servicePacket[0] = 12;
 const scratchView = new DataView(scratch.buffer);
@@ -77,14 +78,79 @@ function iconName(value) {
         throw new RangeError("GUI icon name exceeds 511 UTF-8 bytes");
     return bytes;
 }
+// Fixed native slots: 128-byte name, counts, then eight 128-byte rules.
+function fileFilters(value) {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || value.length > 8)
+        throw new TypeError("Expected at most eight file filters");
+    const string = (value, mime) => {
+        if (
+            typeof value !== "string" ||
+            !value ||
+            /[\x00-\x1f\x7f]/.test(value)
+        )
+            throw new TypeError(
+                "Expected nonempty file filter string without control characters",
+            );
+        if (
+            mime &&
+            !/^[A-Za-z0-9!#$&^_.+-]+\/(?:[A-Za-z0-9!#$&^_.+-]+|\*)$/.test(value)
+        )
+            throw new TypeError("Invalid file filter MIME type");
+        const bytes = encoder.encode(value);
+        if (bytes.length > 127)
+            throw new RangeError("File filter exceeds 127 UTF-8 bytes");
+        return bytes;
+    };
+    return Array.from(value, (filter) => {
+        if (!filter || typeof filter !== "object")
+            throw new TypeError("Expected named file filter");
+        const name = string(filter.name, false);
+        const patterns = filter.patterns === undefined ? [] : filter.patterns;
+        const mimeTypes =
+            filter.mimeTypes === undefined ? [] : filter.mimeTypes;
+        if (
+            !Array.isArray(patterns) ||
+            !Array.isArray(mimeTypes) ||
+            patterns.length + mimeTypes.length < 1 ||
+            patterns.length + mimeTypes.length > 8
+        )
+            throw new TypeError(
+                "Expected one to eight pattern/MIME rules per filter",
+            );
+        return {
+            name,
+            patterns: Array.from(patterns, (pattern) => {
+                const bytes = string(pattern, false);
+                if (pattern.includes("/") || pattern.includes("\\"))
+                    throw new TypeError("File patterns must match basenames");
+                return bytes;
+            }),
+            mimeTypes: Array.from(mimeTypes, (mime) => string(mime, true)),
+        };
+    });
+}
+function retireInput(session) {
+    if (ready !== null)
+        for (let i = readyIndex; i < ready.length; i++) {
+            const event = ready[i];
+            if (
+                event &&
+                event.session === session &&
+                event.code >= 4 &&
+                event.code <= 13
+            )
+                ready[i] = null;
+        }
+}
 function command(op, session) {
     scratch[0] = op;
     scratch[1] = session ? session.slot : 0;
     scratch[2] = session ? session.generation : 0;
     return scratch;
 }
-function call() {
-    const result = native(scratch);
+function call(packet = scratch) {
+    const result = native(packet);
     if (result < 0) {
         if (result === -1)
             throw new Error("GTK initialization failed: no usable display");
@@ -172,7 +238,7 @@ const poller = {
 };
 function captureEvent() {
     const code = scratch[6];
-    if (code === 20 || code === 21) {
+    if (code === 20 || code === 21 || code === 22) {
         return {
             code,
             request: scratch[15],
@@ -214,20 +280,31 @@ function captureEvent() {
 function deliverEvent(event) {
     if (!event) return;
     const code = event.code;
-    if (code === 20 || code === 21) {
+    if (code === 20 || code === 21 || code === 22) {
         const work = choosers.get(event.request);
-        if (!work || work.confirmation !== (code === 21)) return;
+        if (
+            !work ||
+            work.confirmation !== (code === 21) ||
+            !!work.file !== (code === 22)
+        )
+            return;
         choosers.delete(event.request);
         const valid = work.window._session === work.session && !work.cancelled;
+        if (work.session.confirmation === work)
+            work.session.confirmation = null;
         if (work.confirmation) {
-            if (work.session.confirmation === work)
-                work.session.confirmation = null;
             work.resolve(valid && event.value === 1 ? "accept" : "cancel");
             return;
         }
         if (valid && event.value)
             work.reject(
-                new Error("GUI folder selection failed (" + event.value + ")"),
+                new Error(
+                    "GUI " +
+                        (work.file ? "file" : "folder") +
+                        " selection failed (" +
+                        event.value +
+                        ")",
+                ),
             );
         else work.resolve(valid && event.text ? event.text : null);
         return;
@@ -791,13 +868,24 @@ export class Window {
         call();
     }
     chooseFolder(options = {}) {
+        return this._choose(options, false);
+    }
+    chooseFile(options = {}) {
+        return this._choose(options, true);
+    }
+    _choose(options, file) {
         this._requireOpen();
         if (this._session.confirmation)
             return Promise.reject(new Error("GUI confirmation is pending"));
         if (!options || typeof options !== "object")
             throw new TypeError("Expected folder chooser options");
+        const filters = file ? fileFilters(options.filters) : [];
         const caption = title(
-            options.title === undefined ? "Select folder" : options.title,
+            options.title === undefined
+                ? file
+                    ? "Select file"
+                    : "Select folder"
+                : options.title,
         );
         const folder =
             options.initialFolder === undefined ? "" : options.initialFolder;
@@ -810,8 +898,14 @@ export class Window {
         const path = encoder.encode(folder);
         if (path.length > 4095 || nextChooser > 2147483647)
             throw new RangeError("GUI chooser limit exceeded");
-        const request = nextChooser++,
-            session = this._session;
+        const session = this._session;
+        if (file)
+            for (const work of choosers.values())
+                if (work.session === session)
+                    return Promise.reject(
+                        new Error("GUI owner already has a pending dialog"),
+                    );
+        const request = nextChooser++;
         return new Promise((resolve, reject) => {
             const work = {
                 window: this,
@@ -820,27 +914,68 @@ export class Window {
                 reject,
                 cancelled: false,
                 confirmation: false,
+                file,
             };
             choosers.set(request, work);
-            command(8, session);
+            if (file) {
+                session.confirmation = work;
+                retireInput(session);
+            }
+            command(file ? 21 : 8, session);
             scratch[15] = request;
             titleBytes.fill(0);
             titleBytes.set(caption);
             const bytes = new Uint8Array(scratch.buffer, 640, 4096);
             bytes.fill(0);
             bytes.set(path);
+            const packet = file ? filePacket : scratch;
+            if (file) {
+                filePacket.fill(0);
+                filePacket.set(scratch.subarray(0, 1184));
+                filePacket[10] = filters.length;
+                for (let i = 0; i < filters.length; i++) {
+                    const filter = filters[i],
+                        offset = 4800 + i * 1168;
+                    new Uint8Array(packet.buffer, offset, 128).set(filter.name);
+                    packet[(offset + 128) / 4] = filter.patterns.length;
+                    packet[(offset + 132) / 4] = filter.mimeTypes.length;
+                    const rules = filter.patterns.concat(filter.mimeTypes);
+                    for (let j = 0; j < rules.length; j++)
+                        new Uint8Array(
+                            packet.buffer,
+                            offset + 144 + j * 128,
+                            128,
+                        ).set(rules[j]);
+                }
+            }
             try {
-                call();
+                call(packet);
             } catch (error) {
                 choosers.delete(request);
+                if (session.confirmation === work) session.confirmation = null;
                 reject(error);
             }
         });
     }
     cancelFolder() {
         for (const [request, work] of choosers)
-            if (work.window === this && !work.confirmation && !work.cancelled) {
+            if (
+                work.window === this &&
+                !work.confirmation &&
+                !work.file &&
+                !work.cancelled
+            ) {
                 command(9);
+                scratch[15] = request;
+                call();
+                work.cancelled = true;
+            }
+        return this;
+    }
+    cancelFile() {
+        for (const [request, work] of choosers)
+            if (work.window === this && work.file && !work.cancelled) {
+                command(22);
                 scratch[15] = request;
                 call();
                 work.cancelled = true;
@@ -986,6 +1121,7 @@ export class Window {
         const session = this._session;
         if (session === null) return;
         this.cancelFolder();
+        this.cancelFile();
         this.cancelConfirmation();
         // The exclusive terminal from ordinary poll already released its slot.
         const takenClose =

@@ -5,6 +5,7 @@ DoAction invokes a destructive action. Failures retain partial event/input logs.
 """
 import hashlib
 import json
+import os
 import subprocess
 import time
 
@@ -19,7 +20,8 @@ def drive(binary, destination, backend, scenario):
     binary = binary.with_name("confirmation")
     title = "Nona confirmation"
     event_path = destination / (scenario + ".jsonl")
-    receipt = dict(scenario=scenario, backend=backend, binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+    receipt = dict(scenario=scenario, backend=backend, scale=int(os.environ["GDK_SCALE"]), binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+                   compiler=json.loads((binary.parent / "compiler.json").read_text()),
                    commit=run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
                    trapped_focus=[], restored_focus=None, pointer_repeats=0, hotkey_repeats=0, inputs=[])
     root = desktop(pyatspi)

@@ -4,3 +4,18 @@
 
 The shared English [example and exact ELF build command](/examples/gui) is the maintained source for this experimental API. Distribute the local `gui-assets/` directory beside the executable. The sample covers service/log and settings screens while a real child writes stdout. Native acceptance remains open until the hosted artifacts pass.
 The log retains the latest 28 logical lines across partial/coalesced UTF-8 pipe reads; the real child still writes at 10Hz. Font setup is shared within each recording, with assets rechecked on the next update. See the maintained English example for the bounded producer-line contract.
+
+## 媒体和模型文件选择
+
+`Window.chooseFile({filters})` 异步选择一个本地文件。命名筛选器支持文件名模式和 MIME 类型；取消返回 `null`。`cancelFile()` 仅取消文件选择。关闭窗口会取消选择；焦点只返回仍有效的控件。GTK 可使用桌面门户或自身的选择器；外观和筛选能力取决于系统。
+
+[API: limits, lifecycle and platform capabilities](/reference/gui#asynchronous-filtered-file-selection). Ubuntu 24.04 x64 / GTK 4.14; X11 / Wayland.
+
+```sh
+node dist/cli.js build site/samples/gui-media.linux.mjs --target linux-x64 -o work/gui-media
+node dist/cli.js build site/samples/gui-model.linux.mjs --target linux-x64 -o work/gui-model
+```
+
+<<< ../../../samples/gui-media.linux.mjs{js}
+
+<<< ../../../samples/gui-model.linux.mjs{js}

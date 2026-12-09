@@ -1,3 +1,4 @@
+import { fileFilters } from "./gui-file-filters.js";
 import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler } from "../backend/machine/context.js";
 import { renderCall as call } from "./gui-render-api.js";
@@ -11,6 +12,20 @@ const narrow = (a: Assembler) => {
 };
 export const guiDialogCalls: [string, string, string][] = [
     ["libgtk-4.so.1", "gtk_file_dialog_new", ""],
+    ["libgtk-4.so.1", "gtk_file_dialog_open", "ppppp"],
+    ["libgtk-4.so.1", "gtk_file_dialog_open_finish", "ppp"],
+    ["libgtk-4.so.1", "gtk_file_dialog_set_modal", "pp"],
+    ["libgtk-4.so.1", "gtk_file_dialog_set_filters", "pp"],
+    ["libgtk-4.so.1", "gtk_file_dialog_set_default_filter", "pp"],
+    ["libgtk-4.so.1", "gtk_file_filter_get_type", ""],
+    ["libgtk-4.so.1", "gtk_file_filter_new", ""],
+    ["libgtk-4.so.1", "gtk_file_filter_set_name", "pp"],
+    ["libgtk-4.so.1", "gtk_file_filter_add_pattern", "pp"],
+    ["libgtk-4.so.1", "gtk_file_filter_add_mime_type", "pp"],
+    ["libgio-2.0.so.0", "g_list_store_new", "p"],
+    ["libgio-2.0.so.0", "g_list_store_append", "pp"],
+    ["libglib-2.0.so.0", "g_memdup2", "pp"],
+    ["libglib-2.0.so.0", "g_utf8_validate", "ppp"],
     ["libgtk-4.so.1", "gtk_file_dialog_set_title", "pp"],
     ["libgtk-4.so.1", "gtk_file_dialog_set_initial_folder", "pp"],
     ["libgtk-4.so.1", "gtk_file_dialog_select_folder", "ppppp"],
@@ -53,6 +68,8 @@ export function dialogGuard(a: Assembler, blocked: string) {
 export function guiDialogs(b: RuntimeBuilder) {
     b.data("gui.dialog.modal", new Uint8Array(32 * 8), ".data");
     folderChooser(b);
+    folderChooser(b, true);
+    fileFilters(b);
     confirmation(b);
 }
 
@@ -70,43 +87,69 @@ export const GuiChooser = {
     invoker: 72,
     epoch: 80,
     result: 88,
+    filters: 96,
+    packet: 104,
 } as const;
-function folderChooser(b: RuntimeBuilder) {
-    const Q = GuiChooser;
-    b.data("gui.input.choosers", new Uint8Array(32 * Q.size), ".data");
-    b.fn("gui.folder.pathValid", 8, (a) => {
-        const no = a.unique("no"),
-            loop = a.unique("loop"),
-            yes = a.unique("yes"),
-            done = a.unique("done");
-        a.load("rax", { base: "rcx" }, 8);
-        a.cmp("rax", 47);
-        a.jcc("ne", no);
-        a.mov("r10", 0);
-        a.label(loop);
-        a.mov("r11", "rcx");
-        a.add("r11", "r10");
-        a.load("rax", { base: "r11" }, 8);
-        a.test("rax", "rax");
-        a.jcc("e", yes);
-        a.add("r10", 1);
-        a.cmp("r10", 4096);
-        a.jcc("b", loop);
-        a.label(no);
-        a.mov("rax", 0);
-        a.jmp(done);
-        a.label(yes);
-        a.mov("rax", 1);
-        a.label(done);
-    });
-    b.fn("gui.folder.start", 104, (a) => {
+function folderChooser(b: RuntimeBuilder, file = false) {
+    const Q = GuiChooser,
+        kind = file ? "file" : "folder",
+        pool = file ? "files" : "choosers";
+    b.data("gui.input." + pool, new Uint8Array(32 * Q.size), ".data");
+    if (!file)
+        b.fn("gui.folder.pathValid", 8, (a) => {
+            const no = a.unique("no"),
+                loop = a.unique("loop"),
+                yes = a.unique("yes"),
+                done = a.unique("done");
+            a.load("rax", { base: "rcx" }, 8);
+            a.cmp("rax", 47);
+            a.jcc("ne", no);
+            a.mov("r10", 0);
+            a.label(loop);
+            a.mov("r11", "rcx");
+            a.add("r11", "r10");
+            a.load("rax", { base: "r11" }, 8);
+            a.test("rax", "rax");
+            a.jcc("e", yes);
+            a.add("r10", 1);
+            a.cmp("r10", 4096);
+            a.jcc("b", loop);
+            a.label(no);
+            a.mov("rax", 0);
+            a.jmp(done);
+            a.label(yes);
+            a.mov("rax", 1);
+            a.label(done);
+        });
+    b.fn("gui." + kind + ".start", 104, (a) => {
         a.store(slot(48), "rcx");
         a.store(slot(56), "rdx");
         const busy = a.unique("busy");
         a.mov("r11", "rcx");
         dialogGuard(a, busy);
+        if (file) {
+            a.lea("r10", mem("choosers"));
+            a.mov("r9", 32);
+            const scan = a.unique("scan"),
+                next = a.unique("next");
+            a.label(scan);
+            a.load("rax", f(Q.state));
+            a.test("rax", "rax");
+            a.jcc("e", next);
+            a.load("rax", f(Q.owner));
+            a.cmp("rax", "r11");
+            a.jcc("ne", next);
+            a.load("rax", f(Q.generation));
+            a.load("rcx", { base: "r11", disp: 16 });
+            a.cmp("rax", "rcx");
+            a.jcc("e", busy);
+            a.label(next);
+            a.add("r10", Q.size);
+            a.sub("r9", 1);
+            a.jcc("ne", scan);
+        }
         a.load("rdx", slot(56));
-        a.lea("r10", mem("choosers"));
+        a.lea("r10", mem(pool));
         a.mov("r11", 32);
         const loop = a.unique("loop"),
             found = a.unique("found"),
@@ -130,6 +173,10 @@ function folderChooser(b: RuntimeBuilder) {
             Q.path,
             Q.cancelled,
             Q.error,
+            Q.invoker,
+            Q.epoch,
+            Q.filters,
+            Q.packet,
         ])
             a.store(f(offset), "rax");
         a.load("rax", { base: "rdx", disp: 60 }, 32);
@@ -140,6 +187,27 @@ function folderChooser(b: RuntimeBuilder) {
         a.store(f(Q.generation), "rax");
         a.mov("rax", 1);
         a.store(f(Q.state), "rax");
+        if (file) {
+            a.mov("rcx", "r10");
+            a.call("gui.confirm.captureFocus");
+            a.load("r10", slot(64));
+            a.load("r11", slot(48));
+            modalWord(a);
+            a.store({ base: "rcx" }, "r10");
+            a.load("rcx", slot(48));
+            a.call("gui.input.purge");
+            a.load("rcx", slot(56));
+            a.load("rax", { base: "rcx", disp: 40 }, 32);
+            a.mov("rdx", 1168);
+            a.imul("rax", "rdx");
+            a.add("rax", 4800);
+            call(a, "g_memdup2", ["rcx", "rax"]);
+            a.load("r10", slot(64));
+            a.store(f(Q.packet), "rax");
+            a.test("rax", "rax");
+            a.jcc("e", failed);
+            a.store(slot(56), "rax");
+        }
         call(a, "gtk_file_dialog_new", []);
         a.load("r10", slot(64));
         a.store(f(Q.dialog), "rax");
@@ -167,50 +235,80 @@ function folderChooser(b: RuntimeBuilder) {
         call(a, "gtk_file_dialog_set_initial_folder", ["rcx", slot(72)]);
         call(a, "g_object_unref", [slot(72)]);
         a.label(noInitial);
+        if (file) {
+            a.load("rcx", slot(64));
+            a.load("rdx", slot(56));
+            a.call("gui.file.filters");
+            a.test("rax", "rax");
+            a.jcc("e", failed);
+            a.load("r10", slot(64));
+            a.load("rcx", f(Q.dialog));
+            call(a, "gtk_file_dialog_set_modal", ["rcx", 1]);
+        }
         a.load("r10", slot(64));
         a.load("rcx", f(Q.dialog));
         a.load("r8", f(Q.cancellable));
         a.load("r11", slot(48));
         a.load("rdx", { base: "r11" });
-        a.lea("r9", { rip: "gui.folder.callback" });
+        a.lea("r9", { rip: "gui." + kind + ".callback" });
         a.load("rax", slot(64));
         a.store(slot(32), "rax");
-        a.call("gui.abi.gtk_file_dialog_select_folder");
+        a.call(
+            file
+                ? "gui.abi.gtk_file_dialog_open"
+                : "gui.abi.gtk_file_dialog_select_folder",
+        );
         a.mov("rax", 0);
         a.jmp(done);
         a.label(failed);
-        for (const offset of [Q.dialog, Q.cancellable]) {
+        for (const offset of [
+            Q.dialog,
+            Q.cancellable,
+            ...(file ? [Q.filters, Q.packet] : []),
+        ]) {
             a.load("r10", slot(64));
             a.load("rcx", f(offset));
             const skip = a.unique("skip");
             a.test("rcx", "rcx");
             a.jcc("e", skip);
-            call(a, "g_object_unref", ["rcx"]);
+            call(a, offset === Q.packet ? "g_free" : "g_object_unref", ["rcx"]);
             a.label(skip);
         }
         a.load("r10", slot(64));
         a.mov("rax", 0);
         a.store(f(Q.state), "rax");
+        if (file) {
+            a.load("rcx", slot(64));
+            a.call("gui.confirm.releaseModal");
+            a.load("rcx", slot(64));
+            a.call("gui.confirm.restoreFocus");
+        }
         a.mov("rax", -6);
         a.jmp(done);
         a.label(busy);
         a.mov("rax", -7);
         a.label(done);
     });
-    b.fn("gui.folder.callback", 104, (a) => {
+    b.fn("gui." + kind + ".callback", 104, (a) => {
         // GAsyncReadyCallback(source, result, data): SysV RDI, RSI, RDX.
         a.store(slot(48), "rdx");
         a.store(slot(56), "rsi");
         a.mov("rax", 0);
         a.store(slot(64), "rax");
         a.mov("r10", "rdx");
+        const done = a.unique("done");
+        a.load("rax", f(Q.state));
+        a.cmp("rax", 1);
+        a.jcc("ne", done);
         a.load("rcx", f(Q.dialog));
         a.lea("r8", slot(64));
-        call(a, "gtk_file_dialog_select_folder_finish", [
-            "rcx",
-            slot(56),
-            "r8",
-        ]);
+        call(
+            a,
+            file
+                ? "gtk_file_dialog_open_finish"
+                : "gtk_file_dialog_select_folder_finish",
+            ["rcx", slot(56), "r8"],
+        );
         const noFile = a.unique("noFile"),
             noError = a.unique("noError");
         a.test("rax", "rax");
@@ -226,7 +324,16 @@ function folderChooser(b: RuntimeBuilder) {
         a.mov("rcx", "rax");
         a.call("gui.folder.pathValid");
         a.test("rax", "rax");
-        a.jcc("ne", local);
+        a.jcc("e", invalidPath);
+        if (file) {
+            a.load("r10", slot(48));
+            a.load("rcx", f(Q.path));
+            call(a, "g_utf8_validate", ["rcx", -1, 0]);
+            narrow(a);
+            a.test("rax", "rax");
+            a.jcc("e", invalidPath);
+        }
+        a.jmp(local);
         a.label(invalidPath);
         a.load("r10", slot(48));
         a.mov("rax", 2);
@@ -265,14 +372,15 @@ function folderChooser(b: RuntimeBuilder) {
         a.load("r10", slot(48));
         a.mov("rax", 2);
         a.store(f(Q.state), "rax");
+        a.label(done);
     });
     // RCX=window or NULL, RDX=request (when window is NULL). Retain dialog,
     // cancellable and record until completion, including disposal before finish.
     for (const name of ["cancelWindow", "cancelRequest"])
-        b.fn("gui.folder." + name, 88, (a) => {
+        b.fn("gui." + kind + "." + name, 88, (a) => {
             a.store(slot(48), "rcx");
             a.store(slot(56), "rdx");
-            a.lea("rax", mem("choosers"));
+            a.lea("rax", mem(pool));
             a.store(slot(64), "rax");
             a.mov("rax", 32);
             a.store(slot(72), "rax");
@@ -289,6 +397,11 @@ function folderChooser(b: RuntimeBuilder) {
             a.jcc("ne", next);
             a.mov("rax", 1);
             a.store(f(Q.cancelled), "rax");
+            if (file && name === "cancelWindow") {
+                a.mov("rcx", "r10");
+                a.call("gui.confirm.releaseModal");
+                a.load("r10", slot(64));
+            }
             a.load("rcx", f(Q.cancellable));
             call(a, "g_cancellable_cancel", ["rcx"]);
             a.label(next);
@@ -300,10 +413,10 @@ function folderChooser(b: RuntimeBuilder) {
             a.store(slot(72), "rax");
             a.jcc("ne", loop);
         });
-    b.fn("gui.folder.take", 88, (a) => {
+    b.fn("gui." + kind + ".take", 88, (a) => {
         a.store(slot(48), "rcx");
         a.store(slot(56), "rdx");
-        a.lea("r10", mem("choosers"));
+        a.lea("r10", mem(pool));
         a.mov("r11", 32);
         const loop = a.unique("loop"),
             found = a.unique("found"),
@@ -319,7 +432,7 @@ function folderChooser(b: RuntimeBuilder) {
         a.jmp(done);
         a.label(found);
         a.store(slot(64), "r10");
-        a.mov("rax", 20);
+        a.mov("rax", file ? 22 : 20);
         a.store({ base: "rcx", disp: 24 }, "rax", 32);
         a.load("rax", f(Q.request));
         a.store({ base: "rcx", disp: 60 }, "rax", 32);
@@ -338,6 +451,9 @@ function folderChooser(b: RuntimeBuilder) {
         a.load("rax", { base: "r11" });
         a.test("rax", "rax");
         a.jcc("e", noPath);
+        a.load("rax", { base: "r11", disp: 24 });
+        a.test("rax", "rax");
+        a.jcc("ne", noPath);
         a.load("rax", f(Q.error));
         a.store({ base: "rcx", disp: 48 }, "rax", 32);
         a.test("rax", "rax");
@@ -348,14 +464,30 @@ function folderChooser(b: RuntimeBuilder) {
         a.load("r8", slot(56));
         a.call("gui.input.copyText");
         a.label(noPath);
+        if (file) {
+            a.load("rcx", slot(64));
+            a.call("gui.confirm.releaseModal");
+            a.load("rcx", slot(64));
+            a.call("gui.confirm.restoreFocus");
+        }
         for (const [offset, name] of [
+            ...(file
+                ? ([
+                      [Q.filters, "g_object_unref"],
+                      [Q.packet, "g_free"],
+                  ] as const)
+                : []),
             [Q.path, "g_free"],
             [Q.dialog, "g_object_unref"],
             [Q.cancellable, "g_object_unref"],
         ] as const) {
             a.load("r10", slot(64));
             a.load("rcx", f(offset));
+            const skip = a.unique("skip");
+            a.test("rcx", "rcx");
+            a.jcc("e", skip);
             call(a, name, ["rcx"]);
+            a.label(skip);
         }
         a.load("r10", slot(64));
         a.mov("rax", 0);
@@ -449,55 +581,8 @@ function confirmation(b: RuntimeBuilder) {
         // before the request; managed ownership retires copied batch entries.
         a.load("rcx", slot(48));
         a.call("gui.input.purge");
-        a.load("rcx", slot(48));
-        a.load("rcx", { base: "rcx" });
-        call(a, "gtk_window_get_focus", ["rcx"]);
-        a.store(slot(72), "rax");
-        a.load("r11", slot(48));
-        a.load("rax", { base: "r11", disp: 112 });
-        a.store(slot(80), "rax");
-        a.mov("rax", guiControlSlots);
-        a.store(slot(88), "rax");
-        const focus = a.unique("focus"),
-            focusNext = a.unique("focusNext"),
-            captured = a.unique("captured");
-        a.load("rax", slot(72));
-        a.test("rax", "rax");
-        a.jcc("e", captured);
-        a.label(focus);
-        a.load("r10", slot(80));
-        a.load("rax", f(C.widget));
-        a.test("rax", "rax");
-        a.jcc("e", focusNext);
-        a.load("rax", f(C.attached));
-        a.test("rax", "rax");
-        a.jcc("e", focusNext);
-        a.load("rdx", f(C.widget));
-        a.load("rax", slot(72));
-        a.cmp("rax", "rdx");
-        const match = a.unique("match");
-        a.jcc("e", match);
-        call(a, "gtk_widget_is_ancestor", [slot(72), "rdx"]);
-        narrow(a);
-        a.test("rax", "rax");
-        a.jcc("e", focusNext);
-        a.label(match);
-        a.load("r11", slot(64));
-        a.load("r10", slot(80));
-        a.load("rax", f(C.id));
-        a.store({ base: "r11", disp: Q.invoker }, "rax");
-        a.load("rax", f(C.epoch));
-        a.store({ base: "r11", disp: Q.epoch }, "rax");
-        a.jmp(captured);
-        a.label(focusNext);
-        a.load("rax", slot(80));
-        a.add("rax", C.size);
-        a.store(slot(80), "rax");
-        a.load("rax", slot(88));
-        a.sub("rax", 1);
-        a.store(slot(88), "rax");
-        a.jcc("ne", focus);
-        a.label(captured);
+        a.load("rcx", slot(64));
+        a.call("gui.confirm.captureFocus");
         a.lea("rcx", mem("empty"));
         call(a, "gtk_alert_dialog_new", ["rcx"]);
         a.load("r10", slot(64));
@@ -730,6 +815,60 @@ function confirmation(b: RuntimeBuilder) {
 // have had an internal GtkText focused; no borrowed widget pointer is retained.
 function confirmationFocus(b: RuntimeBuilder) {
     const Q = GuiChooser;
+    b.fn("gui.confirm.captureFocus", 104, (a) => {
+        a.store(slot(64), "rcx");
+        a.load("rax", { base: "rcx", disp: Q.owner });
+        a.store(slot(48), "rax");
+        a.load("rcx", slot(48));
+        a.load("rcx", { base: "rcx" });
+        call(a, "gtk_window_get_focus", ["rcx"]);
+        a.store(slot(72), "rax");
+        a.load("r11", slot(48));
+        a.load("rax", { base: "r11", disp: 112 });
+        a.store(slot(80), "rax");
+        a.mov("rax", guiControlSlots);
+        a.store(slot(88), "rax");
+        const focus = a.unique("focus"),
+            focusNext = a.unique("focusNext"),
+            captured = a.unique("captured");
+        a.load("rax", slot(72));
+        a.test("rax", "rax");
+        a.jcc("e", captured);
+        a.label(focus);
+        a.load("r10", slot(80));
+        a.load("rax", f(C.widget));
+        a.test("rax", "rax");
+        a.jcc("e", focusNext);
+        a.load("rax", f(C.attached));
+        a.test("rax", "rax");
+        a.jcc("e", focusNext);
+        a.load("rdx", f(C.widget));
+        a.load("rax", slot(72));
+        a.cmp("rax", "rdx");
+        const match = a.unique("match");
+        a.jcc("e", match);
+        call(a, "gtk_widget_is_ancestor", [slot(72), "rdx"]);
+        narrow(a);
+        a.test("rax", "rax");
+        a.jcc("e", focusNext);
+        a.label(match);
+        a.load("r11", slot(64));
+        a.load("r10", slot(80));
+        a.load("rax", f(C.id));
+        a.store({ base: "r11", disp: Q.invoker }, "rax");
+        a.load("rax", f(C.epoch));
+        a.store({ base: "r11", disp: Q.epoch }, "rax");
+        a.jmp(captured);
+        a.label(focusNext);
+        a.load("rax", slot(80));
+        a.add("rax", C.size);
+        a.store(slot(80), "rax");
+        a.load("rax", slot(88));
+        a.sub("rax", 1);
+        a.store(slot(88), "rax");
+        a.jcc("ne", focus);
+        a.label(captured);
+    });
     b.fn("gui.confirm.restoreFocus", 104, (a) => {
         a.store(slot(48), "rcx");
         a.mov("r10", "rcx");

@@ -17,12 +17,15 @@ from desktop import ROOT, owned, run, wait_display, weston, x11_window_manager
 
 def validate(receipt):
     assert receipt["backend"] in ["x11", "wayland"]
+    assert receipt["compiler"]["commit"] == receipt["commit"] and receipt["compiler"]["images"][receipt["fixture"]] == receipt["binary_sha256"], "revision mismatch"
+    assert type(receipt["compiler"]["gcStress"]) is bool
     events = receipt["events"]
     assert events and all(e["pid"] == receipt["pid"] for e in events), "unowned event"
     assert [e["seq"] for e in events] == sorted(set(e["seq"] for e in events)), "event order"
     assert not any(e["type"] == "deadline" for e in events), "application deadline"
     assert events[-1]["type"] == "done", "application did not close normally"
     ready = next(e for e in events if e["type"] == "ready")
+    assert receipt["scale"] in [1,2] and ready["surface"]["scaleFactor"] == receipt["scale"], "actual GTK scale"
     assert ready["fixture"] == receipt["fixture"]
     assert ready["surface"]["backend"] == {"x11": "GdkX11Display", "wayland": "GdkWaylandDisplay"}[receipt["backend"]], "actual GDK backend"
     active = next(e for e in events if e["type"] == "activation" and e["active"])
@@ -42,7 +45,8 @@ def validate(receipt):
     assert [metadata["minWidth"], metadata["minHeight"]] == [420, 280]
     sizes = [e for e in events if e["type"] == "resize" and e["seq"] > metadata["seq"]]
     assert sizes and all(e["width"] >= 420 and e["height"] >= 280 for e in sizes), "minimum logical dimensions"
-    assert receipt["native_size"][0] >= 420 and receipt["native_size"][1] >= 280, "native minimum dimensions"
+    device_scale = receipt["scale"] if receipt["backend"] == "x11" else 1
+    assert receipt["native_size"][0] >= 420*device_scale and receipt["native_size"][1] >= 280*device_scale, "native minimum dimensions"
     assert receipt["exit_code"] == 0
 
 
@@ -58,7 +62,8 @@ def await_value(check, description, seconds=15):
 def drive(binary, destination, backend, name):
     title = "Nona metadata " + name
     events_path = destination / (name + ".jsonl")
-    receipt = dict(backend=backend, fixture=name, binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+    receipt = dict(backend=backend, scale=int(os.environ["GDK_SCALE"]), fixture=name, binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+                   compiler=json.loads((binary.parent / "compiler.json").read_text()),
                    commit=run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip())
     def events():
         data = events_path.read_text()
@@ -138,12 +143,13 @@ def main(driver=drive, fixtures=("focus", "activation")):
     parser.add_argument("--backend", choices=["x11", "wayland"], required=True)
     parser.add_argument("--binaries", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--scale", type=int, choices=[1, 2], default=1)
     args = parser.parse_args()
     destination = args.output.resolve()
     assert destination.is_relative_to(ROOT / "work")
     destination.mkdir(parents=True, exist_ok=True)
     runtime = destination / "runtime"; runtime.mkdir(mode=0o700, exist_ok=True); runtime.chmod(0o700)
-    env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), GDK_BACKEND=args.backend, GDK_SCALE="1", GTK_A11Y="atspi", GSK_RENDERER="cairo", LC_ALL="C.UTF-8")
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), GDK_BACKEND=args.backend, GDK_SCALE=str(args.scale), GTK_A11Y="atspi", GSK_RENDERER="cairo", LC_ALL="C.UTF-8")
     for name in ["DISPLAY", "WAYLAND_DISPLAY", "GDK_DPI_SCALE"]: env.pop(name, None)
     with contextlib.ExitStack() as stack:
         output = stack.enter_context((destination / "display.stdout.txt").open("w"))
@@ -152,13 +158,13 @@ def main(driver=drive, fixtures=("focus", "activation")):
             env["DISPLAY"] = ":94"
             number = destination / "display-number.txt"
             notification = stack.enter_context(number.open("wb"))
-            display = stack.enter_context(owned(["Xvfb", ":94", "-screen", "0", "1280x960x24", "-nolisten", "tcp", "-displayfd", str(notification.fileno())], env=env, stdout=output, stderr=errors, pass_fds=(notification.fileno(),)))
+            display = stack.enter_context(owned(["Xvfb", ":94", "-screen", "0", "%dx%dx24" % (1280*args.scale,960*args.scale), "-nolisten", "tcp", "-displayfd", str(notification.fileno())], env=env, stdout=output, stderr=errors, pass_fds=(notification.fileno(),)))
             wait_display(["xdpyinfo"], env, destination, display, display_number=number)
             stack.enter_context(x11_window_manager(env, destination))
         else:
             env["WAYLAND_DISPLAY"] = "nona-metadata"
             env["NONA_WESTON_INPUT"] = str(runtime / "input.sock")
-            display = stack.enter_context(owned(["weston", "--backend=headless-backend.so", "--use-pixman", "--no-config", "--socket=nona-metadata", "--width=1280", "--height=960", "--idle-time=0", "--modules=" + str(ROOT / "work/gui-evidence/weston-input.so"), "--log=" + str(destination / "weston.log")], env=env, stdout=output, stderr=errors))
+            display = stack.enter_context(owned(["weston", "--backend=headless-backend.so", "--use-pixman", "--no-config", "--socket=nona-metadata", "--width="+str(1280*args.scale), "--height="+str(960*args.scale), "--idle-time=0", "--modules=" + str(ROOT / "work/gui-evidence/weston-input.so"), "--log=" + str(destination / "weston.log")], env=env, stdout=output, stderr=errors))
             wait_display(["wayland-info"], env, destination, display)
         os.environ.clear(); os.environ.update(env)
         for name in fixtures: driver((args.binaries / name).resolve(), destination, args.backend, name)

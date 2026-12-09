@@ -5,12 +5,15 @@ SCENARIOS = ["enter", "escape", "accept", "detached", "disposed", "disabled", "r
 def validate(receipt):
     assert receipt["scenario"] in SCENARIOS
     assert receipt["backend"] in ["x11", "wayland"]
+    assert receipt["compiler"]["commit"] == receipt["commit"] and receipt["compiler"]["images"]["confirmation"] == receipt["binary_sha256"], "revision mismatch"
+    assert type(receipt["compiler"]["gcStress"]) is bool
     events = receipt["events"]
     assert events and all(e["pid"] == receipt["pid"] for e in events), "unowned events"
     assert [e["seq"] for e in events] == sorted(set(e["seq"] for e in events)), "event order"
     assert not any(e["type"] == "deadline" for e in events), "deadline"
     assert events[-1]["type"] == "done" and receipt["exit_code"] == 0, "normal exit"
     ready = next(e for e in events if e["type"] == "ready")
+    assert receipt["scale"] in [1,2] and ready["surface"]["scaleFactor"] == receipt["scale"], "actual GTK scale"
     assert ready["scenario"] == receipt["scenario"]
     assert ready["surface"]["backend"] == {"x11": "GdkX11Display", "wayland": "GdkWaylandDisplay"}[receipt["backend"]], "actual backend"
     invoked = [e for e in events if e["type"] == "invoked"]

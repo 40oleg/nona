@@ -547,8 +547,34 @@ verify background suppression and Tab confinement. Native AT-SPI focus is querie
 independently after completion. Timer/Promise/filesystem progress and exactly one
 synthetic destructive action after explicit acceptance are required receipts.
 `test_confirmation.py` rejects unsafe defaults, duplicate delivery, escaped focus,
-incorrect backend/PID and stalled progress. Both GC modes run on X11 and Wayland
+incorrect backend/PID and stalled progress. Both GC modes run on X11 and Wayland at scales 1/2
 in `gui-desktop.yml`; real desktop results remain pending hosted execution.
 CPU ownership/callback and GC probes live in `tests/gui-controls.test.ts` and
 `tests/helpers/gui-confirmation-native.ts`. They also check late close/reopen
 completion, cancellation before delivery, unrecycled requests and stale epochs.
+
+## Filtered file choice fixtures (#698, step 3)
+
+`build-file-choice.mjs <directory> off|on` compiles the independent
+`file-choice.mjs` application and records its hash, commit and compiler GC mode.
+`file_choice.py --backend x11|wayland --scale 1|2 --binaries <directory> --output
+work/<row>` owns a private display and runs every scenario in
+`file_choice_receipts.py`: matching/nonmatching files, Unicode, pattern and MIME
+filter switching, Escape/API cancellation, detached invoker, owner close/disposal
+and close/reopen. Real XTest/Weston seat input chooses files; AT-SPI only observes
+native file rows and focus. No application handler or accessibility DoAction
+supplies acceptance. Timer, Promise and filesystem work must progress during
+every pending selection.
+
+The hosted `file-choice` job requires all eight X11/Wayland × scales 1/2 × GC
+off/on rows on the final revision. It pins GTK's host chooser with
+`GTK_USE_PORTAL=0` and `GIO_USE_PORTALS=0`; portal-specific behavior remains a
+platform limitation. Each row retains partial logs on failure and rejects a
+receipt with another revision/hash, wrong observed backend/scale, stale paths,
+repeated results, missing filter observations, wrong focus or stalled progress.
+`python3 -B -m unittest discover -s tests/fixtures/gui -p test_file_choice.py`
+tests the receipt contract without a display. `tests/gui-file-choice.test.ts`
+also runs managed protocol and emitted native CPU probes in both GC modes,
+including malformed/truncated packets, filter/list-model arguments, cancellation
+after extraction, backend/nonlocal errors, retained resources and late callbacks.
+CPU results are separate from the pending hosted desktop receipts.

@@ -198,7 +198,7 @@ no host-tool fallback. Compositor placement, decoration and focus presentation
 can differ. The [hosted fixtures](../tests/fixtures/gui/confirmation.py) exercise
 real Enter/Escape, Tab confinement, repeated owner pointer/hotkey input, explicit
 acceptance exactly once, invoker removal/disposal/reattachment and owner close.
-Their X11/Wayland receipts in both GC modes remain pending hosted execution;
+Their X11/Wayland receipts at scales 1/2 in both GC modes remain pending hosted execution;
 CPU probes do not establish window-system behavior.
 
 ## Asynchronous folder selection
@@ -218,7 +218,7 @@ an absolute local path, or `null` for dismissal, explicit cancellation or parent
 close/disposal. Backend failures and nonlocal selections reject. The chooser is
 modal to its parent; it does not run a nested main loop. Up to 32 requests may
 be outstanding across all windows.
-Requests made during a pending confirmation reject; see
+Requests made during a pending file/confirmation dialog reject; see
 [dialog arbitration](#asynchronous-modal-confirmation).
 
 Each request keeps its native dialog, cancellable and managed resolver rooted
@@ -228,6 +228,94 @@ prematurely release or recycle the record. Late completion is consumed exactly
 once and releases its native objects/path/error; an old session cannot deliver
 a selected path into a reopened window. Closing the last window therefore waits
 for cancelled chooser completion as well as other referenced work.
+
+## Asynchronous filtered file selection
+
+```js
+const path = await window.chooseFile({
+    title: "Choose media or model", // optional, <=511 UTF-8 bytes without NUL
+    initialFolder: "/home/me", // optional absolute local folder, <=4095 bytes
+    filters: [
+        {
+            name: "Images",
+            patterns: ["*.png", "*.jpg"],
+            mimeTypes: ["image/png"],
+        },
+        { name: "Models", patterns: ["*.gguf", "*.onnx"] },
+    ],
+});
+if (path !== null) console.log(path);
+// window.cancelFile(); // request cancellation of this window's file chooser
+```
+
+`chooseFile()` requires an open window and returns one absolute local path, at
+most 4095 UTF-8 bytes, or `null` for dismissal, Escape, `cancelFile()` or owner
+close/disposal. Backend errors, nonlocal selections and paths exceeding that
+bound reject the Promise. A portal document exposed as an absolute local path
+can be returned; Nona does not convert remote URIs into paths or download files.
+An absent `filters` or an empty array leaves the chooser unfiltered. Each of at
+most eight filters needs a nonempty `name` and one to eight combined `patterns`
+and `mimeTypes` rules. These arrays are optional individually. Each name/rule
+is at most 127 UTF-8 bytes without control characters. Patterns are GTK basename
+globs (for example `*.png`, `model-?.gguf`, `*`), without path separators.
+MIME rules use `type/subtype` or `type/*` (for example `image/png`, `audio/*`).
+Rules within a filter are alternatives; the first filter is selected initially
+and the host chooser offers switching. Invalid options throw before starting
+native work. Filters guide browsing; validate file contents before consuming
+them, since host choosers can permit explicitly entered nonmatching names and
+MIME classification depends on the host's content database.
+
+Only one file/confirmation dialog may own a window at a time; file requests
+reject while any owner dialog, including an outstanding folder choice, remains
+pending. Folder requests reject while a file/confirmation dialog owns the window.
+`cancelFile`, `cancelFolder` and `cancelConfirmation` affect only their own kind.
+Cancellation does not interrupt another window. File dialogs suppress owner
+input and hotkeys, retire already queued owner input, and use the same live
+identity/attachment-epoch focus restoration and clear-focus fallback as
+[confirmation](#asynchronous-modal-confirmation). Timers, Promise jobs and I/O
+continue during selection. Cancellation remains effective after native extraction
+but before managed delivery. Owner destruction or a stale session always resolves
+to `null`; it cannot deliver a path or restore focus into a reopened window.
+
+The bridge uses GTK 4.10+ `GtkFileDialog.open/open_finish` on the supported Ubuntu
+24.04 x64 / GTK 4.14 baseline, on X11 or Wayland. It supplies a `GListStore` of
+`GtkFileFilter` objects, following GTK's
+[list-model filter contract](https://docs.gtk.org/gtk4/method.FileDialog.set_filters.html).
+GTK may delegate to an installed desktop portal/host chooser; without an available
+portal it uses its GTK host chooser. Appearance, filter presentation, MIME support,
+placement and activation depend on that backend and compositor. Portal failures
+reject; Nona has no shell/Zenity fallback, save dialog, multiple-file selection or
+Windows/macOS GUI backend. Ubuntu 20.04's stock GTK cannot provide this API.
+
+`gui.js` validates and bounds the request; `gui-file-filters.ts` rechecks packet
+and rule bounds before GTK work. `gui-dialogs.ts` copies the borrowed request into
+native storage, owns every filter through its list-model reference, and retains
+the model, dialog, cancellable, packet and extracted path until completion is
+taken. No managed pointer escapes to GTK. Cancelled requests keep the poller
+referenced and their native records unrecycled until the callback and take finish.
+These guarantees support asynchronous launcher code; the
+[managed/native tests](../tests/gui-file-choice.test.ts) cover invalid options and
+packets, Unicode, kind-scoped cancellation, errors, focus and stale completions.
+
+The independent [file chooser desktop scenarios](../tests/fixtures/gui/file_choice.py)
+observe matching/nonmatching files, pattern/MIME switching, Unicode selection,
+Escape/API cancellation, owner close/disposal/reopen, detached invokers and timer/
+Promise/I/O progress. Required hosted `gui-desktop` rows cover X11/Wayland, scales
+1/2 and compiler GC off/on. Each receipt binds the binary hash and compiler mode
+to the tested commit and records the actual GDK backend and scale. These fixtures
+pin the GTK host chooser; they do not establish every portal implementation's
+behavior. Hosted receipts and full validation must pass on the final revision
+before acceptance; local CPU probes alone do not establish desktop behavior.
+
+The [media sample](../site/samples/gui-media.linux.mjs) and
+[model sample](../site/samples/gui-model.linux.mjs) need no assets:
+
+```sh
+node dist/cli.js build site/samples/gui-media.linux.mjs --target linux-x64 -o work/gui-media
+node dist/cli.js build site/samples/gui-model.linux.mjs --target linux-x64 -o work/gui-model
+./work/gui-media
+./work/gui-model
+```
 
 ## Acceptance application
 

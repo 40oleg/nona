@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add asynchronous single-file GUI selection with bounded named pattern/MIME
+  filters, GTK list-model ownership, kind-scoped cancellation and session-safe
+  local-path delivery. Preserve folder selection and reuse modal focus restoration.
+  Add media/model samples, translations, managed/native regressions and required
+  isolated hosted X11/Wayland scenarios at scales 1/2 with GC off/on; desktop
+  receipts and full validation remain required on the final revision
+  ([#698](https://github.com/40oleg/nona/issues/698), step 3).
+
 - Add asynchronous modal GUI confirmation with safe default/dismissal, explicit
   accept/cancel results, dialog arbitration, native and managed input suppression,
   and identity/epoch focus restoration. Preserve folder chooser capacity and late

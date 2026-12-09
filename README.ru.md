@@ -144,8 +144,12 @@ HTTPS-приложения могут читать сертификат реал
 прокрутка и рисование, нативные кнопки, текстовый ввод, переключатели и
 асинхронный выбор папки. Полная проверка на рабочих столах ещё не завершена;
 библиотеки GUI подключаются только при использовании модуля.
-The [modal confirmation API](docs/gui.md#asynchronous-modal-confirmation) returns
-explicit accept/cancel results, with Cancel as the default action.
+Асинхронный [выбор файлов с фильтрами](docs/gui.md#asynchronous-filtered-file-selection)
+возвращает локальный путь или `null`; есть примеры выбора [медиафайлов](site/samples/gui-media.linux.mjs)
+и [моделей](site/samples/gui-model.linux.mjs). GTK использует портал рабочего стола
+или свой диалог; представление фильтров зависит от системы.
+[Модальное подтверждение](docs/gui.md#asynchronous-modal-confirmation) возвращает
+явный результат accept/cancel; по умолчанию выбирается отмена.
 Окна поддерживают изменение заголовка, имена значков темы, минимальные логические
 размеры и отложенные уведомления об активности; см. [пример](site/samples/gui-metadata.linux.mjs)
 и [ограничения рабочего стола](docs/gui.md#metadata-and-top-level-activity).

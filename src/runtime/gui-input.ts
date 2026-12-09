@@ -952,6 +952,8 @@ function inputControls(b: RuntimeBuilder) {
         a.load("rcx", slot(48));
         a.call("gui.folder.cancelWindow");
         a.load("rcx", slot(48));
+        a.call("gui.file.cancelWindow");
+        a.load("rcx", slot(48));
         a.call("gui.confirm.cancelWindow");
         a.load("rcx", slot(48));
         a.call("gui.input.purge");

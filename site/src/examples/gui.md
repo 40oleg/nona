@@ -39,3 +39,18 @@ libraries are installed but a usable display is absent. GUI library loading stil
 requires the system packages. Console ELF dependencies remain unchanged.
 
 <<< ../../samples/gui.linux.mjs{js}
+
+## Filtered media and model selection
+
+Use `Window.chooseFile({filters})` to choose one local file asynchronously. Named filters accept basename patterns and MIME types; cancellation returns `null`. `cancelFile()` affects file selection only. Owner close/disposal cancels pending choice and restores focus only to a live invoker. GTK may use a desktop portal or its host chooser; presentation and filtering depend on that backend.
+
+[API: limits, lifecycle and platform capabilities](/reference/gui#asynchronous-filtered-file-selection). Ubuntu 24.04 x64 / GTK 4.14; X11 / Wayland.
+
+```sh
+node dist/cli.js build site/samples/gui-media.linux.mjs --target linux-x64 -o work/gui-media
+node dist/cli.js build site/samples/gui-model.linux.mjs --target linux-x64 -o work/gui-model
+```
+
+<<< ../../samples/gui-media.linux.mjs{js}
+
+<<< ../../samples/gui-model.linux.mjs{js}
