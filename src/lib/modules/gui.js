@@ -1,6 +1,7 @@
 import {
     Element,
     selectionKind,
+    selectionOrdinal,
     selectionPayload,
     setWindowRoot,
     disposeWindowElements,
@@ -8,9 +9,13 @@ import {
     acceptControlState,
     invalidateLayout,
     deliverElementEvent,
+    measureGuiText,
+    scrollBars,
     unicodeText,
+    publishBounds,
+    sceneInputBounds,
 } from "nona:internal/gui-elements";
-import { scene, publishBounds } from "nona:internal/gui-layout";
+import { scene } from "nona:internal/gui-layout";
 import {
     scenePacket,
     createSceneWriter,
@@ -18,9 +23,15 @@ import {
     reflowScenePacket,
     textScenePacket,
     scrollScenePacket,
+    accessibleScenePacket,
+    editAccessibleScenePacket,
     serviceScene,
+    sceneClip,
 } from "nona:internal/gui-scene";
 export { Element };
+export function measureText(text, options = {}) {
+    return measureGuiText(text, options);
+}
 // Private, synchronous buffer borrowing. No managed pointers escape to GTK.
 const native = __nonaGui;
 delete globalThis.__nonaGui;
@@ -42,9 +53,16 @@ const inputTypes = [
     "pointerdown",
 ];
 const choosers = new Map();
+let viewportChanges = null;
 let nextChooser = 1;
-const sessions = [];
-for (let i = 0; i < 32; i++) sessions[i] = null;
+// Match the 32 native window slots. A dense literal creates all slots at once.
+// prettier-ignore
+const sessions = [
+    null, null, null, null, null, null, null, null,
+    null, null, null, null, null, null, null, null,
+    null, null, null, null, null, null, null, null,
+    null, null, null, null, null, null, null, null,
+];
 let registered = false,
     ready = null,
     readyIndex = 0,
@@ -65,7 +83,7 @@ function reserveTextScratch() {
 function prepareTextviewControl() {
     // Native input can queue a full textview snapshot after attach.
     reserveTextScratch();
-    return 5;
+    return 3;
 }
 
 function size(value) {
@@ -132,18 +150,39 @@ const poller = {
                 budget,
                 Math.max(0, Math.ceil(deadline - performance.now())),
             );
-        scratch[5] = budget;
-        if (call() === 0) return 0;
-        const batch = [];
+        const viewports = viewportChanges;
+        let hasNative = true;
+        if (viewports) {
+            scratch[5] = 0;
+            hasNative = call() !== 0;
+        } else {
+            scratch[5] = budget;
+            if (call() === 0) return 0;
+        }
+        const first = hasNative ? captureEvent() : null,
+            batch = [];
+        // Pending viewports precede new input, even while the native queue
+        // stays populated. Reserve room for both in the eight-record batch.
+        // A terminal event remains exclusive because poll released its slot.
+        if (viewports && (!first || first.code !== 1)) {
+            const limit = hasNative ? 4 : 8;
+            for (const [element, event] of viewports) {
+                viewports.delete(element);
+                batch.push(event);
+                if (batch.length === limit) break;
+            }
+            if (!viewports.size) viewportChanges = null;
+        }
         // Only the first operation services GTK/samples allocations/waits.
         // Buffered takes cannot create work: copy at most eight owned records
         // before any callback, including text borrowed from native storage.
-        for (let i = 0; i < 8; i++) {
-            const event = captureEvent();
+        for (let i = 0; hasNative && i < 8; i++) {
+            const event = i === 0 ? first : captureEvent();
             if (event) batch.push(event);
             // Ordinary poll alone may release a terminal slot. Dispatch it
             // exclusively, so no earlier callback can reuse that ownership.
-            if (i === 7 || (event && event.code === 1)) break;
+            if (batch.length === 8 || i === 7 || (event && event.code === 1))
+                break;
             scratch[0] = 14;
             if (call() === 0) break;
         }
@@ -184,8 +223,31 @@ function captureEvent() {
     if (code === 2)
         return { session, code, width: scratch[7], height: scratch[8] };
     if (code === 3) return { session, code, scaleFactor: scratch[9] };
+    if (code === 4 || (code >= 7 && code <= 10))
+        return {
+            session,
+            code,
+            id: scratch[10],
+            epoch: scratch[11],
+            value: scratch[12],
+            modifiers: scratch[13],
+            text: "",
+            x: 0,
+            y: 0,
+        };
     if (code === 12 || code === 14)
         return { session, code, value: scratch[12] };
+    if (code >= 15 && code <= 19)
+        return {
+            session,
+            code,
+            value: scratch[12],
+            modifiers: scratch[13],
+            x: scratchView.getFloat32(28, true),
+            y: scratchView.getFloat32(32, true),
+            dx: code === 15 ? scratchView.getFloat64(64, true) : 0,
+            dy: code === 15 ? scratchView.getFloat64(72, true) : 0,
+        };
     return {
         session,
         code,
@@ -201,10 +263,23 @@ function captureEvent() {
                   )
                 : "",
         // reserve() zeros coordinates; only pointer callbacks write them.
-        x: code === 11 || code === 13 ? scratchView.getFloat32(28, true) : 0,
-        y: code === 11 || code === 13 ? scratchView.getFloat32(32, true) : 0,
+        x:
+            code === 11 || code === 13 || (code >= 22 && code <= 24)
+                ? scratchView.getFloat32(28, true)
+                : 0,
+        y:
+            code === 11 || code === 13 || (code >= 22 && code <= 24)
+                ? scratchView.getFloat32(32, true)
+                : 0,
     };
 }
+function clearViewportChanges(elements) {
+    const viewports = viewportChanges;
+    if (!viewports) return;
+    for (const element of elements) viewports.delete(element);
+    if (!viewports.size) viewportChanges = null;
+}
+
 function deliverEvent(event) {
     const code = event.code;
     if (code === 20) {
@@ -223,6 +298,20 @@ function deliverEvent(event) {
         window = session.window;
     if (sessions[session.slot] !== session || window._session !== session)
         return;
+    if (code === 21) {
+        const element = event.element;
+        if (
+            !element.disposed &&
+            window._scene &&
+            window._scene.structure.has(element)
+        )
+            deliverElementEvent(element, "viewportchange", event);
+        return;
+    }
+    if (code >= 15 && code <= 19) {
+        window._scrollInput(event);
+        return;
+    }
     if (code === 1) {
         sessions[session.slot] = null;
         window._session = null;
@@ -234,8 +323,11 @@ function deliverEvent(event) {
         window._syncedShortcuts = false;
         count--;
         window._attached.clear();
+        window._scrollDrag = null;
+        window._scrollFocus = null;
+        clearViewportChanges(window._elements);
     }
-    if ((code >= 4 && code <= 12) || code === 15) {
+    if ((code >= 4 && code <= 12) || code === 25) {
         if (code === 12) {
             const shortcut = window._shortcuts.get(event.value);
             if (shortcut)
@@ -251,10 +343,10 @@ function deliverEvent(event) {
             return;
         const element = target.element,
             s = state(element),
-            stateEvent = code === 5 || code === 6 || code === 15;
+            stateEvent = code === 5 || code === 6 || code === 25;
         if (stateEvent && event.revision && event.revision !== s.revision)
             return;
-        if (code === 15) {
+        if (code === 25) {
             if (
                 !selectionKind(s.kind) ||
                 event.revision !== s.revision ||
@@ -269,19 +361,28 @@ function deliverEvent(event) {
         if (stateEvent) acceptControlState(element, event, s);
         deliverElementEvent(
             element,
-            code === 15 ? "change" : inputTypes[code - 4],
+            code === 25 ? "change" : inputTypes[code - 4],
             event,
             s,
         );
         return;
     }
-    if (code === 13) {
+    if (code === 13 || (code >= 22 && code <= 24)) {
         const target = window._attached.get(event.id);
         if (target && target.epoch === event.epoch && !target.element.disposed)
-            deliverElementEvent(target.element, "pointerup", event);
+            deliverElementEvent(
+                target.element,
+                code === 13
+                    ? "pointerup"
+                    : ["pointermove", "pointerenter", "pointerleave"][
+                          code - 22
+                      ],
+                event,
+            );
         return;
     }
     if (code === 14) {
+        window._scrollDrag = null;
         window._onEvent({ type: "overflow", dropped: event.value });
         return;
     }
@@ -341,6 +442,8 @@ export class Window {
         this._attached = new Map();
         this._shortcuts = new Map();
         this._nextShortcut = 1;
+        this._scrollFocus = null;
+        this._scrollDrag = null;
     }
     get isOpen() {
         return this._session !== null;
@@ -540,20 +643,6 @@ export class Window {
     }
     _renderCandidate(geometryOnly, fresh) {
         if (!this._session) return;
-        const hasSelection = (element) => {
-            if (!element) return false;
-            const s = state(element);
-            return selectionKind(s.kind) || s.children.some(hasSelection);
-        };
-        if (
-            hasSelection(this._root) ||
-            Array.from(this._attached.values()).some((c) =>
-                selectionKind(state(c.element).kind),
-            )
-        ) {
-            fresh = true;
-            geometryOnly = false;
-        }
         // Empty windows need no drawing widget until their first root.
         if (!this._root && !this._hasScene) return;
         serviceScene();
@@ -605,16 +694,14 @@ export class Window {
                           ? 1
                           : s.kind === "toggle"
                             ? 2
-                            : s.kind === "dropdown"
-                              ? 3
-                              : s.kind === "list"
-                                ? 4
-                                : prepareTextviewControl();
-                if (
-                    attached.size >= 128 ||
-                    s.id > 2147483647 ||
-                    s.revision > 2147483647
-                )
+                            : s.kind === "password"
+                              ? 4
+                              : s.kind === "dropdown"
+                                ? 6
+                                : s.kind === "list"
+                                  ? 7
+                                  : prepareTextviewControl();
+                if (i >= 128 || s.id > 2147483647 || s.revision > 2147483647)
                     throw new RangeError("GUI control capacity exceeded");
                 const old = this._attached.get(s.id),
                     epoch = old ? old.epoch : s.epoch + 1;
@@ -661,13 +748,7 @@ export class Window {
                     bounds.y,
                     bounds.width,
                     bounds.height,
-                    selectionKind(s.kind)
-                        ? p.items.findIndex(
-                              (item) => item.id === p.selectedId,
-                          ) + 1
-                        : p.checked
-                          ? 1
-                          : 0,
+                    kind >= 6 ? selectionOrdinal(p) : p.checked ? 1 : 0,
                     p.enabled ? 1 : 0,
                     s.revision,
                     x,
@@ -683,18 +764,58 @@ export class Window {
                         10 + kind,
                         args,
                         p.text,
-                        p.accessibleName || p.text,
-                        selectionKind(s.kind) ? selectionPayload(p) : "",
+                        p.accessibleName ||
+                            (s.kind === "password" ? "" : p.text),
+                        s.kind === "button" ? p.src || "" : "",
                     );
                 else
                     result.controls.push({
                         op: 10 + kind,
                         args,
                         text: p.text,
-                        family: p.accessibleName || p.text,
-                        font: selectionKind(s.kind) ? selectionPayload(p) : "",
+                        family:
+                            p.accessibleName ||
+                            (s.kind === "password" ? "" : p.text),
+                        font:
+                            kind >= 6
+                                ? selectionPayload(p)
+                                : s.kind === "button"
+                                  ? p.src || ""
+                                  : "",
                     });
             }
+        const { pointers, accessibleBounds, viewportCount } = sceneInputBounds(
+            result,
+            sceneClip,
+        );
+        const pointerCount = pointers ? pointers.length : 0;
+        result.pointers = pointerCount ? [] : null;
+        for (let i = 0; i < pointerCount; i++) {
+            const region = pointers[i],
+                s = region.state,
+                old = this._attached.get(s.id),
+                epoch = old ? old.epoch : s.epoch + 1;
+            if (s.id > 2147483647 || epoch > 2147483647)
+                throw new RangeError("GUI pointer generations exhausted");
+            attached.set(s.id, {
+                element: region.element,
+                epoch,
+                props: s.props,
+            });
+            const c = region.clip;
+            result.pointers.push({
+                op: 15,
+                args: [
+                    s.id,
+                    epoch,
+                    c.x,
+                    c.y,
+                    c.width,
+                    c.height,
+                    s.props.dragCapture ? 1 : 0,
+                ],
+            });
+        }
         let candidate =
             result.packet &&
             reflowScenePacket(
@@ -709,11 +830,23 @@ export class Window {
         }
         if (!candidate) candidate = scenePacket(result, this._session);
         const packet = candidate.packet;
+        packet[15] = viewportCount;
         serviceScene();
-        const status = native(packet);
+        const status = native(
+            accessibleScenePacket(
+                packet,
+                accessibleBounds,
+                candidate.scene.textRecords,
+                candidate.scene.structure,
+            ),
+        );
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
-        publishBounds(result);
+        const viewports = publishBounds(result);
+        for (let i = 0; i < pointerCount; i++) {
+            const region = pointers[i];
+            region.state.epoch = attached.get(region.state.id).epoch;
+        }
         if (!prepared)
             for (let i = 0; i < result.controlBounds.length; i++) {
                 const s = result.controlBounds[i].control;
@@ -741,15 +874,13 @@ export class Window {
         this._sceneWidth = this._width;
         this._sceneHeight = this._height;
         this._sceneScaleFactor = this._scaleFactor;
+        this._publishViewports(viewports);
     }
     _renderText(element) {
-        if (
-            Array.from(this._attached.values()).some((c) =>
-                selectionKind(state(c.element).kind),
-            )
-        )
-            return this._render(false, true);
-        if (!this._session) return;
+        if (!this._session) {
+            invalidateLayout(state(element));
+            return;
+        }
         // A resize observation updates dimensions before recording can fail.
         // Retry layout rather than reusing geometry from the older viewport.
         if (
@@ -775,7 +906,22 @@ export class Window {
             return;
         }
         serviceScene();
-        const status = native(candidate.packet);
+        let status;
+        try {
+            status = native(
+                editAccessibleScenePacket(
+                    candidate,
+                    this._scenePacket,
+                    element,
+                    props,
+                ),
+            );
+        } catch (error) {
+            if (!sceneWriterOverflow(error)) throw error;
+            invalidateLayout(state(element));
+            this._render(false, true);
+            return;
+        }
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         this._scene = candidate.scene;
@@ -786,12 +932,6 @@ export class Window {
         this._sceneProps.set(element, props);
     }
     _renderScroll(element) {
-        if (
-            Array.from(this._attached.values()).some((c) =>
-                selectionKind(state(c.element).kind),
-            )
-        )
-            return this._render(false, true);
         if (!this._session) return;
         const props = state(element).props,
             candidate =
@@ -811,22 +951,231 @@ export class Window {
             return;
         }
         serviceScene();
-        const status = native(candidate.packet);
+        let submission;
+        try {
+            submission = accessibleScenePacket(
+                candidate.packet,
+                candidate.scene.bounds,
+                candidate.scene.textRecords,
+                candidate.scene.structure,
+            );
+        } catch (error) {
+            if (!sceneWriterOverflow(error)) throw error;
+            invalidateLayout(state(element));
+            this._render(false, true);
+            return;
+        }
+        const status = native(submission);
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
-        publishBounds(candidate);
+        const viewports = publishBounds(candidate);
         this._scene = candidate.scene;
         this._scenePacket = candidate.packet;
-        this._sceneProps.set(element, props);
+        this._sceneProps.set(element, state(element).props);
+        this._publishViewports(viewports);
+    }
+    _publishViewports(bounds) {
+        if (!bounds) return;
+        for (let i = 0; i < bounds.length; i++) {
+            const b = bounds[i],
+                s = state(b.element),
+                old = s.viewport,
+                next = b.viewport || null;
+            s.viewport = next;
+            if (
+                old === next ||
+                (old &&
+                    next &&
+                    Object.keys(next).every((key) => old[key] === next[key]))
+            )
+                continue;
+            if (next) this._sceneProps.set(b.element, s.props);
+            const listeners = s.listeners?.get("viewportchange");
+            if (listeners && listeners.size) {
+                if (!viewportChanges) viewportChanges = new Map();
+                viewportChanges.set(b.element, {
+                    code: 21,
+                    session: this._session,
+                    element: b.element,
+                    viewport: next,
+                });
+            }
+        }
     }
     _focus(element) {
         this._requireOpen();
         const target = this._attached.get(element.id);
+        if (
+            !target &&
+            state(element).props.scroll &&
+            this._scene &&
+            this._scene.structure.has(element)
+        ) {
+            command(7, this._session);
+            scratch[10] = 0;
+            scratch[11] = 0;
+            call();
+            this._scrollFocus = element;
+            return;
+        }
         if (!target) throw new Error("GUI control is not attached");
         command(7, this._session);
         scratch[10] = element.id;
         scratch[11] = target.epoch;
         call();
+    }
+    _scrollInput(event) {
+        const scene = this._scene;
+        if (!scene) return;
+        const attached = (element) =>
+            element &&
+            !element.disposed &&
+            scene.structure.has(element) &&
+            state(element).props.scroll;
+        const frameFor = (element) =>
+            scene.bounds.find((b) => b.element === element && b.viewport);
+        const inside = (r, x, y) =>
+            r[2] > 0 &&
+            r[3] > 0 &&
+            x >= r[0] &&
+            y >= r[1] &&
+            x < r[0] + r[2] &&
+            y < r[1] + r[3];
+        const hit = () => {
+            let element = null;
+            for (let i = scene.bounds.length - 1; i >= 0; i--) {
+                const b = scene.bounds[i],
+                    c = b.inheritedClip;
+                if (
+                    b.viewport &&
+                    inside([b.x, b.y, b.width, b.height], event.x, event.y) &&
+                    inside([c.x, c.y, c.width, c.height], event.x, event.y)
+                ) {
+                    element = b.element;
+                    break;
+                }
+            }
+            // Ancestor tracks paint after their descendants. Resolve those
+            // overlays last, just as the renderer does, so nested content
+            // cannot steal a press or wheel record on a visible outer track.
+            for (
+                let ancestor = element && state(element).parent;
+                ancestor;
+                ancestor = state(ancestor).parent
+            ) {
+                const b = frameFor(ancestor);
+                if (b && scrollBars(b).some((r) => inside(r, event.x, event.y)))
+                    element = ancestor;
+            }
+            return element;
+        };
+        const move = (element, dx, dy) => {
+            // One owner per gesture record. At an edge, the closest scrolling
+            // ancestor which can move owns the record; residual deltas do not
+            // move another container or a sibling behind the hit target.
+            for (
+                let current = element;
+                current;
+                current = state(current).parent
+            ) {
+                const b = frameFor(current);
+                if (!b) continue;
+                const v = b.viewport,
+                    x = Math.max(0, Math.min(v.maxScrollX, v.scrollX + dx)),
+                    y = Math.max(0, Math.min(v.maxScrollY, v.scrollY + dy));
+                if (x !== v.scrollX || y !== v.scrollY) {
+                    current.scrollTo(x, y);
+                    return;
+                }
+            }
+        };
+        if (event.code === 15) {
+            let dx = event.dx,
+                dy = event.dy;
+            if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+            if (event.modifiers & 1 && dx === 0) {
+                dx = dy;
+                dy = 0;
+            }
+            // GDK_SCROLL_UNIT_WHEEL=0; SURFACE=1 is already logical pixels.
+            const unit = event.value === 1 ? 1 : 48;
+            move(hit(), dx * unit, dy * unit);
+        } else if (event.code === 16) {
+            this._scrollDrag = null;
+            const element = hit();
+            this._scrollFocus = element;
+            if (!element) return;
+            const b = frameFor(element),
+                v = b.viewport,
+                bars = scrollBars(b);
+            for (let axis = 0; axis < 2; axis++) {
+                const track = bars[axis * 2],
+                    thumb = bars[axis * 2 + 1],
+                    coordinate = axis === 0 ? event.x : event.y;
+                if (!inside(track, event.x, event.y)) continue;
+                if (inside(thumb, event.x, event.y))
+                    this._scrollDrag = {
+                        element,
+                        axis,
+                        offset: axis === 0 ? v.scrollX : v.scrollY,
+                        travel: track[axis + 2] - thumb[axis + 2],
+                        maximum: axis === 0 ? v.maxScrollX : v.maxScrollY,
+                    };
+                else {
+                    const distance =
+                        (coordinate < thumb[axis] ? -1 : 1) *
+                        (axis === 0 ? v.viewportWidth : v.viewportHeight) *
+                        0.9;
+                    move(
+                        element,
+                        axis === 0 ? distance : 0,
+                        axis === 1 ? distance : 0,
+                    );
+                }
+                return;
+            }
+        } else if (event.code === 17 || event.code === 18) {
+            const drag = this._scrollDrag;
+            if (event.code === 18) this._scrollDrag = null;
+            if (!drag || !attached(drag.element) || drag.travel <= 0) return;
+            const v = frameFor(drag.element).viewport,
+                delta = drag.axis === 0 ? event.x : event.y,
+                position = Math.max(
+                    0,
+                    Math.min(
+                        drag.maximum,
+                        drag.offset + (delta * drag.maximum) / drag.travel,
+                    ),
+                );
+            drag.element.scrollTo(
+                drag.axis === 0 ? position : v.scrollX,
+                drag.axis === 1 ? position : v.scrollY,
+            );
+        } else if (event.code === 19) {
+            const element = attached(this._scrollFocus)
+                ? this._scrollFocus
+                : (scene.bounds.find((b) => b.viewport) || {}).element;
+            if (!element) return;
+            const v = frameFor(element).viewport,
+                key = event.value;
+            move(
+                element,
+                key === 65361 ? -48 : key === 65363 ? 48 : 0,
+                key === 65362
+                    ? -48
+                    : key === 65364
+                      ? 48
+                      : key === 65365
+                        ? -v.viewportHeight * 0.9
+                        : key === 65366
+                          ? v.viewportHeight * 0.9
+                          : key === 65360
+                            ? -v.scrollY
+                            : key === 65367
+                              ? v.maxScrollY - v.scrollY
+                              : 0,
+            );
+        }
     }
     chooseFolder(options = {}) {
         this._requireOpen();
@@ -932,6 +1281,13 @@ export class Window {
         call();
         return this;
     }
+    hide() {
+        this._requireOpen();
+        command(19, this._session);
+        call();
+        this._scrollDrag = null;
+        return this;
+    }
     resize(width, height) {
         this._requireOpen();
         size(width);
@@ -967,6 +1323,9 @@ export class Window {
         this._sceneProps = null;
         this._syncedShortcuts = false;
         this._attached.clear();
+        this._scrollDrag = null;
+        this._scrollFocus = null;
+        clearViewportChanges(this._elements);
         count--;
         // Keep the enumeration intact for other windows. Identity checks at
         // dispatch reject this session's remaining records after close/reopen.

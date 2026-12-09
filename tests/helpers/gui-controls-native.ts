@@ -24,6 +24,7 @@ export function guiControlProbe(
         inputText?: string;
         copyBytes?: number;
         copySlots?: number;
+        verifyTextPlacement?: boolean;
     } = {},
 ) {
     const program = guiProbe(source, stress, {
@@ -235,6 +236,83 @@ export function guiControlProbe(
         "gtk_widget_set_visible",
     ])
         replace(name, (a) => bump(a, 104));
+    if (options.verifyTextPlacement) {
+        // Give the actual native children and the password's private delegate
+        // distinct identities. GtkFixed may move only widgets it put itself.
+        const password = { rip: "gui.test.placedPassword" },
+            delegate = { rip: "gui.test.placedDelegate" },
+            textview = { rip: "gui.test.placedTextview" },
+            scroller = { rip: "gui.test.placedScroller" };
+        for (const location of [password, delegate, textview, scroller])
+            b.data(location.rip, new Uint8Array(16), ".data");
+        replace("gtk_password_entry_new", (a) => a.lea("rax", password));
+        replace("gtk_editable_get_delegate", (a) => a.lea("rax", delegate));
+        replace("gtk_text_view_new", (a) => a.lea("rax", textview));
+        replace("gtk_scrolled_window_set_child", (a) => {
+            a.lea("rax", textview);
+            a.cmp("rsi", "rax");
+            const done = a.unique("done");
+            a.jcc("ne", done);
+            a.store(scroller, "rdi");
+            a.label(done);
+        });
+        replace("gtk_fixed_put", (a) => a.store({ base: "rsi" }, "rdi"));
+        replace("gtk_widget_set_size_request", (a) => {
+            a.lea("rax", delegate);
+            a.cmp("rdi", "rax");
+            failIf(a, "e");
+            a.lea("rax", textview);
+            a.cmp("rdi", "rax");
+            failIf(a, "e");
+            const multiline = a.unique("multiline"),
+                checked = a.unique("checked"),
+                done = a.unique("done");
+            a.lea("rax", password);
+            a.cmp("rdi", "rax");
+            a.jcc("ne", multiline);
+            a.cmp("rsi", 93);
+            failIf(a, "ne");
+            a.cmp("rdx", 41);
+            failIf(a, "ne");
+            a.jmp(checked);
+            a.label(multiline);
+            a.load("rax", scroller);
+            a.cmp("rdi", "rax");
+            a.jcc("ne", done);
+            a.cmp("rsi", 83);
+            failIf(a, "ne");
+            a.cmp("rdx", 61);
+            failIf(a, "ne");
+            a.label(checked);
+            bump(a, 176);
+            a.label(done);
+        });
+        replace("gtk_fixed_move", (a) => {
+            a.load("rax", { base: "rsi" });
+            a.cmp("rdi", "rax");
+            failIf(a, "ne");
+            const multiline = a.unique("multiline"),
+                checked = a.unique("checked"),
+                done = a.unique("done");
+            a.lea("rax", password);
+            a.cmp("rsi", "rax");
+            a.jcc("ne", multiline);
+            a.cvttsd2si("rax", "xmm0");
+            a.cmp("rax", -13);
+            failIf(a, "ne");
+            a.jmp(checked);
+            a.label(multiline);
+            a.load("rax", scroller);
+            a.cmp("rsi", "rax");
+            a.jcc("ne", done);
+            a.cvttsd2si("rax", "xmm0");
+            a.cmp("rax", -8);
+            failIf(a, "ne");
+            a.label(checked);
+            bump(a, 184);
+            a.label(done);
+        });
+    }
     if (options.controlStrings) {
         const expected = options.controlStrings;
         b.data(
@@ -456,7 +534,7 @@ export function guiControlProbe(
             failIf(a, "e");
             a.label(found);
             a.load("rdi", { base: "r10" });
-            a.cmp("r9", 13);
+            a.cmp("r9", 16);
             a.jcc("e", dropdown);
             a.mov("rdx", "r10");
             a.mov("rsi", 0x6000);
@@ -650,7 +728,7 @@ export function guiControlProbe(
         a.test("rax", "rax");
         a.jcc("e", next);
         a.load("rax", { base: "r10", disp: C.kind });
-        a.cmp("rax", 15);
+        a.cmp("rax", 13);
         a.jcc("e", found);
         a.label(next);
         a.add("r10", C.size);
@@ -766,9 +844,19 @@ export function guiControlProbe(
         a.mov("rax", 1);
         a.store({ base: "rcx", disp: 8 }, "rax");
     });
-    prependFunctionBuiltin(b, "gui.emit", "guiEmit", 2, "rt.globalObject");
+    prependFunctionBuiltin(b, "gui.emit", "guiEmit", 3, "rt.globalObject");
     b.fn("gui.emit.code", 104, (a) => {
         a.store(slot(48), "rcx");
+        // Optional third argument selects the real GDK keyval. In particular,
+        // Space/Tab must propagate; only Return/KP_Enter are consumed by Nona.
+        a.mov("rax", 65293);
+        const defaultKey = a.unique("defaultKey");
+        a.cmp("rdx", 3);
+        a.jcc("b", defaultKey);
+        a.movsd("xmm0", { base: "r8", disp: 40 });
+        a.cvttsd2si("rax", "xmm0");
+        a.label(defaultKey);
+        a.store(slot(80), "rax");
         // Optional window slot lets probes verify independent synthetic records.
         a.mov("rax", 0);
         const firstWindow = a.unique("firstWindow");
@@ -854,7 +942,7 @@ export function guiControlProbe(
         a.cmp("rax", 8);
         a.jcc("ae", pointer);
         a.label(key);
-        a.mov("rsi", 65293);
+        a.load("rsi", slot(80));
         a.mov("rdx", 36);
         a.mov("rcx", 0);
         a.load("r8", slot(64));
@@ -863,7 +951,18 @@ export function guiControlProbe(
         a.cmp("rax", 11);
         a.jcc("e", releaseKey);
         a.call("gui.input.key-pressedCallback");
-        a.cmp("rax", 1);
+        a.load("r10", slot(80));
+        a.mov("r11", 0);
+        const consumed = a.unique("consumed"),
+            checkKey = a.unique("checkKey");
+        a.cmp("r10", 65293);
+        a.jcc("e", consumed);
+        a.cmp("r10", 65421);
+        a.jcc("ne", checkKey);
+        a.label(consumed);
+        a.mov("r11", 1);
+        a.label(checkKey);
+        a.cmp("rax", "r11");
         failIf(a, "ne");
         a.jmp(done);
         a.label(releaseKey);

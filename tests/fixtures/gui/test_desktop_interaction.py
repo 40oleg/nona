@@ -1,0 +1,113 @@
+import unittest
+import runpy
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+import desktop_accessibility as access
+import test_desktop_accessibility as access_tests
+from desktop import physical_keys
+from interaction_receipts import captured_drag, cancelled
+
+
+class InteractionReceipts(unittest.TestCase):
+    def test_scene_extents_require_exact_logical_clip_at_both_scales(self):
+        with patch.dict(sys.modules, {"pyatspi": SimpleNamespace(WINDOW_COORDS=1)}):
+            driver = runpy.run_path(str(Path(__file__).with_name("drive-interaction.py")))
+        origin = dict(x=7, y=31)
+        for scale in [1, 2]:
+            for expected in [[300, 20, 1, 1], [300, 100, 64, 10], [300, 110, 64, 10]]:
+                with self.subTest(scale=scale, clip=expected):
+                    x, y, width, height = expected
+                    bounds = SimpleNamespace(x=x+origin["x"], y=y+origin["y"], width=width, height=height)
+                    component = SimpleNamespace(getExtents=Mock(return_value=bounds))
+                    node = SimpleNamespace(name="Clipped text", queryComponent=lambda: component)
+                    observations = []
+                    check = lambda: driver["scene_extents"](node, expected, origin, scale, observations, "clip")
+                    self.assertTrue(check())
+                    component.getExtents.assert_called_once_with(1)
+                    self.assertEqual(observations[-1]["actual"], expected)
+                    self.assertEqual(observations[-1]["scale"], scale)
+                    for field in ["x", "y", "width", "height"]:
+                        before = getattr(bounds, field)
+                        setattr(bounds, field, before + 1)
+                        self.assertFalse(check(), field + " drift accepted")
+                        setattr(bounds, field, before)
+                    # Reproduce GtkLabel's intrinsic multiline height winning
+                    # over a tiny minimum request, retaining the failing receipt.
+                    bounds.height = 48
+                    self.assertFalse(check())
+                    self.assertEqual(observations[-1]["actual"][3], 48)
+
+    def test_x11_held_drag_converts_point_and_skips_stationary_motion_at_both_scales(self):
+        with patch.dict(sys.modules, {"pyatspi": Mock()}):
+            driver = runpy.run_path(str(Path(__file__).with_name("drive-interaction.py")))
+        pointer = driver["pointer_x11"]
+        for scale in [1, 2]:
+            fixture = access_tests.X11ClickDriver()
+            fixture.setUp()
+            fixture.title = "Nona scene interaction"
+            fixture.geometry.update(WIDTH=str(400*scale),HEIGHT=str(340*scale))
+            fixture.client_geometry = {k:int(v) for k,v in fixture.geometry.items()}
+            fixture.position.update(X=str(80+171*scale),Y=str(60+31*scale))
+            def run(command, **kwargs):
+                kwargs.setdefault("timeout",3)
+                return fixture.command(command, **kwargs)
+            inputs = []
+            with patch.dict(pointer.__globals__,run=run), patch.object(access.time,"monotonic",lambda:fixture.now):
+                frame = SimpleNamespace(x=0,y=0,width=400,height=340)
+                for point,action in [([171,31],"down"),([200,80],"move"),([200,80],"up")]:
+                    pointer("42",point,frame,action,inputs,pid=1234)
+            self.assertEqual([c for c in fixture.commands if c[1] in ["mousedown","mouseup","click"]],
+                             [["xdotool","mousedown","1"],["xdotool","mouseup","1"]])
+            self.assertEqual([c for c in fixture.commands if c[1] == "mousemove"],
+                             [["xdotool","mousemove","--screen","0",str(80+200*scale),str(60+80*scale)]])
+            self.assertEqual([r["device"] for r in inputs],[[171*scale,31*scale],[200*scale,80*scale],[200*scale,80*scale]])
+
+    def test_interaction_wait_dispatches_accessibility_registration_and_removal(self):
+        with patch.dict(sys.modules, {"pyatspi": Mock()}):
+            driver = runpy.run_path(str(Path(__file__).with_name("drive-interaction.py")))
+        # Like AT-SPI registration/removal, completion arrives only when the
+        # GLib context dispatches it. A polling-only driver times out forever.
+        pending = [True]
+        context = SimpleNamespace(pending=lambda: pending[0],
+                                  iteration=lambda _: pending.__setitem__(0, False))
+        glib = SimpleNamespace(MainContext=SimpleNamespace(default=lambda: context))
+        app = SimpleNamespace(poll=lambda: None)
+        with patch.object(access, "GLib", glib):
+            self.assertTrue(driver["observe"](app, lambda: not pending[0], "AT-SPI removal", .01))
+
+    def test_cancellation_shortcuts_use_real_evdev_press_and_release_codes(self):
+        for key,code in [("1",2),("2",3),("3",4),("4",5)]:
+            commands, inputs = [], []
+            run = Mock()
+            physical_keys("wayland",["ctrl",key],run,lambda c: commands.append(c) or "ok",inputs)
+            self.assertEqual(commands,["key 29 1",f"key {code} 1",f"key {code} 0","key 29 0"])
+            run.assert_not_called()
+            self.assertEqual(inputs[0]["transport"],"weston-seat")
+
+    def test_drag_requires_actual_motion_and_release_outside_original_bounds(self):
+        events = [dict(type="pointerdown",seq=1,pid=42,x=220,y=80),
+                  dict(type="pointermove",seq=2,pid=42,x=500,y=150),
+                  dict(type="pointerup",seq=3,pid=42,x=500,y=150)]
+        self.assertEqual(captured_drag(events,0,[500,150])["up"],3)
+        self.assertIsNone(captured_drag(events[:2],0,[500,150]))
+        self.assertIsNone(captured_drag([events[0],events[2]],0,[500,150]))
+        with self.assertRaisesRegex(AssertionError,"outside"):
+            captured_drag(events,0,[220,80])
+        events[1]["pid"] = 43
+        with self.assertRaisesRegex(AssertionError,"foreign"):
+            captured_drag(events,0,[500,150])
+
+    def test_hide_detach_and_close_must_cancel_before_subsequent_input(self):
+        for marker in ["shown","detached","reopened"]:
+            events = [dict(type="pointerdown",seq=1,pid=42),dict(type=marker,seq=2,pid=42)]
+            self.assertEqual(cancelled(events,0,marker)["reason"],marker)
+            for kind in ["pointermove","pointerup"]:
+                with self.assertRaisesRegex(AssertionError,"survived"):
+                    cancelled(events+[dict(type=kind,seq=3,pid=42)],0,marker)
+            with self.assertRaisesRegex(AssertionError,"acquired"):
+                cancelled(events[1:],0,marker)
+
+
+if __name__ == "__main__": unittest.main()

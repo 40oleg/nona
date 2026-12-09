@@ -35,17 +35,13 @@ export const guiSelectionCalls: [string, string, string][] = [
         ["gtk_list_box_select_row", "pp"],
         ["gtk_list_box_insert", "ppp"],
         ["gtk_list_box_remove", "pp"],
-        ["gtk_label_new", "p"],
-        ["gtk_label_set_text", "pp"],
         ["gtk_root_get_focus", "p"],
     ].map(
         ([name, sig]) =>
             ["libgtk-4.so.1", name!, sig!] as [string, string, string],
     ),
     ["libgobject-2.0.so.0", "g_object_ref", "p"],
-    ["libgobject-2.0.so.0", "g_object_new", "pppp"],
     ["libglib-2.0.so.0", "g_strcmp0", "pp"],
-    ["libglib-2.0.so.0", "g_utf8_validate", "ppp"],
 ];
 
 export function guiSelection(b: RuntimeBuilder) {
@@ -74,7 +70,7 @@ function creation(b: RuntimeBuilder) {
         const list = a.unique("list"),
             failed = a.unique("failed"),
             done = a.unique("done");
-        a.cmp("rax", 14);
+        a.cmp("rax", 17);
         a.jcc("e", list);
         call(a, "gtk_menu_button_get_type", []);
         a.lea("rdx", signal("accessible-role"));
@@ -116,7 +112,7 @@ function creation(b: RuntimeBuilder) {
         a.jcc("ne", madeList);
         load(a, 48);
         a.load("r11", f(C.kind));
-        a.cmp("r11", 14);
+        a.cmp("r11", 17);
         a.jcc("e", done);
         a.jmp(failed);
         a.label(madeList);
@@ -128,7 +124,7 @@ function creation(b: RuntimeBuilder) {
         a.load("rax", slot(72));
         a.store(f(C.selectionList), "rax");
         a.load("r11", f(C.kind));
-        a.cmp("r11", 14);
+        a.cmp("r11", 17);
         a.jcc("e", done);
         a.load("rax", slot(64));
         a.store(f(C.popover), "rax");
@@ -226,7 +222,7 @@ function callbacks(b: RuntimeBuilder) {
                 a.jcc("e", same);
                 a.store(f(C.selected), "rax");
                 a.mov("rcx", "r10");
-                a.mov("rdx", 15);
+                a.mov("rdx", 25);
                 a.call("gui.input.reserve");
                 a.test("rax", "rax");
                 a.jcc("e", same);
@@ -278,7 +274,7 @@ function callbacks(b: RuntimeBuilder) {
         const done = a.unique("done"),
             none = a.unique("none"),
             ready = a.unique("ready");
-        a.cmp("rax", 13);
+        a.cmp("rax", 16);
         a.jcc("ne", done);
         a.load("rcx", f(C.widget));
         a.load("rax", f(C.selected));
@@ -506,9 +502,9 @@ function preparation(b: RuntimeBuilder) {
         const done = a.unique("done"),
             fail = a.unique("fail"),
             success = a.unique("success");
-        a.cmp("rax", 13);
+        a.cmp("rax", 16);
         a.jcc("b", success);
-        a.cmp("rax", 14);
+        a.cmp("rax", 17);
         a.jcc("a", success);
         a.load("r11", f(C.revision));
         a.movsd("xmm0", { base: "rdx", disp: 72 });
@@ -823,4 +819,91 @@ function focusControl(b: RuntimeBuilder) {
         a.mov("rax", 0);
         a.store(f(C.programmaticFocus), "rax");
     });
+}
+
+export function connectSelectionSignals(a: Assembler, control: number) {
+    for (const [kind, name, callback] of [
+        [16, "row-activated", "dropdown"],
+        [17, "row-selected", "list"],
+    ] as const) {
+        const skip = a.unique("skipSelection");
+        load(a, control);
+        a.load("rax", f(C.kind));
+        a.cmp("rax", kind);
+        a.jcc("ne", skip);
+        a.load("rcx", f(C.selectionList));
+        a.lea("rdx", { rip: "gui.selection." + name });
+        a.lea("r8", { rip: "gui.selection." + callback + "Callback" });
+        call(a, "g_signal_connect_data", [
+            "rcx",
+            "rdx",
+            "r8",
+            slot(control),
+            0,
+            0,
+        ]);
+        load(a, control);
+        a.store(f(C.selectionSignal), "rax");
+        if (kind === 16) {
+            a.load("rcx", f(C.popover));
+            a.lea("rdx", { rip: "gui.selection.closed" });
+            a.lea("r8", { rip: "gui.selection.closedCallback" });
+            call(a, "g_signal_connect_data", [
+                "rcx",
+                "rdx",
+                "r8",
+                slot(control),
+                0,
+                0,
+            ]);
+            load(a, control);
+            a.store(f(C.closedSignal), "rax");
+        }
+        a.label(skip);
+    }
+}
+
+export function releaseSelectionControl(a: Assembler, control: number) {
+    for (const [source, id] of [
+        [C.selectionList, C.selectionSignal],
+        [C.popover, C.closedSignal],
+    ] as const) {
+        load(a, control);
+        a.load("rdx", f(id));
+        const skip = a.unique("skipSelectionDisconnect");
+        a.test("rdx", "rdx");
+        a.jcc("e", skip);
+        a.load("rcx", f(source));
+        call(a, "g_signal_handler_disconnect", ["rcx", "rdx"]);
+        a.label(skip);
+    }
+    releaseSelectionSnapshot(a, control, C.selection);
+    releaseSelectionSnapshot(a, control, C.pendingSelection);
+}
+
+export function releaseSelectionSnapshot(
+    a: Assembler,
+    control: number,
+    offset: number,
+) {
+    load(a, control);
+    a.load("rcx", f(offset));
+    a.mov("rax", 0);
+    a.store(f(offset), "rax");
+    a.call("gui.selection.release");
+}
+
+export function prepareSelectionControl(
+    a: Assembler,
+    control: number,
+    record: number,
+    packet: number,
+    failed: string,
+) {
+    a.load("rcx", slot(control));
+    a.load("rdx", slot(record));
+    a.load("r8", slot(packet));
+    a.call("gui.selection.prepare");
+    a.test("rax", "rax");
+    a.jcc("ne", failed);
 }

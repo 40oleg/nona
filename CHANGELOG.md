@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- Add window-independent Pango text measurement, width wrapping, ellipsis,
+  text alignment and copied Unicode color spans to `nona:gui`. Share font
+  construction and transactional rendering, remeasure auto-height at resolved
+  widths and invalidate retained LF-based shortcuts for these options and
+  CR/CRLF/Unicode separators, keeping default and styled geometry consistent. Add
+  multilingual samples and focused native/hosted geometry checks
+  ([#696](https://github.com/40oleg/nona/issues/696)).
+- Expose committed passive `nona:gui` text, supported scene roles/names and
+  option selection through AT-SPI, with transactional peer replacement,
+  clipped allocations independent of intrinsic label size or overflowing
+  group/listbox descendants, and removal.
+  Add hosted physical splitter/composite/accessibility checks across
+  X11/Wayland, scales 1/2, both GC modes and live Wayland scaling
+  ([#695](https://github.com/40oleg/nona/issues/695), scene-accessibility step).
+
+- Add optional image-and-label content to native `nona:gui` buttons, with
+  explicit accessible names, GTK focus/pressed feedback and transactional
+  content replacement ([#695](https://github.com/40oleg/nona/issues/695),
+  composite-button step).
+
+- Add opt-in scene pointer events, clipped hit testing, native drag capture and
+  `Window.hide()` to `nona:gui`, preserving transactional scene replacement and
+  native-control overlay precedence
+  ([#695](https://github.com/40oleg/nona/issues/695), pointer-routing step).
+
 - Add accessible `nona:gui` dropdown and visible list controls with stable item
   IDs, scrolling dropdown popups, transactional dependent-option replacement,
   preserved keyboard focus and deferred selection events. Add a runnable dependent-selector example and
@@ -25,6 +50,20 @@
   wrapping, scrolling and lossless Unicode input. Preserve
   single-line entry behavior and provide composition-aware Ctrl+Enter submission
   ([#692](https://github.com/40oleg/nona/issues/692), step 1).
+- Add native `Element("password")` with a private password buffer, mask-only GTK
+  editable text, protected accessibility, native paste/IM/focus/activation and
+  the documented application `text`/`input` API. The hosted Ubuntu 24.04 tests
+  exercise compiled Nona applications in both GC modes for confidentiality,
+  input, updates, clearing, disposal and ordinary-entry regression
+  ([#693](https://github.com/40oleg/nona/issues/693)).
+- Remove setter text bytes, entry text lengths and printable key payloads from
+  fixture-only native input/service diagnostics, retaining identity and queue
+  state for both ordinary and password controls
+  ([#693](https://github.com/40oleg/nona/issues/693)).
+- Add two-axis wheel/touchpad scrolling, draggable overlay scrollbars, focused
+  keyboard scrolling, content clamping and committed viewport notifications to
+  `nona:gui`, with position/end helpers and hosted input acceptance fixtures
+  ([#694](https://github.com/40oleg/nona/issues/694)).
 
 ## v0.37.0 — 2026-12-03
 

@@ -183,13 +183,15 @@ export function guiHelpers(): RuntimeBuilder {
         a.mov("rax", 0);
     });
 
-    b.fn("gui.recordClose", 8, (a) => {
+    b.fn("gui.recordClose", 40, (a) => {
         const done = a.unique("done");
         a.load("rax", { base: "rdx", disp: R.window });
         a.cmp("rax", "rcx");
         a.jcc("ne", done);
         a.mov("rax", 1);
         a.store({ base: "rdx", disp: R.close }, "rax");
+        a.mov("rcx", "rdx");
+        a.call("gui.pointer.clear");
         a.label(done);
         a.mov("rax", 1); // inhibit GTK default destruction; defer to the poller
     });
@@ -378,11 +380,15 @@ export function guiHelpers(): RuntimeBuilder {
             poll = a.unique("poll"),
             destroy = a.unique("destroy"),
             present = a.unique("present"),
+            hide = a.unique("hide"),
             resize = a.unique("resize"),
             scene = a.unique("scene");
         a.jcc("ne", wrongThread);
         a.load("r10", slot(72));
         a.load("rax", { base: "r10" }, 32);
+        const measure = a.unique("measure");
+        a.cmp("rax", 20);
+        a.jcc("e", measure);
         a.cmp("rax", 1);
         a.jcc("e", create);
         a.cmp("rax", 3);
@@ -436,11 +442,17 @@ export function guiHelpers(): RuntimeBuilder {
             [16, text],
             [17, text],
             [18, clipboard],
+            [19, hide],
         ] as const) {
             a.cmp("rax", op);
             a.jcc("e", label);
         }
         a.jmp(invalid);
+        a.label(measure);
+        a.load("rcx", slot(72));
+        a.load("rdx", slot(112));
+        a.call("gui.measureText");
+        a.jmp(done);
         a.label(text);
         a.load("rcx", slot(80));
         a.load("rdx", slot(72));
@@ -499,6 +511,17 @@ export function guiHelpers(): RuntimeBuilder {
         a.call("gui.folder.start");
         a.jmp(done);
         a.label(focus);
+        a.load("rax", { base: "r10", disp: 40 }, 32);
+        const nativeControlFocus = a.unique("nativeControlFocus");
+        a.test("rax", "rax");
+        a.jcc("ne", nativeControlFocus);
+        a.load("r11", slot(80));
+        a.load("rcx", { base: "r11", disp: R.drawingArea });
+        a.test("rcx", "rcx");
+        a.jcc("e", invalid);
+        api(a, "gtk_widget_grab_focus");
+        a.jmp(success);
+        a.label(nativeControlFocus);
         a.load("r11", slot(80));
         a.load("r11", { base: "r11", disp: R.controls });
         a.mov("r9", guiControlSlots);
@@ -518,9 +541,9 @@ export function guiHelpers(): RuntimeBuilder {
         a.jcc("e", invalid);
         a.load("rax", { base: "r11", disp: GuiControl.kind });
         const ordinaryFocus = a.unique("ordinaryFocus");
-        a.cmp("rax", 13);
+        a.cmp("rax", 16);
         a.jcc("b", ordinaryFocus);
-        a.cmp("rax", 14);
+        a.cmp("rax", 17);
         a.jcc("a", ordinaryFocus);
         a.mov("rcx", "r11");
         a.call("gui.selection.focus");
@@ -571,6 +594,10 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("r10", slot(80));
         a.load("rcx", field(R.window));
         api(a, "gtk_window_present");
+        a.jmp(success);
+        a.label(hide);
+        a.load("rcx", slot(80));
+        a.call("gui.pointer.hide");
         a.jmp(success);
         const validSize = (a: Assembler) => {
             a.load("r10", slot(72));

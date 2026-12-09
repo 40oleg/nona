@@ -206,10 +206,12 @@ test("GUI structural reuse discards reservations when a fresh scene fits the act
         guiWrapper +
             `
 globalThis.__nonaIoLoop=()=>{};
-const label=new Element('text',{text:'first',height:1}),fill=new Element('text',{text:'x',height:1});
-const root=new Element('stack',{},[...Array.from({length:42},()=>new Element('text',{text:'ࠀ'.repeat(65535),height:1})),label,fill]);
+// Keep the recording-capacity filler offscreen: visible accessibility text
+// also occupies the bounded submission, independently of draw reservations.
+const label=new Element('text',{text:'first',height:1}),fill=new Element('text',{text:'x',x:-10,width:1,height:1});
+const root=new Element('stack',{},[...Array.from({length:42},()=>new Element('text',{text:'ࠀ'.repeat(65535),x:-10,width:1,height:1})),label,fill]);
 const window=new Window().setRoot(root).open();
-const n=Math.floor((8388608-window._scene.bytes-6000)/3);
+const n=Math.floor((8388608-window._scene.bytes-8200)/3);
 fill.update({text:'ࠀ'.repeat(n)});window._render(false,true);
 label.update({text:'a'.repeat(2000)});
 const previous=window._scenePacket,saved=Buffer.from(previous.buffer).toString('hex');

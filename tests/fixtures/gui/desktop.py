@@ -402,6 +402,8 @@ def launch(args, *, driver_path=None):
     # Unix socket paths have a small fixed limit; use a short checkout-relative
     # path by changing cwd while keeping every artifact inside this checkout.
     selected = lifecycle.contract(args)
+    if getattr(args, "interaction", False):
+        selected = dict(mode="scene-interaction", deadlines_seconds=dict(action=12,ready=90,application=180,outer=255))
     environment = dict(lifecycle.run_environment(args, os.environ), XDG_RUNTIME_DIR=str(runtime), GTK_A11Y="atspi",
                        GTK_IM_MODULE="gtk-im-context-simple", GSK_RENDERER="cairo",
                        LC_ALL="C.UTF-8", NONA_GUI_FOLDER=str(destination), NONA_GUI_ACCEPTANCE="1")
@@ -421,6 +423,15 @@ def launch(args, *, driver_path=None):
                                               ROOT / "site/samples/gui-assets/pixels.png", ROOT / "site/samples/gui-assets/Abel-Regular.ttf"]}
     if selected["mode"] == "forced-canonical":
         metadata["compiler"] = json.loads(Path(args.binary).with_name("compiler.json").read_text())
+    if getattr(args, "interaction", False):
+        assert not (args.lifecycle_diagnostic or args.service_diagnostic or args.allocation_negatives or args.expect_allocation_failure), "interaction has independent acceptance receipts"
+        metadata["compiler"] = json.loads(Path(args.binary).with_name("compiler.json").read_text())
+        metadata["binary_sha256"] = lifecycle.sha256(Path(args.binary))
+        image = metadata["compiler"]["images"]["interaction"]
+        assert image["sha256"] == metadata["binary_sha256"] and image["build"] == "production" and image["allocation_fault"] is None, "interaction must run the bound production image"
+        metadata["interaction_sources"] = {str(p.relative_to(ROOT)): lifecycle.sha256(p) for p in [
+            ROOT / "tests/fixtures/gui/interaction.mjs", ROOT / "tests/fixtures/gui/drive-interaction.py",
+            ROOT / "tests/fixtures/gui/interaction_receipts.py"]}
     if args.lifecycle_diagnostic:
         metadata["source_sha256"] = {str(p.resolve().relative_to(ROOT)): lifecycle.sha256(p) for p in [
             ROOT / "site/samples/gui.linux.mjs", Path(__file__), ROOT / "tests/fixtures/gui/desktop_lifecycle.py",
@@ -456,12 +467,14 @@ def launch(args, *, driver_path=None):
             wait_display(readiness, environment, destination, display, display_number=display_number)
             def drive_once(binary, evidence, fault=None):
                 evidence.mkdir(parents=True, exist_ok=True)
-                driver = ["dbus-run-session", "--", "/usr/bin/python3", driver_path or __file__, "drive",
+                selected_driver = str(Path(__file__).with_name("drive-interaction.py")) if getattr(args, "interaction", False) else driver_path or __file__
+                driver = ["dbus-run-session", "--", "/usr/bin/python3", selected_driver, "drive",
                           "--backend", args.backend, "--scale", str(args.scale), "--binary", str(binary),
                           "--output", str(evidence)]
                 if getattr(args, "selection", False): driver.append("--selection")
                 if fault: driver += ["--expect-allocation-failure", fault]
                 elif args.live_scale: driver.append("--live-scale")
+                if getattr(args, "scroll_acceptance", False): driver.append("--scroll-acceptance")
                 if getattr(args, "service_diagnostic", False): driver.append("--service-diagnostic")
                 if args.lifecycle_diagnostic:
                     driver += ["--lifecycle-diagnostic", "--canonical-output", args.canonical_output]
@@ -510,6 +523,16 @@ def launch(args, *, driver_path=None):
                             if active_error is None: raise cleanup_error
                             active_error.desktop_cleanup_failed = True
             with (x11_window_manager(environment, destination) if args.backend == "x11" else contextlib.nullcontext()) as manager:
+                if getattr(args, "text_layout", False) and not args.expect_allocation_failure:
+                    # Run before the canonical row moves a live Weston output.
+                    # The same owned display/process-group cleanup covers it.
+                    text_output = destination / "text-layout"
+                    text_output.mkdir(exist_ok=True)
+                    with (text_output / "driver.stdout.txt").open("w") as text_out, (text_output / "driver.stderr.txt").open("w") as text_err:
+                        command = ["node", str(ROOT / "tests/fixtures/gui/text-layout-driver.mjs"),
+                                   str(Path(args.binary).with_name("text-layout").resolve()), str(text_output), args.backend, str(args.scale)]
+                        with owned(command, env=environment, stdout=text_out, stderr=text_err) as probe:
+                            assert probe.wait(timeout=100) == 0, "mapped text geometry failed; see artifacts"
                 drive_once(args.binary, destination, args.expect_allocation_failure)
     if args.allocation_negatives:
         # Production must pass completely, then release its display. In the
@@ -864,7 +887,10 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--module", default="work/gui-evidence/weston-input.so")
     parser.add_argument("--live-scale", action="store_true")
+    parser.add_argument("--interaction", action="store_true", help="Synthetic scene interaction/AT-SPI fixture")
     parser.add_argument("--allocation-negatives", action="store_true")
+    parser.add_argument("--text-layout", action="store_true")
+    parser.add_argument("--scroll-acceptance", action="store_true")
     parser.add_argument("--selection", action="store_true")
     parser.add_argument("--service-diagnostic", action="store_true")
     parser.add_argument("--lifecycle-diagnostic", action="store_true")
@@ -897,7 +923,11 @@ def main():
     completed = False
     launch_error = None
     try:
-        (launch if args.mode == "launch" else drive)(args)
+        if args.mode == "drive" and args.scroll_acceptance:
+            from scroll_desktop import drive as drive_scroll
+            drive_scroll(args)
+        else:
+            (launch if args.mode == "launch" else drive)(args)
         completed = True
     except BaseException as error:
         launch_error = repr(error)

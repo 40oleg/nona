@@ -5,6 +5,14 @@
 The shared English [example and exact ELF build command](/examples/gui) is the maintained source for this experimental API. Distribute the local `gui-assets/` directory beside the executable. The sample covers service/log and settings screens while a real child writes stdout. Native acceptance remains open until the hosted artifacts pass.
 The log retains the latest 28 logical lines across partial/coalesced UTF-8 pipe reads; the real child still writes at 10Hz. Font setup is shared within each recording, with assets rechecked on the next update. See the maintained English example for the bounded producer-line contract.
 
+## Pango text layout
+
+[Multilingual text sample](https://github.com/40oleg/nona/blob/main/site/samples/gui-text.linux.mjs): measured long labels, wrapped values and highlighted Unicode text. See the [text layout contract](../../reference/gui-elements#text-measurement-and-layout).
+
+ছবি ও লেবেলসহ বোতামটি Tab ক্রমে একটি স্থান রাখে। নিষ্ক্রিয় লেখা, সমর্থিত ভূমিকা, নাম ও নির্বাচিত অবস্থা AT-SPI-তে দৃশ্যের সঙ্গে প্রকাশিত হয়; বিচ্ছিন্ন উপাদান সুলভতার গাছ থেকে সরে যায়। [উদাহরণ ও সুলভতার চুক্তি](/examples/gui#composite-buttons-and-accessible-scene-text) দেখুন।
+
+Scroll containers support two-axis wheel/touchpad input, draggable scrollbars, focused keyboard scrolling and [viewport notifications](/reference/gui-elements#scroll-geometry-and-viewport-notifications). The shared reference includes a wide-table and append-to-end sample; hosted interaction receipts remain pending.
+
 ## Selection controls
 
 The [dropdown/list API](/reference/gui-elements#dropdown-and-visible-list-selection)

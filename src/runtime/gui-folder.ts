@@ -2,6 +2,22 @@ import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler } from "../backend/machine/context.js";
 import { renderCall as call } from "./gui-render-api.js";
 
+export const guiFolderCalls: [string, string, string][] = [
+    ["libgtk-4.so.1", "gtk_file_dialog_new", ""],
+    ["libgtk-4.so.1", "gtk_file_dialog_set_title", "pp"],
+    ["libgtk-4.so.1", "gtk_file_dialog_set_initial_folder", "pp"],
+    ["libgtk-4.so.1", "gtk_file_dialog_select_folder", "ppppp"],
+    ["libgtk-4.so.1", "gtk_file_dialog_select_folder_finish", "ppp"],
+    ["libglib-2.0.so.0", "g_error_free", "p"],
+    ["libglib-2.0.so.0", "g_error_matches", "ppp"],
+    ["libgtk-4.so.1", "gtk_dialog_error_quark", ""],
+    ["libgio-2.0.so.0", "g_io_error_quark", ""],
+    ["libgio-2.0.so.0", "g_cancellable_new", ""],
+    ["libgio-2.0.so.0", "g_cancellable_cancel", "p"],
+    ["libgio-2.0.so.0", "g_file_new_for_path", "p"],
+    ["libgio-2.0.so.0", "g_file_get_path", "p"],
+];
+
 const mem = (name: string, addend = 0) => ({
     rip: "gui.input." + name,
     addend,

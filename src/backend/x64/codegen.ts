@@ -502,6 +502,8 @@ function generateImage(
                     path === "nona:internal/gui-elements"
                         ? {
                               __nonaGuiFreeze: "rt.Object.freeze.fn",
+                              __nonaGuiHasPangoSeparators:
+                                  "gui.hasPangoSeparators",
                           }
                         : path === "nona:internal/gui-scene"
                           ? {

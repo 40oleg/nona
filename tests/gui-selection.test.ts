@@ -48,7 +48,7 @@ function managed() {
             const e = events.shift();
             p[1] = 0;
             p[2] = e.generation || generation;
-            p[6] = e.code || 15;
+            p[6] = e.code || 25;
             p[9] = e.revision;
             p[10] = e.element.id;
             p[11] = e.epoch || 1;
@@ -267,7 +267,7 @@ for (const kind of ["dropdown", "list"]) {
         w._render(false, true);
         assert.deepEqual(Array.from(w._scenePacket), before);
         const p = w._scenePacket,
-            op = kind === "dropdown" ? 13 : 14;
+            op = kind === "dropdown" ? 16 : 17;
         let found = false;
         for (let i = 0; i < p[10]; i++)
             if (p[160 + i * 32] === op) {
@@ -288,6 +288,41 @@ for (const kind of ["dropdown", "list"]) {
         w.dispose();
     });
 }
+
+test("GUI selection, text controls and scene pointers keep distinct records in a mixed scene", () => {
+    const m = managed(),
+        textview = new m.Element("textview", { height: 60 }),
+        password = new m.Element("password", { height: 36 }),
+        pointer = new m.Element("text", {
+            text: "Pointer target",
+            height: 24,
+            pointerEvents: true,
+        }),
+        dropdown = new m.Element("dropdown", { items: choices, height: 36 }),
+        list = new m.Element("list", { items: choices, height: 100 }),
+        ordinary = [textview, password, pointer],
+        root = new m.Element("column", {}, [...ordinary, dropdown, list]),
+        w = new m.Window({ width: 500, height: 400 }).setRoot(root).open();
+    const opcodes = () => {
+        const packet = w._scenePacket as Uint32Array;
+        return Array.from(
+            { length: packet[10]! },
+            (_, i) => packet[160 + i * 32]!,
+        )
+            .filter((op) => op >= 13)
+            .sort((a, b) => a - b);
+    };
+    assert.deepEqual(opcodes(), [13, 14, 15, 16, 17]);
+    m.fail();
+    assert.throws(() => root.setChildren(ordinary));
+    assert.deepEqual(opcodes(), [13, 14, 15, 16, 17]);
+    m.queue(dropdown, 2);
+    m.drain();
+    assert.equal(dropdown.properties.selectedId, "ветка");
+    root.setChildren(ordinary);
+    assert.deepEqual(opcodes(), [13, 14, 15]);
+    w.dispose();
+});
 
 test("GUI dependent repository/branch replacement preserves only surviving identities", () => {
     const m = managed(),
@@ -338,19 +373,19 @@ let selectionPoller; globalThis.__nonaIoLoop=p=>{selectionPoller=p};
 const c=new Element('list',{items:[{id:'a',label:'A'},{id:'б',label:'Бета'}]});
 const w=new Window().setRoot(c).open();
 const row=globalThis.guiSelectionRow, select=globalThis.guiSelect;
-const first=row(14,0), survivor=row(14,1), props=c.properties, revision=state(c).revision;
-select(14,2);
+const first=row(17,0), survivor=row(17,1), props=c.properties, revision=state(c).revision;
+select(17,2);
 let rejected=false;
 try {c.update({items:[{id:'б',label:'renamed'},{id:'new',label:'New'},{id:'fail',label:'Fail'}]});}
 catch(error) {rejected=true;}
 if(!rejected)throw new Error('expected replacement preparation failure');
 if(c.properties!==props || state(c).revision!==revision)throw new Error('managed rollback changed state');
-if(row(14,0)!==first || row(14,1)!==survivor)throw new Error('rollback changed committed rows');
+if(row(17,0)!==first || row(17,1)!==survivor)throw new Error('rollback changed committed rows');
 if(row(0,3)!==2)throw new Error('rollback leaked staged row references');
 const n=selectionPoller.poll(0); for(let i=0;i<n;i++)selectionPoller.run(i);
 if(c.properties.selectedId!=='б')throw new Error('rollback invalidated a live queued selection');
 c.update({items:[{id:'б',label:'renamed'},{id:'new',label:'New'}]});
-if(row(14,0)!==survivor || c.properties.selectedId!=='б')throw new Error('retry lost surviving identity');
+if(row(17,0)!==survivor || c.properties.selectedId!=='б')throw new Error('retry lost surviving identity');
 c.update({items:[]}); c.update({items:[{id:'a',label:'A'}]});
 if(c.properties.selectedId!==null)throw new Error('population selected an item');
 w.setRoot(null); w.close(); w.open(); w.setRoot(c); w.dispose();
@@ -416,27 +451,27 @@ d.on('change',event=>{
     if(!Object.isFrozen(event) || event.selectedId!==d.properties.selectedId)throw new Error('mutable or stale event snapshot');
     accepted=event;
 });
-const survivor=nativeRow(14,1), option=nativeRow(13,0);
+const survivor=nativeRow(17,1), option=nativeRow(16,0);
 if(!survivor || !option)throw new Error('missing native row');
 c.focus(); if(c.properties.selectedId!==null)throw new Error('focus selected an item');
 const selectionBadPacket=w._scenePacket.slice();
 for(let selectionIndex=0;selectionIndex<selectionBadPacket[10];selectionIndex++){
     const selectionWord=160+selectionIndex*32;
-    if(selectionBadPacket[selectionWord]!==14)continue;
+    if(selectionBadPacket[selectionWord]!==17)continue;
     const selectionRaw=new Uint8Array(selectionBadPacket.buffer);
     const selectionPayloadAt=selectionBadPacket[selectionWord+31];
     selectionRaw[selectionRaw.indexOf(30,selectionPayloadAt)+1]=97;
 }
 if(globalThis.guiNative(selectionBadPacket)>=0)throw new Error('duplicate native payload accepted');
-if(nativeRow(14,1)!==survivor)throw new Error('invalid packet mutated native rows');
-select(14,2); const n=selectionPoller.poll(0); for(let i=0;i<n;i++)selectionPoller.run(i);
+if(nativeRow(17,1)!==survivor)throw new Error('invalid packet mutated native rows');
+select(17,2); const n=selectionPoller.poll(0); for(let i=0;i<n;i++)selectionPoller.run(i);
 console.log(c.properties.selectedId,d.properties.selectedId);
 c.update({items:[{id:'b',label:'Два'},{id:'a',label:'Один'}]});
-if(nativeRow(14,0)!==survivor)throw new Error('row identity changed');
-select(14,2); c.update({items:[{id:'a',label:'Один'}]});
+if(nativeRow(17,0)!==survivor)throw new Error('row identity changed');
+select(17,2); c.update({items:[{id:'a',label:'Один'}]});
 const q=selectionPoller.poll(0); for(let i=0;i<q;i++)selectionPoller.run(i);
 console.log(c.properties.selectedId);
-select(13,1); const r=selectionPoller.poll(0); for(let i=0;i<r;i++)selectionPoller.run(i);
+select(16,1); const r=selectionPoller.poll(0); for(let i=0;i<r;i++)selectionPoller.run(i);
 console.log(d.properties.selectedId);
 d.update({items:[]});
 if(accepted.selectedId!=='я' || d.properties.selectedId!==null)throw new Error('event snapshot changed after replacement');
