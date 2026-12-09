@@ -9,7 +9,9 @@ import {
     canRunGuiProbe,
 } from "./helpers/gui-native.js";
 import {
+    fontWorkCalls,
     guiRenderProgram,
+    instrumentFontWork,
     runGuiRenderWork,
 } from "./helpers/gui-render-native.js";
 
@@ -321,6 +323,36 @@ console.log('table',globalThis.guiNative(raw));
         },
     );
 
+test(
+    "GUI plain drawing suppresses ink when padding consumes the content width",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `${guiWrapper}
+const label=new Element('text',{text:'Wi',width:42,height:64,padding:20});
+const w=new Window({width:64,height:64}).setRoot(label).open();
+const paints=()=>globalThis.guiFontWork(${fontWorkCalls.indexOf("pango_cairo_show_layout")});
+console.log('positive',paints()>0);
+const before=paints();
+for(const width of [40,32]) {
+ label.update({width});
+ console.log('zero',paints()===before);
+}
+label.update({width:42});
+console.log('restored',paints()>before);
+w.dispose();
+`;
+        const run = runGuiProbe(
+            instrumentFontWork(guiProbe(source, false, { render: true })),
+        );
+        assert.equal(run.error, undefined);
+        assert.equal(run.status, 0, run.stderr);
+        assert.equal(
+            run.stdout,
+            "positive true\nzero true\nzero true\nrestored true\n",
+        );
+    },
+);
+
 function geometrySource() {
     return `${guiWrapper}
 const ok=(value,name)=>{if(!value)throw new Error(name);};
@@ -380,6 +412,18 @@ for(const patch of [{text:'x'},{spans:[{start:0,end:9,color:'#fff000'}]},{width:
 }
 label.update({spans:[{start:0,end:2,color:'#0000ffff'},{start:0,end:2,color:'#ff000000'}]});cap(1);ok(edge(4)===0,'transparent overlapping span');
 const zero=measureText('Wi\\nя',{...base,width:0,wrap:'char'});ok(zero.lineCount===2&&zero.logical.width===0&&zero.ink.width===0,'zero width');
+// A nonempty border clip must not let glyphs leak into the padding when
+// padding consumes the content width. A positive-width control catches
+// accidental suppression of all plain text.
+label.update({text:'Wi',height:64,padding:20,wrap:'none',ellipsis:'none',textAlign:'start',color:'#000000',spans:[]});
+for(const width of [42,40,32,42]) {
+ for(const spans of [[],[{start:0,end:2,color:'#000000'}]]) {
+  label.update({width,spans});
+  for(const scale of [1,2]) {
+   cap(scale);ok((edge(4)>0)===(width>40),'padded content width '+width+' scale '+scale+' spans '+spans.length);
+  }
+ }
+}
 w.dispose();cap(0);console.log('text geometry passed');
 `;
 }

@@ -450,6 +450,11 @@ function textRenderer(b: RuntimeBuilder) {
         a.test("rax", "rax");
         a.jcc("e", fail);
         reload(a);
+        // Match shared layout: padding can consume all content width even
+        // while the border-box clip still leaves room for visible glyphs.
+        a.movsd("xmm0", command(2));
+        a.ucomisd("xmm0", constant(0));
+        a.jcc("e", cleanup);
         call(a, "cairo_move_to", [cr, d(command(0)), d(command(1))]);
         reload(a);
         call(a, "cairo_set_source_rgba", [
