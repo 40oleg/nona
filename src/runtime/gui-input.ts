@@ -1467,7 +1467,7 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.load("r11", slot(80));
         a.store({ base: "r10", disp: 104 }, "r11");
     });
-    b.fn("gui.input.commit", 136, (a) => {
+    b.fn("gui.input.commit", 152, (a) => {
         a.store(slot(48), "rcx");
         a.store(slot(56), "rdx");
         a.call("gui.input.retire");
@@ -1526,6 +1526,16 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.store(f(C.muted), "rax");
         a.load("rax", f(C.widget));
         a.store(slot(96), "rax");
+        // GtkFixed owns the inner scroller for a textview and the outer
+        // widget for every other control. Passwords use this field for the
+        // GtkText delegate, which is owned by GtkPasswordEntry.
+        a.load("rdx", f(C.kind));
+        a.cmp("rdx", 13);
+        const directChild = a.unique("directChild");
+        a.jcc("ne", directChild);
+        a.load("rax", f(C.scroller));
+        a.label(directChild);
+        a.store(slot(136), "rax");
         a.load("rax", f(C.wrapper));
         a.store(slot(104), "rax");
         // All strings have been validated and GTK copies them synchronously.
@@ -1634,25 +1644,16 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.movsd("xmm0", { base: "r10", disp: 64 });
         a.cvttsd2si("rdx", "xmm0");
         call(a, "gtk_widget_set_sensitive", [slot(96), "rdx"]);
-        for (const widget of [96, 104]) {
+        for (const widget of [136, 104]) {
             a.load("r10", slot(88));
             for (const [arg, reg] of [
-                [widget === 96 ? 4 : 11, "rdx"],
-                [widget === 96 ? 5 : 12, "r8"],
+                [widget === 136 ? 4 : 11, "rdx"],
+                [widget === 136 ? 5 : 12, "r8"],
             ] as const) {
                 a.movsd("xmm0", { base: "r10", disp: 8 + arg * 8 });
                 a.cvttsd2si(reg, "xmm0");
             }
             a.load("rcx", slot(widget));
-            if (widget === 96) {
-                a.load("r10", slot(80));
-                a.load("rax", f(C.scroller));
-                a.test("rax", "rax");
-                const simple = a.unique("simple");
-                a.jcc("e", simple);
-                a.mov("rcx", "rax");
-                a.label(simple);
-            }
             call(a, "gtk_widget_set_size_request", ["rcx", "rdx", "r8"]);
         }
         a.load("r10", slot(80));
@@ -1701,15 +1702,9 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.storesd(slot(120), "xmm0");
         a.load("r10", slot(80));
         a.load("rcx", f(C.layout));
-        a.load("rdx", f(C.scroller));
-        a.test("rdx", "rdx");
-        const movable = a.unique("movable");
-        a.jcc("ne", movable);
-        a.load("rdx", slot(96));
-        a.label(movable);
         call(a, "gtk_fixed_move", [
             "rcx",
-            "rdx",
+            slot(136),
             { double: slot(112) },
             { double: slot(120) },
         ]);

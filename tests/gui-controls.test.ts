@@ -926,6 +926,27 @@ test("GUI controls redraw leaves an I/O opportunity after a slow synchronous upd
     );
 });
 
+for (const stress of [false, true])
+    test(
+        `GUI textview and password size and move their direct GTK children (GC stress ${stress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const source = `${guiWrapper}
+const view=new Element('textview',{x:-8,y:-4,width:83,height:61});
+const password=new Element('password',{x:-13,y:66,width:93,height:41,text:'secret'});
+const root=new Element('stack',{width:100,height:120,clip:true},[view,password]);
+const w=new Window({width:100,height:120}).setRoot(root).open();
+console.log('placement',globalThis.guiControlStat(176),globalThis.guiControlStat(184));
+w.dispose();`;
+            const result = runGuiProbe(
+                guiControlProbe(source, stress, { verifyTextPlacement: true }),
+            );
+            assert.equal(result.error, undefined);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            assert.equal(result.stdout, "placement 2 2\n");
+        },
+    );
+
 test("GUI controls deliver copied Unicode state before listeners and invalidate detached events", () => {
     const m = managed(),
         e = new m.Element("entry", {

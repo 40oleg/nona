@@ -327,7 +327,7 @@ decoration extents; retained `Element.bounds` uses content coordinates. Device
 fixture conversion multiplies logical bounds by the measured integer scale.
 
 `window.inspectControl(element)` requires an open window and an attached native
-button, entry, password or toggle. It returns copied `id`, `epoch`, `border`, `viewport`
+button, entry, textview, password or toggle. It returns copied `id`, `epoch`, `border`, `viewport`
 and `contentOrigin` fields. Both rectangles have `{x, y, width, height}` in the
 real `GtkWindow`'s logical coordinate system. Native command 13 validates the
 window slot/session and element ID/epoch, requires mapped widgets in that root,
