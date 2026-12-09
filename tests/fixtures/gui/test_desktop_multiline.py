@@ -147,6 +147,49 @@ class MultilineReceipts(unittest.TestCase):
 
 
 class MultilineGeometry(unittest.TestCase):
+    def test_peer_keyboard_focus_is_observed_before_clipboard_shortcuts(self):
+        driver = Driver.__new__(Driver)
+        driver.app, driver.peer = SimpleNamespace(pid=101), SimpleNamespace(pid=102)
+        driver.expected = {"Clipboard peer": ""}
+        calls = []
+        driver.key = lambda *keys, **kwargs: calls.append(("key", keys, kwargs))
+        driver.activate = lambda *args: calls.append(("activate", args))
+        driver.pointer = lambda *args: self.fail("an offscreen peer cannot be focused by clicking")
+        def state(name):
+            calls.append(("state", name, driver.expected[name]))
+            return dict(focused=True, actual=driver.expected[name])
+        driver.state = state
+        result = driver.copy_to_peer("Привет 🐈")
+        self.assertEqual(result, dict(focused=True, actual="Привет 🐈"))
+        self.assertEqual(calls, [
+            ("key", ("ctrl", "c"), {}),
+            ("activate", (102, "Nona clipboard peer")),
+            ("state", "Clipboard peer", ""),
+            ("key", ("ctrl", "a"), dict(peer=True)),
+            ("key", ("ctrl", "v"), dict(peer=True)),
+            ("state", "Clipboard peer", "Привет 🐈"),
+            ("activate", (101, "Nona desktop acceptance")),
+        ])
+
+    def test_paste_commits_with_native_caret_before_newline_input(self):
+        driver = Driver.__new__(Driver)
+        driver.expected = {"Question": ""}
+        calls = []
+        driver.events = lambda: [dict(seq=12)]
+        driver.paste = lambda value: calls.append(("paste", value))
+        driver.event = lambda *args, **kwargs: calls.append(("event", args, kwargs))
+        def state(name, **kwargs):
+            self.assertEqual(driver.expected[name], "Привет 🐈")
+            calls.append(("state", name, kwargs))
+            return dict(actual=driver.expected[name])
+        driver.state = state
+        driver.paste_question("Привет 🐈")
+        self.assertEqual(calls, [
+            ("paste", "Привет 🐈"),
+            ("event", ("input", 12), dict(name="Question", text="Привет 🐈")),
+            ("state", "Question", dict(caret=len("Привет 🐈"), selections=[])),
+        ])
+
     def test_control_points_use_logical_bounds_on_wayland_and_device_pixels_on_x11(self):
         for backend in ["x11", "wayland"]:
             for scale in [1, 2]:
@@ -157,6 +200,8 @@ class MultilineGeometry(unittest.TestCase):
                     # Only Component geometry exists on this baseline node.
                     node = SimpleNamespace(owned_pid=101, getExtents=lambda _: SimpleNamespace(x=0, y=0, width=760, height=690))
                     driver.node, driver.activate = lambda *args: node, lambda *args: "owned-window"
+                    focused = []
+                    driver.state = lambda name: focused.append((name, len(driver.inputs)))
                     commands = []
                     with patch("multiline_desktop.a11y.component_receipt", return_value=dict(window_bounds=[10, 20, 700, 140])), \
                          patch("multiline_desktop.a11y.validate_input"), \
@@ -164,6 +209,7 @@ class MultilineGeometry(unittest.TestCase):
                          patch("multiline_desktop.shared.run", return_value=SimpleNamespace(stdout="WIDTH=%d\nHEIGHT=%d\n" % (760*scale, 690*scale))), \
                          patch("multiline_desktop.a11y.x11_click") as click:
                         record = driver.pointer("Question", point=(20, 52))
+                        self.assertEqual(focused, [("Question", 1)])
                         self.assertEqual(record["control_point"], [20, 52])
                         if backend == "wayland":
                             self.assertEqual(record["window_logical_point"], [30, 72])

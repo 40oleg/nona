@@ -54,7 +54,8 @@ const numeric = [
 const strings = ["text", "fontFamily", "font", "src"];
 // Copy validated immutable defaults in native object-spread code rather than
 // rebuilding this many-field literal at every element's forced-GC safepoints.
-const defaultProperties = Object.freeze({
+// The private own-data bag uses the same native freeze leaf as publication.
+const defaultProperties = freezeProperties({
     x: 0,
     y: 0,
     minWidth: 0,
@@ -192,11 +193,14 @@ function properties(kind, input, previous, keys) {
         throw new TypeError("Expected GUI properties");
     const out = previous
         ? { ...previous }
-        : { ...defaultProperties, role: controlRoles[kind] || "" };
-    if (!previous && kind === "textview") {
-        out.editable = true;
-        out.wrap = true;
-    }
+        : kind === "textview"
+          ? {
+                ...defaultProperties,
+                role: "textbox",
+                editable: true,
+                wrap: true,
+            }
+          : { ...defaultProperties, role: controlRoles[kind] || "" };
     // A text-only patch cannot change the already validated sizing fields.
     // Copy before reading text: its getter can publish the old snapshot or
     // reenter rendering. Never mutate that object, even on native failure.
@@ -232,7 +236,10 @@ function properties(kind, input, previous, keys) {
                 throw new TypeError("Text properties require a text element");
             if (key === "src" && kind !== "image")
                 throw new TypeError("src requires an image element");
-            out[key] = string(value);
+            out[key] =
+                kind === "textview" && key === "text"
+                    ? unicodeText(value)
+                    : string(value);
             if ((key === "font" || key === "src") && !value)
                 throw new TypeError("Empty GUI asset path");
         } else if (key === "accessibleName" || key === "role") {
@@ -249,12 +256,6 @@ function properties(kind, input, previous, keys) {
                 typeof value !== "boolean"
             )
                 throw new TypeError("Invalid GUI control state");
-            out[key] = value;
-        } else if (key === "editable" || key === "wrap") {
-            if (kind !== "textview" || typeof value !== "boolean")
-                throw new TypeError(
-                    "editable and wrap require a textview boolean",
-                );
             out[key] = value;
         } else if (["color", "background", "borderColor"].includes(key))
             out[key] = color(value);
@@ -304,6 +305,12 @@ function properties(kind, input, previous, keys) {
             if (kind !== "drawing")
                 throw new TypeError("commands requires a drawing element");
             out[key] = drawing(value);
+        } else if (key === "editable" || key === "wrap") {
+            if (kind !== "textview" || typeof value !== "boolean")
+                throw new TypeError(
+                    "editable and wrap require a textview boolean",
+                );
+            out[key] = value;
         } else throw new TypeError("Unknown GUI property: " + key);
     }
     if (
@@ -315,8 +322,6 @@ function properties(kind, input, previous, keys) {
         throw new RangeError("Inconsistent GUI sizing constraints");
     if (kind === "entry" && Array.from(out.text).length > 1024)
         throw new RangeError("GUI entry text exceeds 1024 Unicode characters");
-    if (kind === "textview" && (!previous || out.text !== previous.text))
-        unicodeText(out.text);
     // Constructor state and updated text stay private until the properties
     // getter publishes them. Avoid walking every field of unobserved snapshots.
     // Padding and copied drawing commands are already frozen independently.

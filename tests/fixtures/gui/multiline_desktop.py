@@ -168,6 +168,7 @@ class Driver:
             point = a11y.x11_point(bounds, frame_bounds, SimpleNamespace(width=int(geometry["WIDTH"]), height=int(geometry["HEIGHT"])))
             record.update(point=point, geometry=geometry, root=a11y.x11_click(wid, point, geometry, shared.run, pid=pid, title=title))
         self.inputs.append(record)
+        if role == "text": self.state(name)
         return record
 
     def key(self, *names, peer=False):
@@ -195,9 +196,24 @@ class Driver:
         self.clipboard(value)
         self.key("ctrl", "v")
 
+    def paste_question(self, value):
+        # GTK clipboard reads are asynchronous. A following Return must wait
+        # for both the application's input event and the native insertion mark.
+        after = self.events()[-1]["seq"]
+        self.paste(value)
+        self.expected["Question"] = value
+        self.event("input", after, name="Question", text=value)
+        return self.state("Question", caret=len(value), selections=[])
+
+    def focus_peer(self):
+        # A separately mapped peer may be outside the compositor output. Switch
+        # keyboard focus directly; a clamped pointer click can refocus Nona.
+        self.activate(self.peer.pid, PEER_TITLE)
+        self.state("Clipboard peer")
+
     def copy_to_peer(self, value):
         self.key("ctrl", "c")
-        self.pointer("Clipboard peer")
+        self.focus_peer()
         self.key("ctrl", "a", peer=True)
         self.key("ctrl", "v", peer=True)
         self.expected["Clipboard peer"] = value
@@ -262,10 +278,7 @@ class Driver:
         with self.case("paste-8000") as receipt:
             text = payload()
             assert utf16_length(text) == 8000
-            self.paste(text)
-            self.expected["Question"] = text
-            self.event("input", name="Question", text=text)
-            receipt["utf16_units"] = utf16_length(self.state("Question")["actual"])
+            receipt["utf16_units"] = utf16_length(self.paste_question(text)["actual"])
         peer_ready = next(e for e in json_lines(self.peer_path) if e["type"] == "ready")
         self.capabilities = text_capabilities(self.nodes["Question"], peer_ready["gtk"], self.atspi.WINDOW_COORDS)
         with self.case("navigation") as receipt:
@@ -316,7 +329,7 @@ class Driver:
         self.expected["Question"] = ""
         self.state("Question", caret=0, selections=[])
         with self.case("newline"):
-            self.paste("Привет 🐈")
+            self.paste_question("Привет 🐈")
             self.key("Return")
             self.expected["Question"] = "Привет 🐈\n"
             self.event("input", name="Question", text=self.expected["Question"])
@@ -367,7 +380,7 @@ class Driver:
         with self.case("clipboard") as receipt:
             self.pointer("Copy URL", "push button")
             self.event("clipboard", text=URL)
-            self.pointer("Clipboard peer")
+            self.focus_peer()
             self.key("ctrl", "a", peer=True); self.key("ctrl", "v", peer=True)
             self.expected["Clipboard peer"] = URL
             receipt["external"] = self.state("Clipboard peer")
