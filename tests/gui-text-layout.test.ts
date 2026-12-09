@@ -44,7 +44,7 @@ function managed(dynamic = false) {
                         width = p[2]!,
                         wrap = (p[11]! & 6) !== 0;
                     const count = text
-                        .split("\n")
+                        .split(/\r\n|[\n\r\u2028\u2029]/)
                         .reduce(
                             (n, line) =>
                                 n +
@@ -245,6 +245,60 @@ test("GUI wrapped auto-height follows row fills, resize, text and scroll edits",
     w.dispose();
 });
 
+test("GUI default paragraph sizing survives text edits, resize and color spans", () => {
+    const m = managed(true);
+    const cases: [string, number][] = [
+        ["A\rB", 2],
+        ["A\r\nB", 2],
+        ["A\u2028B", 2],
+        ["A\u2029B", 2],
+        ["\r", 2],
+        ["я\r\n\r\n🦊\u2029", 4],
+    ];
+    for (const [text, lines] of cases) {
+        const label = new m.Element("text", { text, lineHeight: 40 }),
+            next = new m.Element("button", { text: "next" }),
+            root = new m.Element("column", {}, [label, next]),
+            w = new m.Window({ width: 300, height: 300 }).setRoot(root).open();
+        const check = () => {
+            assert.equal(label.bounds.height, lines * 40);
+            assert.equal(next.bounds.y, lines * 40);
+            const packet = w._scenePacket,
+                raw = new Uint8Array(packet.buffer);
+            let textRecords = 0;
+            for (let i = 0; i < packet[10]; i++) {
+                const at = 640 + i * 128;
+                if (packet[at / 4] !== 6) continue;
+                textRecords++;
+                const start = packet[at / 4 + 1],
+                    values = new Float64Array(packet.buffer, at + 8, 14);
+                assert.ok(values[11]! & 1, "draw uses the shared layout");
+                assert.equal(
+                    new TextDecoder().decode(
+                        raw.subarray(start, raw.indexOf(0, start)),
+                    ),
+                    text,
+                    "Pango receives the complete paragraph separators",
+                );
+            }
+            assert.equal(textRecords, 1);
+        };
+        check();
+        label.update({ text: "plain" });
+        assert.equal(label.bounds.height, 40);
+        label.update({ text });
+        check();
+        w._width = 260;
+        w._render(true);
+        check();
+        label.update({ spans: [{ start: 0, end: 1, color: "#ff0000" }] });
+        check();
+        label.update({ spans: [] });
+        check();
+        w.dispose();
+    }
+});
+
 for (const gcStress of [false, true])
     test(
         `GUI native text measurement validates borrowed storage without GTK initialization (GC stress ${gcStress})`,
@@ -280,9 +334,10 @@ const label=new Element('text',{...base,text:'Wi я é',width:'fill'});
 const root=new Element('column',{align:'stretch'},[label]);
 const w=new Window({width:64,height:64}).setRoot(root).open();
 const edge=globalThis.guiInkEdge, cap=globalThis.guiCapture;
-function compare(text,options) {
- label.update({text,wrap:'none',ellipsis:'none',...options});
+function compare(text,options,lines) {
+ label.update({text,wrap:'none',ellipsis:'none',textAlign:'start',spans:[],...options});
  const p=measureText(text,{...base,width:label.bounds.width,...options});
+ if(lines!==undefined)ok(p.lineCount===lines,'paragraph line count');
  ok(label.bounds.height===p.lineCount*20,'auto height');
  for(const scale of [1,2]) {
   cap(scale);const observed=[edge(0),edge(1),edge(2),edge(3)];
@@ -298,6 +353,21 @@ for(const width of [56,32]) {
   compare('Wi я é',options);
  }
  compare('Wi\\nя\\n',{textAlign:'center'});
+ for(const [text,lines] of [['Wi\\rя\\r',3],['Wi\\r\\nя\\r\\n',3],['Wi\\u2029я\\u2029',3],['Wi\\u2028я',2]]) {
+  // Return to the LF-only path first so text-only edits must invalidate it.
+  label.update({text:'plain',wrap:'none',ellipsis:'none',textAlign:'start',spans:[]});
+  label.update({text});
+  ok(label.bounds.height===lines*20,'paragraph text-only edit');
+  compare(text,{},lines);
+  const before=JSON.stringify(label.bounds);
+  cap(1);const plain=globalThis.guiFingerprint();
+  compare(text,{spans:[{start:0,end:1,color:'#000000'}]},lines);
+  cap(1);ok(globalThis.guiFingerprint()===plain&&JSON.stringify(label.bounds)===before,'span preserves paragraph geometry');
+ }
+ compare('\\r',{},2);
+ compare('\\u2029',{},2);
+ compare('Wi\\r\\rя',{},3);
+ compare('Wi\\u2028\\u2028я',{},3);
  compare('A🦊é',{textAlign:'start'});
  for(const ellipsis of ['start','middle','end'])compare('A very long Привет 🦊 é',{ellipsis});
 }

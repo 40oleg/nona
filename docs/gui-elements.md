@@ -476,8 +476,8 @@ Rows flow left to right, columns top to bottom. Stacks paint children in array
 order and position them with alignment plus offsets. Container auto dimensions
 use the sum (flow axis) or maximum (cross axis) of child extents, plus gaps and
 padding. Auto text width uses available width; height uses visual line count at
-the resolved content width times `lineHeight`, plus padding (plain defaults
-retain LF counting). Auto images/drawings have zero intrinsic
+the resolved content width times `lineHeight`, plus padding (LF-only default
+text retains LF counting). Auto images/drawings have zero intrinsic
 content size: specify dimensions. The root fills the observed window unless
 given numeric dimensions, then clamps to constraints.
 
@@ -538,18 +538,23 @@ Pango foreground/alpha attributes preserve one shaped layout rather than
 shaping colored substrings separately. A text-only edit revalidates retained
 spans before its early return; update spans and text together when needed.
 
-Empty text is one visual line. Explicit LF, consecutive LF and a trailing LF
-retain empty lines. Pango also recognizes its paragraph separators. Every
-visual line's logical top is placed at `i * lineHeight`, with the font's
+Empty text is one visual line. LF, CR, CRLF and Unicode paragraph separator
+U+2029 delimit paragraphs; CRLF is one break. Consecutive and trailing paragraph
+delimiters retain empty lines. Unicode line separator U+2028 breaks visual lines
+within a paragraph using Pango's line behavior. These rules apply to both
+default and styled text. Every visual line's logical top is placed at
+`i * lineHeight`, with the font's
 baseline offset within that line; glyphs can overlap if lineHeight is small.
-For exact plain-text compatibility, default drawing retains its existing
-LF-separated commands and placements.
+Default text containing only LF separators retains its separate single-line
+commands. Text containing CR, U+2028 or U+2029 uses the shared Pango layout for
+measurement and drawing, so adding a color span preserves its geometry.
 
-For trees with wrapping, ellipsis, non-default text alignment or spans, the
-wrapper measures auto-height at the resolved horizontal allocation, including
-row fill widths, padding and stretch. Resize, text edits, scroll edits and
-cached subtrees fall back to full layout/serialization: the older independent
-axis, LF-count and packet-relocation proofs apply only to default plain text.
+For trees with wrapping, ellipsis, non-default text alignment, spans or those
+additional separators, the wrapper measures auto-height at the resolved
+horizontal allocation, including row fill widths, padding and stretch. Resize,
+text edits, scroll edits and cached subtrees fall back to full
+layout/serialization: the older independent axis, LF-count and packet-relocation
+proofs apply only to LF-only default text.
 No font environment survives a measurement or recording, so file isolation and
 asset revalidation remain in force. Measurement borrows a checked packet of at
 most 1 MiB synchronously; native validation checks lengths, offsets, span counts

@@ -126,11 +126,16 @@ function color(value) {
     return value;
 }
 export function textLayoutOptions(p) {
+    // LF-only text can use separate single-line records. Other Pango line and
+    // paragraph separators need the shared layout's sizing and line placement.
     return (
         p.wrap !== "none" ||
         p.ellipsis !== "none" ||
         p.textAlign !== "start" ||
-        p.spans.length !== 0
+        p.spans.length !== 0 ||
+        p.text.includes("\r") ||
+        p.text.includes("\u2028") ||
+        p.text.includes("\u2029")
     );
 }
 function validateSpans(text, spans) {
