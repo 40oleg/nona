@@ -63,7 +63,7 @@ function hits(packet: Uint32Array) {
         Math.floor(packet.byteLength / 8),
     );
     for (let i = 0; i < packet[10]!; i++)
-        if (packet[160 + i * 32] === 13)
+        if (packet[160 + i * 32] === 15)
             out.push(Array.from(scalars.slice(81 + i * 16, 88 + i * 16)));
     return out;
 }
@@ -229,11 +229,11 @@ let failed=false;try{root.update({scrollY:15});}catch(e){failed=true;}
 check(failed&&root.properties.scrollY===0,'recording rollback');
 check(guiPointerState(${P.capture})===item.id,'recording keeps capture');
 check(guiPointer(1,-12,80,0,256),'outside window capture');drain();
-root.update({scrollY:15});check(guiPointerState(${P.capture})===item.id,'scroll keeps capture');
+root.update({scrollY:15});check(root.properties.scrollY===10,'clamped scroll');check(guiPointerState(${P.capture})===item.id,'scroll keeps capture');
 guiPointer(3,-12,80,1,0);drain();
-check(!guiPointer(1,5,15,0,0),'scroll bottom edge');check(guiPointer(1,5,14,0,0),'scrolled hit');drain();
+check(!guiPointer(1,5,20,0,0),'scroll bottom edge');check(guiPointer(1,5,19,0,0),'scrolled hit');drain();
 const live=guiPointerState(${P.table});let hit=0;
-for(let i=0;i<w._scenePacket[10];i++)if(w._scenePacket[160+i*32]===13)hit=640+i*128;
+for(let i=0;i<w._scenePacket[10];i++)if(w._scenePacket[160+i*32]===15)hit=640+i*128;
 let rejected=0;
 for(const pair of [[0,0],[1,0],[0,1.5],[4,-1],[5,Infinity],[6,2]]){
  const p=new Uint32Array(w._scenePacket);p[12]=0;new DataView(p.buffer).setFloat64(hit+8+pair[0]*8,pair[1],true);
@@ -265,13 +265,19 @@ test("pointer scrolling, resize and retained text edits match fresh clipped regi
     const root = new m.Element(
         "column",
         { width: "fill", height: "fill", scroll: true },
-        [a],
+        [a, new m.Element("text", { text: "More content", height: 40 })],
     );
     const w = new m.Window({ width: 30, height: 20 }).setRoot(root).open();
     assert.deepEqual(hits(m.packets.at(-1)!), [[a.id, 1, 0, 0, 30, 20, 0]]);
     a.update({ text: "two\nthree" });
     assert.deepEqual(hits(m.packets.at(-1)!), [[a.id, 1, 0, 0, 30, 20, 0]]);
     root.update({ scrollX: 5.25, scrollY: 12.5 });
+    assert.equal(
+        w._scenePacket[12],
+        0,
+        "refresh pointer regions with full layout",
+    );
+    assert.equal(root.properties.scrollY, 12.5);
     assert.deepEqual(hits(m.packets.at(-1)!), [[a.id, 1, 0, 0, 30, 17.5, 0]]);
     m.deliverEvent({ session: w._session, code: 2, width: 16, height: 14 });
     assert.deepEqual(hits(m.packets.at(-1)!), [[a.id, 1, 0, 0, 16, 14, 0]]);
@@ -331,11 +337,11 @@ test("scene pointer events own logical fields and reject stale/reentrant detach 
         w = new m.Window().setRoot(root).open();
     const events: any[] = [];
     for (const [code, type] of [
-        [17, "pointerenter"],
+        [23, "pointerenter"],
         [11, "pointerdown"],
-        [16, "pointermove"],
+        [22, "pointermove"],
         [13, "pointerup"],
-        [18, "pointerleave"],
+        [24, "pointerleave"],
     ] as const) {
         a.on(type, (event: any) => events.push(event));
         m.deliverEvent({
@@ -366,7 +372,7 @@ test("scene pointer events own logical fields and reject stale/reentrant detach 
             ["pointerleave", true, -3.5, 90.25, 0, 5],
         ],
     );
-    const stale = { session: w._session, code: 16, id: a.id, epoch: 1 };
+    const stale = { session: w._session, code: 22, id: a.id, epoch: 1 };
     root.setChildren([]);
     root.setChildren([a]);
     m.deliverEvent(stale);

@@ -6,3 +6,15 @@ The shared English [example and exact ELF build command](/examples/gui) is the m
 The log retains the latest 28 logical lines across partial/coalesced UTF-8 pipe reads; the real child still writes at 10Hz. Font setup is shared within each recording, with assets rechecked on the next update. See the maintained English example for the bounded producer-line contract.
 
 O botão com imagem e rótulo mantém uma única parada de Tab. O texto passivo, os papéis suportados, os nomes e a seleção são expostos pelo AT-SPI e publicados com a cena; elementos removidos desaparecem da árvore. Veja o [exemplo e contrato de acessibilidade](/examples/gui#composite-buttons-and-accessible-scene-text).
+
+Scroll containers support two-axis wheel/touchpad input, draggable scrollbars, focused keyboard scrolling and [viewport notifications](/reference/gui-elements#scroll-geometry-and-viewport-notifications). The shared reference includes a wide-table and append-to-end sample; hosted interaction receipts remain pending.
+
+## Multiline input and selectable output
+
+The maintained English [multiline example and build command](/examples/gui#multiline-input-and-selectable-output)
+cover editable JSON/questions, read-only selectable logs/SQL/diffs/cell values,
+Ctrl+Enter submission, batched append/head trimming, explicit followEnd and
+Unicode clipboard writing. The sample is `site/samples/gui-multiline.linux.mjs`;
+it needs no external assets or Python child. See the shared [API contract](/reference/gui-elements#multiline-textview)
+and [X11/Wayland acceptance protocol](/reference/gui#multiline-desktop-acceptance-692).
+Hosted acceptance for the final revision remains pending.

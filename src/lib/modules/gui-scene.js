@@ -1,4 +1,4 @@
-import { state, sceneRole } from "nona:internal/gui-elements";
+import { state, sceneRole, scrollBars } from "nona:internal/gui-elements";
 // This packet is borrowed only while the runtime builds a Cairo recording.
 // Cairo owns all paths, glyphs and image references after the synchronous call.
 const sceneEncoder = new TextEncoder();
@@ -789,7 +789,16 @@ export function reflowScenePacket(result, retained, previous, session) {
             prior = c.previousProps,
             word = 160 + (result.drawCount + i) * 32,
             at = 1 + (result.drawCount + i) * 16,
-            op = s.kind === "button" ? 10 : s.kind === "entry" ? 11 : 12;
+            op =
+                s.kind === "button"
+                    ? 10
+                    : s.kind === "entry"
+                      ? 11
+                      : s.kind === "toggle"
+                        ? 12
+                        : s.kind === "textview"
+                          ? 13
+                          : 14;
         if (
             !prior ||
             previous[word] !== op ||
@@ -805,7 +814,8 @@ export function reflowScenePacket(result, retained, previous, session) {
                             ? p.src || ""
                             : ""
                         : j
-                          ? p.accessibleName || p.text
+                          ? p.accessibleName ||
+                            (s.kind === "password" ? "" : p.text)
                           : p.text,
                 before =
                     j === 2
@@ -813,7 +823,8 @@ export function reflowScenePacket(result, retained, previous, session) {
                             ? prior.src || ""
                             : ""
                         : j
-                          ? prior.accessibleName || prior.text
+                          ? prior.accessibleName ||
+                            (s.kind === "password" ? "" : prior.text)
                           : prior.text;
             if (value === before) continue;
             const field = word + (j === 2 ? 31 : j ? 30 : 1);
@@ -872,6 +883,8 @@ export function reflowScenePacket(result, retained, previous, session) {
             0,
             Math.min(c.y + c.height, clip.y + clip.height) - y,
         );
+        scalars[at + 13] =
+            s.kind === "textview" ? (p.editable ? 1 : 0) + (p.wrap ? 2 : 0) : 0;
     }
     if (bytes > 8388608) return null;
     if (bytes > packet.byteLength) {
@@ -935,18 +948,29 @@ export function scrollScenePacket(result, previous, element, props) {
     if (result.pointerCount) return null;
     const region = result.scrollRecords.get(element);
     if (!region) return null;
+    const oldViewport = region.frame.viewport,
+        scrollX = Math.min(props.scrollX, oldViewport.maxScrollX),
+        scrollY = Math.min(props.scrollY, oldViewport.maxScrollY),
+        viewport = {
+            ...oldViewport,
+            x: oldViewport.x - oldViewport.scrollX + scrollX,
+            y: oldViewport.y - oldViewport.scrollY + scrollY,
+            scrollX,
+            scrollY,
+        },
+        container = { ...region.frame, viewport };
     serviceScene();
     const packet = copyScenePacket(previous);
     const view = new DataView(packet.buffer),
         textRecords = new Map(result.textRecords),
-        bounds = [];
+        bounds = [container];
     for (const child of region.children) {
         serviceScene();
         const record = result.textRecords.get(child),
             p = record.props,
             old = record.bounds,
-            x = record.originX - props.scrollX + p.x,
-            y = record.originY - props.scrollY + p.y,
+            x = record.originX - scrollX + p.x,
+            y = record.originY - scrollY + p.y,
             frame = { ...old, x, y },
             clip =
                 p.clip || p.scroll
@@ -958,6 +982,25 @@ export function scrollScenePacket(result, previous, element, props) {
                           old.height,
                       )
                     : record.inheritedClip;
+        if (old.viewport) {
+            const v = old.viewport,
+                cx = x + p.padding[3],
+                cy = y + p.padding[0],
+                visible = sceneClip(
+                    record.inheritedClip,
+                    cx,
+                    cy,
+                    v.viewportWidth,
+                    v.viewportHeight,
+                );
+            frame.viewport = {
+                ...v,
+                x: Math.min(v.viewportWidth, Math.max(0, visible.x - cx)),
+                y: Math.min(v.viewportHeight, Math.max(0, visible.y - cy)),
+                width: visible.width,
+                height: visible.height,
+            };
+        }
         for (let i = record.first; i < record.after; i++) {
             serviceScene();
             const at = 640 + i * 128,
@@ -994,19 +1037,35 @@ export function scrollScenePacket(result, previous, element, props) {
         bounds.push(frame);
         textRecords.set(child, { ...record, bounds: frame, clip });
     }
+    // Child text spans already include edits which changed their line counts.
+    // Their last restore precedes the container's four fixed overlay records.
+    let index = 0;
+    for (const child of region.children)
+        index = Math.max(index, result.textRecords.get(child).after);
+    for (const r of scrollBars(container)) {
+        const at = 640 + index++ * 128;
+        for (let j = 0; j < 4; j++) view.setFloat64(at + 8 + j * 8, r[j], true);
+    }
     packet[12] = 1;
-    // Public bounds publication only visits changed leaves. Retained metadata
-    // and accessibility need the complete candidate tree, including ancestors
-    // and siblings, with these translated frames carried into later text edits.
-    const translated = new Map(bounds.map((frame) => [frame.element, frame]));
+    const scrollRecords = new Map(result.scrollRecords),
+        replacements = new Map(),
+        nextBounds = [];
+    for (const b of bounds) {
+        serviceScene();
+        replacements.set(b.element, b);
+    }
+    for (const b of result.bounds) {
+        serviceScene();
+        nextBounds.push(replacements.get(b.element) || b);
+    }
+    scrollRecords.set(element, { ...region, frame: container });
     return {
         packet,
         scene: {
             ...result,
             textRecords,
-            bounds: result.bounds.map(
-                (frame) => translated.get(frame.element) || frame,
-            ),
+            scrollRecords,
+            bounds: nextBounds,
         },
         bounds,
     };

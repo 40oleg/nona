@@ -134,8 +134,14 @@ for (const stress of [false, true]) {
             "input.owner.generation-closing",
             "input.head.code-revision",
             "input.packet.code-revision",
-            "input.packet.bytes-value",
+            "input.setter.widget",
         ])
             assert.ok(Object.values(result.phases).includes(phase), phase);
+        for (const phase of [
+            "input.setter.widget-first-byte",
+            "input.head.text-value",
+            "input.packet.bytes-value",
+        ])
+            assert.ok(!Object.values(result.phases).includes(phase), phase);
     });
 }

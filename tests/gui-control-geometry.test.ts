@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { stripTypeScriptTypes } from "node:module";
 import { GuiControl, guiControlSlots } from "../src/runtime/gui-input.js";
+import { inspectControl } from "../src/runtime/gui-input-inspect.js";
 
 // Only the private native boundary is substituted. No compiler or executable
 // runs in these tests; the returned rectangles deliberately disagree with layout.
@@ -136,34 +136,15 @@ function nativeInspection(
             },
         },
     );
-    const context: any = {
-        TextEncoder,
-        guiSystemCall() {},
-        C: GuiControl,
+    inspectControl(
+        {
+            fn(name: string, _frame: number, body: (a: any) => void) {
+                if (name === "gui.input.inspect") body(assembler);
+            },
+        } as any,
+        GuiControl,
         guiControlSlots,
-        slot: (disp: number) => ({ base: "rsp", disp }),
-    };
-    const sources = [
-        "src/runtime/gui-render-api.ts",
-        "src/runtime/gui-control-inspection.ts",
-    ].map((path) =>
-        stripTypeScriptTypes(readFileSync(path, "utf8"))
-            .replace(/^import [\s\S]*?;\r?\n/gm, "")
-            .replace(/^export /gm, ""),
     );
-    runInNewContext(
-        sources[0] +
-            "\nconst call = renderCall;\n" +
-            sources[1] +
-            "\nglobalThis.emit = inspectControl;",
-        context,
-    );
-    context.emit({
-        data() {},
-        fn(name: string, _frame: number, body: (a: any) => void) {
-            if (name === "gui.input.inspect") body(assembler);
-        },
-    });
     assert.ok(instructions.length, "missing native inspection implementation");
     const memory = new DataView(new ArrayBuffer(200000));
     const packet = 512 + viewOffset;

@@ -216,6 +216,7 @@ test("hosted GUI installers share authenticated Ubuntu archive failover without 
         "gui-desktop.yml": [
             "libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config",
             "libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-xlib xvfb xdotool openbox wmctrl dbus-x11",
+            "libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config",
             "libgtk-4-1 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core imagemagick weston",
         ],
     };
@@ -320,7 +321,8 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         );
     }
     assert.ok(names.test("input diagnostic retains queued identity"));
-    assert.ok(names.test("input setter diagnostic reads only the first byte"));
+    assert.ok(names.test("input setter diagnostic records widget identity"));
+    assert.ok(names.test("input diagnostic records stay identical"));
     assert.ok(
         names.test(
             "GUI stdout retains the latest 28 logical lines independently of pipe segmentation",
@@ -353,6 +355,8 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         "dist/tests/gui-accessibility.test.js",
         "dist/tests/gui-composite.test.js",
         "dist/tests/gui-pointer.test.js",
+        "dist/tests/gui-multiline-acceptance.test.js",
+        "dist/tests/gui-text.test.js",
         "dist/tests/gui-control-geometry.test.js",
         "dist/tests/gui-controls-receipt.test.js",
         "dist/tests/gui-poll-bookkeeping.test.js",

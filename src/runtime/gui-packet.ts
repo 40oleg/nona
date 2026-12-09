@@ -75,7 +75,7 @@ export function guiPacketKernels(b: RuntimeBuilder): void {
         a.store(slot(48), "rdx");
         view(a, 4);
         number(a, 1, 72, 16383);
-        number(a, 2, 80, 13);
+        number(a, 2, 80, 15);
         // Optional bounded repetition reuses the same checked numeric prefix.
         // Only Y varies, evaluated as baseY + i * lineHeight (never accumulated).
         a.mov("rax", 1);

@@ -235,12 +235,14 @@ test("scroll accessibility follows clipped committed bounds and removes hidden p
     const text = new m.Element("text", { text: "Scrollable", height: 20 });
     const scroll = new m.Element("column", { scroll: true, height: 20 }, [
         text,
+        new m.Element("drawing", { height: 40 }),
     ]);
     const w = new m.Window().setRoot(scroll).open();
     assert.equal(peers(m.packet())[0]!.text, "Scrollable");
     scroll.update({ scrollY: 5 });
     assert.equal(peers(m.packet())[0]!.height, 15);
-    scroll.update({ scrollY: 25 });
+    scroll.update({ scrollY: 1000 });
+    assert.equal(scroll.properties.scrollY, 40);
     assert.equal(peers(m.packet()).length, 0);
     scroll.update({ scrollY: 0 });
     assert.equal(peers(m.packet())[0]!.height, 20);
@@ -264,7 +266,7 @@ test("scroll accessibility preserves siblings, option ancestry and subsequent te
             width: 200,
             height: 40,
         },
-        [option, new m.Element("text", { text: "Second", height: 30 })],
+        [option, new m.Element("text", { text: "Second", height: 50 })],
     );
     const status = new m.Element("text", {
         x: 250,
@@ -305,6 +307,7 @@ test("scroll accessibility preserves siblings, option ancestry and subsequent te
     assert.equal(w._scene, scene);
     assert.deepEqual(m.packet(), before);
     list.update({ scrollY: 35 });
+    assert.equal(list.properties.scrollY, 35);
     assert.deepEqual(
         peers(m.packet()).map((p) => p.text),
         ["", "Second", "Ready"],

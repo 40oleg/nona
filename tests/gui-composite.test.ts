@@ -284,7 +284,7 @@ drain();if(activations!==3)throw Error('default GTK key intercepted');
 guiEmit(4);drain();if(activations!==4)throw Error('GTK Space clicked');
 button.update({text:'Open',accessibleName:'Open project',src:'/assets/two.png'});
 button.update({text:'',accessibleName:'Start'});
-button.update({src:null,text:'Plain',accessibleName:''});
+button.update({src:null,text:'Plain',accessibleName:'Open application'});
 button.update({src:'/assets/three.png',text:'',accessibleName:''});
 w.dispose();if(guiCompositeStat(8)!==0)throw Error('leak');
 console.log('activation ok');
@@ -304,7 +304,7 @@ console.log('activation ok');
                             "Start",
                             "Enabled",
                             "Name",
-                            "Plain",
+                            "Open application",
                             "Enabled",
                             "Name",
                             "",

@@ -29,6 +29,7 @@ import { hostTarget, linkHost } from "./program.js";
 import type { NativeProgram } from "../../src/backend/machine/model.js";
 import { guiRenderCalls } from "../../src/runtime/gui-render-api.js";
 import { guiInputCalls } from "../../src/runtime/gui-input.js";
+import { guiTextCalls } from "../../src/runtime/gui-text.js";
 import type { Target } from "../../src/target.js";
 
 export const canRunGuiProbe =
@@ -547,7 +548,7 @@ export function guiProbe(
             },
             40,
         );
-    for (const [, name] of guiInputCalls)
+    for (const [, name] of [...guiInputCalls, ...guiTextCalls])
         stub(
             name,
             (a) => {

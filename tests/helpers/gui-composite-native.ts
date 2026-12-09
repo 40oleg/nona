@@ -21,7 +21,7 @@ export function guiCompositeProbe(
         rip: "gui.test.composite.stats",
         addend: offset,
     });
-    b.data("gui.test.composite.stats", new Uint8Array(80), ".data");
+    b.data("gui.test.composite.stats", new Uint8Array(96), ".data");
     // refs, floating, first child/paintable, sibling: 32 bytes per object.
     b.data("gui.test.composite.objects", new Uint8Array(65536), ".data");
     b.data("gui.test.composite.error", new Uint8Array(16), ".data");
@@ -250,6 +250,9 @@ export function guiCompositeProbe(
     });
     // Text-only replacement must retire the previous composite as GTK does.
     replace("gtk_button_set_label", (a) => {
+        // GtkButton installs a LABELLED_BY relation to its visual label.
+        a.store(m(80), "rsi");
+        a.store(m(88), "rdi");
         a.load("rax", m(72));
         a.test("rax", "rax");
         failIf(a, "ne");
@@ -264,6 +267,16 @@ export function guiCompositeProbe(
         a.load("rdi", slot(48));
         a.mov("rax", 0);
         a.store({ base: "rdi" }, "rax");
+    });
+    replace("gtk_accessible_reset_relation", (a) => {
+        a.cmp("rsi", 10); // GTK_ACCESSIBLE_RELATION_LABELLED_BY
+        failIf(a, "ne");
+        a.load("rax", m(72));
+        a.cmp("rax", "rdi");
+        failIf(a, "ne");
+        a.mov("rax", 0);
+        a.store(m(80), "rax");
+        a.store(m(88), "rax");
     });
     replace("g_error_free", (a) => bump(a, 32));
     replace("gtk_accessible_update_property", (a) => {
@@ -280,7 +293,16 @@ export function guiCompositeProbe(
         failIf(a, "ne");
         a.cmp("rcx", -1);
         failIf(a, "ne");
-        if (strings) expectString(a, strings.names, 56, "rdx");
+        if (strings) {
+            // GTK computes the name from the relation before the property.
+            const effectiveName = a.unique("effectiveName");
+            a.load("rax", m(88));
+            a.cmp("rax", "rdi");
+            a.jcc("ne", effectiveName);
+            a.load("rdx", m(80));
+            a.label(effectiveName);
+            expectString(a, strings.names, 56, "rdx");
+        }
     });
     prependFunctionBuiltin(
         b,

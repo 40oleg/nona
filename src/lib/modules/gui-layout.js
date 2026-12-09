@@ -1,4 +1,4 @@
-import { state } from "nona:internal/gui-elements";
+import { state, scrollBars } from "nona:internal/gui-elements";
 import {
     serviceScene,
     sceneClip,
@@ -11,6 +11,46 @@ const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 // Private immutable metadata, shared by leaves and the eight rectangle shapes.
 const emptyLayoutValues = [];
 const layoutRectangles = [[], [4], [5], [4, 5], [3], [4, 3], [5, 3], [4, 5, 3]];
+// Scroll extents are the allocated direct children's right/bottom edges in
+// padded content coordinates. Paint overflow (glyphs/drawing commands) does not
+// affect layout. Negative origins remain clipped at the content origin.
+export function scrollGeometry(frame, props, children, xs, ys) {
+    const padding = props.padding,
+        width = Math.max(0, frame.width - padding[1] - padding[3]),
+        height = Math.max(0, frame.height - padding[0] - padding[2]);
+    let contentWidth = width,
+        contentHeight = height;
+    for (let i = 0; i < children.length; i++) {
+        serviceScene();
+        const p = state(children[i]).props;
+        contentWidth = Math.max(contentWidth, xs[i * 2 + 1] + p.x + xs[i * 2]);
+        contentHeight = Math.max(
+            contentHeight,
+            ys[i * 2 + 1] + p.y + ys[i * 2],
+        );
+    }
+    const maxScrollX = Math.min(1048576, contentWidth - width),
+        maxScrollY = Math.min(1048576, contentHeight - height),
+        scrollX = clamp(props.scrollX, 0, maxScrollX),
+        scrollY = clamp(props.scrollY, 0, maxScrollY),
+        cx = frame.x + padding[3],
+        cy = frame.y + padding[0],
+        clip = sceneClip(frame.inheritedClip, cx, cy, width, height);
+    return {
+        x: scrollX + Math.min(width, Math.max(0, clip.x - cx)),
+        y: scrollY + Math.min(height, Math.max(0, clip.y - cy)),
+        width: clip.width,
+        height: clip.height,
+        scrollX,
+        scrollY,
+        viewportWidth: width,
+        viewportHeight: height,
+        contentWidth,
+        contentHeight,
+        maxScrollX,
+        maxScrollY,
+    };
+}
 function extent(s, axis, available) {
     const plan = s.layout;
     if (plan && plan.props === s.props && plan.version === s.version) {
@@ -31,18 +71,28 @@ function extent(s, axis, available) {
     // String keys avoid allocating numeric property names in its native lookup.
     const before = p.padding[axis === 0 ? "3" : "0"],
         after = p.padding[axis === 0 ? "1" : "2"];
-    if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle")
+    if (
+        s.kind === "button" ||
+        s.kind === "entry" ||
+        s.kind === "toggle" ||
+        s.kind === "textview" ||
+        s.kind === "password"
+    )
         value =
             axis === 0
                 ? Math.min(
                       available,
-                      s.kind === "entry"
+                      s.kind === "entry" ||
+                          s.kind === "textview" ||
+                          s.kind === "password"
                           ? 240
                           : s.kind === "button" && p.src
                             ? 146
                             : 120,
                   )
-                : 36;
+                : s.kind === "textview"
+                  ? 120
+                  : 36;
     else if (s.kind === "text")
         value =
             axis === 0
@@ -101,10 +151,25 @@ function measureRule(s, children, axis, lines) {
     }
     const before = p.padding[axis === 0 ? "3" : "0"],
         after = p.padding[axis === 0 ? "1" : "2"];
-    if (s.kind === "button" || s.kind === "entry" || s.kind === "toggle") {
-        if (axis === 1) return clamp(36 + (before + after), min, max);
+    if (
+        s.kind === "button" ||
+        s.kind === "entry" ||
+        s.kind === "toggle" ||
+        s.kind === "textview" ||
+        s.kind === "password"
+    ) {
+        if (axis === 1)
+            return clamp(
+                (s.kind === "textview" ? 120 : 36) + (before + after),
+                min,
+                max,
+            );
         return controlMeasureRule(
-            s.kind === "entry" ? 240 : s.kind === "button" && p.src ? 146 : 120,
+            s.kind === "entry" || s.kind === "textview" || s.kind === "password"
+                ? 240
+                : s.kind === "button" && p.src
+                  ? 146
+                  : 120,
             before + after,
             min,
             max,
@@ -435,6 +500,7 @@ function plannedScene(root, width, height, retained, previous) {
         bounds = [],
         controlBounds = [],
         textRecords = new Map(),
+        scrollRecords = new Map(),
         mismatch = {},
         attachments = certified && retained.attachments ? new Map() : null;
     let count = 0;
@@ -473,7 +539,15 @@ function plannedScene(root, width, height, retained, previous) {
             frame = { element, x, y, width: w, height: h, inheritedClip },
             first = count;
         bounds.push(frame);
-        if (kind === "button" || kind === "entry" || kind === "toggle") {
+        if (p.scroll && !children.length)
+            frame.viewport = scrollGeometry(frame, p, [], [], []);
+        if (
+            kind === "button" ||
+            kind === "entry" ||
+            kind === "toggle" ||
+            kind === "textview" ||
+            kind === "password"
+        ) {
             frame.control = s;
             frame.clip = clip;
             controlBounds.push(frame);
@@ -578,14 +652,16 @@ function plannedScene(root, width, height, retained, previous) {
         if (children.length) {
             const xs = typeof node.xs === "function" ? node.xs(cw) : node.xs,
                 ys = typeof node.ys === "function" ? node.ys(ch) : node.ys;
+            if (p.scroll)
+                frame.viewport = scrollGeometry(frame, p, s.children, xs, ys);
             for (let i = 0; i < children.length; i++) {
                 const child = children[i],
                     dx = xs[i * 2 + 1],
                     dy = ys[i * 2 + 1];
                 count = visitPlan(
                     child,
-                    cx + dx - (p.scroll ? p.scrollX : 0),
-                    cy + dy - (p.scroll ? p.scrollY : 0),
+                    cx + dx - (p.scroll ? frame.viewport.scrollX : 0),
+                    cy + dy - (p.scroll ? frame.viewport.scrollY : 0),
                     xs[i * 2],
                     ys[i * 2],
                     clip,
@@ -597,6 +673,15 @@ function plannedScene(root, width, height, retained, previous) {
                     text.originX = cx + dx;
                     text.originY = cy + dy;
                 }
+            }
+        }
+        const region = retained.scrollRecords.get(element);
+        if (region) scrollRecords.set(element, { ...region, frame });
+        if (p.scroll && children.length) {
+            const bars = scrollBars(frame);
+            for (let i = 0; i < bars.length; i++) {
+                const r = bars[i];
+                move(4, count++, r[0], r[1], r[2], r[3]);
             }
         }
         if (!certified) skip(2, count);
@@ -636,7 +721,7 @@ function plannedScene(root, width, height, retained, previous) {
         controlBounds,
         textRecords,
         drawCount: count,
-        scrollRecords: retained.scrollRecords,
+        scrollRecords,
         structure: retained.structure,
         layoutPlan: plan,
         attachments,
@@ -716,7 +801,7 @@ export function scene(
         bounds = [],
         controlBounds = [];
     const textRecords = new Map(),
-        scrollRecords = retained ? retained.scrollRecords : new Map(),
+        scrollRecords = new Map(),
         structure = retained ? retained.structure : new Map();
     const committedProps = writer ? new Map() : null;
     let count = 0,
@@ -839,6 +924,7 @@ export function scene(
                               width: current.width,
                               height: current.height,
                               inheritedClip: current.inheritedClip,
+                              viewport: current.viewport,
                               control: current.control,
                               clip: current.clip,
                           }
@@ -896,8 +982,16 @@ export function scene(
             },
             first = count;
         bounds.push(frame);
+        if (p.scroll && !children.length)
+            frame.viewport = scrollGeometry(frame, p, [], [], []);
         if (!retained) structure.set(element, frame);
-        if (kind === "button" || kind === "entry" || kind === "toggle") {
+        if (
+            kind === "button" ||
+            kind === "entry" ||
+            kind === "toggle" ||
+            kind === "textview" ||
+            kind === "password"
+        ) {
             frame.control = s;
             frame.clip = clip;
             controlBounds.push(frame);
@@ -1173,28 +1267,39 @@ export function scene(
                 cursor = p.justify === "center" ? remaining / 2 : remaining;
             }
             for (let i = 0; i < children.length; i++) {
-                const child = children[i],
-                    childState = sizes[i * 3];
                 const sw = sizes[i * 3 + 1],
-                    sh = sizes[i * 3 + 2];
-                let dx =
-                    p.align === "center"
-                        ? Math.max(0, cw - sw) / 2
-                        : p.align === "end"
-                          ? Math.max(0, cw - sw)
-                          : 0;
-                let dy =
-                    p.align === "center"
-                        ? Math.max(0, ch - sh) / 2
-                        : p.align === "end"
-                          ? Math.max(0, ch - sh)
-                          : 0;
-                if (row) dx = cursor;
-                if (column) dy = cursor;
+                    sh = sizes[i * 3 + 2],
+                    dx = row
+                        ? cursor
+                        : p.align === "center"
+                          ? Math.max(0, cw - sw) / 2
+                          : p.align === "end"
+                            ? Math.max(0, cw - sw)
+                            : 0,
+                    dy = column
+                        ? cursor
+                        : p.align === "center"
+                          ? Math.max(0, ch - sh) / 2
+                          : p.align === "end"
+                            ? Math.max(0, ch - sh)
+                            : 0;
+                xs.push(sw, dx);
+                ys.push(sh, dy);
+                cursor += (row ? sw : sh) + p.gap;
+            }
+            if (p.scroll)
+                frame.viewport = scrollGeometry(frame, p, children, xs, ys);
+            for (let i = 0; i < children.length; i++) {
+                const child = children[i],
+                    childState = sizes[i * 3],
+                    sw = xs[i * 2],
+                    sh = ys[i * 2],
+                    dx = xs[i * 2 + 1],
+                    dy = ys[i * 2 + 1];
                 const childPlan = visit(
                     child,
-                    cx + dx - (p.scroll ? p.scrollX : 0),
-                    cy + dy - (p.scroll ? p.scrollY : 0),
+                    cx + dx - (p.scroll ? frame.viewport.scrollX : 0),
+                    cy + dy - (p.scroll ? frame.viewport.scrollY : 0),
                     sw,
                     sh,
                     clip,
@@ -1204,8 +1309,6 @@ export function scene(
                     if (reusable && childPlan !== prior.children[i])
                         reusable = false;
                     childPlans.push(childPlan);
-                    xs.push(sw, dx);
-                    ys.push(sh, dy);
                 }
                 const text =
                     childState.kind === "text" && textRecords.get(child);
@@ -1215,7 +1318,26 @@ export function scene(
                     text.originX = cx + dx;
                     text.originY = cy + dy;
                 }
-                cursor += (row ? sw : sh) + p.gap;
+            }
+        }
+        if (p.scroll && !frame.viewport)
+            frame.viewport = scrollGeometry(frame, p, children, xs, ys);
+        if (p.scroll && children.length) {
+            const bars = scrollBars(frame);
+            for (let i = 0; i < bars.length; i++) {
+                const r = bars[i],
+                    thumb = i % 2;
+                push(4, [
+                    r[0],
+                    r[1],
+                    r[2],
+                    r[3],
+                    0,
+                    thumb ? 0.32 : 0.85,
+                    thumb ? 0.38 : 0.87,
+                    thumb ? 0.46 : 0.9,
+                    1,
+                ]);
             }
         }
         push(2);
@@ -1223,7 +1345,9 @@ export function scene(
         if (text) text.after = count;
         // Only leaf text paint can move without native control reconciliation
         // or recomputing descendants' layout/clips. All other shapes fall back.
-        if (
+        const priorRegion = retained && retained.scrollRecords.get(element);
+        if (priorRegion) scrollRecords.set(element, { ...priorRegion, frame });
+        else if (
             !retained &&
             p.scroll &&
             children.length &&
@@ -1234,6 +1358,7 @@ export function scene(
         )
             scrollRecords.set(element, {
                 children: children.slice(),
+                frame,
             });
         if (retained) return null;
         frame.after = count;
@@ -1298,36 +1423,6 @@ export function scene(
         writer,
         committedProps,
     };
-}
-export function publishBounds(result) {
-    // Frames are complete before native submission and their coordinates never
-    // mutate afterward. The public getter copies only the four rectangle fields.
-    for (let i = 0; i < result.bounds.length; i++) {
-        const b = result.bounds[i];
-        state(b.element).bounds = b;
-    }
-}
-// Preorder is paint order: a later sibling or eligible descendant wins. Bounds
-// are candidate-owned; inherited clipping includes scrolling ancestor viewports.
-export function scenePointerBounds(result) {
-    const regions = [];
-    for (let i = 0; i < result.bounds.length; i++) {
-        const frame = result.bounds[i],
-            s = state(frame.element);
-        if (!s.props.pointerEvents) continue;
-        regions.push({
-            element: frame.element,
-            state: s,
-            clip: sceneClip(
-                frame.inheritedClip,
-                frame.x,
-                frame.y,
-                frame.width,
-                frame.height,
-            ),
-        });
-    }
-    return regions;
 }
 // Cover a logical rectangle with integer device pixels, including negative origins.
 export function deviceBounds(bounds, scale) {

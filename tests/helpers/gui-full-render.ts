@@ -55,7 +55,9 @@ for(const end of [24,71,119,135,164,187,213,232,260,289,311,339,356,375,397,413,
 check('settings',()=>navigate('settings'));
 check('services',()=>navigate('services'));
 check('equal-children',()=>servicePage.setChildren(servicePage.children));
+if(log.properties.scrollY!==104)throw Error('scroll offset lost while switching pages: '+log.properties.scrollY);
 check('invalidation',()=>logText.update({height:'auto',text:'one\\ntwo\\n三',padding:[0.1,0.2,0.3,0.4],color:'#12345678'}));
+if(log.properties.scrollY!==0)throw Error('shortened content did not clamp the scroll offset: '+log.properties.scrollY);
 check('changed-settings',()=>navigate('settings'));
 check('changed-services',()=>navigate('services'));
 check('status',activate);

@@ -1,7 +1,7 @@
 import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler } from "../backend/machine/context.js";
 import { renderCall as call } from "./gui-render-api.js";
-import { GuiControl as C, GuiEvent as E } from "./gui-input.js";
+import type { GuiControl, GuiEvent } from "./gui-input.js";
 
 // Per-window image-owned state. Tables contain only copied native scalars, never
 // addresses into the borrowed scene packet or managed objects. The first 72
@@ -67,7 +67,11 @@ function clear(a: Assembler) {
         a.store(f(off), "rax");
 }
 
-export function guiPointer(b: RuntimeBuilder): void {
+export function guiPointer(
+    b: RuntimeBuilder,
+    C: typeof GuiControl,
+    E: typeof GuiEvent,
+): void {
     b.data("gui.pointer.windows", new Uint8Array(32 * P.size), ".data");
     for (const signal of ["event", "map", "unmap"])
         b.data(
@@ -78,13 +82,13 @@ export function guiPointer(b: RuntimeBuilder): void {
         pointerState(a);
         clear(a);
     });
-    pointerTables(b);
-    pointerRouting(b);
+    pointerTables(b, C);
+    pointerRouting(b, C, E);
     pointerCallbacks(b);
 }
 
-function pointerTables(b: RuntimeBuilder) {
-    // A validated command-13 has [id, epoch, clipped x,y,w,h, capture]. Prepare
+function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
+    // A validated command-15 has [id, epoch, clipped x,y,w,h, capture]. Prepare
     // runs before either scene/control commit. Failure leaves all live state.
     // RAX=candidate table (0 when no eligible elements), R8=count, -1=failure.
     b.fn("gui.pointer.prepare", 136, (a) => {
@@ -106,7 +110,7 @@ function pointerTables(b: RuntimeBuilder) {
         a.cmp("rax", 10);
         a.jcc("b", next);
         a.add("r8", 1);
-        a.cmp("rax", 13);
+        a.cmp("rax", 15);
         a.jcc("ne", next);
         a.add("rcx", 1);
         a.label(next);
@@ -153,7 +157,7 @@ function pointerTables(b: RuntimeBuilder) {
         a.cmp("rax", 10);
         a.jcc("b", skip);
         a.load("r11", slot(80));
-        a.cmp("rax", 13);
+        a.cmp("rax", 15);
         a.jcc("ne", control);
         for (const [arg, off] of [
             [0, C.id],
@@ -346,7 +350,11 @@ function pointerTables(b: RuntimeBuilder) {
     });
 }
 
-function pointerRouting(b: RuntimeBuilder) {
+function pointerRouting(
+    b: RuntimeBuilder,
+    C: typeof GuiControl,
+    E: typeof GuiEvent,
+) {
     // RCX=pointer state, RDX=hit, R8=event code. Queue failure may clear capture;
     // callers never restore it after reserve. State precedes deferred listeners.
     b.fn("gui.pointer.emit", 88, (a) => {
@@ -409,7 +417,7 @@ function pointerRouting(b: RuntimeBuilder) {
         a.jcc("e", enter);
         a.load("rcx", slot(48));
         a.mov("rdx", "rax");
-        a.mov("r8", 18);
+        a.mov("r8", 24);
         a.call("gui.pointer.emit");
         a.label(enter);
         a.load("r10", slot(48));
@@ -421,7 +429,7 @@ function pointerRouting(b: RuntimeBuilder) {
         a.test("rdx", "rdx");
         a.jcc("e", done);
         a.load("rcx", slot(48));
-        a.mov("r8", 17);
+        a.mov("r8", 23);
         a.call("gui.pointer.emit");
         a.label(done);
     });
@@ -516,7 +524,7 @@ function pointerRouting(b: RuntimeBuilder) {
         a.jcc("e", press);
         a.cmp("rdx", 3);
         a.jcc("e", release);
-        a.mov("r8", 16);
+        a.mov("r8", 22);
         a.jmp(emit);
         a.label(press);
         a.load("r10", slot(56));
