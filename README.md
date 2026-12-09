@@ -141,6 +141,8 @@ keeps a background timer running, discards cancelled drafts and reopens safely.
 Ubuntu x64 also has an experimental [native GTK GUI](docs/gui.md) with retained
 rows, columns and stacks, styled text/PNG images, clipping, scrolling and custom
 drawing, native buttons/text entry/toggles and asynchronous folder selection.
+Safe [modal confirmation](docs/gui.md#asynchronous-modal-confirmation) returns
+explicit accept/cancel results, with Cancel as the default action.
 Windows support runtime titles, themed icon names, minimum logical sizes and
 deferred top-level activation; see the [metadata sample](site/samples/gui-metadata.linux.mjs)
 and [desktop limitations](docs/gui.md#metadata-and-top-level-activity).

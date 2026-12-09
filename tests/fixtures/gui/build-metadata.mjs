@@ -9,8 +9,11 @@ if (!destination || !["off", "on"].includes(mode))
 const directory = resolve(destination);
 mkdirSync(directory, { recursive: true });
 const images = {};
-for (const name of ["focus", "activation"]) {
-    const source = "tests/fixtures/gui/window-" + name + ".mjs";
+for (const name of ["focus", "activation", "confirmation"]) {
+    const source =
+        "tests/fixtures/gui/" +
+        (name === "confirmation" ? name : "window-" + name) +
+        ".mjs";
     const result = compile(readFileSync(source, "utf8"), {
         fileName: resolve(source),
         target: "linux-x64",

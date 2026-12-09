@@ -769,6 +769,15 @@ an entry retains GTK's native Enter behavior and emits `activate`. `focus()`
 requires an attached control in an open window. Detached/disposed generations
 cannot receive pending events. Native widget identity survives layout updates,
 so those updates do not cancel composition or reset the caret.
+During [modal confirmation](gui.md#asynchronous-modal-confirmation), owner
+`focus()` requests throw, native keyboard/pointer capture consumes background
+input, and managed delivery suppresses owner control/shortcut events, including
+events already copied into a poll batch. Completion restores the actual native
+invoker by ID/attachment epoch only while attached, enabled, mapped and live;
+otherwise it clears owner focus. Detaching and reattaching the same element
+invalidates its old attachment epoch. GTK keeps Tab traversal inside the alert;
+timers, Promises and I/O continue. Only the explicit result `"accept"` authorizes
+a destructive action; the string `"cancel"` is also truthy.
 
 `window.addShortcut(keyval, modifiers, listener)` installs up to 32 synchronous
 native capture rules and returns a remover. Keyvals are GDK integers; modifiers
@@ -779,7 +788,7 @@ callback and prevents that key from editing a control. Rules are restored on
 reopen. A removed rule's queued callback is ignored. This explicit native
 policy works even though its JS callback runs after dispatch. Input overflow
 can drop the queued callback after the key was consumed; see the
-[bounded event transport](gui.md#private-bridge-protocol-version-4).
+[bounded event transport](gui.md#private-bridge-protocol-version-5).
 
 See [folder selection](gui.md#asynchronous-folder-selection) for asynchronous
 chooser ownership and cancellation during parent close/disposal. Actual IME

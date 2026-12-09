@@ -136,7 +136,17 @@ const poller = {
         // before any callback, including text borrowed from native storage.
         for (let i = 0; i < 8; i++) {
             const event = captureEvent();
-            if (event) batch.push(event);
+            // A completion may precede owner input in this native batch. Drop
+            // input captured while modal before delivery can clear ownership.
+            if (
+                event &&
+                !(
+                    event.code >= 4 &&
+                    event.code <= 13 &&
+                    event.session.confirmation
+                )
+            )
+                batch.push(event);
             // Ordinary poll alone may release a terminal slot. Dispatch it
             // exclusively, so no earlier callback can reuse that ownership.
             if (i === 7 || (event && event.code === 1)) break;
@@ -162,9 +172,9 @@ const poller = {
 };
 function captureEvent() {
     const code = scratch[6];
-    if (code === 20) {
+    if (code === 20 || code === 21) {
         return {
-            code: 20,
+            code,
             request: scratch[15],
             value: scratch[12],
             text: decoder.decode(
@@ -202,12 +212,19 @@ function captureEvent() {
     };
 }
 function deliverEvent(event) {
+    if (!event) return;
     const code = event.code;
-    if (code === 20) {
+    if (code === 20 || code === 21) {
         const work = choosers.get(event.request);
-        if (!work) return;
+        if (!work || work.confirmation !== (code === 21)) return;
         choosers.delete(event.request);
         const valid = work.window._session === work.session && !work.cancelled;
+        if (work.confirmation) {
+            if (work.session.confirmation === work)
+                work.session.confirmation = null;
+            work.resolve(valid && event.value === 1 ? "accept" : "cancel");
+            return;
+        }
         if (valid && event.value)
             work.reject(
                 new Error("GUI folder selection failed (" + event.value + ")"),
@@ -219,6 +236,7 @@ function deliverEvent(event) {
         window = session.window;
     if (sessions[session.slot] !== session || window._session !== session)
         return;
+    if (code >= 4 && code <= 13 && session.confirmation) return;
     if (code === 1) {
         sessions[session.slot] = null;
         window._session = null;
@@ -403,7 +421,12 @@ export class Window {
             globalThis.__nonaIoLoop(poller);
             registered = true;
         }
-        const session = { window: this, slot: 0, generation: 0 };
+        const session = {
+            window: this,
+            slot: 0,
+            generation: 0,
+            confirmation: null,
+        };
         command(1);
         scratch[3] = this._requestedWidth;
         scratch[4] = this._requestedHeight;
@@ -758,6 +781,8 @@ export class Window {
     }
     _focus(element) {
         this._requireOpen();
+        if (this._session.confirmation)
+            throw new Error("GUI confirmation owns focus");
         const target = this._attached.get(element.id);
         if (!target) throw new Error("GUI control is not attached");
         command(7, this._session);
@@ -767,6 +792,8 @@ export class Window {
     }
     chooseFolder(options = {}) {
         this._requireOpen();
+        if (this._session.confirmation)
+            return Promise.reject(new Error("GUI confirmation is pending"));
         if (!options || typeof options !== "object")
             throw new TypeError("Expected folder chooser options");
         const caption = title(
@@ -792,6 +819,7 @@ export class Window {
                 resolve,
                 reject,
                 cancelled: false,
+                confirmation: false,
             };
             choosers.set(request, work);
             command(8, session);
@@ -811,8 +839,79 @@ export class Window {
     }
     cancelFolder() {
         for (const [request, work] of choosers)
-            if (work.window === this && !work.cancelled) {
+            if (work.window === this && !work.confirmation && !work.cancelled) {
                 command(9);
+                scratch[15] = request;
+                call();
+                work.cancelled = true;
+            }
+        return this;
+    }
+    confirm(options = {}) {
+        this._requireOpen();
+        if (!options || typeof options !== "object")
+            throw new TypeError("Expected confirmation options");
+        const message = title(
+            options.message === undefined ? "Confirm action?" : options.message,
+        );
+        const detail = title(
+            options.detail === undefined ? "" : options.detail,
+        );
+        const session = this._session;
+        // Reject rather than cancelling/replacing a native dialog. Even a
+        // cancelled chooser retains ownership until its completion is consumed.
+        for (const work of choosers.values())
+            if (work.session === session)
+                return Promise.reject(
+                    new Error("GUI owner already has a pending dialog"),
+                );
+        if (nextChooser > 2147483647)
+            throw new RangeError("GUI dialog limit exceeded");
+        const request = nextChooser++;
+        return new Promise((resolve, reject) => {
+            const work = {
+                window: this,
+                session,
+                resolve,
+                reject,
+                cancelled: false,
+                confirmation: true,
+            };
+            choosers.set(request, work);
+            session.confirmation = work;
+            // Retire copied input synchronously. Completion cannot revive it,
+            // even when delivered before the outer batch finishes. No extra
+            // fields/allocations are needed on every ordinary captured event.
+            if (ready !== null)
+                for (let i = readyIndex; i < ready.length; i++) {
+                    const event = ready[i];
+                    if (
+                        event &&
+                        event.session === session &&
+                        event.code >= 4 &&
+                        event.code <= 13
+                    )
+                        ready[i] = null;
+                }
+            command(19, session);
+            scratch[15] = request;
+            titleBytes.fill(0);
+            titleBytes.set(message);
+            iconBytes.fill(0);
+            iconBytes.set(detail);
+            try {
+                call();
+            } catch (error) {
+                choosers.delete(request);
+                session.confirmation = null;
+                reject(error);
+            }
+        });
+    }
+    cancelConfirmation() {
+        for (const [request, work] of choosers)
+            if (work.window === this && work.confirmation && !work.cancelled) {
+                command(20);
                 scratch[15] = request;
                 call();
                 work.cancelled = true;
@@ -887,10 +986,12 @@ export class Window {
         const session = this._session;
         if (session === null) return;
         this.cancelFolder();
+        this.cancelConfirmation();
         // The exclusive terminal from ordinary poll already released its slot.
         const takenClose =
             ready !== null &&
             ready.length === 1 &&
+            ready[0] &&
             ready[0].session === session &&
             ready[0].code === 1;
         if (!takenClose) {

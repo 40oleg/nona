@@ -158,16 +158,21 @@ jobs:
                   cc -Wall -Wextra -Werror -shared -fPIC tests/fixtures/gui/weston-input.c $(pkg-config --cflags --libs libweston-13 wayland-server) -o work/gui-evidence/weston-input.so
                   node tests/fixtures/gui/build-metadata.mjs work/gui-metadata-app '${{ matrix.gc }}'
                   python3 -B -m unittest discover -s tests/fixtures/gui -p test_desktop_metadata.py
+                  python3 -B -m unittest discover -s tests/fixtures/gui -p test_confirmation.py
                   node --test --test-concurrency=1 dist/tests/gui-metadata.test.js
             - name: Observe title, minimum size, control focus and application return
               timeout-minutes: 4
               run: dbus-run-session -- python3 -B tests/fixtures/gui/window_metadata.py --backend '${{ matrix.backend }}' --binaries work/gui-metadata-app --output 'work/gm-${{ matrix.backend }}-${{ matrix.gc }}'
+            - name: Observe safe modal confirmation and invoker lifetime
+              timeout-minutes: 12
+              run: dbus-run-session -- python3 -B tests/fixtures/gui/confirmation.py --backend '${{ matrix.backend }}' --binaries work/gui-metadata-app --output 'work/gc-${{ matrix.backend }}-${{ matrix.gc }}'
             - uses: actions/upload-artifact@v4
               if: always()
               with:
                   name: gui-metadata-${{ matrix.backend }}-${{ matrix.gc }}
                   path: |
                       work/gm-*
+                      work/gc-*
                       work/gui-metadata-app/compiler.json
     xtest-input:
         needs: metadata

@@ -114,7 +114,10 @@ static int command(int fd, uint32_t mask, void *data) {
     weston_compositor_get_time(&now);
     unsigned code, state;
     double x, y;
+    char pointer_title[256];
     struct weston_view *v = main_view(d);
+    if (sscanf(line, "move-title %lf %lf %255[^\n]", &x, &y, pointer_title) == 3)
+        v = named_view(d, pointer_title);
     if (strncmp(line, "focus-title ", 12) == 0) {
         v = named_view(d, line + 12);
         if (v) weston_view_activate_input(v, &d->seat, WESTON_ACTIVATE_FLAG_CONFIGURE);
@@ -137,7 +140,8 @@ static int command(int fd, uint32_t mask, void *data) {
     } else if (sscanf(line, "button %u %u", &code, &state) == 2 && code == 272 && state < 2) {
         notify_button(&d->seat, &now, code, state);
         notify_pointer_frame(&d->seat);
-    } else if (sscanf(line, "move %lf %lf", &x, &y) == 2 && v) {
+    } else if ((sscanf(line, "move %lf %lf", &x, &y) == 2 ||
+                sscanf(line, "move-title %lf %lf %255[^\n]", &x, &y, pointer_title) == 3) && v) {
         struct weston_geometry g = weston_desktop_surface_get_geometry(weston_surface_get_desktop_surface(v->surface));
         struct weston_coord_surface local = weston_coord_surface(x + g.x, y + g.y, v->surface);
         struct weston_coord_global global = weston_coord_surface_to_global(v, local);

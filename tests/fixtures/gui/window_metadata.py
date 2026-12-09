@@ -133,7 +133,7 @@ def drive(binary, destination, backend, name):
     validate(receipt)
 
 
-def main():
+def main(driver=drive, fixtures=("focus", "activation")):
     parser = argparse.ArgumentParser()
     parser.add_argument("--backend", choices=["x11", "wayland"], required=True)
     parser.add_argument("--binaries", type=Path, required=True)
@@ -161,8 +161,8 @@ def main():
             display = stack.enter_context(owned(["weston", "--backend=headless-backend.so", "--use-pixman", "--no-config", "--socket=nona-metadata", "--width=1280", "--height=960", "--idle-time=0", "--modules=" + str(ROOT / "work/gui-evidence/weston-input.so"), "--log=" + str(destination / "weston.log")], env=env, stdout=output, stderr=errors))
             wait_display(["wayland-info"], env, destination, display)
         os.environ.clear(); os.environ.update(env)
-        for name in ["focus", "activation"]: drive((args.binaries / name).resolve(), destination, args.backend, name)
-    (destination / "PASS.json").write_text(json.dumps(dict(backend=args.backend, fixtures=["focus", "activation"])))
+        for name in fixtures: driver((args.binaries / name).resolve(), destination, args.backend, name)
+    (destination / "PASS.json").write_text(json.dumps(dict(backend=args.backend, fixtures=fixtures)))
 
 
 if __name__ == "__main__": main()

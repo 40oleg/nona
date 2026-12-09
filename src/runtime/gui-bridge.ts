@@ -7,6 +7,7 @@ import { emitViewCheck } from "./view-bounds.js";
 import { guiSystemCall } from "./gui-abi.js";
 import { guiRendering } from "./gui-render.js";
 import { guiInput, GuiControl, guiControlSlots } from "./gui-input.js";
+import { dialogGuard } from "./gui-dialogs.js";
 
 // Image-owned native records; none of these words contains a managed pointer.
 export const guiSlots = 32;
@@ -436,9 +437,13 @@ export function guiHelpers(): RuntimeBuilder {
             inspectControl = a.unique("inspectControl"),
             setTitle = a.unique("setTitle"),
             minimum = a.unique("minimum"),
-            icon = a.unique("icon");
+            icon = a.unique("icon"),
+            confirm = a.unique("confirm"),
+            cancelConfirmation = a.unique("cancelConfirmation");
         a.cmp("rax", 9);
         a.jcc("e", cancel);
+        a.cmp("rax", 20);
+        a.jcc("e", cancelConfirmation);
         // Every mutating command validates both slot and generation.
         a.load("rax", { base: "r10", disp: 4 }, 32);
         a.cmp("rax", guiSlots);
@@ -469,6 +474,7 @@ export function guiHelpers(): RuntimeBuilder {
             [16, setTitle],
             [17, minimum],
             [18, icon],
+            [19, confirm],
         ] as const) {
             a.cmp("rax", op);
             a.jcc("e", label);
@@ -488,6 +494,28 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("rdx", { base: "r10", disp: 60 }, 32);
         a.call("gui.folder.cancelRequest");
         a.jmp(success);
+        a.label(cancelConfirmation);
+        a.load("rdx", { base: "r10", disp: 60 }, 32);
+        a.call("gui.confirm.cancelRequest");
+        a.jmp(success);
+        a.label(confirm);
+        a.load("rax", slot(112));
+        a.cmp("rax", 1152);
+        a.jcc("b", invalid);
+        for (const offset of [575, 1151]) {
+            a.load("rax", { base: "r10", disp: offset }, 8);
+            a.test("rax", "rax");
+            a.jcc("ne", invalid);
+        }
+        a.load("rax", { base: "r10", disp: 60 }, 32);
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.cmp("rax", 0x7fffffff);
+        a.jcc("a", invalid);
+        a.load("rcx", slot(80));
+        a.load("rdx", slot(72));
+        a.call("gui.confirm.start");
+        a.jmp(done);
         a.label(folder);
         a.load("rax", slot(112));
         a.cmp("rax", 4736);
@@ -509,6 +537,8 @@ export function guiHelpers(): RuntimeBuilder {
         a.jmp(done);
         a.label(focus);
         a.load("r11", slot(80));
+        dialogGuard(a, invalid);
+        a.load("r10", slot(72));
         a.load("r11", { base: "r11", disp: R.controls });
         a.mov("r9", guiControlSlots);
         const focusLoop = a.unique("focusLoop"),
@@ -867,6 +897,10 @@ export function guiHelpers(): RuntimeBuilder {
         a.store(slot(88), "rax");
         a.jcc("ne", scan);
         a.label(noEvent);
+        a.load("rcx", slot(72));
+        a.call("gui.confirm.take");
+        a.test("rax", "rax");
+        a.jcc("ne", done);
         a.load("rcx", slot(72));
         a.load("rdx", slot(112));
         a.call("gui.folder.take");

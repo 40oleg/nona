@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add asynchronous modal GUI confirmation with safe default/dismissal, explicit
+  accept/cancel results, dialog arbitration, native and managed input suppression,
+  and identity/epoch focus restoration. Preserve folder chooser capacity and late
+  completion ownership in a focused dialog module; add samples, managed/native
+  probes and hosted X11/Wayland fixtures
+  ([#698](https://github.com/40oleg/nona/issues/698), step 2).
+
 - Add runtime GUI title updates, themed icon names, minimum logical dimensions
   and deferred top-level activation independent of control focus. Retain metadata
   across reopen and register separate hosted X11/Wayland focus and application-return

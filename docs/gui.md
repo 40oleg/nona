@@ -3,7 +3,7 @@
 `nona:gui` is an opt-in, experimental Linux x64 host module for #664. The
 module implements native GTK 4 windows, deferred events, retained
 elements, layout, styling, drawing, local assets, native controls, input and
-asynchronous folder selection. A Nona-owned service-console example and hosted
+asynchronous folder selection and safe modal confirmation. A Nona-owned service-console example and hosted
 desktop acceptance workflow are included. All eight native desktop scenarios
 and the separate instrumented replay passed before #664 was closed.
 
@@ -20,7 +20,7 @@ Install `libgtk-4-1`; the loader resolves `libgtk-4.so.1`,
 `libfontconfig.so.1` and their system dependencies. The rendering baseline is
 GTK 4.14, GLib/GObject/GIO 2.80, Cairo 1.18, Pango 1.52 and Fontconfig 2.15,
 using Ubuntu 24.04 distribution packages. These are supported library floors;
-the newest directly imported GTK API is `GtkFileDialog` (4.10), while imported
+the newest directly imported GTK APIs are `GtkFileDialog` and `GtkAlertDialog` (4.10), while imported
 GLib/GObject/GIO APIs predate 2.80. Older combinations are unvalidated and
 unsupported. The hosted check on stock Ubuntu 20.04 confirmed that the non-GUI
 binary starts and produces the expected output. The GUI executable exits at the
@@ -136,6 +136,71 @@ checked by [gui-elements.test.ts](../tests/gui-elements.test.ts) with
 replay native-owned recordings, with no JS, asset decoding or widget mutation,
 following [GTK's drawing restrictions](https://docs.gtk.org/gtk4/method.DrawingArea.set_draw_func.html).
 
+## Asynchronous modal confirmation
+
+```js
+const result = await window.confirm({
+    message: "Delete the synthetic item?", // optional, default "Confirm action?"
+    detail: "This action cannot be undone.", // optional, default empty
+});
+if (result === "accept") deleteSyntheticItem();
+// window.cancelConfirmation(); // request cancellation; returns this
+```
+
+Requires an open window. Message and detail are strings without NUL, each at
+most 511 UTF-8 bytes. Invalid arguments throw; startup failures reject. The
+Promise resolves to exactly `"accept"` or `"cancel"`. Only explicitly choosing
+Accept returns `"accept"`; Escape, default Enter, dialog dismissal, cancellation,
+owner close/disposal and asynchronous GTK errors return `"cancel"`. The fixed
+buttons are Cancel (index 0) and Accept (index 1). Both GTK default and dismissal
+indices are Cancel. Applications must compare the result explicitly: both
+strings are truthy. See the [runnable sample](../site/samples/gui-confirmation.linux.mjs).
+
+The runtime uses [GtkAlertDialog.choose](https://docs.gtk.org/gtk4/method.AlertDialog.choose.html)
+and its asynchronous finish callback with a cancellable and an explicit modal
+parent. GTK confines native focus to the alert. Owner capture controllers block
+keyboard/pointer propagation before target/default handlers, and native callbacks
+drop owner control/shortcut signals. Managed delivery additionally rejects owner
+input copied before or during the confirmation, including remaining events in a
+poll batch after the confirmation completes. Programmatic `Element.focus()` is
+rejected while confirmation is pending. Timers, Promises and I/O continue through
+the ordinary poller; no nested main loop or blocking dialog call runs.
+
+One confirmation per owner may be pending. A second confirmation rejects; folder
+selection rejects during confirmation. Confirmation also rejects while any folder
+request for the same session remains outstanding, even after requesting its
+cancellation. Arbitration lasts until completion is consumed, so another chooser
+cannot steal modality. Existing overlapping folder requests and their 32-request
+capacity are preserved. Confirmation has a separate pool of 32 native records.
+Other windows continue processing their own actions.
+
+Before showing the alert, the runtime queries the actual GTK focused widget,
+including an entry's internal child, and captures its control ID and attachment
+epoch. On completion it restores that control only if it remains attached,
+enabled, mapped and live in the same owner session. If detached, disposed,
+disabled, or removed and reattached, the deterministic fallback clears owner
+focus (`gtk_window_set_focus(NULL)`); it never selects another action implicitly.
+Ordinary subsequent Tab traversal follows GTK. Closed/disposed owners receive no
+focus restoration, and an old completion cannot change a reopened session's focus.
+
+The managed request map roots resolvers until completion delivery; native records,
+dialog and cancellable remain unrecycled until GTK finishes and the result is
+taken. Cancellation, close/disposal and reopen never synthesize early completion.
+Late results are consumed once and resolve cancelled/old sessions to `"cancel"`.
+Pending completion keeps both poller reference counts positive after owner close.
+These guarantees are established by `gui-dialogs.ts`, `gui-input.ts` and managed
+delivery in `gui.js`; callers rely on them when guarding destructive actions.
+The [managed/native regressions](../tests/gui-controls.test.ts) cover lifetime,
+arbitration, copied batches, focus identity and safe results in both GC modes.
+
+This API has the same Ubuntu 24.04/GTK 4.14 baseline on X11 and Wayland; there is
+no host-tool fallback. Compositor placement, decoration and focus presentation
+can differ. The [hosted fixtures](../tests/fixtures/gui/confirmation.py) exercise
+real Enter/Escape, Tab confinement, repeated owner pointer/hotkey input, explicit
+acceptance exactly once, invoker removal/disposal/reattachment and owner close.
+Their X11/Wayland receipts in both GC modes remain pending hosted execution;
+CPU probes do not establish window-system behavior.
+
 ## Asynchronous folder selection
 
 ```js
@@ -153,6 +218,8 @@ an absolute local path, or `null` for dismissal, explicit cancellation or parent
 close/disposal. Backend failures and nonlocal selections reject. The chooser is
 modal to its parent; it does not run a nested main loop. Up to 32 requests may
 be outstanding across all windows.
+Requests made during a pending confirmation reject; see
+[dialog arbitration](#asynchronous-modal-confirmation).
 
 Each request keeps its native dialog, cancellable and managed resolver rooted
 until GTK finishes, even after cancellation or destruction of its parent.
@@ -354,7 +421,8 @@ Bytes 64..575 hold a NUL-terminated UTF-8 title (512 bytes). Operations are
 11 inspect the mapped native surface, 12 service the native context only,
 13 inspect a control's native window allocation, 14 take an already-buffered event,
 15 inspect the same allocation plus semantic canvas coordinates,
-16 set title, 17 set minimum logical dimensions, 18 set themed icon name.
+16 set title, 17 set minimum logical dimensions, 18 set themed icon name,
+19 confirm, 20 cancel confirmation request.
 Create requires at least 288 words (1152 bytes), reads minimum width/height at
 words 10/11, and a second 512-byte NUL-terminated string at bytes 640..1151 for
 the icon name (empty means GTK's null/default). Title and icon updates use bytes
@@ -475,6 +543,12 @@ Toggle caption (`text`) updates preserve checked state and queued change events.
 Folder command 8 places request ID in word 15, title at byte 64, initial path
 at byte 640 (4096 bytes). Completion code 20 reports request ID in word 15,
 error status in word 12, UTF-8 byte count in word 14 and local path at byte 64.
+Confirmation command 19 requires at least 1152 bytes: word 15 is the positive
+request ID, message is at bytes 64..575 and detail at 640..1151, each NUL-terminated.
+Command 20 cancels by request ID without requiring a live owner. Completion code
+21 reports request ID in word 15 and explicit accept=1/cancel=0 in word 12, with
+zero text length. Native status -7 means conflicting owner dialog. The focused
+`gui-dialogs.ts` module owns both dialog pools; folder packet/results are unchanged.
 Control events use words 10/11 for ID/generation, 12/13 for value/modifiers,
 9 for revision and 14 for UTF-8 length; pointer x/y are float32 at bytes 28/32.
 Codes 4..11 are activate/input/change/focus/blur/keydown/keyup/pointerdown;

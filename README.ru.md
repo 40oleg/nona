@@ -144,6 +144,8 @@ HTTPS-приложения могут читать сертификат реал
 прокрутка и рисование, нативные кнопки, текстовый ввод, переключатели и
 асинхронный выбор папки. Полная проверка на рабочих столах ещё не завершена;
 библиотеки GUI подключаются только при использовании модуля.
+The [modal confirmation API](docs/gui.md#asynchronous-modal-confirmation) returns
+explicit accept/cancel results, with Cancel as the default action.
 Окна поддерживают изменение заголовка, имена значков темы, минимальные логические
 размеры и отложенные уведомления об активности; см. [пример](site/samples/gui-metadata.linux.mjs)
 и [ограничения рабочего стола](docs/gui.md#metadata-and-top-level-activity).

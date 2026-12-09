@@ -8,6 +8,7 @@ import {
     runGuiProbe,
 } from "./helpers/gui-native.js";
 import { guiControlProbe } from "./helpers/gui-controls-native.js";
+import { guiConfirmationProbe } from "./helpers/gui-confirmation-native.js";
 import { compile } from "../src/compiler.js";
 import {
     readFileSync,
@@ -1711,3 +1712,261 @@ w.dispose();`;
         },
     );
 }
+
+test("GUI confirmation validates text, rejects overlaps and arbitrates choosers", async () => {
+    const m = managed(),
+        w = new m.Window().open();
+    for (const options of [
+        null,
+        { message: 3 },
+        { detail: "bad\0text" },
+        { message: "x".repeat(512) },
+    ])
+        assert.throws(() => w.confirm(options));
+    const chosen = w.chooseFolder();
+    await assert.rejects(w.confirm(), /pending dialog/);
+    w.cancelFolder();
+    await assert.rejects(w.confirm(), /pending dialog/);
+    const folderRequest = m.calls.find((p: Uint32Array) => p[0] === 8)![15];
+    m.events.push({ code: 20, request: folderRequest, text: "/ignored" });
+    m.drain();
+    assert.equal(await chosen, null);
+    const pending = w.confirm({
+        message: "Delete item?",
+        detail: "Cannot be undone",
+    });
+    const packet = m.calls.at(-1)!;
+    assert.equal(packet[0], 19);
+    assert.equal(
+        new TextDecoder().decode(new Uint8Array(packet.buffer, 64, 12)),
+        "Delete item?",
+    );
+    await assert.rejects(w.confirm(), /pending dialog/);
+    await assert.rejects(w.chooseFolder(), /confirmation is pending/);
+    assert.equal(m.poller.total(), 2);
+    m.events.push({ code: 21, request: packet[15], value: 1 });
+    m.drain();
+    assert.equal(await pending, "accept");
+    m.fail(-6);
+    await assert.rejects(w.confirm(), /operation failed/);
+    assert.equal(m.poller.total(), 1);
+    w.dispose();
+});
+
+test("GUI confirmation suppresses copied owner actions throughout a poll batch", async () => {
+    const m = managed(),
+        button = new m.Element("button"),
+        entry = new m.Element("entry"),
+        w = new m.Window()
+            .setRoot(new m.Element("column", {}, [button, entry]))
+            .open();
+    let pending: Promise<string> | undefined,
+        actions = 0,
+        keys = 0,
+        pointers = 0,
+        shortcuts = 0;
+    button.on("activate", () => {
+        actions++;
+        pending = w.confirm();
+    });
+    button.on("keydown", () => keys++);
+    button.on("pointerdown", () => pointers++);
+    w.addShortcut(115, 4, () => shortcuts++);
+    m.events.push(
+        { code: 4, id: button.id },
+        { code: 4, id: button.id },
+        { code: 9, id: button.id },
+        { code: 11, id: button.id },
+        { code: 12, value: 1 },
+        { code: 5, id: entry.id, text: "blocked" },
+    );
+    m.drain();
+    assert.deepEqual([actions, keys, pointers, shortcuts], [1, 0, 0, 0]);
+    assert.equal(entry.properties.text, "");
+    assert.throws(() => entry.focus(), /owns focus/);
+    // The completion and actions captured while modal share one batch. Clearing
+    // the lock in the first delivery must not admit the following actions.
+    const request = m.calls.find((p: Uint32Array) => p[0] === 19)![15];
+    m.events.push(
+        { code: 21, request, value: 1 },
+        { code: 4, id: button.id },
+        { code: 12, value: 1 },
+    );
+    m.drain();
+    assert.equal(await pending, "accept");
+    assert.equal(actions, 1);
+    assert.equal(shortcuts, 0);
+    m.events.push(
+        { code: 9, id: button.id },
+        { code: 11, id: button.id },
+        { code: 12, value: 1 },
+    );
+    m.drain();
+    assert.deepEqual([keys, pointers, shortcuts], [1, 1, 1]);
+    w.dispose();
+});
+
+test("GUI confirmation is rooted until late completion, cancels once and ignores stale results", async () => {
+    const m = managed(),
+        w = new m.Window().open();
+    let settlements = 0,
+        destructive = 0;
+    const begin = () =>
+        w.confirm().then((result: string) => {
+            settlements++;
+            if (result === "accept") destructive++;
+            return result;
+        });
+    const pending = begin();
+    const request = m.calls.at(-1)![15];
+    w.cancelConfirmation().cancelConfirmation();
+    assert.equal(m.calls.filter((p: Uint32Array) => p[0] === 20).length, 1);
+    assert.equal(m.poller.active(), 2);
+    await assert.rejects(w.chooseFolder(), /pending/);
+    m.events.push({ code: 21, request, value: 1 });
+    m.drain();
+    assert.equal(await pending, "cancel");
+    const old = begin(),
+        oldRequest = m.calls.at(-1)![15];
+    w.close();
+    w.open();
+    const fresh = begin(),
+        freshRequest = m.calls.at(-1)![15];
+    m.events.push(
+        { code: 21, request: oldRequest, value: 1 },
+        { code: 21, request: oldRequest, value: 1 },
+    );
+    m.drain();
+    assert.equal(await old, "cancel");
+    assert.equal(m.poller.total(), 2);
+    m.events.push(
+        { code: 21, request: freshRequest, value: 1 },
+        { code: 21, request: freshRequest, value: 1 },
+    );
+    m.drain();
+    assert.equal(await fresh, "accept");
+    assert.equal(destructive, 1);
+    const disposed = begin(),
+        last = m.calls.at(-1)![15];
+    w.dispose();
+    assert.equal(m.poller.total(), 1);
+    m.events.push({ code: 21, request: last, value: 1 });
+    m.drain();
+    assert.equal(await disposed, "cancel");
+    assert.equal(m.poller.total(), 0);
+    assert.equal(settlements, 4);
+});
+
+test("GUI confirmation close event and cancellation after extraction fail safe", async () => {
+    const m = managed(),
+        w = new m.Window().open();
+    let pending = w.confirm(),
+        request = m.calls.at(-1)![15];
+    m.events.push({ code: 21, request, value: 1 });
+    assert.equal(m.poller.poll(0), 1);
+    w.cancelConfirmation();
+    m.poller.run(0);
+    assert.equal(await pending, "cancel");
+    pending = w.confirm();
+    request = m.calls.at(-1)![15];
+    m.events.push({ code: 1 });
+    m.drain();
+    m.events.push({ code: 21, request, value: 1 });
+    m.drain();
+    assert.equal(await pending, "cancel");
+    assert.equal(m.poller.total(), 0);
+});
+
+test("GUI confirmation can retire a sole ready input before close and reopen", async () => {
+    const m = managed(),
+        button = new m.Element("button"),
+        w = new m.Window().setRoot(button).open();
+    let actions = 0;
+    button.on("activate", () => actions++);
+    m.events.push({ code: 4, id: button.id });
+    assert.equal(m.poller.poll(0), 1);
+    const pending = w.confirm(),
+        request = m.calls.at(-1)![15];
+    w.close();
+    w.open();
+    m.poller.run(0);
+    m.events.push({ code: 21, request, value: 1 });
+    m.drain();
+    assert.equal(await pending, "cancel");
+    assert.equal(actions, 0);
+    w.dispose();
+});
+
+for (const stress of [false, true])
+    test(
+        `GUI native confirmation ownership, modality, identity focus and safe results (GC stress ${stress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const source = `${guiWrapper}
+let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
+const complete=globalThis.guiConfirmComplete, stat=globalThis.guiConfirmStat, emit=globalThis.guiEmit;
+function drain(){for(let i=0;i<320;i++){const n=loop.poll(0);if(!n)break;for(let j=0;j<n;j++)loop.run(j);}}
+const entry=new Element('entry'),button=new Element('button',{text:'Delete'});
+const root=new Element('column',{},[entry,button]);const w=new Window().setRoot(root).open();drain();
+let actions=0;button.on('activate',()=>actions++);w.addShortcut(115,4,()=>actions++);
+button.focus();const focus=stat(40);
+let destructive=0;w.confirm().then(r=>{if(r==='accept')destructive++;console.log('accept',r,destructive);});
+console.log('capture',globalThis.guiConfirmCapture(w._session.slot)===1);
+command(8,w._session);scratch[15]=10001;titleBytes.fill(0);new Uint8Array(scratch.buffer,640,4096).fill(0);
+console.log('native arbitration',native(scratch)===-7);
+command(19,w._session);scratch[15]=10002;console.log('native overlap',native(scratch)===-7);
+for(let i=0;i<4;i++){emit(4);emit(5);emit(8);emit(9);}drain();
+console.log('modal',actions===0,stat(8)===3);
+const peer=new Window().open();peer.addShortcut(115,4,()=>actions++);emit(9,peer._session.slot);drain();console.log('independent owner',actions===1);peer.dispose();
+complete(0,1);complete(0,0);drain();
+console.log('once',stat(24)===1,'focus',stat(40)===focus);
+console.log('capture released',globalThis.guiConfirmCapture(w._session.slot)===0);
+w.confirm().then(r=>console.log('escape',r));complete(1,0);drain();
+w.confirm().then(r=>console.log('error',r));complete(2,2);drain();
+w.confirm().then(r=>console.log('detached',r));root.setChildren([entry]);complete(3,0);drain();console.log('fallback',stat(40)===0);
+root.setChildren([entry,button]);button.focus();w.confirm().then(r=>console.log('disabled',r));button.update({enabled:false});complete(4,0);drain();console.log('disabled focus',stat(40)===0);
+button.update({enabled:true});button.focus();w.confirm().then(r=>console.log('disposed invoker',r));button.dispose();complete(5,0);drain();console.log('disposed focus',stat(40)===0);
+w.confirm().then(r=>console.log('old',r));w.close();w.open();
+w.confirm().then(r=>console.log('new',r));complete(6,1);drain();
+console.log('new retained',loop.total()===2);console.log('new modality',globalThis.guiConfirmCapture(w._session.slot)===1);complete(7,1);drain();
+w.confirm().then(r=>console.log('disposed owner',r));w.dispose();console.log('callback retained',loop.total()===1);complete(8,1);drain();console.log('released',loop.total()===0);
+const input=new Element('entry'),owner=new Window().setRoot(input).open();input.focus();const inputFocus=stat(40);globalThis.guiConfirmChildFocus();
+owner.confirm().then(r=>console.log('internal child',r));complete(9,0);drain();console.log('internal focus',stat(40)===inputFocus);
+input.focus();owner.confirm().then(r=>console.log('reattached',r));owner.setRoot(null);owner.setRoot(input);complete(10,0);drain();console.log('reattached focus',stat(40)===0);owner.dispose();
+`;
+            const result = runGuiProbe(guiConfirmationProbe(source, stress));
+            assert.equal(result.error, undefined, result.stdout);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            assert.equal(
+                result.stdout,
+                "capture true\nnative arbitration true\nnative overlap true\nmodal true true\nindependent owner true\nonce true focus true\ncapture released true\nfallback true\ndisabled focus true\ndisposed focus true\nnew retained true\nnew modality true\ncallback retained true\nreleased true\ninternal focus true\nreattached focus true\naccept accept 1\nescape cancel\nerror cancel\ndetached cancel\ndisabled cancel\ndisposed invoker cancel\nold cancel\nnew accept\ndisposed owner cancel\ninternal child cancel\nreattached cancel\n",
+            );
+        },
+    );
+
+test(
+    "GUI extracted folder ownership keeps 32 slots independent of confirmation",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `${guiWrapper}
+let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
+function drain(){for(let i=0;i<100;i++){const n=loop.poll(0);if(!n)break;for(let j=0;j<n;j++)loop.run(j);}}
+const a=new Window().open(),b=new Window().open();drain();let folders=0;
+for(let i=0;i<32;i++)a.chooseFolder().then(p=>{if(p===null)folders++;if(folders===32)console.log('folders',folders);});
+a.chooseFolder().then(()=>console.log('overflow accepted'),e=>console.log('capacity',e.message.includes('-2')));
+command(19,a._session);scratch[15]=10001;titleBytes.fill(0);iconBytes.fill(0);console.log('folder arbitration',native(scratch)===-7);
+b.confirm().then(r=>console.log('independent confirmation',r));
+console.log('pending',loop.total()===35);a.cancelFolder();
+globalThis.guiFoldersComplete();globalThis.guiConfirmComplete(0,1);drain();a.dispose();b.dispose();console.log('released',loop.total()===0);
+`;
+        const result = runGuiProbe(guiConfirmationProbe(source, false));
+        assert.equal(result.error, undefined, result.stdout);
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.match(result.stdout, /folder arbitration true/);
+        assert.match(result.stdout, /capacity true/);
+        assert.match(result.stdout, /folders 32/);
+        assert.match(result.stdout, /independent confirmation accept/);
+        assert.match(result.stdout, /pending true/);
+        assert.match(result.stdout, /released true/);
+    },
+);

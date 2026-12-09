@@ -536,3 +536,19 @@ uses `metadata_peer.py` as a separate real GTK application. `test_desktop_metada
 rejects missing activity edges, unowned events, control-focus/activation confusion,
 unobserved title changes and undersized allocations. Workflow rows cover both GC
 modes; their compositor evidence must be obtained after the coordinator pushes.
+
+## Modal confirmation fixtures (#698, step 2)
+
+The metadata builder also compiles `confirmation.mjs`. `confirmation.py` reuses
+private hosted display ownership for Enter, Escape, explicit acceptance, removed,
+disposed, disabled and reattached invokers, owner close and owner disposal.
+Physical XTest/libweston seat keys and repeated owner pointer/hotkey attempts
+verify background suppression and Tab confinement. Native AT-SPI focus is queried
+independently after completion. Timer/Promise/filesystem progress and exactly one
+synthetic destructive action after explicit acceptance are required receipts.
+`test_confirmation.py` rejects unsafe defaults, duplicate delivery, escaped focus,
+incorrect backend/PID and stalled progress. Both GC modes run on X11 and Wayland
+in `gui-desktop.yml`; real desktop results remain pending hosted execution.
+CPU ownership/callback and GC probes live in `tests/gui-controls.test.ts` and
+`tests/helpers/gui-confirmation-native.ts`. They also check late close/reopen
+completion, cancellation before delivery, unrecycled requests and stale epochs.

@@ -13,6 +13,7 @@
                 "gui-desktop",
                 "gui-desktop-diagnostic",
                 "gui-first-settings",
+                "gui-metadata",
                 "gui-input-trace",
                 "gui-packet",
                 "gui-poll-bookkeeping",
