@@ -11,8 +11,13 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, GLib, Gdk
 
 
+sequence = 0
+
+
 def emit(kind, **values):
-    print(json.dumps(dict(type=kind, pid=os.getpid(), **values), ensure_ascii=False), flush=True)
+    global sequence
+    sequence += 1
+    print(json.dumps(dict(type=kind, pid=os.getpid(), seq=sequence, **values), ensure_ascii=False), flush=True)
 
 
 app = Gtk.Application(application_id="org.nona.AcceptanceClipboardPeer")
@@ -22,6 +27,13 @@ def activate(application):
     window = Gtk.ApplicationWindow(application=application, title="Nona clipboard peer")
     window.set_default_size(700, 240)
     view = Gtk.TextView()
+    keys = Gtk.EventControllerKey()
+    keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    def pressed(controller, keyval, keycode, modifiers):
+        emit("key", keyval=keyval, modifiers=int(modifiers))
+        return False
+    keys.connect("key-pressed", pressed)
+    view.add_controller(keys)
     view.update_property([Gtk.AccessibleProperty.LABEL], ["Clipboard peer"])
     view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
     buffer = view.get_buffer()
@@ -32,11 +44,12 @@ def activate(application):
     window.present()
     clipboard = Gdk.Display.get_default().get_clipboard()
 
-    def offer_read(source, result):
+    def offer_read(source, result, request):
         try:
-            emit("offer", local=source.is_local(), text=source.read_text_finish(result))
+            text = source.read_text_finish(result)
+            emit("offer", request=request, local=source.is_local(), present=text is not None, text=text)
         except GLib.Error as error:
-            emit("offer", local=source.is_local(), error=error.message)
+            emit("offer", request=request, local=source.is_local(), present=False, error=error.message)
 
     def command(source, condition):
         if condition & GLib.IO_HUP:
@@ -50,11 +63,18 @@ def activate(application):
         if "clipboard" in message:
             clipboard.set(message["clipboard"])
             emit("clipboard", text=message["clipboard"])
-        elif message == {"readOffer": True}:
+        elif message.get("readOffer") is True:
+            request = message["request"]
+            assert type(request) is int and request > 0
             if clipboard.is_local():
-                emit("offer", local=True)
+                emit("offer", request=request, local=True, present=False)
             else:
-                clipboard.read_text_async(None, offer_read)
+                clipboard.read_text_async(None, offer_read, request)
+        elif "sink" in message:
+            # Seed a nonempty witness before the physical paste, including when
+            # the expected clipboard text is empty. Never touches Nona's input.
+            buffer.set_text(message["sink"])
+            emit("sink", text=message["sink"])
         else:
             raise ValueError("unknown peer command")
         return True

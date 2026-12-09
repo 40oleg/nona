@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units
+  (3,145,728 UTF-8 payload bytes), independent of textview and scene limits.
+  Add complete-payload native regressions, a 1,500-line model/excerpt sample and
+  physical peer-paste receipts for replacement, empty content, boundaries,
+  rejection and writer lifetime. Hosted evidence for this revision remains pending
+  ([#700](https://github.com/40oleg/nona/issues/700)).
+
 - Add a production-compiled multiline/output GUI sample and dedicated physical
   desktop fixtures for X11/Wayland, scales 1/2 and GC off/on. Cover an 8,000-unit
   Unicode JSON paste, IME/focus/submission, live read-only accessibility,

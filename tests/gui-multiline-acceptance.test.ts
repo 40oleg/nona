@@ -39,6 +39,7 @@ test("GUI multiline sample batches output, submits through window capture and co
         }
     }
     let clipboard: string | undefined;
+    const writes: string[] = [];
     class Window {
         setRoot() {
             return this;
@@ -47,10 +48,20 @@ test("GUI multiline sample batches output, submits through window capture and co
             assert.equal(modifiers, 4);
             shortcuts.set(key, fn);
         }
-        open() {}
+        open() {
+            return this;
+        }
         dispose() {}
         writeClipboardText(text: string) {
+            if (
+                typeof text !== "string" ||
+                text.length > 1048576 ||
+                /[\uD800-\uDFFF]/u.test(text) ||
+                text.includes("\0")
+            )
+                throw TypeError();
             clipboard = text;
+            writes.push(text);
         }
     }
     const events: any[] = [];
@@ -88,6 +99,35 @@ test("GUI multiline sample batches output, submits through window capture and co
     click("Capacity");
     assert.equal(events.find((e) => e.type === "capacity").rejected, 4);
     assert.equal(node("Output").properties.text.length, 65535);
+    const whole = Array.from(
+        { length: 1500 },
+        (_, i) =>
+            `log ${String(i).padStart(4, "0")}: Привет 🐈 ${"Ж".repeat(80)}\n`,
+    ).join("");
+    assert.ok(whole.length >= 142889);
+    const before = writes.length;
+    click("Copy whole log");
+    assert.equal(writes.length, before + 1);
+    assert.equal(clipboard, whole);
+    assert.equal(whole.split("\n").length - 1, 1500);
+    assert.equal(
+        node("Output").properties.text,
+        whole.split("\n").slice(0, 40).join("\n") + "\n",
+    );
+    assert.ok(node("Output").properties.text.length < 65535);
+    click("Copy URL");
+    assert.equal(clipboard, "https://example.invalid/Ж/🐈?q=東京%20тест");
+    click("Copy empty");
+    assert.equal(clipboard, "");
+    click("Copy boundary");
+    assert.equal(clipboard, "界".repeat(1048576));
+    const accepted = writes.length;
+    click("Reject clipboard");
+    assert.equal(writes.length, accepted);
+    assert.equal(clipboard, "界".repeat(1048576));
+    assert.equal(events.find((e) => e.action === "rejection").rejected, 5);
+    click("Close writer");
+    assert.equal(clipboard, whole);
 });
 
 test("GUI workflows explicitly retain multiline checks alongside existing entry acceptance", () => {
@@ -111,4 +151,8 @@ test("GUI workflows explicitly retain multiline checks alongside existing entry 
     assert.ok(desktop.includes('gc: ["off", "on"]'));
     assert.ok(desktop.includes("multiline_desktop.py launch"));
     assert.ok(desktop.includes("desktop.py launch"));
+    assert.ok(desktop.includes("[664, 700].find"));
+    assert.ok(
+        desktop.includes("['enhancement', 'complex', 'full-ci', 'gc-stress']"),
+    );
 });

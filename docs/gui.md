@@ -421,10 +421,21 @@ UTF-16 anchor/caret in words 7/8 and full owned buffer text at byte 64, with its
 byte count in word 14. The wrapper derives the sorted range and selected text
 from that same read. Append uses words 3/4 for trim units/follow flag, word 9 for
 the next revision, and word 14/byte 64 for explicit UTF-8 length/text. Clipboard
-uses that same text payload and validates the open window session. Payloads are
-bounded, NUL terminated and validated as UTF-8 before mutation; append additionally
+uses a separately sized transfer packet and validates the open window session.
+Command 18 requires at least 160 `Uint32` words, with the existing 64-byte header,
+explicit byte length in word 14 and room for the entire UTF-8 payload plus NUL.
+Its independent limits are 1,048,576 UTF-16 units and 3,145,728 payload bytes
+excluding the terminator. Native validation checks the actual borrowed packet
+capacity, explicit length, terminating NUL, embedded NUL and UTF-8 validity before
+calling GDK; the clipboard counter has its own byte bound rather than the
+textview counter's 196,605-byte bound. Rejection preserves the previous provider.
+Normal polling and textview scratch storage keep their independent bounds.
+Payloads are bounded and validated before mutation; append additionally
 checks scalar boundaries, resulting capacity and the next revision against the
-current native buffer. Invalid operations return -2 without mutation.
+current native buffer. Invalid payloads return -2 without mutation; stale window
+sessions return -3. An invalid bridge argument, including fewer than 160 words,
+throws. All transfers borrow managed storage synchronously and preserve the
+native calling convention; GDK retains only its own copy.
 
 Append saves GTK insertion/selection-bound offsets independently and restores
 them after native range deletion/insertion with input callbacks muted. It
@@ -3273,6 +3284,15 @@ synthetic `example.invalid` URL, including Cyrillic, Japanese and a supplementar
 character. Keep the application open while pasting into another application;
 [clipboard ownership and lifetime](gui-elements.md#clipboard-writing) apply.
 
+Copy whole log writes the complete filtered data model in one call: exactly
+1,500 synthetic lines and 151,500 UTF-16 units, including Cyrillic, supplementary
+characters and line breaks. Only its first 40 lines are rendered. Copy empty
+publishes an empty string; Copy boundary publishes 1,048,576 three-byte BMP
+characters. Reject clipboard exercises one-unit-over, surrogate, NUL and type
+rejections while preserving the previous provider. Close writer copies the full
+log through a temporary window, then disposes that window while the main window
+and normal GTK event loop remain alive.
+
 The dedicated [desktop driver](../tests/fixtures/gui/multiline_desktop.py) reuses
 `desktop.py`'s isolated Xvfb/Openbox or Weston display, D-Bus and process groups.
 The existing entry/chooser/lifecycle workload remains independently required.
@@ -3305,6 +3325,17 @@ focus transitions and real sibling redraws during preedit. Output checks read-on
 accessibility, representative copies, selection snapshots, batched append,
 head trimming through retained/deleted selections, visible text-anchor retention,
 explicit followEnd and native/programmatic capacity rejection.
+For #700, the peer physically pastes and compares the entire independently
+generated log, URL replacement, valid empty content, exact clipboard boundary,
+preservation after rejection and the full log after writer closure. Every case
+requires a fresh request-correlated remote text offer and a physical peer Ctrl+V.
+The peer starts each paste with a nonempty witness, so missing/stale clipboard
+data cannot masquerade as an empty offer. For the empty case it physically clears
+that witness first, records the live empty buffer, then observes native Ctrl+V
+and the still-empty result alongside the fresh empty offer: GTK 4.14's
+[empty-paste path](https://github.com/GNOME/gtk/blob/4.14.5/gtk/gtktextbuffer.c#L3511-L3528)
+does not replace selected content. Receipts retain complete observed text,
+live process/control identity, input indices and the bounded rendering excerpt.
 
 After the Ubuntu desktop dependencies in
 [gui-desktop.yml](../.github/workflows/gui-desktop.yml) and `npm run build`:
@@ -3343,3 +3374,11 @@ run URLs, exact `head_sha` (including the merge commit for PR events), all eight
 `image.json`/`PASS.json` must match that tested checkout. Older runs, display-free
 checks and CPU probes do not establish physical acceptance. Do not mark #692's
 hosted acceptance complete until all required evidence passes at that revision.
+The same requirement applies independently to #700: foundation #701 runs and
+mocked probes cannot certify whole-log acceptance. Record successful desktop and
+bridge run URLs, the actual tested checkout SHA, PR head/merge mapping and matching
+production image receipts in the implementation PR. All eight Ubuntu 24.04 rows
+must pass; whole-log hosted results for this revision remain pending. The harness
+must add `full-ci` and `gc-stress` before a CI-triggering push and verify the PR's
+`enhancement`/`complex` labels and v0.38.0 shipping milestone. Full compiler checks,
+comparison, documentation links and sample validation run on hosted runners.

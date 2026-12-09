@@ -85,8 +85,8 @@ function command(op, session) {
     scratch[2] = session ? session.generation : 0;
     return scratch;
 }
-function call() {
-    const result = native(scratch);
+function call(packet = scratch) {
+    const result = native(packet);
     if (result < 0) {
         if (result === -1)
             throw new Error("GTK initialization failed: no usable display");
@@ -494,15 +494,21 @@ export class Window {
     }
     writeClipboardText(text) {
         this._requireOpen();
-        unicodeText(text);
+        unicodeText(text, 1048576);
         const bytes = encoder.encode(text);
-        if (bytes.length + 65 > scratch.byteLength) reserveTextScratch();
-        command(18, this._session);
-        scratch[14] = bytes.length;
-        const raw = new Uint8Array(scratch.buffer);
+        // Clipboard transfer has its own capacity, independent of polling and
+        // attached textviews. Prepare everything before replacing the provider.
+        const packet = new Uint32Array(
+            Math.max(160, Math.ceil((bytes.length + 65) / 4)),
+        );
+        packet[0] = 18;
+        packet[1] = this._session.slot;
+        packet[2] = this._session.generation;
+        packet[14] = bytes.length;
+        const raw = new Uint8Array(packet.buffer);
         raw.set(bytes, 64);
         raw[64 + bytes.length] = 0;
-        call();
+        call(packet);
         return this;
     }
     setRoot(element) {

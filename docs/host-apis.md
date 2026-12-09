@@ -7,7 +7,10 @@ Buttons, native text entry, toggles, deferred input and asynchronous system
 folder selection require Ubuntu 24.04 x64/GTK 4.14. Multiline textviews support
 [UTF-16 selection snapshots and incremental append/trim](gui-elements.md#selection-and-incremental-output);
 [`Window.writeClipboardText`](gui-elements.md#clipboard-writing) writes Unicode
-using GDK-owned storage, with event-loop and lifetime requirements. Complete desktop acceptance
+using GDK-owned storage up to 1,048,576 UTF-16 units (3,145,728 UTF-8 payload
+bytes), independently of textview/scene limits. Invalid Unicode, NUL, type or
+capacity is rejected atomically. External paste requires a servicing window and
+event loop; the provider can outlive its writer window. Complete desktop acceptance
 receipts remain pending; unrelated ELF programs keep their dependency baseline.
 The [service-console sample](../site/samples/gui.linux.mjs) covers service/log and
 settings screens, local assets, real child stdout, IM composition, folder

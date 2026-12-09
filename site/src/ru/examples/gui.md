@@ -10,7 +10,10 @@ The shared English [example and exact ELF build command](/examples/gui) is the m
 The maintained English [multiline example and build command](/examples/gui#multiline-input-and-selectable-output)
 cover editable JSON/questions, read-only selectable logs/SQL/diffs/cell values,
 Ctrl+Enter submission, batched append/head trimming, explicit followEnd and
-Unicode clipboard writing. The sample is `site/samples/gui-multiline.linux.mjs`;
+Unicode clipboard writing. Copy whole log writes all 1,500 filtered model lines
+(151,500 UTF-16 units) while rendering 40 lines. Clipboard capacity is separately
+1,048,576 UTF-16 units / 3,145,728 UTF-8 payload bytes; empty writes and atomic
+rejection preserve the documented provider/event-loop lifetime. The sample is `site/samples/gui-multiline.linux.mjs`;
 it needs no external assets or Python child. See the shared [API contract](/reference/gui-elements#multiline-textview)
 and [X11/Wayland acceptance protocol](/reference/gui#multiline-desktop-acceptance-692).
 Hosted acceptance for the final revision remains pending.

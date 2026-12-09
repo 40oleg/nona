@@ -56,6 +56,8 @@ const C = GuiControl,
 export const guiControlSlots = 256;
 // 65535 UTF-16 units require at most three bytes per unit (all BMP triples).
 export const guiTextBytes = 65535 * 3;
+export const guiClipboardUnits = 1048576;
+export const guiClipboardBytes = guiClipboardUnits * 3;
 const mem = (name: string, addend = 0) => ({
     rip: "gui.input." + name,
     addend,
@@ -454,47 +456,53 @@ function textBuffers(b: RuntimeBuilder) {
         call(a, "gtk_text_buffer_get_text", [slot(48), "rdx", "r8", 1]);
     });
     // RCX=valid GTK UTF-8, RDX=byte length or -1 for NUL termination.
-    // Count UTF-16 units, not GTK character offsets. Reject overlong byte spans
-    // and embedded NUL in explicit insert lengths without scanning past them.
-    b.fn("gui.input.textUnits", 8, (a) => {
-        a.mov("rax", 0);
-        a.mov("r9", 0);
-        const loop = a.unique("loop"),
-            next = a.unique("next"),
-            done = a.unique("done"),
-            bad = a.unique("bad");
-        a.label(loop);
-        a.cmp("r9", "rdx");
-        a.jcc("e", done);
-        a.cmp("r9", guiTextBytes);
-        a.jcc("a", bad);
-        a.mov("r10", "rcx");
-        a.add("r10", "r9");
-        a.load("r11", { base: "r10" }, 8);
-        a.test("r11", "r11");
-        const nonzero = a.unique("nonzero");
-        a.jcc("ne", nonzero);
-        a.cmp("rdx", -1);
-        a.jcc("e", done);
-        a.jmp(bad);
-        a.label(nonzero);
-        a.cmp("r11", 0x80);
-        a.jcc("b", next);
-        a.cmp("r11", 0xc0);
-        const advance = a.unique("advance");
-        a.jcc("b", advance);
-        a.cmp("r11", 0xf0);
-        a.jcc("b", next);
-        a.add("rax", 1); // supplementary scalar = two UTF-16 units
-        a.label(next);
-        a.add("rax", 1);
-        a.label(advance);
-        a.add("r9", 1);
-        a.jmp(loop);
-        a.label(bad);
-        a.mov("rax", -1);
-        a.label(done);
-    });
+    // Count UTF-16 units, not GTK character offsets. The clipboard has a separate
+    // byte bound; control callbacks keep their original textUnits entry point.
+    // Reject overlong spans and embedded NUL without scanning past explicit lengths.
+    for (const [name, maxBytes] of [
+        ["textUnits", guiTextBytes],
+        ["clipboardUnits", guiClipboardBytes],
+    ] as const) {
+        b.fn("gui.input." + name, 8, (a) => {
+            a.mov("rax", 0);
+            a.mov("r9", 0);
+            const loop = a.unique("loop"),
+                next = a.unique("next"),
+                done = a.unique("done"),
+                bad = a.unique("bad");
+            a.label(loop);
+            a.cmp("r9", "rdx");
+            a.jcc("e", done);
+            a.cmp("r9", maxBytes);
+            a.jcc("a", bad);
+            a.mov("r10", "rcx");
+            a.add("r10", "r9");
+            a.load("r11", { base: "r10" }, 8);
+            a.test("r11", "r11");
+            const nonzero = a.unique("nonzero");
+            a.jcc("ne", nonzero);
+            a.cmp("rdx", -1);
+            a.jcc("e", done);
+            a.jmp(bad);
+            a.label(nonzero);
+            a.cmp("r11", 0x80);
+            a.jcc("b", next);
+            a.cmp("r11", 0xc0);
+            const advance = a.unique("advance");
+            a.jcc("b", advance);
+            a.cmp("r11", 0xf0);
+            a.jcc("b", next);
+            a.add("rax", 1); // supplementary scalar = two UTF-16 units
+            a.label(next);
+            a.add("rax", 1);
+            a.label(advance);
+            a.add("r9", 1);
+            a.jmp(loop);
+            a.label(bad);
+            a.mov("rax", -1);
+            a.label(done);
+        });
+    }
     b.fn("gui.input.textChangedCallback", 88, (a) => {
         a.store(slot(48), "rdi");
         a.mov("rcx", "rsi");

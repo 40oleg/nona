@@ -9,7 +9,7 @@ import { guiControlProbe } from "./gui-controls-native.js";
 export function guiTextProbe(
     source: string,
     stress: boolean,
-    options: { failViewport?: boolean } = {},
+    options: { failViewport?: boolean; clipboardExpected?: string[] } = {},
 ) {
     const program = guiControlProbe(source, stress, {
         copyBytes: 196608,
@@ -20,7 +20,9 @@ export function guiTextProbe(
     const m = (n: number) => ({ rip: "gui.test.textModel", addend: n });
     b.data("gui.test.textModel", new Uint8Array(160), ".data");
     b.data("gui.test.textBuffer", new Uint8Array(196608), ".data");
-    b.data("gui.test.clipboard", new Uint8Array(196608), ".data");
+    // Only the clipboard double grows; textview and GLib-copy arenas retain
+    // their original control-sized bounds.
+    b.data("gui.test.clipboard", new Uint8Array(3145729), ".data");
     function replace(name: string, body: (a: Assembler) => void, frame = 72) {
         const symbol = "gui.test." + name;
         program.fragments = program.fragments.filter((f) => f.name !== symbol);
@@ -371,8 +373,8 @@ export function guiTextProbe(
         a.label(done);
     });
     replace("g_utf8_validate", (a) => {
-        // Fixtures at this boundary are encoded by the real managed encoder.
-        // Reject NUL inside the explicit span; malformed raw packets tested below.
+        // Independent strict decoder for the GLib boundary double. Production
+        // imports GLib's validator, including for raw/truncated UTF-8 packets.
         a.mov("rax", 0);
         const loop = a.unique("loop"),
             done = a.unique("done"),
@@ -383,8 +385,40 @@ export function guiTextProbe(
         a.load("r10", { base: "rdi" }, 8);
         a.test("r10", "r10");
         a.jcc("e", bad);
-        a.cmp("r10", 0xff);
-        a.jcc("e", bad);
+        const ascii = a.unique("ascii");
+        a.cmp("r10", 0x80);
+        a.jcc("b", ascii);
+        for (const [lo, hi, count, secondLo, secondHi] of [
+            [0xc2, 0xdf, 1, 0x80, 0xbf],
+            [0xe0, 0xe0, 2, 0xa0, 0xbf],
+            [0xe1, 0xec, 2, 0x80, 0xbf],
+            [0xed, 0xed, 2, 0x80, 0x9f],
+            [0xee, 0xef, 2, 0x80, 0xbf],
+            [0xf0, 0xf0, 3, 0x90, 0xbf],
+            [0xf1, 0xf3, 3, 0x80, 0xbf],
+            [0xf4, 0xf4, 3, 0x80, 0x8f],
+        ] as const) {
+            const next = a.unique("next");
+            a.cmp("r10", lo);
+            a.jcc("b", next);
+            a.cmp("r10", hi);
+            a.jcc("a", next);
+            a.cmp("rsi", count + 1);
+            a.jcc("b", bad);
+            for (let i = 1; i <= count; i++) {
+                a.load("r11", { base: "rdi", disp: i }, 8);
+                a.cmp("r11", i === 1 ? secondLo : 0x80);
+                a.jcc("b", bad);
+                a.cmp("r11", i === 1 ? secondHi : 0xbf);
+                a.jcc("a", bad);
+            }
+            a.add("rdi", count + 1);
+            a.sub("rsi", count + 1);
+            a.jmp(loop);
+            a.label(next);
+        }
+        a.jmp(bad);
+        a.label(ascii);
         a.add("rdi", 1);
         a.sub("rsi", 1);
         a.jmp(loop);
@@ -456,10 +490,31 @@ export function guiTextProbe(
         a.movsd("xmm0", { base: "r8", disp: 8 });
         a.storesd(m(112), "xmm0");
     });
-    builtin("guiTextClipboardCheck", 0, (a) => {
+    const clipboardExpected = options.clipboardExpected ?? [
+        "https://example.invalid/Ж/🐈\n",
+    ];
+    for (const [index, text] of clipboardExpected.entries())
+        b.data(
+            "gui.test.expectedClipboard" + index,
+            new TextEncoder().encode(text + "\0"),
+        );
+    builtin("guiTextClipboardCheck", 1, (a) => {
         // The copied GDK text must survive later scratch writes and window close.
+        a.movsd("xmm0", { base: "r8", disp: 8 });
+        a.cvttsd2si("rax", "xmm0");
+        const found = a.unique("found");
+        for (let i = 0; i < clipboardExpected.length; i++) {
+            const next = a.unique("next");
+            a.cmp("rax", i);
+            a.jcc("ne", next);
+            a.lea("rsi", { rip: "gui.test.expectedClipboard" + i });
+            a.jmp(found);
+            a.label(next);
+        }
+        a.cmp("rax", clipboardExpected.length);
+        failIf(a, "ae");
+        a.label(found);
         a.lea("rdi", { rip: "gui.test.clipboard" });
-        a.lea("rsi", { rip: "gui.test.expectedClipboard" });
         const loop = a.unique("loop");
         a.label(loop);
         a.load("rax", { base: "rdi" }, 8);
@@ -471,10 +526,6 @@ export function guiTextProbe(
         a.test("rax", "rax");
         a.jcc("ne", loop);
     });
-    b.data(
-        "gui.test.expectedClipboard",
-        new TextEncoder().encode("https://example.invalid/Ж/🐈\n\0"),
-    );
     prependFunctionBuiltin(
         b,
         "gui.test.guiTextStat",

@@ -96,19 +96,21 @@ function finite(value, min = 0, max = 1048576) {
         throw new RangeError("GUI number outside supported range");
     return value;
 }
-function string(value) {
+function string(value, maxUnits = 65535) {
     if (
         typeof value !== "string" ||
         value.includes("\0") ||
-        value.length > 65535
+        value.length > maxUnits
     )
         throw new TypeError(
-            "Expected GUI string without NUL (max 65535 characters)",
+            "Expected GUI string without NUL (max " +
+                maxUnits +
+                " UTF-16 units)",
         );
     return value;
 }
-export function unicodeText(value) {
-    string(value);
+export function unicodeText(value, maxUnits = 65535) {
+    string(value, maxUnits);
     // Large UTF-16 inputs use the native UTF-8 encoder and decoder. A round
     // trip changes a lone surrogate but preserves literal U+FFFD and U+FEFF.
     if (value.length > 4096) {
