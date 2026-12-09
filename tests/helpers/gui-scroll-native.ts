@@ -46,12 +46,25 @@ export function guiScrollProbe(source: string, stress: boolean) {
         a.load("rax", { rip: "gui.records", addend: 64 });
         a.label(done);
     });
-    replace("gdk_event_get_position", (a) => {
+    // GTK 4.14 exposes scroll coordinates through the device and surface.
+    replace("gdk_event_get_device", (a) => a.mov("rax", 2));
+    replace("gtk_native_get_surface", (a) => a.mov("rax", 3));
+    replace("gdk_surface_get_device_position", (a) => {
+        const wrongDevice = a.unique("wrongDevice"),
+            done = a.unique("done");
+        a.cmp("rdi", 3);
+        a.jcc("ne", wrongDevice);
+        a.cmp("rsi", 2);
+        a.jcc("ne", wrongDevice);
         a.movsd("xmm0", n(2));
-        a.storesd({ base: "rsi" }, "xmm0");
-        a.movsd("xmm0", n(3));
         a.storesd({ base: "rdx" }, "xmm0");
+        a.movsd("xmm0", n(3));
+        a.storesd({ base: "rcx" }, "xmm0");
         a.mov("rax", 1);
+        a.jmp(done);
+        a.label(wrongDevice);
+        a.mov("rax", 0);
+        a.label(done);
     });
     replace("gtk_native_get_surface_transform", (a) => {
         a.movsd("xmm0", n(4));

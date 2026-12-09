@@ -104,6 +104,7 @@ export function guiScrolling(
     });
     // RCX=window, RDX=controller, R8=two doubles. Convert surface coordinates
     // through GtkNative's transform and the canvas's actual window allocation.
+    // GTK 4.14 scroll events have no position, so query their device instead.
     b.fn("gui.scroll.position", 136, (a) => {
         a.store(slot(48), "rcx");
         a.store(slot(56), "r8");
@@ -112,9 +113,23 @@ export function guiScrolling(
             done = a.unique("done");
         a.test("rax", "rax");
         a.jcc("e", no);
-        a.lea("rdx", slot(64));
-        a.lea("r8", slot(72));
-        call(a, "gdk_event_get_position", ["rax", "rdx", "r8"]);
+        call(a, "gdk_event_get_device", ["rax"]);
+        a.test("rax", "rax");
+        a.jcc("e", no);
+        a.store(slot(112), "rax");
+        a.load("r10", slot(48));
+        call(a, "gtk_native_get_surface", [{ base: "r10" }]);
+        a.test("rax", "rax");
+        a.jcc("e", no);
+        a.lea("r8", slot(64));
+        a.lea("r9", slot(72));
+        call(a, "gdk_surface_get_device_position", [
+            "rax",
+            slot(112),
+            "r8",
+            "r9",
+            0,
+        ]);
         a.test("rax", "rax");
         a.jcc("e", no);
         a.load("r10", slot(48));
