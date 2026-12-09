@@ -713,7 +713,9 @@ another control. `focus()` also preserves selection.
 
 The visible list supports pointer selection and GTK keyboard navigation. Tab and
 Shift+Tab traverse controls. The dropdown uses a native GTK menu button with a
-combobox accessible role and a native popover/listbox with option rows. Enter or
+combobox accessible role and a native popover/listbox with option rows. The
+popup uses a scrolling viewport bounded to 320 logical pixels in height, with
+a vertical scrollbar when needed; keyboard focus scrolls rows into view. Enter or
 Space opens it; arrows move provisional focus/selection inside the popup. Enter,
 Space or a pointer activation accepts the choice and closes it. Escape or
 outside dismissal cancels provisional navigation and restores the accepted
@@ -754,6 +756,11 @@ eight X11/Wayland × scale 1/2 × GC off/on desktop rows at that revision. Retai
 Selection receipts bind both initial and reopened controls to the owned PID and
 session, a mapped/presented surface, the measured GTK backend/scale and exact
 native allocations corroborated by live AT-SPI identities and ancestry.
+Overflow coverage requires the last of 256 choices to start outside the popup
+viewport and become fully visible through keyboard navigation before acceptance.
+Wayland rows also drag the native scrollbar and click that final choice using
+the compositor seat. Live component receipts bound the viewport height and
+record the final row's visibility; navigation alone must not emit a change.
 
 ```js
 const name = new Element("entry", {

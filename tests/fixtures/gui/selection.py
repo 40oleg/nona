@@ -24,7 +24,16 @@ def validate_geometry(surface, native, raw, frame, *, backend, scale, pid):
         ("repository", "Repository", "combo box"), ("branch", "Branch", "list box")))
 
 
-def exercise(destination, app, events, observe, accessible, key, click, inputs, trace, *, backend, scale):
+def popup_row_visible(scrollbar, row):
+    """A row must fit in the bounded viewport, not merely have an AT-SPI node."""
+    _, top, width, height = scrollbar["window_bounds"]
+    _, y, row_width, row_height = row["window_bounds"]
+    assert width > 0 and 16 < height <= 320, "unbounded or unallocated popup scrollbar"
+    assert row_width > 0 and row_height > 0, "unallocated popup row"
+    return top <= y and y + row_height <= top + height
+
+
+def exercise(destination, app, events, observe, accessible, key, click, inputs, trace, *, drag_scrollbar, backend, scale):
     import pyatspi
     receipts, geometry_receipts = [], []
 
@@ -85,7 +94,7 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         combo = control("Repository", "combo box")
         return accessible("", "list box", within=(combo, "Repository", "combo box"))
 
-    def popup_row(label):
+    def popup_option(label):
         box = popup()
         row = accessible(label, within=(box, "", "list box"))
         if row.getRoleName() != "list item":
@@ -93,10 +102,26 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         row.identity = (row.name, row.getRoleName())
         validate_input(box, row)
         assert row.getRoleName() == "list item"
+        return row
+
+    def popup_row(label):
+        row = popup_option(label)
         observe(lambda: row.getState().contains(pyatspi.STATE_FOCUSED), "popup focused " + label)
         receipts.append(dict(stage="popup-focus", label=label, reference=reference(row),
                              focused=True, selected=row.getState().contains(pyatspi.STATE_SELECTED)))
         return reference(row)
+
+    def overflow_row(stage, visible):
+        combo = control("Repository", "combo box")
+        scrollbar = accessible("", "scroll bar", within=(combo, "Repository", "combo box"))
+        row = popup_option("Ветка 255")
+        def measure():
+            bar_bounds = component_receipt(scrollbar, pyatspi.WINDOW_COORDS, pid=app.pid)
+            row_bounds = component_receipt(row, pyatspi.WINDOW_COORDS, pid=app.pid)
+            return (bar_bounds, row_bounds) if popup_row_visible(bar_bounds, row_bounds) == visible else None
+        bar_bounds, row_bounds = observe(measure, "overflow row visibility " + stage)
+        receipts.append(dict(stage=stage, scrollbar=bar_bounds, row=row_bounds, visible=visible))
+        return scrollbar
 
     def changes():
         return [e for e in events() if e["type"] == "change"]
@@ -189,6 +214,35 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         before = max(e["seq"] for e in events())
         click("Alpha", within=(box, "", "list box"))
         changed("Repository", "a", before)
+    # Exercise the maximum valid choice count, far taller than the screen.
+    # End must reveal the last option before acceptance, in both GTK backends.
+    shortcut("l", "overflow")
+    click("Repository", "combo box")
+    key("Home")
+    overflow_row("overflow-initial", False)
+    before = max(e["seq"] for e in events())
+    key("End")
+    popup_row("Ветка 255")
+    overflow_row("overflow-keyboard", True)
+    assert not [e for e in changes() if e["seq"] > before], "overflow navigation accepted a choice"
+    snapshot("overflow-keyboard")
+    key("Return")
+    changed("Repository", "overflow-255", before)
+    if backend == "wayland":
+        # Independently start at the top and use physical pointer input only
+        # to scroll to and accept the final option, at both compositor scales.
+        shortcut("l", "overflow")
+        click("Repository", "combo box")
+        key("Home")
+        scrollbar = overflow_row("overflow-pointer-initial", False)
+        before = max(e["seq"] for e in events())
+        drag_scrollbar(scrollbar)
+        overflow_row("overflow-pointer", True)
+        assert not [e for e in changes() if e["seq"] > before], "scrollbar drag accepted a choice"
+        snapshot("overflow-pointer")
+        click("Ветка 255", within=(popup(), "", "list box"))
+        changed("Repository", "overflow-255", before)
+    shortcut("p", "populate")
     # Tab reaches another control. Replacement must not steal its live focus.
     click("Other", "text")
     other = control("Other", "text")

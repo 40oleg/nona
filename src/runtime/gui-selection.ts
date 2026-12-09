@@ -20,6 +20,10 @@ export const guiSelectionCalls: [string, string, string][] = [
         ["gtk_menu_button_popdown", "p"],
         ["gtk_popover_new", ""],
         ["gtk_popover_set_child", "pp"],
+        ["gtk_scrolled_window_set_max_content_height", "pp"],
+        ["gtk_scrolled_window_set_propagate_natural_height", "pp"],
+        ["gtk_scrolled_window_set_propagate_natural_width", "pp"],
+        ["gtk_scrolled_window_set_overlay_scrolling", "pp"],
         ["gtk_list_box_get_type", ""],
         ["gtk_list_box_row_get_type", ""],
         ["gtk_list_box_set_sort_func", "pppp"],
@@ -83,6 +87,25 @@ function creation(b: RuntimeBuilder) {
         a.jcc("e", failed);
         a.store(slot(64), "rax");
         call(a, "gtk_menu_button_set_popover", [slot(56), slot(64)]);
+        call(a, "gtk_scrolled_window_new", []);
+        a.test("rax", "rax");
+        a.jcc("e", failed);
+        a.store(slot(80), "rax");
+        call(a, "gtk_popover_set_child", [slot(64), slot(80)]);
+        // Let short menus use their natural size, but keep overflowing rows
+        // reachable through GTK's viewport adjustment and a visible scrollbar.
+        // NEVER horizontally, AUTOMATIC vertically; dimensions are logical px.
+        call(a, "gtk_scrolled_window_set_policy", [slot(80), 2, 1]);
+        call(a, "gtk_scrolled_window_set_max_content_height", [slot(80), 320]);
+        call(a, "gtk_scrolled_window_set_propagate_natural_height", [
+            slot(80),
+            1,
+        ]);
+        call(a, "gtk_scrolled_window_set_propagate_natural_width", [
+            slot(80),
+            1,
+        ]);
+        call(a, "gtk_scrolled_window_set_overlay_scrolling", [slot(80), 0]);
         a.label(list);
         call(a, "gtk_list_box_get_type", []);
         a.lea("rdx", signal("accessible-role"));
@@ -109,7 +132,7 @@ function creation(b: RuntimeBuilder) {
         a.jcc("e", done);
         a.load("rax", slot(64));
         a.store(f(C.popover), "rax");
-        call(a, "gtk_popover_set_child", [slot(64), slot(72)]);
+        call(a, "gtk_scrolled_window_set_child", [slot(80), slot(72)]);
         a.load("rax", slot(56));
         a.jmp(done);
         a.label(failed);

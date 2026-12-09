@@ -226,6 +226,21 @@ def wayland_click(bounds, weston):
     return dict(window_logical_point=point, compositor_seat_reply=reply)
 
 
+def wayland_scrollbar_drag(bounds, weston):
+    # Start on the topmost thumb after Home, then drag to the bottom of its
+    # track. Like wayland_click, every coordinate is window-relative/logical.
+    assert bounds.width > 0 and bounds.height > 16, "unallocated scrollbar"
+    start = [bounds.x + bounds.width / 2, bounds.y + 8]
+    end = [start[0], bounds.y + bounds.height - 1]
+    replies = [weston("move %f %f" % tuple(start))]
+    weston("button 272 1")
+    try:
+        replies.append(weston("move %f %f" % tuple(end)))
+    finally:
+        weston("button 272 0")
+    return dict(window_logical_start=start, window_logical_end=end, compositor_seat_replies=replies)
+
+
 def physical_keys(backend, names, run, weston, inputs):
     # Linux evdev codes go through the real Weston seat; X11 uses keysyms.
     keycodes = {"Tab": 15, "Return": 28, "space": 57, "Escape": 1, "ctrl": 29, "shift": 42,
@@ -587,6 +602,13 @@ def drive(args):
         dialog = accessible("Nona workspace", "dialog")
         assert accessible(name, "push button", within=(dialog, "Nona workspace", "dialog")).queryAction().doAction(0), name
         inputs.append({"accessibility_action": name})
+    def drag_scrollbar(node):
+        assert args.backend == "wayland", "popup drag requires the compositor seat"
+        receipt = component_receipt(node, pyatspi.WINDOW_COORDS, pid=app.pid)
+        bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], receipt["window_bounds"])))
+        validate_input(node)
+        inputs.append(dict(pointer="dropdown scrollbar", transport="weston-seat", atspi=receipt,
+                           **wayland_scrollbar_drag(bounds, weston)))
     def screenshot(name):
         surface = next(e for e in reversed(events()) if observed_surface(e, args.backend))
         picture = destination / (name + ".png")
@@ -650,7 +672,7 @@ def drive(args):
                 if getattr(args, "selection", False):
                     from selection import exercise
                     exercise(destination, app, events, observe, accessible, key, click, inputs, trace,
-                             backend=args.backend, scale=args.scale)
+                             drag_scrollbar=drag_scrollbar, backend=args.backend, scale=args.scale)
                     return
                 lifecycle.require_ready_contract(events(), app.pid, selected)
                 if timing:

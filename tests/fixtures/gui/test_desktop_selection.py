@@ -1,7 +1,9 @@
 """Fail-closed selection matrix receipts; no display or simulated input."""
 import copy
 import unittest
-from selection import validate_geometry
+from types import SimpleNamespace
+from selection import validate_geometry, popup_row_visible
+from desktop import wayland_scrollbar_drag
 
 
 def geometry(backend="x11", scale=1, session=1):
@@ -65,6 +67,43 @@ class SelectionGeometry(unittest.TestCase):
             if fault == "ancestry": raw["branch"]["live_ancestry"] = []
             with self.subTest(fault=fault), self.assertRaises(AssertionError):
                 validate_geometry(surface, native, raw, frame, backend="x11", scale=1, pid=42)
+
+
+class OverflowVisibility(unittest.TestCase):
+    def test_last_row_must_fit_inside_the_bounded_scrollbar_track(self):
+        scrollbar = dict(window_bounds=[300, 60, 14, 320])
+        for bounds, visible in [([20, 60, 280, 24], True),
+                                ([20, 356, 280, 24], True),
+                                ([20, 59, 280, 24], False),
+                                ([20, 357, 280, 24], False),
+                                ([20, 6180, 280, 24], False)]:
+            with self.subTest(bounds=bounds):
+                self.assertEqual(popup_row_visible(scrollbar, dict(window_bounds=bounds)), visible)
+
+    def test_unbounded_or_unallocated_native_components_cannot_pass(self):
+        for scrollbar, row in [([300, 60, 14, 321], [20, 60, 280, 24]),
+                                ([300, 60, 0, 320], [20, 60, 280, 24]),
+                                ([300, 60, 14, 0], [20, 60, 280, 24]),
+                                ([300, 60, 14, 320], [20, 60, 280, 0])]:
+            with self.subTest(scrollbar=scrollbar, row=row), self.assertRaises(AssertionError):
+                popup_row_visible(dict(window_bounds=scrollbar), dict(window_bounds=row))
+
+    def test_pointer_drag_uses_logical_track_coordinates_and_releases_on_failure(self):
+        for fail_motion in [False, True]:
+            commands = []
+            def seat(command):
+                commands.append(command)
+                if fail_motion and len(commands) == 3:
+                    raise RuntimeError("seat motion failed")
+                return "ok"
+            bounds = SimpleNamespace(x=300, y=60, width=14, height=320)
+            if fail_motion:
+                with self.assertRaises(RuntimeError): wayland_scrollbar_drag(bounds, seat)
+            else:
+                receipt = wayland_scrollbar_drag(bounds, seat)
+                self.assertEqual(receipt["window_logical_start"], [307, 68])
+                self.assertEqual(receipt["window_logical_end"], [307, 379])
+            self.assertEqual(commands[-1], "button 272 0", "pointer button left held")
 
 
 if __name__ == "__main__":

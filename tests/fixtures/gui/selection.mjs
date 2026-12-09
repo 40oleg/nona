@@ -116,6 +116,13 @@ window.addShortcut(112, 4, () => {
     list.update({ items: initial });
     state("populate");
 });
+window.addShortcut(108, 4, () => {
+    const items = [];
+    for (let index = 0; index < 256; index++)
+        items.push({ id: "overflow-" + index, label: "Ветка " + index });
+    dropdown.update({ items, selectedId: null });
+    state("overflow");
+});
 window.addShortcut(111, 4, () => {
     window.close();
     session++;

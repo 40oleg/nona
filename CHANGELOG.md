@@ -3,8 +3,8 @@
 ## Unreleased
 
 - Add accessible `nona:gui` dropdown and visible list controls with stable item
-  IDs, transactional dependent-option replacement, preserved keyboard focus and
-  deferred selection events. Add a runnable dependent-selector example and
+  IDs, scrolling dropdown popups, transactional dependent-option replacement,
+  preserved keyboard focus and deferred selection events. Add a runnable dependent-selector example and
   hosted physical-input/AT-SPI acceptance coverage; native matrix receipts remain
   pending ([#697](https://github.com/40oleg/nona/issues/697)).
 
