@@ -160,6 +160,7 @@ test("GUI PR filters end with the Markdown exclusion and retain regression and m
             "tests/fixtures/gui/test_desktop_accessibility.py",
             "tests/gui-poll-bookkeeping.test.ts",
             "tests/gui-controls-receipt.test.ts",
+            "tests/gui-text-layout.test.ts",
             "tests/gui-service-trace.test.ts",
             "tests/gui-input-trace.test.ts",
             "tests/helpers/gui-service-trace.ts",
@@ -210,6 +211,39 @@ test("hosted GUI installers share authenticated Ubuntu archive failover without 
         "bash scripts/gui-baseline.sh",
     ])
         assert.ok(desktop.includes(command), command);
+});
+
+test("text geometry has both GC modes and mapped desktop evidence at both scales", () => {
+    const bridge = readFileSync(".github/workflows/gui-bridge.yml", "utf8");
+    const desktop = readFileSync(".github/workflows/gui-desktop.yml", "utf8");
+    assert.match(bridge, /dist\/tests\/gui-text-layout\.test\.js/);
+    assert.match(desktop, /--allocation-negatives --text-layout/);
+    assert.match(desktop, /backend: \[x11, wayland\]/);
+    assert.match(desktop, /scale: \[1, 2\]/);
+    assert.match(desktop, /gc: \["off", "on"\]/);
+    const builder = readFileSync(
+        "tests/fixtures/gui/build-desktop.mjs",
+        "utf8",
+    );
+    assert.match(
+        builder,
+        /\["tests\/fixtures\/gui\/text-layout\.mjs", "text-layout"\]/,
+    );
+    const driver = readFileSync(
+        "tests/fixtures/gui/text-layout-driver.mjs",
+        "utf8",
+    );
+    for (const observation of [
+        "s.scaleFactor",
+        "s.mapped",
+        "s.complete",
+        "receipt.bounds.height",
+        "imageSha256",
+        "receipt.json",
+        "weston-screenshooter",
+        "getwindowpid",
+    ])
+        assert.ok(driver.includes(observation), observation);
 });
 
 test("owned controls PR keeps the full bridge suite and separate replay; only explicit manual requests reduce coverage", () => {
@@ -323,6 +357,7 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         "dist/tests/child-process-fairness.test.js",
         "dist/tests/gui-bridge.test.js",
         "dist/tests/gui-elements.test.js",
+        "dist/tests/gui-text-layout.test.js",
         "dist/tests/gui-throughput.test.js",
         "dist/tests/gui-controls.test.js",
     ]);
@@ -342,10 +377,10 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
             )?.[1],
         ) * 60000;
     const jobMs = Number(workflow.match(/timeout-minutes: (\d+)/)?.[1]) * 60000;
-    // Keep the original ten-minute full-suite allowance, six one-minute real
+    // Keep the original ten-minute full-suite allowance, eight one-minute real
     // render subprocesses, and the two additional diagnostic driver slots.
     assert.ok(
-        focusedMs - 600000 - 6 * 60000 - watchdogs.reduce((a, b) => a + b, 0) >=
+        focusedMs - 600000 - 8 * 60000 - watchdogs.reduce((a, b) => a + b, 0) >=
             180000,
         "full coverage plus render regressions and separate replay leave compile/link headroom",
     );
@@ -353,7 +388,7 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         jobMs - focusedMs >= 600000,
         "ten minutes remain for setup and upload",
     );
-    assert.match(workflow, /bridge_timeout=20m/);
+    assert.match(workflow, /bridge_timeout=22m/);
     assert.match(workflow, /set -o pipefail/);
     assert.match(
         workflow,

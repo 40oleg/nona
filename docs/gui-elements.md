@@ -87,7 +87,7 @@ properties, child relationships, root, ownership and bounds. Removing a visible
 subtree through `dispose()` obeys this transaction too. GTK presents queued
 redraws asynchronously: success commits scene ownership, not a displayed frame.
 
-Text-only paints keep the committed layout when line count is unchanged, or
+Plain-text-only paints keep the committed layout when line count is unchanged, or
 height is numeric/`fill`. The packet writer may reserve at most 4096 spare UTF-8
 payload bytes per edited text element, including after shrink. Its contiguous
 line payload retains separate native text records, fonts, clips and y positions.
@@ -475,8 +475,9 @@ Lengths are finite logical pixels, including fractions. `x`/`y` allow
 Rows flow left to right, columns top to bottom. Stacks paint children in array
 order and position them with alignment plus offsets. Container auto dimensions
 use the sum (flow axis) or maximum (cross axis) of child extents, plus gaps and
-padding. Auto text width uses available width; height is LF-separated line
-count times `lineHeight`, plus padding. Auto images/drawings have zero intrinsic
+padding. Auto text width uses available width; height uses visual line count at
+the resolved content width times `lineHeight`, plus padding (plain defaults
+retain LF counting). Auto images/drawings have zero intrinsic
 content size: specify dimensions. The root fills the observed window unless
 given numeric dimensions, then clamps to constraints.
 
@@ -496,13 +497,75 @@ specify two sizes independently. [Pixel fixtures](../tests/fixtures/gui/pixels.j
 check actual recording replay at device scales 1/2; these are offscreen checks,
 not receipts for mapped window-system scaling.
 
+## Text measurement and layout
+
+`measureText(text, options = {})` returns
+`{logical: {x,y,width,height}, ink: {x,y,width,height}, baseline, lineCount}`.
+All values use logical pixels, independent of device scale. Rectangles are
+relative to the text content origin, before clipping. The first baseline is a
+y coordinate from that origin. Logical bounds unite shaped line widths and
+explicit line boxes; their height is `lineCount * lineHeight`. Ink bounds unite
+glyph extents, including overhangs outside those boxes. They describe glyph
+geometry even for transparent colors, and can exceed a requested width/height.
+Empty ink returns a zero rectangle. Measurements do not include element padding,
+borders, ancestor clipping or device-pixel rounding. Drawing clips to the text
+element's border box and ancestor clips; measurement does not clip its bounds.
+
+Options shared with text elements are `fontFamily`, executable-relative `font`
+(or an absolute local path), `fontSize`, `fontWeight`, `lineHeight`, `color`,
+`wrap`, `ellipsis`, `textAlign` and `spans`. Font defaults remain sans,
+16, 400 and 19.2; changing font size never changes line height implicitly.
+Measurement has an optional numeric `width`; elements use their resolved
+content width after padding. Width is finite, 0..1048576 inclusive. Measurement
+without a width is unbounded and requires the default layout modes.
+Zero width suppresses all ink and returns zero logical width with one visual
+line per explicit paragraph. Width never multiplies by device scale.
+
+| Option      | Default   | Supported values and behavior                                                                                                                                                              |
+| ----------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `wrap`      | `"none"`  | `"word"`, `"char"`, `"word-char"` use Pango word, character, or word-with-character-fallback wrapping. Word mode can exceed width for an unbreakable word.                                 |
+| `ellipsis`  | `"none"`  | `"start"`, `"middle"`, `"end"` ellipsize each explicit paragraph to one visual line at the width. Cannot combine with wrapping.                                                            |
+| `textAlign` | `"start"` | `"center"`, `"end"` align each visual line horizontally to the content width. Start/end are physical left/right, independent of bidi text direction. Container `align` is separate.        |
+| `spans`     | `[]`      | At most 4096 `{start,end,color}` records, copied and frozen, including each record. Colors use the normal #RRGGBB/#RRGGBBAA syntax. Later spans override earlier overlapping colors/alpha. |
+
+A span uses half-open UTF-16 code-unit indices: `[start,end)`, with
+`0 <= start < end <= text.length`. Both endpoints must be integers and must
+not split a surrogate pair. Combining-sequence boundaries are allowed; shaping
+and cluster coloring follow Pango. Lone surrogates use TextEncoder replacement
+encoding. The wrapper translates validated endpoints to UTF-8 byte indices
+required by [Pango attributes](https://docs.gtk.org/Pango/struct.Attribute.html).
+Pango foreground/alpha attributes preserve one shaped layout rather than
+shaping colored substrings separately. A text-only edit revalidates retained
+spans before its early return; update spans and text together when needed.
+
+Empty text is one visual line. Explicit LF, consecutive LF and a trailing LF
+retain empty lines. Pango also recognizes its paragraph separators. Every
+visual line's logical top is placed at `i * lineHeight`, with the font's
+baseline offset within that line; glyphs can overlap if lineHeight is small.
+For exact plain-text compatibility, default drawing retains its existing
+LF-separated commands and placements.
+
+For trees with wrapping, ellipsis, non-default text alignment or spans, the
+wrapper measures auto-height at the resolved horizontal allocation, including
+row fill widths, padding and stretch. Resize, text edits, scroll edits and
+cached subtrees fall back to full layout/serialization: the older independent
+axis, LF-count and packet-relocation proofs apply only to default plain text.
+No font environment survives a measurement or recording, so file isolation and
+asset revalidation remain in force. Measurement borrows a checked packet of at
+most 1 MiB synchronously; native validation checks lengths, offsets, span counts
+and byte endpoints before borrowing. Layouts, iterators, attributes,
+descriptions and font owners are released on success and failure. Failed
+validation, measurement or drawing leaves committed properties, bounds, packets,
+controls and pixels intact. Geometry and rollback checks live in
+[gui-text-layout.test.ts](../tests/gui-text-layout.test.ts); mapped X11/Wayland
+receipts supplement offscreen scale-1/2 glyph captures and are hosted checks.
+
 ## Text, images and assets
 
 Text properties: `text` (empty), `fontFamily` (`"sans"`), positive `fontSize`
 (16), integer `fontWeight` (100..1000, default 400), positive `lineHeight`
-(19.2) and optional `font` path. Pango shapes each LF-separated line and places
-its top at exact `lineHeight` intervals. There is no automatic wrapping,
-ellipsis or measurement API. Fallback/weight synthesis follow Pango/Fontconfig;
+(19.2) and optional `font` path. Pango shapes text; explicit line tops remain at
+exact `lineHeight` intervals. Fallback/weight synthesis follow Pango/Fontconfig;
 bundle the intended family and name it explicitly for reproducible glyphs.
 Changing fontSize does not implicitly change lineHeight. Strings are limited
 to 65535 UTF-16 code units and cannot contain NUL.

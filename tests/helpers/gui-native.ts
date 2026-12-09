@@ -205,6 +205,7 @@ export function guiProbe(
     b.data("gui.test.stats", new Uint8Array(192), ".data");
     b.data("gui.test.windows", new Uint8Array(1024), ".data");
     b.data("gui.test.fontOwners", new Uint8Array(65536), ".data");
+    b.data("gui.test.textLayout", new Uint8Array(96), ".data");
     const stat = (index: number) => ({
         rip: "gui.test.stats",
         addend: index * 8,
@@ -520,6 +521,27 @@ export function guiProbe(
                     a.mov("rax", 0xfeedbeef00000000n);
                 else if (name === "FcConfigAppFontAddFile")
                     a.mov("rax", 0xfeedbeef00000001n);
+                else if (
+                    [
+                        "pango_layout_get_iter",
+                        "pango_layout_iter_get_line_readonly",
+                        "pango_attr_list_new",
+                        "pango_attr_foreground_new",
+                        "pango_attr_foreground_alpha_new",
+                    ].includes(name)
+                )
+                    a.lea("rax", { rip: "gui.test.textLayout" });
+                else if (name === "pango_layout_iter_get_line_extents") {
+                    for (const [reg, values] of [
+                        ["rsi", [1024, 3072, 30720, 14336]],
+                        ["rdx", [0, 0, 32768, 19456]],
+                    ] as const)
+                        for (const [i, value] of values.entries()) {
+                            a.mov("rax", value);
+                            a.store({ base: reg, disp: i * 4 }, "rax", 32);
+                        }
+                } else if (name === "pango_layout_iter_get_baseline")
+                    a.mov("rax", 15360);
                 else if (
                     [
                         "pango_cairo_font_map_new",

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add window-independent Pango text measurement, width wrapping, ellipsis,
+  text alignment and copied Unicode color spans to `nona:gui`. Share font
+  construction and transactional rendering, remeasure auto-height at resolved
+  widths and invalidate retained LF-based shortcuts for these options. Add
+  multilingual samples and focused native/hosted geometry checks
+  ([#696](https://github.com/40oleg/nona/issues/696)).
+
 ## v0.37.0 — 2026-12-03
 
 - Discard stale socket inactivity events when I/O renews a deadline or a

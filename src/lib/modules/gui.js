@@ -6,6 +6,8 @@ import {
     acceptControlState,
     invalidateLayout,
     deliverElementEvent,
+    measureGuiText,
+    setTextMeasurer,
 } from "nona:internal/gui-elements";
 import { scene, publishBounds } from "nona:internal/gui-layout";
 import {
@@ -18,8 +20,12 @@ import {
     serviceScene,
 } from "nona:internal/gui-scene";
 export { Element };
+export function measureText(text, options = {}) {
+    return measureGuiText(text, options);
+}
 // Private, synchronous buffer borrowing. No managed pointers escape to GTK.
 const native = __nonaGui;
+setTextMeasurer(native);
 delete globalThis.__nonaGui;
 const scratch = new Uint32Array(2048);
 const servicePacket = new Uint32Array(160);
@@ -428,6 +434,7 @@ export class Window {
         if (!this._session) return;
         // Empty windows need no drawing widget until their first root.
         if (!this._root && !this._hasScene) return;
+        if (this._root && state(this._root).advancedText) fresh = true;
         serviceScene();
         let result =
             !fresh &&

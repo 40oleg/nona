@@ -7,6 +7,15 @@ asynchronous folder selection. A Nona-owned service-console example and hosted
 desktop acceptance workflow are included. All eight native desktop scenarios
 and the separate instrumented replay passed before #664 was closed.
 
+`measureText(text, options = {})` measures Pango logical/ink bounds, first
+baseline and visual line count without opening a window. Text elements share
+its fonts, wrapping, ellipsis, text alignment and Unicode color spans; see the
+[text layout contract](gui-elements.md#text-measurement-and-layout). The
+[multilingual sample](../site/samples/gui-text.linux.mjs) demonstrates measured
+labels, wrapped values and highlights. Build it with
+`node dist/cli.js build site/samples/gui-text.linux.mjs --target linux-x64 -o work/gui-text`.
+New #696 geometry receipts are separate from the earlier #664 acceptance.
+
 ## Platform and dependencies
 
 The hosted window bridge and desktop acceptance passed on Ubuntu 24.04 LTS

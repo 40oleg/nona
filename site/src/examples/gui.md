@@ -39,3 +39,7 @@ libraries are installed but a usable display is absent. GUI library loading stil
 requires the system packages. Console ELF dependencies remain unchanged.
 
 <<< ../../samples/gui.linux.mjs{js}
+
+## Pango text layout
+
+[Multilingual text sample](https://github.com/40oleg/nona/blob/main/site/samples/gui-text.linux.mjs): measured long labels, wrapped values and highlighted Unicode text. See the [text layout contract](../reference/gui-elements#text-measurement-and-layout).

@@ -1,3 +1,8 @@
+import {
+    textLayoutOptions,
+    textLayoutFlags,
+    textSpanBytes,
+} from "nona:internal/gui-elements";
 // This packet is borrowed only while the runtime builds a Cairo recording.
 // Cairo owns all paths, glyphs and image references after the synchronous call.
 const sceneEncoder = new TextEncoder();
@@ -76,6 +81,18 @@ export function scenePacket(result, session) {
             strings.push({ offset: fontAt, encoded: font });
             bytes += font.length + 1;
         }
+        const advanced = textLayoutOptions(text.props);
+        if (advanced) {
+            const spans = textSpanBytes(text.props),
+                at = (bytes + 3) & ~3;
+            text.records[0].args.push(
+                textLayoutFlags(text.props),
+                spans.length ? at : 0,
+                text.props.spans.length,
+            );
+            strings.push({ offset: at, encoded: spans });
+            bytes = at + spans.length;
+        }
         let offset = 0;
         for (const c of text.records) {
             serviceScene();
@@ -84,7 +101,7 @@ export function scenePacket(result, session) {
                 family ? familyAt : 0,
                 font ? fontAt : 0,
             ];
-            const end = encoded.indexOf(10, offset);
+            const end = advanced ? -1 : encoded.indexOf(10, offset);
             if (end >= 0) encoded[end] = 0;
             offset = end + 1;
         }
@@ -219,6 +236,7 @@ export function scenePacket(result, session) {
             controlCount: (result.controls || []).length,
             stringRanges,
             bytes,
+            hasTextLayout: result.hasTextLayout,
         },
     };
 }
@@ -254,6 +272,7 @@ export function createSceneWriter(
     spare = null,
     props = null,
 ) {
+    if (retained && retained.hasTextLayout) return null;
     const assets = { executable: null };
     let records = new Uint32Array(2048),
         scalars = new Float64Array(records.buffer),
@@ -650,6 +669,7 @@ export function reflowScenePacket(result, retained, previous, session) {
 // every control record stay byte-identical. Each translated leaf gets its full
 // paint range, new logical bounds and effective clip, including offscreen leaves.
 export function scrollScenePacket(result, previous, element, props) {
+    if (result.hasTextLayout) return null;
     const region = result.scrollRecords.get(element);
     if (!region) return null;
     serviceScene();
@@ -795,6 +815,7 @@ function repeatSceneRecords(raw, first, count) {
     serviceScene();
 }
 export function textScenePacket(result, previous, element, props) {
+    if (result.hasTextLayout || textLayoutOptions(props)) return null;
     serviceScene();
     const record = result.textRecords.get(element),
         text = props.text;

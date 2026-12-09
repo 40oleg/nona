@@ -1,0 +1,344 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
+import {
+    guiManagedSource,
+    guiWrapper,
+    guiProbe,
+    runGuiProbe,
+    canRunGuiProbe,
+} from "./helpers/gui-native.js";
+import {
+    guiRenderProgram,
+    runGuiRenderWork,
+} from "./helpers/gui-render-native.js";
+
+function managed(dynamic = false) {
+    const calls: Uint32Array[] = [];
+    let fail = false;
+    const context: any = {
+        TextEncoder,
+        TextDecoder,
+        process: { execPath: "/app/bin/demo" },
+        performance: { now: () => 0 },
+        __nonaIoLoop() {},
+        __nonaGui(packet: Uint32Array) {
+            calls.push(packet.slice());
+            if (fail) {
+                fail = false;
+                return -6;
+            }
+            if (packet[0] === 1) {
+                packet[1] = 0;
+                packet[2] = 1;
+            }
+            if (packet[0] === 16) {
+                const out = new Float64Array(packet.buffer, 64, 10);
+                if (dynamic) {
+                    const raw = new Uint8Array(packet.buffer),
+                        start = packet[161]!;
+                    const text = new TextDecoder().decode(
+                        raw.subarray(start, raw.indexOf(0, start)),
+                    );
+                    const p = new Float64Array(packet.buffer, 648, 14),
+                        width = p[2]!,
+                        wrap = (p[11]! & 6) !== 0;
+                    const count = text
+                        .split("\n")
+                        .reduce(
+                            (n, line) =>
+                                n +
+                                (wrap && width > 0
+                                    ? Math.max(
+                                          1,
+                                          Math.ceil((line.length * 8) / width),
+                                      )
+                                    : 1),
+                            0,
+                        );
+                    out.set([
+                        0,
+                        0,
+                        Math.max(0, width),
+                        count * p[5]!,
+                        0,
+                        0,
+                        0,
+                        0,
+                        15,
+                        count,
+                    ]);
+                } else out.set([0, 0, 32, 19.2, 1, 3, 30, 14, 15, 1]);
+            }
+            return 0;
+        },
+    };
+    runInNewContext(
+        guiManagedSource + "\nglobalThis.api = {Window, Element, measureText};",
+        context,
+    );
+    return {
+        ...context.api,
+        calls,
+        fail() {
+            fail = true;
+        },
+    };
+}
+const json = (value: unknown) => JSON.parse(JSON.stringify(value));
+
+test("GUI measureText is window independent and returns logical pixel geometry", () => {
+    const m = managed();
+    assert.deepEqual(
+        json(m.measureText("Привет 🦊 e\u0301", { fontSize: 16 })),
+        {
+            logical: { x: 0, y: 0, width: 32, height: 19.2 },
+            ink: { x: 1, y: 3, width: 30, height: 14 },
+            baseline: 15,
+            lineCount: 1,
+        },
+    );
+    assert.deepEqual(
+        m.calls.map((p: Uint32Array) => p[0]),
+        [16],
+    );
+    m.fail();
+    assert.throws(() => m.measureText("failure"), /measurement failed/);
+});
+
+test("GUI text layout validates widths and copied half-open UTF-16 spans", () => {
+    const { Element, measureText } = managed();
+    const spans = [{ start: 1, end: 3, color: "#12345680" }];
+    const t = new Element("text", {
+        text: "a🦊б",
+        spans,
+        wrap: "word-char",
+        textAlign: "center",
+    });
+    spans[0]!.color = "#ffffff";
+    assert.deepEqual(json(t.properties.spans), [
+        { start: 1, end: 3, color: "#12345680" },
+    ]);
+    assert.ok(Object.isFrozen(t.properties.spans));
+    assert.ok(Object.isFrozen(t.properties.spans[0]));
+    const old = t.properties;
+    for (const span of [
+        { start: 2, end: 3 },
+        { start: 1, end: 2 },
+        { start: -1, end: 1 },
+        { start: 3, end: 5 },
+        { start: 1, end: 1 },
+    ])
+        assert.throws(
+            () => t.update({ spans: [{ ...span, color: "#ffffff" }] }),
+            /span/,
+        );
+    assert.throws(() => t.update({ text: "a" }), /span/);
+    assert.equal(t.properties, old);
+    for (const width of [-1, NaN, Infinity, 1048577, "fill", null])
+        assert.throws(() => measureText("x", { width }), /width|number/);
+    assert.throws(() => measureText("x", { wrap: "word" }), /width/);
+    assert.throws(
+        () => measureText("x", { width: 30, wrap: "word", ellipsis: "end" }),
+        /wrap|ellipsis/,
+    );
+    assert.throws(() => new Element("column", { wrap: "word" }), /text/);
+});
+
+test("GUI text packets translate Unicode ranges to UTF-8 bytes in overlap order", () => {
+    const m = managed();
+    m.measureText("я🦊é", {
+        spans: [
+            { start: 0, end: 5, color: "#ff0000" },
+            { start: 1, end: 3, color: "#00ff0080" },
+            { start: 4, end: 5, color: "#0000ff" },
+        ],
+    });
+    const packet = m.calls[0]!,
+        values = new Float64Array(packet.buffer, 648, 14);
+    const spans = new Uint32Array(packet.buffer, values[12]!, 12);
+    assert.deepEqual(
+        Array.from(spans),
+        [0, 9, 0xff0000ff, 0, 2, 6, 0x00ff0080, 0, 7, 9, 0x0000ffff, 0],
+    );
+});
+
+test("GUI layout validation and native failure preserve the committed scene", () => {
+    const m = managed(),
+        w = new m.Window({ width: 200, height: 100 }).open();
+    const t = new m.Element("text", {
+        text: "Привет 🦊",
+        width: 100,
+        wrap: "word-char",
+        spans: [{ start: 0, end: 6, color: "#ff000080" }],
+    });
+    w.setRoot(new m.Element("column", {}, [t]));
+    const props = t.properties,
+        bounds = json(t.bounds),
+        packet = w._scenePacket;
+    assert.throws(() => t.update({ text: "no" }), /span/);
+    m.fail();
+    assert.throws(() => t.update({ text: "Изменено 🦊" }));
+    assert.equal(t.properties, props);
+    assert.deepEqual(json(t.bounds), bounds);
+    assert.equal(w._scenePacket, packet);
+    w.dispose();
+});
+
+test("GUI width-dependent remeasurement preserves row cross-axis stretch", () => {
+    const m = managed();
+    for (const options of [
+        { wrap: "word" },
+        { textAlign: "center" },
+        { spans: [{ start: 0, end: 1, color: "#ff0000" }] },
+    ]) {
+        const child = new m.Element("text", { text: "value", ...options });
+        const row = new m.Element("row", { height: 100, align: "stretch" }, [
+            child,
+        ]);
+        const w = new m.Window({ width: 300, height: 150 }).setRoot(row).open();
+        assert.equal(child.bounds.height, 100);
+        w._width = 260;
+        w._render(true);
+        assert.equal(child.bounds.height, 100);
+        w.dispose();
+    }
+});
+
+test("GUI wrapped auto-height follows row fills, resize, text and scroll edits", () => {
+    const m = managed(true),
+        right = new m.Element("text", {
+            text: "x".repeat(64),
+            width: "fill",
+            padding: 4,
+            lineHeight: 24,
+            wrap: "char",
+        });
+    const row = new m.Element("row", { width: "fill", padding: 8, gap: 8 }, [
+        new m.Element("text", { text: "label", width: 96 }),
+        right,
+    ]);
+    const button = new m.Element("button", { text: "native control" });
+    const root = new m.Element(
+        "column",
+        { width: "fill", height: "fill", scroll: true },
+        [row, button],
+    );
+    const w = new m.Window({ width: 320, height: 240 }).setRoot(root).open();
+    assert.equal(right.bounds.width, 200);
+    assert.equal(row.bounds.height, 96);
+    assert.equal(button.bounds.y, 96);
+    w._width = 400;
+    w._render(true);
+    assert.equal(right.bounds.width, 280);
+    assert.equal(row.bounds.height, 72);
+    assert.equal(button.bounds.y, 72);
+    right.update({ text: "x".repeat(128) });
+    assert.equal(row.bounds.height, 120);
+    assert.equal(button.bounds.y, 120);
+    const previous = w._scenePacket;
+    root.update({ scrollY: 10 });
+    assert.notEqual(w._scenePacket, previous);
+    assert.equal(w._scenePacket[12], 0);
+    assert.equal(row.bounds.y, -10);
+    assert.equal(button.bounds.y, 110);
+    w.dispose();
+});
+
+for (const gcStress of [false, true])
+    test(
+        `GUI native text measurement validates borrowed storage without GTK initialization (GC stress ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const source = `${guiWrapper}
+const p=measureText('Привет 🦊 é',{width:64,textAlign:'center',spans:[{start:7,end:9,color:'#ff008080'}]});
+console.log(p.logical.width,p.logical.height,p.baseline,p.lineCount,globalThis.guiStat(6));
+const raw=new Uint32Array(200);raw[0]=16;raw[11]=800;raw[160]=6;raw[161]=900;
+console.log('invalid',globalThis.guiNative(raw));
+raw[161]=768;const values=new Float64Array(raw.buffer,648,14);values.set([0,0,30,0,16,20,400,0,0,0,1,1,796,4096]);
+console.log('table',globalThis.guiNative(raw));
+`;
+            const run = runGuiProbe(
+                guiProbe(source, gcStress, { render: true, initFails: true }),
+            );
+            assert.equal(run.error, undefined);
+            assert.equal(run.status, 0, run.stderr);
+            assert.equal(run.stdout, "32 19.2 15 1 0\ninvalid -6\ntable -6\n");
+        },
+    );
+
+function geometrySource() {
+    return `${guiWrapper}
+const ok=(value,name)=>{if(!value)throw new Error(name);};
+const base={fontFamily:'sans',fontSize:10,lineHeight:20};
+ok(measureText('WWW',base).logical.width>measureText('iii',base).logical.width,'proportional');
+for(const text of ['', '\\n', 'я\\n', 'Привет 🦊 é']) {
+ const p=measureText(text,base);ok(p.lineCount===text.split('\\n').length,'explicit lines');
+ ok(p.logical.height===p.lineCount*20,'line height');
+}
+const label=new Element('text',{...base,text:'Wi я é',width:'fill'});
+const root=new Element('column',{align:'stretch'},[label]);
+const w=new Window({width:64,height:64}).setRoot(root).open();
+const edge=globalThis.guiInkEdge, cap=globalThis.guiCapture;
+function compare(text,options) {
+ label.update({text,wrap:'none',ellipsis:'none',...options});
+ const p=measureText(text,{...base,width:label.bounds.width,...options});
+ ok(label.bounds.height===p.lineCount*20,'auto height');
+ for(const scale of [1,2]) {
+  cap(scale);const observed=[edge(0),edge(1),edge(2),edge(3)];
+  const wanted=[p.ink.x,p.ink.y,p.ink.x+p.ink.width,p.ink.y+p.ink.height];
+  for(let i=0;i<4;i++)ok(Math.abs(observed[i]-wanted[i]*scale)<=1.01,'ink geometry '+i);
+ }
+}
+for(const width of [56,32]) {
+ // Exercise planned resize reflow synchronously; the separate mapped fixture
+ // requires native allocation/presentation and actual resize observations.
+ w._width=width;w._render(true);
+ for(const options of [{wrap:'none',textAlign:'start'},{wrap:'word-char',textAlign:'center'},{wrap:'char',textAlign:'end'},{wrap:'word',textAlign:'start'},{wrap:'none',ellipsis:'end',textAlign:'start'}]) {
+  compare('Wi я é',options);
+ }
+ compare('Wi\\nя\\n',{textAlign:'center'});
+ compare('A🦊é',{textAlign:'start'});
+ for(const ellipsis of ['start','middle','end'])compare('A very long Привет 🦊 é',{ellipsis});
+}
+label.update({wrap:'none',ellipsis:'none',textAlign:'start',text:'Wi',spans:[{start:0,end:2,color:'#ff000080'}]});cap(1);
+ok(edge(4)>0&&edge(4)<=128,'span alpha');
+const stable=globalThis.guiFingerprint(), props=label.properties, bounds=JSON.stringify(label.bounds), packet=w._scenePacket;
+for(const patch of [{text:'x'},{spans:[{start:0,end:9,color:'#fff000'}]},{width:-1},{font:'/missing-nona-696.ttf'}]) {
+ let rejected=false;try{label.update(patch);}catch(e){rejected=true;}ok(rejected,'rollback rejected');cap(1);
+ ok(label.properties===props&&JSON.stringify(label.bounds)===bounds&&packet===w._scenePacket&&globalThis.guiFingerprint()===stable,'rollback visible');
+}
+label.update({spans:[{start:0,end:2,color:'#0000ffff'},{start:0,end:2,color:'#ff000000'}]});cap(1);ok(edge(4)===0,'transparent overlapping span');
+const zero=measureText('Wi\\nя',{...base,width:0,wrap:'char'});ok(zero.lineCount===2&&zero.logical.width===0&&zero.ink.width===0,'zero width');
+w.dispose();cap(0);console.log('text geometry passed');
+`;
+}
+
+test("GUI text measurement and layout fixture compiles through the production Linux path", () => {
+    // Also catches private ABI/register construction on hosts without GTK.
+    for (const stress of [false, true])
+        assert.ok(
+            guiRenderProgram(geometrySource(), stress).fragments.length > 0,
+        );
+});
+
+for (const gcStress of [false, true])
+    test(
+        `GUI real measured text matches captured glyphs at scales 1/2 after resize (GC stress ${gcStress})`,
+        {
+            skip:
+                process.platform !== "linux" ||
+                process.arch !== "x64" ||
+                process.env.NONA_GTK_GUI_TESTS !== "1",
+        },
+        () => {
+            const run = runGuiRenderWork(
+                geometrySource(),
+                gcStress,
+                "text-layout",
+            );
+            assert.equal(run.error, undefined);
+            assert.equal(run.status, 0, run.stderr + run.stdout);
+            assert.equal(run.stdout, "text geometry passed\n");
+        },
+    );

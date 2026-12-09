@@ -1,5 +1,10 @@
 // Private retained state: public snapshots cannot bypass validation/ownership.
 const elementState = new WeakMap();
+let textNative = null,
+    textEncoder = null;
+export function setTextMeasurer(native) {
+    textNative = native;
+}
 // These bags are created here as ordinary own data properties. Publishing one
 // needs neither public descriptor objects nor the general proxy freeze walk.
 const freezeProperties =
@@ -73,6 +78,10 @@ const defaultProperties = Object.freeze({
     fontSize: 16,
     fontWeight: 400,
     lineHeight: 19.2,
+    wrap: "none",
+    ellipsis: "none",
+    textAlign: "start",
+    spans: Object.freeze([]),
     imageFit: "contain",
     commands: Object.freeze([]),
     checked: false,
@@ -115,6 +124,147 @@ function color(value) {
         )
             throw new TypeError("GUI color must be #RRGGBB or #RRGGBBAA");
     return value;
+}
+export function textLayoutOptions(p) {
+    return (
+        p.wrap !== "none" ||
+        p.ellipsis !== "none" ||
+        p.textAlign !== "start" ||
+        p.spans.length !== 0
+    );
+}
+function validateSpans(text, spans) {
+    for (const span of spans) {
+        if (
+            !Number.isInteger(span.start) ||
+            !Number.isInteger(span.end) ||
+            span.start < 0 ||
+            span.start >= span.end ||
+            span.end > text.length
+        )
+            throw new RangeError("Invalid GUI text span range");
+        for (const at of [span.start, span.end]) {
+            const a = text.charCodeAt(at - 1),
+                b = text.charCodeAt(at);
+            if (a >= 0xd800 && a <= 0xdbff && b >= 0xdc00 && b <= 0xdfff)
+                throw new RangeError(
+                    "GUI span endpoint splits a surrogate pair",
+                );
+        }
+    }
+}
+export function textLayoutFlags(p) {
+    return (
+        1 +
+        ["none", "word", "char", "word-char"].indexOf(p.wrap) * 2 +
+        ["none", "start", "middle", "end"].indexOf(p.ellipsis) * 8 +
+        ["start", "center", "end"].indexOf(p.textAlign) * 32
+    );
+}
+export function textSpanBytes(p) {
+    const offsets = new Uint32Array(p.text.length + 1);
+    let bytes = 0;
+    for (let i = 0; i < p.text.length;) {
+        const point = p.text.codePointAt(i);
+        offsets[i] = bytes;
+        bytes += point < 128 ? 1 : point < 2048 ? 2 : point < 65536 ? 3 : 4;
+        i += point > 65535 ? 2 : 1;
+        offsets[i] = bytes;
+    }
+    const spans = new Uint32Array(p.spans.length * 4);
+    for (let i = 0; i < p.spans.length; i++) {
+        const span = p.spans[i],
+            c = span.color;
+        spans[i * 4] = offsets[span.start];
+        spans[i * 4 + 1] = offsets[span.end];
+        spans[i * 4 + 2] = parseInt(
+            c.slice(1, 7) + (c.length === 9 ? c.slice(7) : "ff"),
+            16,
+        );
+    }
+    return new Uint8Array(spans.buffer);
+}
+export function measureTextProperties(p, width) {
+    if (textEncoder === null) textEncoder = new TextEncoder();
+    const text = textEncoder.encode(p.text),
+        family = textEncoder.encode(p.fontFamily);
+    let font = p.font || "";
+    if (font && font[0] !== "/") {
+        const executable = process.execPath;
+        font = executable.slice(0, executable.lastIndexOf("/") + 1) + font;
+    }
+    const path = textEncoder.encode(font),
+        spans = textSpanBytes(p);
+    const spanAt =
+        (768 + text.length + 1 + family.length + 1 + path.length + 1 + 3) & ~3;
+    const packet = new Uint32Array((spanAt + spans.length) / 4);
+    if (packet.byteLength > 1048576)
+        throw new RangeError("GUI measurement exceeds 1 MiB");
+    packet[0] = 16;
+    packet[11] = packet.byteLength;
+    packet[160] = 6;
+    packet[161] = 768;
+    packet[190] = 769 + text.length;
+    packet[191] = font ? 770 + text.length + family.length : 0;
+    const raw = new Uint8Array(packet.buffer);
+    raw.set(text, 768);
+    raw.set(family, packet[190]);
+    if (font) raw.set(path, packet[191]);
+    raw.set(spans, spanAt);
+    new Float64Array(packet.buffer, 648, 14).set([
+        0,
+        0,
+        width === undefined ? -1 : width,
+        0,
+        p.fontSize,
+        p.lineHeight,
+        p.fontWeight,
+        0,
+        0,
+        0,
+        1,
+        textLayoutFlags(p),
+        spans.length ? spanAt : 0,
+        p.spans.length,
+    ]);
+    if (textNative(packet) < 0) throw new Error("GUI text measurement failed");
+    const out = new Float64Array(packet.buffer, 64, 10);
+    return {
+        logical: { x: out[0], y: out[1], width: out[2], height: out[3] },
+        ink: { x: out[4], y: out[5], width: out[6], height: out[7] },
+        baseline: out[8],
+        lineCount: out[9],
+    };
+}
+export function measureGuiText(text, options = {}) {
+    if (!options || typeof options !== "object" || Array.isArray(options))
+        throw new TypeError("Expected GUI text options");
+    for (const key of Object.keys(options))
+        if (
+            ![
+                "fontFamily",
+                "font",
+                "fontSize",
+                "fontWeight",
+                "lineHeight",
+                "width",
+                "wrap",
+                "ellipsis",
+                "textAlign",
+                "spans",
+                "color",
+            ].includes(key)
+        )
+            throw new TypeError("Unknown GUI text option: " + key);
+    const width = options.width;
+    if (width !== undefined) finite(width);
+    const p = properties("text", { ...options, text });
+    if (
+        width === undefined &&
+        (p.wrap !== "none" || p.ellipsis !== "none" || p.textAlign !== "start")
+    )
+        throw new RangeError("GUI text layout requires a width");
+    return measureTextProperties(p, width);
 }
 function drawing(value) {
     if (!Array.isArray(value) || value.length > 4096)
@@ -184,6 +334,7 @@ function properties(kind, input, previous, keys) {
         keys[0] === "text"
     ) {
         out.text = string(input.text);
+        if (out.spans.length) validateSpans(out.text, out.spans);
         return out;
     }
     for (const key of keys || Object.keys(input)) {
@@ -264,6 +415,40 @@ function properties(kind, input, previous, keys) {
             )
                 throw new RangeError("GUI fontWeight must be 100..1000");
             out[key] = value;
+        } else if (
+            key === "wrap" ||
+            key === "ellipsis" ||
+            key === "textAlign"
+        ) {
+            const modes =
+                key === "wrap"
+                    ? ["none", "word", "char", "word-char"]
+                    : key === "ellipsis"
+                      ? ["none", "start", "middle", "end"]
+                      : ["start", "center", "end"];
+            if (kind !== "text" || !modes.includes(value))
+                throw new TypeError("Invalid GUI text layout mode: " + key);
+            out[key] = value;
+        } else if (key === "spans") {
+            if (kind !== "text" || !Array.isArray(value) || value.length > 4096)
+                throw new TypeError("Expected at most 4096 GUI text spans");
+            out.spans = Object.freeze(
+                value.map((span) => {
+                    if (
+                        !span ||
+                        typeof span !== "object" ||
+                        Object.keys(span).some(
+                            (key) => !["start", "end", "color"].includes(key),
+                        )
+                    )
+                        throw new TypeError("Invalid GUI text span");
+                    return Object.freeze({
+                        start: span.start,
+                        end: span.end,
+                        color: color(span.color),
+                    });
+                }),
+            );
         } else if (key === "imageFit") {
             if (
                 kind !== "image" ||
@@ -286,6 +471,11 @@ function properties(kind, input, previous, keys) {
         throw new RangeError("Inconsistent GUI sizing constraints");
     if (kind === "entry" && Array.from(out.text).length > 1024)
         throw new RangeError("GUI entry text exceeds 1024 Unicode characters");
+    if (kind === "text") {
+        if (out.wrap !== "none" && out.ellipsis !== "none")
+            throw new TypeError("GUI wrap and ellipsis cannot be combined");
+        if (out.spans.length) validateSpans(out.text, out.spans);
+    }
     // Constructor state and updated text stay private until the properties
     // getter publishes them. Avoid walking every field of unobserved snapshots.
     // Padding and copied drawing commands are already frozen independently.
@@ -351,6 +541,9 @@ export function state(element) {
 // immutable sizing rules stay usable when their exact inputs still match.
 export function invalidateLayout(s) {
     for (;;) {
+        s.advancedText =
+            (s.kind === "text" && textLayoutOptions(s.props)) ||
+            s.children.some((child) => state(child).advancedText);
         s.version = s.version === Number.MAX_SAFE_INTEGER ? NaN : s.version + 1;
         if (!s.parent) break;
         s = state(s.parent);
@@ -431,6 +624,9 @@ export class Element {
             epoch: 0,
             revision: 1,
         });
+        const current = elementState.get(this);
+        current.advancedText =
+            kind === "text" && textLayoutOptions(current.props);
         // The fresh empty tree is already valid. Avoid a redundant tree walk
         // for every leaf, while still rejecting malformed children arguments.
         if (!Array.isArray(children) || children.length)

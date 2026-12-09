@@ -381,6 +381,9 @@ export function guiHelpers(): RuntimeBuilder {
         a.jcc("ne", wrongThread);
         a.load("r10", slot(72));
         a.load("rax", { base: "r10" }, 32);
+        const measure = a.unique("measure");
+        a.cmp("rax", 16);
+        a.jcc("e", measure);
         a.cmp("rax", 1);
         a.jcc("e", create);
         a.cmp("rax", 3);
@@ -434,6 +437,11 @@ export function guiHelpers(): RuntimeBuilder {
             a.jcc("e", label);
         }
         a.jmp(invalid);
+        a.label(measure);
+        a.load("rcx", slot(72));
+        a.load("rdx", slot(112));
+        a.call("gui.measureText");
+        a.jmp(done);
         a.label(inspectControl);
         a.load("rcx", slot(80));
         a.load("rdx", slot(72));
