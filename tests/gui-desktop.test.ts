@@ -27,7 +27,7 @@ import { HeapLayout as H } from "../src/runtime/heap-layout.js";
 
 // Reuse the full source/render fixture for opaque inputs, never for timings.
 // Pin the hosted executable directory's width so the genuine asset strings
-// retain the receipt's 9084/13132-byte shapes on every host, without padding.
+// retain stable packet shapes on every host, including scrollbar overlays.
 const packetApp = guiThroughput(
     "/home/runner/work/nona/nona/work/gui-probe-source/probe",
 );
@@ -120,11 +120,11 @@ window.dispose();`;
 test("GUI desktop packet fixture retains real initial and 28-line scene contents", () => {
     assert.deepEqual(
         desktopPackets.map((p) => p.byteLength),
-        [9084, 13132],
+        [9596, 13644],
     );
     assert.deepEqual(
         desktopPackets.map((p) => p[10]),
-        [61, 88],
+        [65, 92],
     );
     assert.notEqual(desktopPackets[0]!.buffer, desktopPackets[1]!.buffer);
     assert.equal(packetApp.sample.lines, 28);

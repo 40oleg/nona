@@ -1,5 +1,15 @@
 # Retained GUI fixtures
 
+Issue #694 adds `scroll_desktop.py` and `site/samples/gui-scroll.linux.mjs`.
+`desktop.py launch --scroll-acceptance` reuses the isolated display/process-group
+owner and selects the scrolling driver. The `scrolling` hosted job builds the
+production ELF, drives wheel input and both scrollbar axes through XTest/Weston,
+checks focused keys and append/end/shrink, and retains a screenshot, input/events,
+binary hash and `SCROLL-PASS.json`. Weston additionally supplies a finger-source
+fractional axis via its native seat. No driver calls an application JS handler.
+All eight backend/scale/GC rows must succeed before claiming hosted scrolling
+acceptance; no receipt is supplied by compile-only or native GTK-double probes.
+
 The small controls driver uses its complete independently live 29-node snapshot
 to prove startup control presence and retain only reference/ancestry hints.
 Normal observations and input still perform fresh native validation; known

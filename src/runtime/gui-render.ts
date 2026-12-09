@@ -562,6 +562,10 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.load("rax", { base: "rdx", disp: 48 }, 32);
         a.cmp("rax", 1);
         a.jcc("a", invalid);
+        a.load("rax", { base: "rdx", disp: 52 }, 32);
+        a.cmp("rax", 4096);
+        a.jcc("a", invalid);
+        a.load("rax", { base: "rdx", disp: 48 }, 32);
         const fullScene = a.unique("fullScene");
         a.test("rax", "rax");
         a.jcc("e", fullScene);
@@ -737,6 +741,9 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.mov("rax", 0);
         a.store(slot(160), "rax");
         a.label(controlsCommitted);
+        a.load("rcx", slot(64));
+        a.load("rdx", slot(72));
+        a.call("gui.scroll.scene");
         a.load("r10", slot(64));
         a.load("rax", { base: "r10", disp: 72 });
         a.store(slot(152), "rax");

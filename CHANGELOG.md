@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add two-axis wheel/touchpad scrolling, draggable overlay scrollbars, focused
+  keyboard scrolling, content clamping and committed viewport notifications to
+  `nona:gui`, with position/end helpers and hosted input acceptance fixtures
+  ([#694](https://github.com/40oleg/nona/issues/694)).
+
 ## v0.37.0 — 2026-12-03
 
 - Discard stale socket inactivity events when I/O renews a deadline or a

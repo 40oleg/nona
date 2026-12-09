@@ -442,6 +442,7 @@ def launch(args):
                           "--output", str(evidence)]
                 if fault: driver += ["--expect-allocation-failure", fault]
                 elif args.live_scale: driver.append("--live-scale")
+                if getattr(args, "scroll_acceptance", False): driver.append("--scroll-acceptance")
                 if getattr(args, "service_diagnostic", False): driver.append("--service-diagnostic")
                 if args.lifecycle_diagnostic:
                     driver += ["--lifecycle-diagnostic", "--canonical-output", args.canonical_output]
@@ -833,6 +834,7 @@ def main():
     parser.add_argument("--module", default="work/gui-evidence/weston-input.so")
     parser.add_argument("--live-scale", action="store_true")
     parser.add_argument("--allocation-negatives", action="store_true")
+    parser.add_argument("--scroll-acceptance", action="store_true")
     parser.add_argument("--service-diagnostic", action="store_true")
     parser.add_argument("--lifecycle-diagnostic", action="store_true")
     parser.add_argument("--canonical-output")
@@ -864,7 +866,11 @@ def main():
     completed = False
     launch_error = None
     try:
-        (launch if args.mode == "launch" else drive)(args)
+        if args.mode == "drive" and args.scroll_acceptance:
+            from scroll_desktop import drive as drive_scroll
+            drive_scroll(args)
+        else:
+            (launch if args.mode == "launch" else drive)(args)
         completed = True
     except BaseException as error:
         launch_error = repr(error)

@@ -2,6 +2,7 @@ import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler } from "../backend/machine/context.js";
 import { guiSystemCall } from "./gui-abi.js";
 import { renderCall as call } from "./gui-render-api.js";
+import { guiScrolling } from "./gui-scroll.js";
 
 // All storage is native, process owned. No managed Value crosses a callback.
 export const GuiControl = {
@@ -35,6 +36,8 @@ export const GuiEvent = {
     text: 64,
     x: 72,
     y: 80,
+    dx: 88,
+    dy: 96,
 } as const;
 const C = GuiControl,
     E = GuiEvent;
@@ -48,7 +51,7 @@ const mem = (name: string, addend = 0) => ({
 });
 const f = (offset: number) => ({ base: "r10" as const, disp: offset });
 // R10: window record (128 bytes) -> its synthetic control (256 bytes).
-function windowControl(a: Assembler) {
+export function windowControl(a: Assembler) {
     a.lea("r11", { rip: "gui.records" });
     a.sub("r10", "r11");
     a.shl("r10", 1);
@@ -103,6 +106,13 @@ export const guiInputCalls: [string, string, string][] = [
         ["gtk_widget_get_parent", "p"],
         ["gtk_native_get_surface_transform", "ppp"],
         ["gtk_event_controller_key_new", ""],
+        ["gtk_event_controller_scroll_new", "p"],
+        ["gtk_event_controller_scroll_get_unit", "p"],
+        ["gtk_event_controller_get_current_event", "p"],
+        ["gdk_event_get_position", "ppp"],
+        ["gtk_window_get_focus", "p"],
+        ["gtk_widget_pick", "pddp"],
+        ["gtk_gesture_drag_new", ""],
         ["gtk_event_controller_focus_new", ""],
         ["gtk_gesture_click_new", ""],
         ["gtk_event_controller_set_propagation_phase", "pp"],
@@ -157,12 +167,17 @@ export function guiInput(b: RuntimeBuilder): void {
         "key-released",
         "pressed",
         "released",
+        "scroll",
+        "drag-begin",
+        "drag-update",
+        "drag-end",
     ])
         b.data("gui.input." + signal, new TextEncoder().encode(signal + "\0"));
     b.data("gui.input.zero", new Uint8Array(8));
     b.data("gui.input.empty", new Uint8Array(1));
     inputQueue(b);
     inputCallbacks(b);
+    guiScrolling(b);
     inputControls(b);
     inspectControl(b);
     folderChooser(b);
@@ -406,7 +421,15 @@ function inputQueue(b: RuntimeBuilder) {
             a.store({ base: "rax", disp: dest }, "rcx");
         }
         a.mov("rcx", 0);
-        for (const offset of [E.value, E.modifiers, E.text, E.x, E.y])
+        for (const offset of [
+            E.value,
+            E.modifiers,
+            E.text,
+            E.x,
+            E.y,
+            E.dx,
+            E.dy,
+        ])
             a.store({ base: "rax", disp: offset }, "rcx");
         a.jmp(done);
         a.label(full);
@@ -480,6 +503,15 @@ function inputQueue(b: RuntimeBuilder) {
         }
         a.mov("rax", 0);
         a.store({ base: "rcx", disp: 56 }, "rax", 32);
+        // Scroll deltas use independent double slots, never a borrowed text
+        // pointer. Only code 15 reads them on the managed side.
+        for (const [src, dest] of [
+            [E.dx, 64],
+            [E.dy, 72],
+        ]) {
+            a.load("rax", f(src!));
+            a.store({ base: "rcx", disp: dest }, "rax");
+        }
         a.load("rdx", f(E.text));
         a.test("rdx", "rdx");
         a.jcc("e", noText);
@@ -736,7 +768,10 @@ function inputCallbacks(b: RuntimeBuilder) {
         a.sub("rax", 1);
         a.store(slot(80), "rax");
         a.jcc("ne", loop);
-        a.mov("rax", 0);
+        a.load("rcx", slot(48));
+        a.load("rdx", slot(56));
+        a.load("r8", slot(64));
+        a.call("gui.scroll.key");
         a.jmp(done);
         a.label(matched);
         // An independently owned synthetic control record represents the
@@ -758,7 +793,7 @@ function inputCallbacks(b: RuntimeBuilder) {
     });
 }
 
-function connect(
+export function connect(
     a: Assembler,
     widget: number,
     signal: string,
@@ -822,6 +857,8 @@ function inputControls(b: RuntimeBuilder) {
         a.load("r10", slot(48));
         a.load("rcx", f(0));
         call(a, "gtk_widget_add_controller", ["rcx", slot(64)]);
+        a.load("rcx", slot(48));
+        a.call("gui.scroll.initialize");
     });
     b.fn("gui.input.remove", 88, (a) => {
         a.store(slot(48), "rcx");
@@ -908,6 +945,8 @@ function inputControls(b: RuntimeBuilder) {
         a.jcc("e", noShortcut);
         call(a, "g_signal_handler_disconnect", ["rcx", "rdx"]);
         a.label(noShortcut);
+        a.load("rcx", slot(48));
+        a.call("gui.scroll.destroy");
         a.load("rcx", slot(48));
         a.call("gui.folder.cancelWindow");
         a.load("rcx", slot(48));
