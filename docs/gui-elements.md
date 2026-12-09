@@ -1039,6 +1039,14 @@ pointer regions and peers publish during one synchronous native transaction
 without dispatching GTK or JS between preparation and commit. A failed candidate
 discards its peers and leaves all committed state intact.
 
+Scroll-only publication keeps the complete peer tree, including unchanged
+siblings and role-bearing ancestors. Its translated bounds become the retained
+geometry for subsequent text-only updates; a rejected scroll leaves both the
+previous peer tree and retained geometry intact.
+If retained string reservations leave insufficient room for accessibility, full,
+text-only and scroll-only updates retry fresh construction before rejecting a
+scene that exceeds the complete submission limit.
+
 There are at most 4096 passive peers per window plus one presentation container;
 the complete submitted packet remains bounded by 8 MiB. Peers follow logical
 clipped bounds; a fully clipped leaf is omitted. Partially clipped text exposes

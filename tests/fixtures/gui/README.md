@@ -542,6 +542,11 @@ require a later completed frame before repeating capture and accessibility check
 production ELF hash. `input.json`, `interaction.json`, `accessibility.json`, both
 tree snapshots and raw application/driver logs accompany `PASS.json` or `FAIL.txt`.
 Successful evidence is valid only for the revision and image recorded there.
+The shared bounded wait dispatches AT-SPI registration/removal signals between
+queries. The initial tree includes an ordinary passive label alongside the
+explicit heading, image, status, listbox and selected option roles.
+X11 capture uses the shared ownership/geometry/pointer-path checks and emits
+separate press/release actions, skipping stationary motion at both scales.
 
 Offline receipt negatives run with:
 

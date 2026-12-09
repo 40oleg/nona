@@ -91,9 +91,17 @@ const image = new Element("image", {
     role: "img",
     accessibleName: "Profile icon",
 });
+const label = new Element("text", {
+    x: 12,
+    y: 110,
+    width: 180,
+    height: 28,
+    text: "Pointer panel",
+});
 const children = [
     heading,
     image,
+    label,
     splitter,
     status,
     choices,

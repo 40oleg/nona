@@ -1,10 +1,54 @@
 import unittest
-from unittest.mock import Mock
+import runpy
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+import desktop_accessibility as access
+import test_desktop_accessibility as access_tests
 from desktop import physical_keys
 from interaction_receipts import captured_drag, cancelled
 
 
 class InteractionReceipts(unittest.TestCase):
+    def test_x11_held_drag_converts_point_and_skips_stationary_motion_at_both_scales(self):
+        with patch.dict(sys.modules, {"pyatspi": Mock()}):
+            driver = runpy.run_path(str(Path(__file__).with_name("drive-interaction.py")))
+        pointer = driver["pointer_x11"]
+        for scale in [1, 2]:
+            fixture = access_tests.X11ClickDriver()
+            fixture.setUp()
+            fixture.title = "Nona scene interaction"
+            fixture.geometry.update(WIDTH=str(400*scale),HEIGHT=str(340*scale))
+            fixture.client_geometry = {k:int(v) for k,v in fixture.geometry.items()}
+            fixture.position.update(X=str(80+171*scale),Y=str(60+31*scale))
+            def run(command, **kwargs):
+                kwargs.setdefault("timeout",3)
+                return fixture.command(command, **kwargs)
+            inputs = []
+            with patch.dict(pointer.__globals__,run=run), patch.object(access.time,"monotonic",lambda:fixture.now):
+                frame = SimpleNamespace(x=0,y=0,width=400,height=340)
+                for point,action in [([171,31],"down"),([200,80],"move"),([200,80],"up")]:
+                    pointer("42",point,frame,action,inputs,pid=1234)
+            self.assertEqual([c for c in fixture.commands if c[1] in ["mousedown","mouseup","click"]],
+                             [["xdotool","mousedown","1"],["xdotool","mouseup","1"]])
+            self.assertEqual([c for c in fixture.commands if c[1] == "mousemove"],
+                             [["xdotool","mousemove","--screen","0",str(80+200*scale),str(60+80*scale)]])
+            self.assertEqual([r["device"] for r in inputs],[[171*scale,31*scale],[200*scale,80*scale],[200*scale,80*scale]])
+
+    def test_interaction_wait_dispatches_accessibility_registration_and_removal(self):
+        with patch.dict(sys.modules, {"pyatspi": Mock()}):
+            driver = runpy.run_path(str(Path(__file__).with_name("drive-interaction.py")))
+        # Like AT-SPI registration/removal, completion arrives only when the
+        # GLib context dispatches it. A polling-only driver times out forever.
+        pending = [True]
+        context = SimpleNamespace(pending=lambda: pending[0],
+                                  iteration=lambda _: pending.__setitem__(0, False))
+        glib = SimpleNamespace(MainContext=SimpleNamespace(default=lambda: context))
+        app = SimpleNamespace(poll=lambda: None)
+        with patch.object(access, "GLib", glib):
+            self.assertTrue(driver["observe"](app, lambda: not pending[0], "AT-SPI removal", .01))
+
     def test_cancellation_shortcuts_use_real_evdev_press_and_release_codes(self):
         for key,code in [("1",2),("2",3),("3",4),("4",5)]:
             commands, inputs = [], []

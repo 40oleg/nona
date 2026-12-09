@@ -2,6 +2,9 @@ import { state, sceneRole } from "nona:internal/gui-elements";
 // This packet is borrowed only while the runtime builds a Cairo recording.
 // Cairo owns all paths, glyphs and image references after the synchronous call.
 const sceneEncoder = new TextEncoder();
+const accessibilityLimit = new RangeError(
+    "GUI accessibility capacity exceeded",
+);
 const sceneNative = __nonaGui;
 const sceneNow = performance.now.bind(performance);
 const noSceneStrings = [0, 0, 0];
@@ -123,8 +126,11 @@ export function accessibleScenePacket(packet, bounds, textRecords, structure) {
         parents.set(frame.element, peer);
         bytes += 64 + text.length + 1 + (name === text ? 0 : name.length + 1);
     }
-    if (peers.length > 4096 || bytes > 8388608)
+    if (peers.length > 4096)
         throw new RangeError("GUI accessibility capacity exceeded");
+    // Retained packets can carry reusable string reservations. Let the caller
+    // retry fresh construction when those, plus peers, exceed the shared cap.
+    if (bytes > 8388608) throw accessibilityLimit;
     if (!peers.length) return packet;
     const result = new Uint32Array(Math.ceil(bytes / 4)),
         raw = new Uint8Array(result.buffer),
@@ -364,7 +370,7 @@ export function scenePacket(result, session) {
 // properties, drawings or mutable application buffers.
 const fullSceneLimit = {};
 export function sceneWriterOverflow(error) {
-    return error === fullSceneLimit;
+    return error === fullSceneLimit || error === accessibilityLimit;
 }
 function copyFullSceneBytes(source, target, start, length, offset) {
     if (length <= 4096) {
@@ -872,7 +878,21 @@ export function scrollScenePacket(result, previous, element, props) {
         textRecords.set(child, { ...record, bounds: frame, clip });
     }
     packet[12] = 1;
-    return { packet, scene: { ...result, textRecords }, bounds };
+    // Public bounds publication only visits changed leaves. Retained metadata
+    // and accessibility need the complete candidate tree, including ancestors
+    // and siblings, with these translated frames carried into later text edits.
+    const translated = new Map(bounds.map((frame) => [frame.element, frame]));
+    return {
+        packet,
+        scene: {
+            ...result,
+            textRecords,
+            bounds: result.bounds.map(
+                (frame) => translated.get(frame.element) || frame,
+            ),
+        },
+        bounds,
+    };
 }
 
 // Text width uses available width. Intrinsic height depends on the line count;

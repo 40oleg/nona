@@ -3254,3 +3254,11 @@ retain links to successful runs and their tested commit. Full check/compare and
 physical desktops stay hosted; local checks use focused serial tests. Adding a
 workflow or compiling a Linux ELF on another OS does not establish desktop
 acceptance.
+
+The interaction driver uses the shared bounded accessibility wait to dispatch
+AT-SPI registration, cache and removal signals while observing physical input.
+Offline driver regressions cover that dispatch as well as capture cancellation
+and reject missing motion, missing release and foreign-process drag receipts.
+X11 held-button actions share the existing verified root-coordinate transport:
+stationary targets skip motion, and live pointer-path checks precede each button
+press or release. They never wait for a stationary `xdotool mousemove --sync`.

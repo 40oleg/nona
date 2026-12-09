@@ -163,6 +163,76 @@ test("scroll accessibility follows clipped committed bounds and removes hidden p
     w.dispose();
 });
 
+test("scroll accessibility preserves siblings, option ancestry and subsequent text geometry", () => {
+    const m = managed();
+    const option = new m.Element("text", {
+        text: "First",
+        role: "option",
+        selected: true,
+        height: 30,
+    });
+    const list = new m.Element(
+        "column",
+        {
+            role: "listbox",
+            accessibleName: "Choices",
+            scroll: true,
+            width: 200,
+            height: 40,
+        },
+        [option, new m.Element("text", { text: "Second", height: 30 })],
+    );
+    const status = new m.Element("text", {
+        x: 250,
+        y: 50,
+        width: 150,
+        height: 30,
+        text: "Ready",
+        role: "status",
+    });
+    const root = new m.Element("stack", {}, [list, status]);
+    const w = new m.Window().setRoot(root).open();
+    const initial = peers(m.packet());
+    list.update({ scrollY: 5 });
+    assert.equal(w._scenePacket[12], 1, "exercise retained scroll publication");
+    const scrolled = peers(m.packet());
+    assert.deepEqual(
+        scrolled.map((p) => [p.role, p.parent]),
+        initial.map((p) => [p.role, p.parent]),
+    );
+    assert.deepEqual(
+        scrolled[3],
+        initial[3],
+        "unrelated status remains accessible",
+    );
+    assert.equal(scrolled[1]!.height, 25);
+    option.update({ text: "Changed" });
+    assert.equal(w._scenePacket[12], 1, "exercise retained text publication");
+    assert.equal(peers(m.packet())[1]!.text, "Changed");
+    assert.equal(
+        peers(m.packet())[1]!.height,
+        25,
+        "text edit preserves scrolled geometry",
+    );
+    const before = m.packet(),
+        scene = w._scene;
+    m.fail();
+    assert.throws(() => list.update({ scrollY: 10 }), /scene update failed/);
+    assert.equal(w._scene, scene);
+    assert.deepEqual(m.packet(), before);
+    list.update({ scrollY: 35 });
+    assert.deepEqual(
+        peers(m.packet()).map((p) => p.text),
+        ["", "Second", "Ready"],
+    );
+    list.update({ scrollY: 0 });
+    assert.deepEqual(
+        peers(m.packet()).map((p) => p.text),
+        ["", "Changed", "Second", "Ready"],
+    );
+    w.dispose();
+});
+
 test("accessibility ancestry uses the candidate topology before parent links publish", () => {
     const m = managed();
     const list = new m.Element("column", { role: "listbox", height: 100 });
@@ -179,6 +249,105 @@ test("accessibility ancestry uses the candidate topology before parent links pub
     assert.throws(() => list.update({ role: "group" }), /listbox/);
     assert.equal(list.properties, props);
     assert.deepEqual(m.packet(), before);
+    w.dispose();
+});
+
+test("accessibility matches fresh scenes after retained subtree reuse and scale reflow", () => {
+    const m = managed();
+    const text = new m.Element("text", {
+        text: "First\n\n尾\n",
+        height: 90,
+        role: "status",
+        accessibleName: "Status",
+    });
+    const branch = new m.Element("column", { height: 120 }, [text]);
+    const other = new m.Element("text", { text: "Other", height: 30 });
+    const root = new m.Element("stack", {}, [branch]);
+    const w = new m.Window().setRoot(root).open();
+    function matchesFresh(action: () => void) {
+        action();
+        const actual = peers(m.packet());
+        w._render(false, true);
+        assert.deepEqual(actual, peers(m.packet()));
+    }
+    matchesFresh(() =>
+        text.update({ text: "Long 🐈 ".repeat(40) + "\n\nFin\n" }),
+    );
+    assert.equal(peers(m.packet())[0]!.text, text.properties.text);
+    matchesFresh(() => root.setChildren([other]));
+    assert.deepEqual(
+        peers(m.packet()).map((p) => p.text),
+        ["Other"],
+    );
+    text.update({ text: "Edited while detached\n第二行" });
+    assert.deepEqual(
+        peers(m.packet()).map((p) => p.text),
+        ["Other"],
+    );
+    matchesFresh(() => root.setChildren([branch]));
+    assert.equal(peers(m.packet())[0]!.text, text.properties.text);
+    matchesFresh(() => {
+        w._width = 777;
+        w._scaleFactor = 2;
+        w._render(true);
+    });
+    assert.equal(peers(m.packet())[0]!.width, text.bounds.width);
+    w.dispose();
+});
+
+test("accessibility capacity rejection preserves the committed scene before native submission", () => {
+    const m = managed();
+    const oldRoot = new m.Element("text", { text: "Committed" });
+    const w = new m.Window().setRoot(oldRoot).open();
+    const packet = m.packet(),
+        scene = w._scene,
+        calls = m.calls();
+    const large = "ࠀ".repeat(65535);
+    const candidate = new m.Element(
+        "stack",
+        {},
+        Array.from(
+            { length: 22 },
+            () => new m.Element("text", { text: large, width: 1, height: 1 }),
+        ),
+    );
+    assert.throws(() => w.setRoot(candidate), /accessibility capacity/);
+    assert.equal(m.calls(), calls);
+    assert.equal(w.root, oldRoot);
+    assert.equal(w._scene, scene);
+    assert.deepEqual(m.packet(), packet);
+    w.dispose();
+});
+
+test("text and scroll accessibility discard retained reservations before rejecting fitting scenes", () => {
+    const m = managed();
+    const label = new m.Element("text", { text: "First", height: 30 });
+    const scroll = new m.Element("column", { scroll: true, height: 20 }, [
+        label,
+    ]);
+    const w = new m.Window().setRoot(scroll).open();
+    for (const edit of [
+        () => label.update({ text: "Other" }),
+        () => scroll.update({ scrollY: 5 }),
+    ]) {
+        // A valid draw packet can reserve the entire byte budget. Those private
+        // unused bytes must be compacted when adding accessibility would exceed it.
+        const reserved = new Uint32Array(8388608 / 4);
+        reserved.set(w._scenePacket);
+        reserved[11] = reserved.byteLength;
+        w._scenePacket = reserved;
+        w._scene = { ...w._scene, bytes: reserved.byteLength };
+        const calls = m.calls();
+        edit();
+        assert.equal(
+            m.calls(),
+            calls + 1,
+            "submit only the fitting fresh candidate",
+        );
+        assert.ok(m.packet().byteLength < 4096);
+        assert.equal(peers(m.packet())[0]!.text, "Other");
+    }
+    assert.equal(peers(m.packet())[0]!.height, 20);
     w.dispose();
 });
 
@@ -218,6 +387,14 @@ root.setChildren([new Element("column", {role:"listbox"}, [option])]);
 console.log(a11yStat(2));
 option.update({selected:false});
 console.log(a11yStat(2));
+const sibling = new Element("text", {text:"Outside",height:30});
+const list = root.children[0];
+list.update({scroll:true,height:10});
+root.setChildren([list,sibling]);
+list.update({scrollY:2});
+console.log(a11yStat(3));
+sibling.update({text:"Sibling edited"});
+console.log(a11yStat(3));
 w.setRoot(null);
 console.log(a11yStat(4), a11yStat(5));
 w.setRoot(root); w.close();
@@ -232,7 +409,7 @@ console.log(a11yStat(4), a11yStat(5));
             const sum = Buffer.from("Привет 🐈").reduce((n, b) => n + b, 0);
             assert.equal(
                 r.stdout.replaceAll("\r", ""),
-                `true 0 ${sum}\ntrue true 0 Привет 🐈\ntrue true 0 Привет 🐈\ntrue 711\n1\n0\n0 0\n0 0\n0 0\n`,
+                `true 0 ${sum}\ntrue true 0 Привет 🐈\ntrue true 0 Привет 🐈\ntrue 711\n1\n0\n733\n1367\n0 0\n0 0\n0 0\n`,
             );
         },
     );

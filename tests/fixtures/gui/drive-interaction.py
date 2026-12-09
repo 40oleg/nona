@@ -9,15 +9,31 @@ import os
 from pathlib import Path
 import signal
 import subprocess
-import time
 import traceback
 from types import SimpleNamespace
 
 import pyatspi
 from desktop import run, weston, physical_keys, stop_group
-from desktop_accessibility import desktop, find, assert_text, write_snapshot, x11_point, budget
+from desktop_accessibility import desktop, find, assert_text, write_snapshot, x11_point, x11_click, budget, wait as desktop_wait
 from desktop_receipts import observed_surface, live_scale_transition
 from interaction_receipts import captured_drag, cancelled
+
+
+def observe(app, check, description, seconds=12):
+    # Dispatch AT-SPI registration/cache/removal signals and share the outer
+    # observation's RPC deadline instead of polling a stale client registry.
+    return desktop_wait(check, description=description, seconds=seconds, process=app)
+
+
+def pointer_x11(window, point, bounds, action, inputs, *, pid):
+    geometry = dict(line.split("=",1) for line in run(["xdotool","getwindowgeometry","--shell",window],capture_output=True,text=True).stdout.splitlines())
+    # x11_point maps the centre of a positive logical rectangle. This tiny
+    # rectangle preserves the requested point, including fractional centres.
+    probe = SimpleNamespace(x=point[0]-.5,y=point[1]-.5,width=1,height=1)
+    device = x11_point(probe,bounds,SimpleNamespace(width=int(geometry["WIDTH"]),height=int(geometry["HEIGHT"])))
+    run(["xdotool","windowfocus","--sync",window])
+    receipt = x11_click(window,device,geometry,run,pid=pid,title="Nona scene interaction",action=action)
+    inputs.append(dict(transport="XTest",action=action,point=point,device=device,geometry=geometry,verification=receipt))
 
 
 def drive(args):
@@ -36,13 +52,7 @@ def drive(args):
                 return result
 
             def wait(check, description, seconds=12):
-                end = time.monotonic()+seconds
-                while time.monotonic() < end:
-                    value = check()
-                    if value: return value
-                    assert app.poll() is None, "application exited: " + description
-                    time.sleep(.05)
-                raise AssertionError("timeout: " + description)
+                return observe(app, check, description, seconds)
 
             def seen(kind, **fields):
                 return next((e for e in reversed(events()) if e["type"] == kind and all(e.get(k) == v for k,v in fields.items())), None)
@@ -71,14 +81,7 @@ def drive(args):
                     if action != "move": replies.append(weston("button 272 %d" % (action == "down")))
                     inputs.append(dict(transport="weston-seat",action=action,point=point,replies=replies))
                 else:
-                    window = wid()
-                    geometry = dict(line.split("=",1) for line in run(["xdotool","getwindowgeometry","--shell",window],capture_output=True,text=True).stdout.splitlines())
-                    # Reuse the measured WINDOW -> XTest device-coordinate path.
-                    probe = SimpleNamespace(x=point[0],y=point[1],width=0,height=0)
-                    device = x11_point(probe,bounds,SimpleNamespace(width=int(geometry["WIDTH"]),height=int(geometry["HEIGHT"])))
-                    run(["xdotool","mousemove","--sync","--window",window,str(device[0]),str(device[1])])
-                    if action != "move": run(["xdotool", "mousedown" if action == "down" else "mouseup", "1"])
-                    inputs.append(dict(transport="XTest",action=action,point=point,device=device,geometry=geometry))
+                    pointer_x11(wid(),point,bounds,action,inputs,pid=app.pid)
 
             def click(name):
                 node = accessible(name)
@@ -102,6 +105,7 @@ def drive(args):
                 return node
 
             passive("Build status","statusbar","Ready\nПривет 🐈")
+            passive("Pointer panel","label","Pointer panel")
             passive("Synthetic launcher","heading","Synthetic launcher")
             passive("Profile icon","image")
             passive("Local profile","option pane","Local profile",True)

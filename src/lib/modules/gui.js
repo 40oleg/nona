@@ -673,14 +673,21 @@ export class Window {
             return;
         }
         serviceScene();
-        const status = native(
-            accessibleScenePacket(
+        let submission;
+        try {
+            submission = accessibleScenePacket(
                 candidate.packet,
                 candidate.scene.bounds,
                 candidate.scene.textRecords,
                 candidate.scene.structure,
-            ),
-        );
+            );
+        } catch (error) {
+            if (!sceneWriterOverflow(error)) throw error;
+            invalidateLayout(state(element));
+            this._render(false, true);
+            return;
+        }
+        const status = native(submission);
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         this._scene = candidate.scene;
@@ -710,14 +717,21 @@ export class Window {
             return;
         }
         serviceScene();
-        const status = native(
-            accessibleScenePacket(
+        let submission;
+        try {
+            submission = accessibleScenePacket(
                 candidate.packet,
-                candidate.bounds,
+                candidate.scene.bounds,
                 candidate.scene.textRecords,
                 candidate.scene.structure,
-            ),
-        );
+            );
+        } catch (error) {
+            if (!sceneWriterOverflow(error)) throw error;
+            invalidateLayout(state(element));
+            this._render(false, true);
+            return;
+        }
+        const status = native(submission);
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         publishBounds(candidate);
