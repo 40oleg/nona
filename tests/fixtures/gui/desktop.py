@@ -244,9 +244,12 @@ def wayland_scrollbar_drag(bounds, weston):
 def physical_keys(backend, names, run, weston, inputs):
     # Linux evdev codes go through the real Weston seat; X11 uses keysyms.
     keycodes = {"Tab": 15, "Return": 28, "space": 57, "Escape": 1, "ctrl": 29, "shift": 42,
-                "End": 107, "Home": 102, "Up": 103, "Down": 108, "Left": 105, "Right": 106, "7": 8,
-                "d": 32, "e": 18, "p": 25, "o": 24,
-                "s": 31, "l": 38, "r": 19, "u": 22, "x": 45, "1": 2, "f": 33, "4": 5, "0": 11, "8": 9}
+                "End": 107, "Left": 105, "Right": 106, "7": 8,
+                "s": 31, "l": 38, "r": 19, "u": 22, "x": 45, "1": 2, "f": 33, "4": 5, "0": 11, "8": 9,
+                "Home": 102, "Up": 103, "Down": 108, "Page_Up": 104, "Page_Down": 109,
+                "BackSpace": 14, "Delete": 111, "a": 30, "b": 48, "c": 46, "d": 32,
+                "p": 25, "o": 24, "e": 18, "i": 23, "t": 20, "v": 47, "2": 3, "3": 4, "5": 6,
+                "6": 7, "9": 10}
     replies = []
     if backend == "wayland":
         for name in names: replies.append(weston("key %d 1" % keycodes[name]))
@@ -387,7 +390,7 @@ def close_pending_parent(backend, original_wid, pid, events, observe, run, westo
                                     "reopened background timer/Promise/stdout delivery")
 
 
-def launch(args):
+def launch(args, *, driver_path=None):
     destination = Path(args.output).resolve()
     assert destination.is_relative_to(ROOT / "work"), destination
     destination.mkdir(parents=True, exist_ok=True)
@@ -453,7 +456,7 @@ def launch(args):
             wait_display(readiness, environment, destination, display, display_number=display_number)
             def drive_once(binary, evidence, fault=None):
                 evidence.mkdir(parents=True, exist_ok=True)
-                driver = ["dbus-run-session", "--", "/usr/bin/python3", __file__, "drive",
+                driver = ["dbus-run-session", "--", "/usr/bin/python3", driver_path or __file__, "drive",
                           "--backend", args.backend, "--scale", str(args.scale), "--binary", str(binary),
                           "--output", str(evidence)]
                 if getattr(args, "selection", False): driver.append("--selection")

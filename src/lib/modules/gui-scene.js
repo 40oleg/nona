@@ -102,7 +102,7 @@ export function scenePacket(result, session) {
         const values = [
             c.op === 7 ? assetPath(c.text, assets) : c.text,
             c.family,
-            c.op >= 13 ? c.font : assetPath(c.font, assets),
+            c.op >= 13 && c.op <= 14 ? c.font : assetPath(c.font, assets),
         ];
         const offsets = [];
         for (const value of values) {
@@ -219,7 +219,7 @@ export function scenePacket(result, session) {
             controlCount: (result.controls || []).length,
             hasSelection: (result.controls || []).some(
                 (c) =>
-                    c.op >= 13 ||
+                    (c.op >= 13 && c.op <= 14) ||
                     (c.control &&
                         (c.control.kind === "dropdown" ||
                             c.control.kind === "list")),
@@ -343,7 +343,7 @@ export function createSceneWriter(
         if (family) records[word + 30] = string(encode(family));
         if (font)
             records[word + 31] = string(
-                encode(op >= 13 ? font : assetPath(font, assets)),
+                encode(op >= 13 && op <= 14 ? font : assetPath(font, assets)),
             );
         if (text || family || font) range(index, 1);
     };
@@ -547,7 +547,14 @@ export function reflowScenePacket(result, retained, previous, session) {
             prior = c.previousProps,
             word = 160 + (result.drawCount + i) * 32,
             at = 1 + (result.drawCount + i) * 16,
-            op = s.kind === "button" ? 10 : s.kind === "entry" ? 11 : 12;
+            op =
+                s.kind === "button"
+                    ? 10
+                    : s.kind === "entry"
+                      ? 11
+                      : s.kind === "toggle"
+                        ? 12
+                        : 15;
         if (
             !prior ||
             previous[word] !== op ||
@@ -609,6 +616,8 @@ export function reflowScenePacket(result, retained, previous, session) {
             0,
             Math.min(c.y + c.height, clip.y + clip.height) - y,
         );
+        scalars[at + 13] =
+            s.kind === "textview" ? (p.editable ? 1 : 0) + (p.wrap ? 2 : 0) : 0;
     }
     if (bytes > 8388608) return null;
     if (bytes > packet.byteLength) {

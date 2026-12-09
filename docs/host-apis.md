@@ -4,7 +4,10 @@ Ubuntu x64 programs can opt into `Window` and `Element` from `nona:gui` for a
 retained native GTK scene. See the [window/lifecycle reference](gui.md) and
 [element, layout, asset, drawing and native control reference](gui-elements.md).
 Buttons, native text entry, toggles, deferred input and asynchronous system
-folder selection require Ubuntu 24.04 x64/GTK 4.14. Complete desktop acceptance
+folder selection require Ubuntu 24.04 x64/GTK 4.14. Multiline textviews support
+[UTF-16 selection snapshots and incremental append/trim](gui-elements.md#selection-and-incremental-output);
+[`Window.writeClipboardText`](gui-elements.md#clipboard-writing) writes Unicode
+using GDK-owned storage, with event-loop and lifetime requirements. Complete desktop acceptance
 receipts remain pending; unrelated ELF programs keep their dependency baseline.
 The [service-console sample](../site/samples/gui.linux.mjs) covers service/log and
 settings screens, local assets, real child stdout, IM composition, folder

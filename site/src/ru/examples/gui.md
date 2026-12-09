@@ -17,3 +17,13 @@ node dist/cli.js build site/samples/gui-selection.linux.mjs --target linux-x64 -
 ```
 
 <<< ../../../samples/gui-selection.linux.mjs{js}
+
+## Multiline input and selectable output
+
+The maintained English [multiline example and build command](/examples/gui#multiline-input-and-selectable-output)
+cover editable JSON/questions, read-only selectable logs/SQL/diffs/cell values,
+Ctrl+Enter submission, batched append/head trimming, explicit followEnd and
+Unicode clipboard writing. The sample is `site/samples/gui-multiline.linux.mjs`;
+it needs no external assets or Python child. See the shared [API contract](/reference/gui-elements#multiline-textview)
+and [X11/Wayland acceptance protocol](/reference/gui#multiline-desktop-acceptance-692).
+Hosted acceptance for the final revision remains pending.

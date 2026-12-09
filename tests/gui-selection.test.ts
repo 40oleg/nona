@@ -402,8 +402,15 @@ console.log('rollback');
 let selectionPoller; globalThis.__nonaIoLoop=p=>{selectionPoller=p};
 const c=new Element('list',{items:[{id:'a',label:'Один'},{id:'b',label:'Один'}]});
 const d=new Element('dropdown',{items:[{id:'я',label:'Ветка'}]});
-const w=new Window().setRoot(new Element('column',{},[c,d])).open();
+const v=new Element('textview',{text:'Ж\\n🐈'});
+const w=new Window().setRoot(new Element('column',{},[c,v,d])).open();
 const select=globalThis.guiSelect, nativeRow=globalThis.guiSelectionRow;
+v.focus();v.update({editable:false,wrap:false});
+let textInputs=0;v.on('input',()=>{textInputs++;});
+globalThis.guiTextviewEmit(0);
+const textBatch=selectionPoller.poll(0);for(let i=0;i<textBatch;i++)selectionPoller.run(i);
+if(textInputs!==1||v.properties.text!=='日本語 e\u0301 🐈')throw new Error('mixed textview input lost');
+if(globalThis.guiControlStat(120)!==1||globalThis.guiControlStat(136)!==0||globalThis.guiControlStat(152)!==0)throw new Error('mixed textview mode or identity lost');
 let accepted;
 d.on('change',event=>{
     if(!Object.isFrozen(event) || event.selectedId!==d.properties.selectedId)throw new Error('mutable or stale event snapshot');

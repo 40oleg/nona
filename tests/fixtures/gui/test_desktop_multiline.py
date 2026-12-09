@@ -1,0 +1,380 @@
+"""Display-free rejection tests for #692; these are not native acceptance."""
+import copy
+import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
+
+from multiline_receipts import CASES, validate, utf16_length, payload
+from multiline_desktop import Driver, text_capabilities
+
+
+def complete():
+    identity = dict(pid=101, reference=[":1.23", "/text"], focused=True, name="Question",
+                    validation="live", actual="a🐈\nЖ", expected="a🐈\nЖ", caret=4, selections=[[1, 4]], editable=False)
+    result = dict(
+        backend="wayland", scale=2, gc=True, source="a" * 40,
+        image=dict(sha256="b" * 64, source="a" * 40, build="production", gcStress=True, clean=True),
+        surface=dict(backend="GdkWaylandDisplay", scaleFactor=2, mapped=True, presented=True),
+        owned_pid=101, peer_pid=102,
+        cases={name: dict(before=copy.deepcopy(identity), after=copy.deepcopy(identity),
+                          input_start=0, input_end=1) for name in CASES},
+        inputs=[dict(transport="weston-seat", keys=["Return"], pid=101)],
+        external=dict(pid=102, reference=[":1.24", "/text"], validation="live", caret=0, selections=[],
+                      actual="https://example.invalid/Ж/🐈?q=東京%20тест", expected="https://example.invalid/Ж/🐈?q=東京%20тест", focused=True),
+        clipboard="https://example.invalid/Ж/🐈?q=東京%20тест",
+        submissions=[dict(pid=101, text="a🐈\nЖ")],
+        captures=[dict(sha256="c" * 64, bytes=1000, colors=100, width=800, height=600)],
+        cleanup=dict(application=True, peer=True, driver=True, display=True, manager=True),
+        capabilities=dict(gtk=[4, 14, 5], geometry="physical-caret", pid=101, reference=identity["reference"],
+                          bounds=dict(validation="live", owned_pid=101, reference=identity["reference"]), character_extents="NotSupported"),
+    )
+    def text(name, value):
+        result["cases"][name]["after"].update(actual=value, expected=value, caret=0, selections=[])
+    text("paste-8000", payload())
+    text("navigation", payload())
+    result["cases"]["navigation"]["steps"] = []
+    for position in [0, 2, payload().index("\n", 2)]:
+        step = copy.deepcopy(result["cases"]["navigation"]["after"])
+        step["caret"] = position
+        result["cases"]["navigation"]["steps"].append(step)
+    text("wrap-scroll", payload())
+    def visible(value, offset, y=24, name="Question"):
+        state = dict(identity, actual=value, expected=value, caret=offset, selections=[], name=name)
+        bounds = [10, 20, 700, 140]
+        index = len(result["inputs"])
+        result["inputs"].append(dict(transport="weston-seat", pid=101, pointer=name, control_point=[20, y], atspi=dict(window_bounds=bounds)))
+        return dict(offset=offset, text=value[offset:offset+16], point=[20, y], bounds=bounds, state=state, input_index=index)
+    for name, offset, y in [("top", 0, 24), ("bottom", len(payload())-110, 24),
+                            ("wrap_before", len(payload())-110, 24), ("wrap_after", len(payload())-10, 52)]:
+        result["cases"]["wrap-scroll"][name] = visible(payload(), offset, y)
+    text("newline", "text\n")
+    for name, suffix in [("composition-commit", "🐈"), ("composition-cancel", "x"), ("composition-submit", "A")]:
+        text(name, identity["actual"] + suffix)
+    text("trim-selected", "remaining")
+    text("capacity", "界" * 65535)
+    result["cases"]["capacity"]["boundary"] = dict(length=65535, rejected=4, unchanged=True)
+    result["cases"]["capacity"]["native_output"] = copy.deepcopy(result["cases"]["capacity"]["after"])
+    for name in ["copy-paste", "copy-logs", "copy-sql", "copy-diff", "copy-cells", "clipboard"]:
+        external = copy.deepcopy(result["external"])
+        value = result["clipboard"] if name == "clipboard" else identity["actual"]
+        external.update(actual=value, expected=value)
+        result["cases"][name]["external"] = external
+    for name in ["append", "trim"]:
+        trim = 5 if name == "trim" else 0
+        before = "gone\nretained sample line, more unchanged text\n"
+        after = before[trim:] + "appended\n"
+        case = result["cases"][name]
+        case["before"].update(actual=before, expected=before, caret=12, selections=[[8, 12]])
+        text(name, after)
+        case.update(trim=trim, retained=dict(case["after"], caret=12-trim, selections=[[8-trim, 12-trim]]),
+                    visible_before=visible(before, 5, name="Output"), visible_after=visible(after, 5-trim, name="Output"))
+    case = result["cases"]["follow-end"]
+    text("follow-end", identity["actual"] + "END 🐈\n")
+    case.update(trim=0, retained=dict(case["after"], caret=identity["caret"], selections=identity["selections"]),
+                visible_end=visible(case["after"]["actual"], len(case["after"]["actual"]), name="Output"))
+    return result
+
+
+class MultilineReceipts(unittest.TestCase):
+    def test_complete_and_each_missing_case(self):
+        validate(complete())
+        for name in CASES:
+            with self.subTest(name=name):
+                receipt = complete()
+                del receipt["cases"][name]
+                with self.assertRaises(AssertionError): validate(receipt)
+
+    def test_reject_missing_or_incorrect_independent_evidence(self):
+        mutations = [
+            lambda r: r.pop("surface"),
+            lambda r: r["surface"].update(backend="GdkX11Display"),
+            lambda r: r["surface"].update(scaleFactor=1),
+            lambda r: r["surface"].update(presented=False),
+            lambda r: r["image"].update(source="d" * 40),
+            lambda r: r["image"].update(build="diagnostic"),
+            lambda r: r["image"].update(clean=False),
+            lambda r: r["image"].update(gcStress=False),
+            lambda r: r["inputs"].clear(),
+            lambda r: r["inputs"][0].update(transport="atspi-action"),
+            lambda r: r["inputs"][0].update(pid=999),
+            lambda r: r["external"].update(pid=101),
+            lambda r: r["external"].update(actual="wrong"),
+            lambda r: r["external"].update(validation="cached"),
+            lambda r: r["submissions"].append(dict(pid=101)),
+            lambda r: r["captures"].clear(),
+            lambda r: r["captures"][0].update(bytes=0),
+            lambda r: r["cleanup"].update(peer=False),
+            lambda r: r["cases"][CASES[0]]["after"].update(pid=999),
+            lambda r: r["cases"][CASES[0]]["after"].update(reference=None),
+            lambda r: r["cases"][CASES[0]]["after"].update(validation="cached"),
+            lambda r: r["cases"][CASES[0]]["after"].update(focused=False),
+            lambda r: r["cases"][CASES[0]]["after"].update(actual="wrong paste"),
+            lambda r: r["cases"]["append"]["visible_after"].update(point=[20, 25]),
+            lambda r: r["cases"]["trim"]["retained"].update(caret=12),
+            lambda r: r["cases"]["append"]["retained"].update(selections=[]),
+            lambda r: r["cases"]["follow-end"].pop("visible_end"),
+            lambda r: r["cases"]["capacity"]["boundary"].update(rejected=3),
+            lambda r: r["cases"]["capacity"]["native_output"].update(caret=1),
+            lambda r: r["cases"]["read-only"]["after"].update(editable=True),
+            lambda r: r["cases"]["navigation"].pop("steps"),
+            lambda r: r["cases"]["navigation"]["steps"][1].update(caret=1),
+            lambda r: r["cases"]["wrap-scroll"].pop("bottom"),
+            lambda r: r["cases"]["wrap-scroll"]["wrap_after"].update(point=[20, 24]),
+            lambda r: r["cases"]["wrap-scroll"]["bottom"].update(text="wrong visible content"),
+            lambda r: r["cases"]["wrap-scroll"]["bottom"].update(input_index=0),
+            lambda r: r["cases"]["wrap-scroll"]["bottom"]["state"].update(caret=0),
+            lambda r: r["cases"]["wrap-scroll"]["bottom"]["state"].update(validation="cached"),
+            lambda r: r["cases"]["follow-end"]["visible_end"].update(offset=0),
+            lambda r: r.pop("capabilities"),
+            lambda r: r["capabilities"].update(character_extents="available"),
+            lambda r: r["capabilities"]["bounds"].update(validation="cached"),
+            lambda r: r["cases"][CASES[0]].update(input_end=0),
+        ]
+        for mutation in mutations:
+            with self.subTest(mutation=mutations.index(mutation)):
+                receipt = complete()
+                mutation(receipt)
+                with self.assertRaises(AssertionError): validate(receipt)
+
+    def test_payload_has_exact_utf16_boundary_and_real_lines(self):
+        value = payload()
+        self.assertEqual(utf16_length(value), 8000)
+        self.assertIn("Привет", value)
+        self.assertIn("🐈", value)
+        self.assertGreater(value.count("\n"), 20)
+        import json
+        self.assertEqual(json.loads(value)["question"], "Привет 🐈")
+
+
+class MultilineGeometry(unittest.TestCase):
+    def test_viewport_settling_includes_a_full_redraw_interval(self):
+        driver = Driver.__new__(Driver)
+        driver.errors = []
+        driver.app = SimpleNamespace(poll=lambda: None)
+        ticks = iter([17, 17, 18, 19])
+        seen = []
+
+        def events():
+            tick = next(ticks)
+            seen.append(tick)
+            return [dict(ticks=16), dict(ticks=tick)]
+
+        driver.events = events
+        driver.redraw(ticks=2)
+        self.assertEqual(seen, [17, 17, 18, 19])
+
+    def test_pointer_rechecks_geometry_after_transient_validation_timeout(self):
+        driver = Driver.__new__(Driver)
+        driver.app = SimpleNamespace(pid=101, poll=lambda: None)
+        driver.peer = SimpleNamespace(pid=102)
+        driver.args, driver.errors = SimpleNamespace(backend="wayland"), []
+        driver.atspi = SimpleNamespace(WINDOW_COORDS=1)
+        driver.inputs = []
+        node = SimpleNamespace(owned_pid=101)
+        driver.node = lambda name, role: node
+        driver.activate = lambda pid, title: None
+        driver.state = lambda name: None
+        first = dict(window_bounds=[10, 20, 100, 40])
+        fresh = dict(window_bounds=[30, 40, 100, 40])
+        with (patch("multiline_desktop.a11y.component_receipt", side_effect=[first, fresh]) as geometry,
+              patch("multiline_desktop.a11y.validate_input", side_effect=[
+                  RuntimeError("validation RPC timed out: org.freedesktop.DBus.Properties.GetAll"), None,
+              ]) as validate_input,
+              patch("multiline_desktop.shared.wayland_click", return_value={}) as click):
+            receipt = driver.pointer("Output")
+        self.assertEqual(receipt["atspi"], fresh)
+        self.assertEqual(geometry.call_count, 2)
+        self.assertEqual(validate_input.call_count, 2)
+        click.assert_called_once()
+        self.assertEqual(click.call_args.args[0].x, 30)
+
+    def test_peer_keyboard_focus_is_observed_before_clipboard_shortcuts(self):
+        driver = Driver.__new__(Driver)
+        driver.app, driver.peer = SimpleNamespace(pid=101), SimpleNamespace(pid=102)
+        driver.args = SimpleNamespace(backend="x11")
+        driver.expected = {"Clipboard peer": ""}
+        calls = []
+        driver.key = lambda *keys, **kwargs: calls.append(("key", keys, kwargs))
+        driver.activate = lambda *args: calls.append(("activate", args))
+        driver.pointer = lambda *args: self.fail("an offscreen peer cannot be focused by clicking")
+        def state(name):
+            calls.append(("state", name, driver.expected[name]))
+            return dict(focused=True, actual=driver.expected[name])
+        driver.state = state
+        result = driver.copy_to_peer("Привет 🐈")
+        self.assertEqual(result, dict(focused=True, actual="Привет 🐈"))
+        self.assertEqual(calls, [
+            ("key", ("ctrl", "c"), {}),
+            ("activate", (102, "Nona clipboard peer")),
+            ("state", "Clipboard peer", ""),
+            ("key", ("ctrl", "a"), dict(peer=True)),
+            ("key", ("ctrl", "v"), dict(peer=True)),
+            ("state", "Clipboard peer", "Привет 🐈"),
+            ("activate", (101, "Nona desktop acceptance")),
+        ])
+
+    def test_wayland_copy_waits_for_new_source_ownership_before_moving_focus(self):
+        driver = Driver.__new__(Driver)
+        driver.app = SimpleNamespace(pid=101, poll=lambda: None)
+        driver.peer = SimpleNamespace(pid=102)
+        driver.args, driver.errors = SimpleNamespace(backend="wayland"), []
+        driver.expected = {"Clipboard peer": ""}
+        driver.state = lambda name: dict(focused=True, actual=driver.expected[name])
+        calls = []
+        driver.key = lambda *keys, **kwargs: calls.append(("key", keys))
+        driver.activate = lambda pid, title: calls.append(("activate", pid))
+        driver.wait_for_peer_offer = lambda value: calls.append(("offer", value))
+        owners = iter([(102, 11), (102, 11), (101, 12)])
+        def selection(command):
+            self.assertEqual(command, "clipboard-owner")
+            pid, serial = next(owners)
+            calls.append(("owner", pid, serial))
+            return 'ok {"pid":%d,"serial":%d}' % (pid, serial)
+        with patch("multiline_desktop.shared.weston", side_effect=selection):
+            self.assertEqual(driver.copy_to_peer("Ж🐈")["actual"], "Ж🐈")
+        self.assertEqual(calls[:5], [
+            ("owner", 102, 11), ("key", ("ctrl", "c")), ("owner", 102, 11),
+            ("owner", 101, 12), ("activate", 102),
+        ])
+        self.assertEqual(calls[5:8], [
+            ("offer", "Ж🐈"), ("key", ("ctrl", "a")), ("key", ("ctrl", "v")),
+        ])
+
+    def test_peer_offer_rejects_local_or_stale_data_before_exact_remote_text(self):
+        driver = Driver.__new__(Driver)
+        driver.app = SimpleNamespace(poll=lambda: None)
+        driver.peer_path, driver.errors = None, []
+        events = [dict(type="offer", pid=102, local=False, text="Ж🐈")]
+        responses = iter([
+            dict(type="offer", pid=102, local=True, text="Ж🐈"),
+            dict(type="offer", pid=102, local=False, text="old"),
+            dict(type="offer", pid=102, local=False, text="Ж🐈"),
+        ])
+        commands = []
+
+        def write(command):
+            commands.append(command)
+            events.append(next(responses))
+
+        driver.peer = SimpleNamespace(pid=102, stdin=SimpleNamespace(write=write, flush=lambda: None))
+        with patch("multiline_desktop.json_lines", return_value=events):
+            driver.wait_for_peer_offer("Ж🐈")
+        self.assertEqual(commands, ['{"readOffer":true}\n'] * 3)
+
+    def test_wayland_peer_claims_clipboard_with_fresh_input_before_returning_focus(self):
+        driver = Driver.__new__(Driver)
+        driver.app = SimpleNamespace(pid=101, poll=lambda: None)
+        driver.args, driver.errors, driver.peer_path = SimpleNamespace(backend="wayland"), [], None
+        calls = []
+        events = []
+        driver.focus_peer = lambda: calls.append("focus peer")
+        driver.key = lambda *keys, **kwargs: calls.append((keys, kwargs))
+        driver.activate = lambda pid, title: calls.append(("activate", pid))
+
+        def publish(command):
+            calls.append(command)
+            events.append(dict(type="clipboard", pid=102, text="witness"))
+
+        driver.peer = SimpleNamespace(pid=102, stdin=SimpleNamespace(write=publish, flush=lambda: None))
+        owners = iter([(101, 5), (0, 5), (102, 6)])
+
+        def selection(command):
+            self.assertEqual(command, "clipboard-owner")
+            pid, serial = next(owners)
+            calls.append(("owner", pid, serial))
+            return 'ok {"pid":%d,"serial":%d}' % (pid, serial)
+
+        with (patch("multiline_desktop.shared.weston", side_effect=selection),
+              patch("multiline_desktop.json_lines", return_value=events)):
+            driver.clipboard("witness")
+        self.assertEqual(calls, [
+            ("owner", 101, 5), "focus peer", (("shift",), dict(peer=True)),
+            '{"clipboard": "witness"}\n', ("owner", 0, 5), ("owner", 102, 6), ("activate", 101),
+        ])
+
+    def test_paste_commits_with_native_caret_before_newline_input(self):
+        driver = Driver.__new__(Driver)
+        driver.expected = {"Question": ""}
+        calls = []
+        driver.events = lambda: [dict(seq=12)]
+        driver.paste = lambda value: calls.append(("paste", value))
+        driver.event = lambda *args, **kwargs: calls.append(("event", args, kwargs))
+        def state(name, **kwargs):
+            self.assertEqual(driver.expected[name], "Привет 🐈")
+            calls.append(("state", name, kwargs))
+            return dict(actual=driver.expected[name])
+        driver.state = state
+        driver.paste_question("Привет 🐈")
+        self.assertEqual(calls, [
+            ("paste", "Привет 🐈"),
+            ("event", ("input", 12), dict(name="Question", text="Привет 🐈")),
+            ("state", "Question", dict(caret=len("Привет 🐈"), selections=[])),
+        ])
+
+    def test_control_points_use_logical_bounds_on_wayland_and_device_pixels_on_x11(self):
+        for backend in ["x11", "wayland"]:
+            for scale in [1, 2]:
+                with self.subTest(backend=backend, scale=scale):
+                    driver = Driver.__new__(Driver)
+                    driver.args, driver.atspi = SimpleNamespace(backend=backend), SimpleNamespace(WINDOW_COORDS=1)
+                    driver.app = SimpleNamespace(pid=101, poll=lambda: None)
+                    driver.peer, driver.inputs, driver.errors = SimpleNamespace(pid=102), [], []
+                    # Only Component geometry exists on this baseline node.
+                    node = SimpleNamespace(owned_pid=101, getExtents=lambda _: SimpleNamespace(x=0, y=0, width=760, height=690))
+                    driver.node, driver.activate = lambda *args: node, lambda *args: "owned-window"
+                    focused = []
+                    driver.state = lambda name: focused.append((name, len(driver.inputs)))
+                    commands = []
+                    with patch("multiline_desktop.a11y.component_receipt", side_effect=[
+                            RuntimeError("transient AT-SPI timeout"), dict(window_bounds=[10, 20, 700, 140])]) as geometry, \
+                         patch("multiline_desktop.a11y.validate_input"), \
+                         patch("multiline_desktop.shared.weston", side_effect=lambda command: commands.append(command)), \
+                         patch("multiline_desktop.shared.run", return_value=SimpleNamespace(stdout="WIDTH=%d\nHEIGHT=%d\n" % (760*scale, 690*scale))), \
+                         patch("multiline_desktop.a11y.x11_click") as click:
+                        record = driver.pointer("Question", point=(20, 52))
+                        self.assertEqual(geometry.call_count, 2)
+                        self.assertEqual(focused, [("Question", 1)])
+                        self.assertEqual(record["control_point"], [20, 52])
+                        if backend == "wayland":
+                            self.assertEqual(record["window_logical_point"], [30, 72])
+                            self.assertEqual(commands, ["move 30.000000 72.000000", "button 272 1", "button 272 0"])
+                            click.assert_not_called()
+                        else:
+                            self.assertEqual(record["point"], [30*scale, 72*scale])
+                            self.assertEqual(click.call_count, 1)
+
+    def test_baseline_negative_check_requires_real_not_supported_error(self):
+        class Node:
+            owned_pid = 101
+            bus_name, path = ":1.23", "/text"
+            def getCharacterExtents(self, *_): raise RuntimeError("org.freedesktop.DBus.Error.NotSupported")
+        node = Node()
+        with patch("multiline_desktop.a11y.reference", return_value=[node.bus_name, node.path]), \
+             patch("multiline_desktop.a11y.component_receipt", return_value=dict(window_bounds=[0, 0, 700, 140])):
+            self.assertEqual(text_capabilities(node, [4, 14, 5], 1)["character_extents"], "NotSupported")
+            for error in ["timeout", "defunct node", "foreign process"]:
+                with self.subTest(error=error), patch.object(node, "getCharacterExtents", side_effect=RuntimeError(error)):
+                    with self.assertRaises(AssertionError): text_capabilities(node, [4, 14, 5], 1)
+            with patch.object(node, "getCharacterExtents", return_value=(0, 0, 10, 20)):
+                with self.assertRaises(AssertionError): text_capabilities(node, [4, 14, 5], 1)
+
+    def test_physical_hit_test_needs_no_text_geometry_and_observes_native_caret(self):
+        driver = Driver.__new__(Driver)
+        driver.inputs, driver.expected = [], {"Question": payload()}
+        calls = []
+        def pointer(name, point):
+            calls.append((name, point))
+            driver.inputs.append(dict(pointer=name))
+            return dict(atspi=dict(window_bounds=[10, 20, 700, 140]))
+        driver.pointer, driver.redraw = pointer, lambda: None
+        # No geometry API or node is available. The caret is GTK's independent
+        # hit-test result, not calculated from font metrics or expected text.
+        driver.state = lambda name, selections: dict(caret=123, actual=payload(), selections=[])
+        actual = driver.visible("Question", (20, 52))
+        self.assertEqual(calls, [("Question", (20, 52))])
+        self.assertEqual(actual["offset"], 123)
+        self.assertEqual(actual["text"], payload()[123:139])
+        self.assertEqual(actual["input_index"], 0)
+
+
+if __name__ == "__main__": unittest.main()

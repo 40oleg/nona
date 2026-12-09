@@ -508,6 +508,8 @@ function preparation(b: RuntimeBuilder) {
             success = a.unique("success");
         a.cmp("rax", 13);
         a.jcc("b", success);
+        a.cmp("rax", 14);
+        a.jcc("a", success);
         a.load("r11", f(C.revision));
         a.movsd("xmm0", { base: "rdx", disp: 72 });
         a.cvttsd2si("rax", "xmm0");

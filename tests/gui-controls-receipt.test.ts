@@ -314,6 +314,8 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
     assert.ok(full);
     const files = full[1]!.split(" ");
     assert.deepEqual(files, [
+        "dist/tests/gui-multiline-acceptance.test.js",
+        "dist/tests/gui-text.test.js",
         "dist/tests/gui-control-geometry.test.js",
         "dist/tests/gui-controls-receipt.test.js",
         "dist/tests/gui-poll-bookkeeping.test.js",
