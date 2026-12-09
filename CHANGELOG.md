@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Add a production-compiled multiline/output GUI sample and dedicated physical
+  desktop fixtures for X11/Wayland, scales 1/2 and GC off/on. Cover an 8,000-unit
+  Unicode JSON paste, IME/focus/submission, live read-only accessibility,
+  cross-window clipboard transfer and retained output updates, with source/image
+  and cleanup receipts plus rejection tests. Hosted acceptance of this revision
+  remains pending ([#692](https://github.com/40oleg/nona/issues/692), step 3).
+
+- Add UTF-16 selection snapshots, incremental textview append/front trimming
+  with retained selection and viewport, and Unicode clipboard writing through
+  GDK-owned storage. Raise textview capacity to the 65,535-unit GUI string ceiling
+  and document replacement, validation and clipboard lifetime
+  ([#692](https://github.com/40oleg/nona/issues/692), step 2).
+
+- Add the native `nona:gui` multiline `textview` with editable/read-only modes,
+  wrapping, scrolling and lossless Unicode input. Preserve
+  single-line entry behavior and provide composition-aware Ctrl+Enter submission
+  ([#692](https://github.com/40oleg/nona/issues/692), step 1).
+
 ## v0.37.0 — 2026-12-03
 
 - Discard stale socket inactivity events when I/O renews a deadline or a

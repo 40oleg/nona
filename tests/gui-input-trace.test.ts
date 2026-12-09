@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { runInNewContext } from "node:vm";
+import { GuiControl, GuiEvent } from "../src/runtime/gui-input.js";
 
 // Execute the diagnostic emitter's load/branch instructions in a tiny scalar
 // machine. No compiler, linker, native image, display or GTK double is built.
@@ -10,9 +11,7 @@ const source = (file: string) =>
     stripTypeScriptTypes(readFileSync(file, "utf8"))
         .replace(/^import [\s\S]*?;\r?\n/gm, "")
         .replace(/^export /gm, "");
-const layout = runInNewContext(
-    source("src/runtime/gui-input.ts") + "\n({C:GuiControl,E:GuiEvent})",
-);
+const layout = { C: GuiControl, E: GuiEvent };
 const emit = runInNewContext(
     source("tests/helpers/gui-input-trace.ts") + "\ntraceInput",
     {

@@ -10,6 +10,7 @@ on:
             - "tests/fixtures/gui/**"
             - "site/samples/gui*"
             - "site/samples/gui-assets/**"
+            - "site/scripts/check-samples.mjs"
             - "docs/gui*.md"
             - "scripts/gui-*.sh"
             - ".github/workflows/gui-desktop.yml"
@@ -83,7 +84,12 @@ jobs:
                   mkdir -p work/gui-evidence
                   cc -Wall -Wextra -Werror -shared -fPIC tests/fixtures/gui/weston-input.c $(pkg-config --cflags --libs libweston-13 wayland-server) -o work/gui-evidence/weston-input.so
                   node tests/fixtures/gui/build-desktop.mjs work/gui-evidence/app '${{ matrix.gc }}' --allocation-negatives
+                  node tests/fixtures/gui/build-multiline.mjs work/gui-evidence/multiline-app '${{ matrix.gc }}'
                   python3 -m unittest discover -s tests/fixtures/gui -p 'test_desktop*.py'
+            - name: Multiline input, selectable output and cross-window clipboard
+              timeout-minutes: 6
+              run: |
+                  python3 -B tests/fixtures/gui/multiline_desktop.py launch --backend '${{ matrix.backend }}' --scale '${{ matrix.scale }}' --binary work/gui-evidence/multiline-app/desktop --output 'work/gui-evidence/multiline-${{ matrix.backend }}-${{ matrix.scale }}-${{ matrix.gc }}'
             - name: Focused private Weston output and GTK scale regression
               if: matrix.backend == 'wayland' && matrix.scale == 1
               run: NONA_WESTON_SCALE_TEST=1 python3 -m unittest discover -s tests/fixtures/gui -p test_desktop_scale_native.py

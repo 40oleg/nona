@@ -19,6 +19,9 @@ export function guiControlProbe(
         controlStrings?: string[];
         failSecondRecording?: boolean;
         fixedClock?: boolean;
+        inputText?: string;
+        copyBytes?: number;
+        copySlots?: number;
     } = {},
 ) {
     const program = guiProbe(source, stress, {
@@ -41,11 +44,13 @@ export function guiControlProbe(
         });
     }
     const m = (offset: number) => ({ rip: "gui.test.input", addend: offset });
-    b.data("gui.test.input", new Uint8Array(128), ".data");
+    b.data("gui.test.input", new Uint8Array(192), ".data");
     b.data("gui.test.objects", new Uint8Array(65536), ".data");
     b.data(
         "gui.test.text",
-        new TextEncoder().encode("日本語 e\u0301 🐈\0"),
+        new TextEncoder().encode(
+            (options.inputText ?? "日本語 e\u0301 🐈") + "\0",
+        ),
         ".data",
     );
     b.data("gui.test.path", new TextEncoder().encode("/tmp/日本語\0"));
@@ -55,7 +60,17 @@ export function guiControlProbe(
         "gui.test.folderError",
         new Uint8Array(new Uint32Array([99, 2, 0, 0]).buffer),
     );
-    b.data("gui.test.copies", new Uint8Array(512 * 4097), ".data");
+    const copySize = Math.max(
+        4097,
+        options.copyBytes ?? 0,
+        new TextEncoder().encode(options.inputText ?? "").length + 1,
+    );
+    const copySlots = options.copySlots ?? 512;
+    b.data("gui.test.copies", new Uint8Array(copySlots * copySize), ".data");
+    b.data(
+        "gui.test.insert",
+        new TextEncoder().encode((options.inputText ?? "x") + "\0"),
+    );
     function replace(name: string, body: (a: Assembler) => void, frame = 72) {
         const symbol = "gui.test." + name;
         program.fragments = program.fragments.filter((f) => f.name !== symbol);
@@ -151,6 +166,7 @@ export function guiControlProbe(
     for (const name of [
         "gtk_button_new",
         "gtk_entry_new",
+        "gtk_text_view_new",
         "gtk_check_button_new",
         "gtk_fixed_new",
         "gtk_scrolled_window_new",
@@ -163,6 +179,8 @@ export function guiControlProbe(
     ])
         replace(name, (a) => {
             bump(a, 0);
+            if (name === "gtk_text_view_new") bump(a, 120);
+            a.load("rax", m(0));
             a.shl("rax", 4);
             a.lea("r10", { rip: "gui.test.objects" });
             a.add("rax", "r10");
@@ -172,6 +190,37 @@ export function guiControlProbe(
         a.lea("rax", { rip: "gui.test.text" }),
     );
     replace("gtk_editable_set_text", (a) => bump(a, 8));
+    replace("gtk_text_view_get_buffer", (a) => a.mov("rax", "rdi"));
+    replace("gtk_text_buffer_set_text", (a) => {
+        a.cmp("rdx", -1);
+        failIf(a, "ne");
+        bump(a, 8);
+    });
+    replace("gtk_text_buffer_get_text", (a) => {
+        a.cmp("rcx", 1);
+        failIf(a, "ne");
+        a.lea("rdi", { rip: "gui.test.text" });
+        a.call("gui.test.g_strdup");
+    });
+    replace("g_signal_stop_emission_by_name", (a) => bump(a, 128));
+    replace("gtk_window_get_focus", (a) => a.load("rax", m(144)));
+    replace("gtk_text_view_set_editable", (a) => a.store(m(136), "rsi"));
+    replace("gtk_text_view_set_wrap_mode", (a) => a.store(m(152), "rsi"));
+    replace("g_signal_handler_disconnect", (a) => {
+        // The base probe counts only close handlers in guiStat(2). Observe
+        // input-handler disconnections independently, preserving that counter.
+        const input = a.unique("input"),
+            done = a.unique("done");
+        a.cmp("rsi", 11);
+        a.jcc("ne", input);
+        a.load("rax", { rip: "gui.test.stats", addend: 16 });
+        a.add("rax", 1);
+        a.store({ rip: "gui.test.stats", addend: 16 }, "rax");
+        a.jmp(done);
+        a.label(input);
+        bump(a, 168);
+        a.label(done);
+    });
     // Count actual synchronous GTK reconciliation calls, independently of JS
     // packet flags. This storage belongs only to the CPU test executable.
     for (const name of [
@@ -192,6 +241,7 @@ export function guiControlProbe(
         );
         for (const name of [
             "gtk_editable_set_text",
+            "gtk_text_buffer_set_text",
             "gtk_button_set_label",
             "gtk_check_button_set_label",
             "gtk_accessible_update_property",
@@ -210,7 +260,15 @@ export function guiControlProbe(
                     a.cmp("rcx", -1);
                     failIf(a, "ne");
                 }
-                if (name === "gtk_editable_set_text") bump(a, 8);
+                if (name === "gtk_text_buffer_set_text") {
+                    a.cmp("rdx", -1);
+                    failIf(a, "ne");
+                }
+                if (
+                    name === "gtk_editable_set_text" ||
+                    name === "gtk_text_buffer_set_text"
+                )
+                    bump(a, 8);
                 a.load("rax", m(80));
                 a.cmp("rax", expected.length);
                 failIf(a, "ae");
@@ -236,9 +294,9 @@ export function guiControlProbe(
     replace("gtk_check_button_set_active", (a) => bump(a, 16));
     replace("g_strdup", (a) => {
         a.load("rax", m(24));
-        a.cmp("rax", 512);
+        a.cmp("rax", copySlots);
         failIf(a, "ae");
-        a.mov("r10", 4097);
+        a.mov("r10", copySize);
         a.imul("rax", "r10");
         a.lea("r10", { rip: "gui.test.copies" });
         a.add("rax", "r10");
@@ -326,6 +384,147 @@ export function guiControlProbe(
     replace("gtk_event_controller_get_current_event_state", (a) =>
         a.mov("rax", 4),
     );
+    prependFunctionBuiltin(
+        b,
+        "gui.textviewEmit",
+        "guiTextviewEmit",
+        1,
+        "rt.globalObject",
+    );
+    b.fn("gui.textviewEmit.code", 104, (a) => {
+        a.store(slot(48), "rcx");
+        a.movsd("xmm0", { base: "r8", disp: 8 });
+        a.cvttsd2si("rax", "xmm0");
+        a.store(slot(56), "rax");
+        a.lea("rax", { rip: "gui.records" });
+        a.store(slot(72), "rax");
+        a.load("r10", { base: "rax", disp: 112 });
+        a.mov("r11", guiControlSlots);
+        const scan = a.unique("scan"),
+            found = a.unique("found"),
+            next = a.unique("next"),
+            done = a.unique("done");
+        a.label(scan);
+        a.load("rax", { base: "r10", disp: C.widget });
+        a.test("rax", "rax");
+        a.jcc("e", next);
+        a.load("rax", { base: "r10", disp: C.kind });
+        a.cmp("rax", 13);
+        a.jcc("e", found);
+        a.label(next);
+        a.add("r10", C.size);
+        a.sub("r11", 1);
+        a.jcc("ne", scan);
+        failIf(a, "e");
+        a.label(found);
+        a.store(slot(64), "r10");
+        a.load("rax", { base: "r10", disp: C.widget });
+        a.store(m(144), "rax");
+        const actions = Array.from({ length: 10 }, (_, i) =>
+            a.unique("action" + i),
+        );
+        a.load("rax", slot(56));
+        actions.forEach((label, i) => {
+            a.cmp("rax", i);
+            a.jcc("e", label);
+        });
+        failIf(a, "ne");
+        for (const i of [0, 1]) {
+            a.label(actions[i]!);
+            a.lea("r10", { rip: "gui.test.text" });
+            a.mov(
+                "rax",
+                i
+                    ? 0
+                    : new TextEncoder().encode(
+                          options.inputText ?? "日本語",
+                      )[0]!,
+            );
+            a.store({ base: "r10" }, "rax", 8);
+            a.load("rsi", slot(64));
+            a.load("rdi", { base: "rsi", disp: C.buffer });
+            a.call("gui.input.textChangedCallback");
+            a.jmp(done);
+        }
+        a.label(actions[2]!);
+        a.load("r8", slot(64));
+        a.mov("rsi", 65293);
+        a.mov("rcx", 0);
+        a.call("gui.input.key-pressedCallback");
+        a.cmp("rax", 0);
+        failIf(a, "ne");
+        a.jmp(done);
+        for (const i of [3, 4]) {
+            a.label(actions[i]!);
+            // Exercise insertion admission against the current buffer and an
+            // explicit paste span; rejection depends on the UTF-16 ceiling.
+            a.lea("r10", { rip: "gui.test.text" });
+            a.mov(
+                "rax",
+                i === 4
+                    ? 0
+                    : new TextEncoder().encode(
+                          options.inputText ?? "日本語",
+                      )[0]!,
+            );
+            a.store({ base: "r10" }, "rax", 8);
+            a.load("rax", m(128));
+            a.store(slot(80), "rax");
+            a.load("r8", slot(64));
+            a.load("rdi", { base: "r8", disp: C.buffer });
+            a.lea("rdx", { rip: "gui.test.insert" });
+            a.mov(
+                "rcx",
+                new TextEncoder().encode(options.inputText ?? "x").length,
+            );
+            a.call("gui.input.insertTextCallback");
+            a.load("rax", m(128));
+            a.load("r11", slot(80));
+            if (i === 3 && (options.inputText ?? "x").length * 2 > 65535)
+                a.add("r11", 1);
+            a.cmp("rax", "r11");
+            failIf(a, "ne");
+            a.jmp(done);
+        }
+        for (const i of [5, 6]) {
+            a.label(actions[i]!);
+            a.load("rdx", slot(64));
+            a.lea("rsi", {
+                rip: i === 5 ? "gui.test.insert" : "gui.input.empty",
+            });
+            a.call("gui.input.preeditCallback");
+            if (i === 6) a.jmp(done);
+            a.load("r8", slot(72));
+            a.mov("rsi", 65293);
+            a.mov("rcx", 4);
+            a.call("gui.input.shortcutCallback");
+            a.cmp("rax", 0);
+            failIf(a, "ne");
+            a.jmp(done);
+        }
+        a.label(actions[7]!);
+        a.load("r8", slot(72));
+        a.mov("rsi", 65293);
+        a.mov("rcx", 4);
+        a.call("gui.input.shortcutCallback");
+        a.cmp("rax", 1);
+        failIf(a, "ne");
+        a.jmp(done);
+        a.label(actions[8]!);
+        a.load("r8", slot(72));
+        a.mov("rsi", 65293);
+        a.call("gui.input.shortcutReleaseCallback");
+        a.jmp(done);
+        a.label(actions[9]!);
+        a.load("rsi", slot(64));
+        a.call("gui.input.leaveCallback");
+        a.label(done);
+        a.load("rcx", slot(48));
+        a.mov("rax", 2);
+        a.store({ base: "rcx" }, "rax");
+        a.mov("rax", 1);
+        a.store({ base: "rcx", disp: 8 }, "rax");
+    });
     prependFunctionBuiltin(b, "gui.emit", "guiEmit", 2, "rt.globalObject");
     b.fn("gui.emit.code", 104, (a) => {
         a.store(slot(48), "rcx");

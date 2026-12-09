@@ -11,11 +11,17 @@ import { fileURLToPath } from "node:url";
 const site = dirname(dirname(fileURLToPath(import.meta.url)));
 const cli = join(dirname(site), "dist", "cli.js");
 const samples = join(site, "samples");
+const requested = process.argv.slice(2);
+const names = readdirSync(samples).sort();
+for (const name of requested)
+    if (!names.includes(name) || !/\.(m?js|cjs)$/.test(name))
+        throw new Error(`Unknown sample: ${name}`);
 const out = mkdtempSync(join(tmpdir(), "nona-site-samples-"));
 let count = 0;
 try {
-    for (const name of readdirSync(samples).sort()) {
+    for (const name of names) {
         if (!/\.(m?js|cjs)$/.test(name)) continue;
+        if (requested.length && !requested.includes(name)) continue;
         const targets = name.includes(".win32.")
             ? ["win32-x64"]
             : name.includes(".linux.")
