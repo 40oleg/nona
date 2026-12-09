@@ -487,7 +487,9 @@ const w = new Window().setRoot(root).open();
 const old = a11yStat(4);
 console.log(old > 0, a11yStat(5), a11yStat(3));
 for (const field of [0,4,8,12,16,48]) {
-    const p = accessibleScenePacket(w._scenePacket,w._scene.bounds);
+    // Build an independent candidate so corruptions cannot change the
+    // immutable submission associated with the committed draw packet.
+    const p = accessibleScenePacket(copyScenePacket(w._scenePacket),w._scene.bounds,w._scene.textRecords,w._scene.structure);
     const bytes = new DataView(p.buffer), at = p[13];
     if (field === 48) bytes.setFloat64(at+field,NaN,true);
     else bytes.setUint32(at+field,field === 0 ? 3 : field === 16 ? 1 : 0xffffffff,true);
