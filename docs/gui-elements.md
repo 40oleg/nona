@@ -995,8 +995,8 @@ exposes selected. An `option` must be a direct scene child of a `listbox`.
 Names on non-text passive elements require an explicit supported role. Unknown
 roles, invalid types and unsupported role/state combinations throw during managed
 validation; invalid option ancestry rejects publication before submitting the
-candidate to GTK. GTK 4.14 maps `group` to AT-SPI `panel`, `status` to `statusbar`
-and `option` to `option pane`; these are GTK's native role names.
+candidate to GTK. GTK 4.14 maps `group` to AT-SPI `grouping`, `status` to `statusbar`
+and `option` to `option pane`; these are the role names reported through AT-SPI.
 
 ```js
 const status = new Element("text", {
@@ -1054,8 +1054,14 @@ its complete text. Text-only GTK label peers use an empty `GtkBinLayout` to
 replace intrinsic text measurement: their minimum and natural content sizes are
 zero, allowing `GtkFixed` to allocate the requested clipped bounds even for
 one-pixel multiline text. A GTK size request alone is only a minimum, and
-ellipsizing cannot constrain intrinsic height. This layout is confined to
-invisible passive leaves; native controls keep GTK's ordinary measurement.
+ellipsizing cannot constrain intrinsic height. Passive group/listbox peers use
+`GtkCustomLayout` with zero minimum/natural content measurement and allocate
+each child at its copied parent-relative position and committed size request.
+Overflowing descendants therefore cannot enlarge a container's allocation,
+including nested containers. Passive containers allow GTK overflow because
+managed bounds already include inherited clipping; children remain exposed
+outside an unclipped container. These layouts are confined to invisible
+passive peers; native controls keep GTK's ordinary measurement.
 Detach, root replacement and disposal remove the corresponding
 peers; closing a window releases its subtree and reopening builds fresh peers.
 AT-SPI object paths are snapshot identities and may change on successful updates;
@@ -1081,7 +1087,10 @@ pointer/Enter/Space activation and mixed native Tab traversal. Real
 `Component.GetExtents` must match the clipped logical allocation for 1×1
 multiline text and both edges of partially scrolled multiline labels, including
 a one-pixel remaining slice, while `Text.GetText` still returns their full text.
-Scrolling fully out of view must remove the peer. Hosted rows cover
+Scrolling fully out of view must remove the peer. The fixture also covers
+10×10 groups and nested listboxes with overflowing 100×20 children: real
+container and child extents must each match their own committed bounds before
+and after a scene update and live scaling. Hosted rows cover
 X11/Wayland, scales 1/2 and GC off/on; Wayland scale-1 rows also require another
 presented frame on the same surface after a live transition to scale 2. See the
 [evidence contract](gui.md#scene-interaction-and-accessibility-receipts).

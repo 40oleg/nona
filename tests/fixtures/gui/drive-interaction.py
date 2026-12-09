@@ -131,6 +131,20 @@ def drive(args):
                 for name, hidden in [("Scrolled first",scroll_y >= 40),("Scrolled second",scroll_y <= 20)]:
                     if hidden: wait(lambda: absent(name), "fully clipped peer removed: " + name)
 
+            def overflowing_peers(stage):
+                surface = next(e for e in reversed(events()) if e["type"] == "surface" and e.get("origin"))
+                for name, role, expected, text, selected in [
+                    ("Overflow group", "grouping", [400,160,10,10], None, None),
+                    ("Group overflow", "label", [450,160,100,20], "Group overflow", None),
+                    ("Overflow listbox", "list box", [380,190,10,10], None, None),
+                    ("Option overflow", "option pane", [430,190,100,20], "Option overflow", True),
+                ]:
+                    def matches():
+                        node = find(root,name,role,pid=app.pid)
+                        return node is not None and scene_extents(node,expected,surface["origin"],surface["scaleFactor"],observations,stage)
+                    wait(matches, "overflowing AT-SPI GetExtents " + name)
+                    passive(name,role,text,selected)
+
             passive("Build status","statusbar","Ready\nПривет 🐈")
             passive("Pointer panel","label","Pointer panel")
             passive("Synthetic launcher","heading","Synthetic launcher")
@@ -142,6 +156,7 @@ def drive(args):
             accessible("Launch application","push button")
             assert len([n for n in initial["tree"] if n["name"] == "Launch application"]) == 1, "duplicate composite announcement"
             clipped_peers(30,"initial clip")
+            overflowing_peers("initial overflow")
             for scroll_y in [39,40,0,30]:
                 key("ctrl","7")
                 wait(lambda: seen("clip-scroll",scrollY=scroll_y), "scroll clip " + str(scroll_y))
@@ -188,12 +203,14 @@ def drive(args):
                 receipts.append(wait(lambda: live_scale_transition(events(),baseline,baseline["seq"]),"same-surface live scale 1 -> 2"))
                 passive("Build status","statusbar","Ready\nПривет 🐈")
                 clipped_peers(30,"live scale clip")
+                overflowing_peers("live scale overflow")
                 drag()
 
             click("Launch application")
             wait(lambda: seen("activate",actions=1),"pointer activation")
             passive("Build status","statusbar","Launched\n第二行 🐈")
             clipped_peers(30,"updated scene clip")
+            overflowing_peers("updated scene overflow")
             passive("Local profile inactive","option pane","Local profile",False)
             key("Return"); wait(lambda: seen("activate",actions=2) and seen("rollback"),"Return and native rollback")
             passive("Build status","statusbar","Launched\n第二行 🐈")

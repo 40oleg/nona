@@ -126,12 +126,55 @@ const clipped = new Element(
         }),
     ],
 );
+// Semantic containers keep their own bounds while descendants overflow them.
+// Nest the listbox outside the group too, exercising both layout callbacks.
+const overflowing = new Element(
+    "stack",
+    {
+        x: 400,
+        y: 160,
+        width: 10,
+        height: 10,
+        role: "group",
+        accessibleName: "Overflow group",
+    },
+    [
+        new Element("text", {
+            x: 50,
+            width: 100,
+            height: 20,
+            text: "Group overflow",
+        }),
+        new Element(
+            "stack",
+            {
+                x: -20,
+                y: 30,
+                width: 10,
+                height: 10,
+                role: "listbox",
+                accessibleName: "Overflow listbox",
+            },
+            [
+                new Element("text", {
+                    x: 50,
+                    width: 100,
+                    height: 20,
+                    text: "Option overflow",
+                    role: "option",
+                    selected: true,
+                }),
+            ],
+        ),
+    ],
+);
 const children = [
     heading,
     image,
     label,
     tiny,
     clipped,
+    overflowing,
     splitter,
     status,
     choices,

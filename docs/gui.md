@@ -3243,6 +3243,10 @@ match 1×1 text allocations and the top/bottom clipped bounds of multiline label
 after scrolling, including a one-pixel remaining slice. Receipts retain raw
 window extents, the content origin, logical expected/actual bounds and scale;
 clipping must preserve full Unicode text and remove fully clipped peers.
+The same queries must match the independent 10×10 bounds of a group and nested
+listbox with overflowing 100×20 children, including the listbox's negative
+parent-relative position. Check both containers and children after scene
+replacement and the live scale transition too.
 A deliberately failing composite image candidate
 must retain the previous text/tree. All X11/Wayland × scale 1/2 × GC off/on rows
 are required; both Wayland scale-1 rows also require a scale callback and another

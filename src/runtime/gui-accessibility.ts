@@ -10,11 +10,20 @@ export const guiAccessibilityCalls: [string, string, string][] = [
     ["libgtk-4.so.1", "gtk_label_get_type", ""],
     ["libgtk-4.so.1", "gtk_label_set_text", "pp"],
     ["libgtk-4.so.1", "gtk_bin_layout_new", ""],
+    ["libgtk-4.so.1", "gtk_custom_layout_new", "ppp"],
     ["libgtk-4.so.1", "gtk_widget_set_layout_manager", "pp"],
+    ["libgtk-4.so.1", "gtk_widget_set_parent", "pp"],
+    ["libgtk-4.so.1", "gtk_widget_get_first_child", "p"],
+    ["libgtk-4.so.1", "gtk_widget_get_next_sibling", "p"],
+    ["libgtk-4.so.1", "gtk_widget_get_size_request", "ppp"],
+    ["libgtk-4.so.1", "gtk_widget_allocate", "ppppp"],
+    ["libgtk-4.so.1", "gsk_transform_translate", "pp"],
     ["libgtk-4.so.1", "gtk_widget_set_can_target", "pp"],
     ["libgtk-4.so.1", "gtk_widget_set_opacity", "pd"],
     ["libgtk-4.so.1", "gtk_accessible_update_state", "pppp"],
     ["libgobject-2.0.so.0", "g_object_new", "pppp"],
+    ["libgobject-2.0.so.0", "g_object_set_data", "ppp"],
+    ["libgobject-2.0.so.0", "g_object_get_data", "pp"],
 ];
 const mem = (name: string) => ({ rip: "gui.a11y." + name });
 function windowSlot(a: Assembler) {
@@ -35,7 +44,12 @@ export function guiAccessibility(b: RuntimeBuilder): void {
     b.data("gui.a11y.windows", new Uint8Array(32 * 16), ".data");
     b.data("gui.a11y.peers", new Uint8Array(4096 * 8), ".data");
     b.data("gui.a11y.role", new TextEncoder().encode("accessible-role\0"));
+    b.data(
+        "gui.a11y.position",
+        new TextEncoder().encode("nona-a11y-position\0"),
+    );
     b.data("gui.a11y.zero", new Uint8Array(8));
+    accessibilityLayout(b);
 
     for (const [name, offset] of [
         ["rollback", 8],
@@ -200,6 +214,7 @@ export function guiAccessibility(b: RuntimeBuilder): void {
         call(a, "gtk_widget_set_opacity", [slot(104), { double: mem("zero") }]);
         call(a, "gtk_widget_set_can_target", [slot(104), 0]);
         call(a, "gtk_widget_set_focusable", [slot(104), 0]);
+        call(a, "gtk_widget_set_overflow", [slot(104), 0]);
         a.mov("rax", 0);
         a.store(slot(96), "rax");
         const build = a.unique("build"),
@@ -229,33 +244,56 @@ export function guiAccessibility(b: RuntimeBuilder): void {
         a.test("rax", "rax");
         a.jcc("e", fail);
         a.store(slot(128), "rax");
+        // Copy the graphene_point_t bits into pointer-sized GObject data. This
+        // is an opaque scalar, never dereferenced or borrowed packet storage;
+        // zero means the origin. GtkFixed uses the same double-to-float mapping.
+        a.load("r10", slot(112));
+        for (const [offset, target] of [
+            [32, 136],
+            [40, 140],
+        ] as const) {
+            a.movsd("xmm0", { base: "r10", disp: offset });
+            a.cvtsd2ss("xmm0", "xmm0");
+            a.movqFromXmm("rax", "xmm0");
+            a.store(slot(target), "rax", 32);
+        }
+        a.lea("rdx", mem("position"));
+        call(a, "g_object_set_data", [slot(128), "rdx", slot(136)]);
         // Parent immediately so the staging root owns every constructed peer.
         a.load("r10", slot(112));
         a.load("rax", { base: "r10", disp: 4 }, 32);
         a.load("rcx", slot(104));
-        const parentReady = a.unique("parentReady");
+        const rootParent = a.unique("rootParent"),
+            parented = a.unique("parented");
         a.test("rax", "rax");
-        a.jcc("e", parentReady);
+        a.jcc("e", rootParent);
         a.sub("rax", 1);
         a.shl("rax", 3);
         a.lea("r11", mem("peers"));
         a.add("rax", "r11");
         a.load("rcx", { base: "rax" });
-        a.label(parentReady);
+        a.store(slot(136), "rcx");
+        // GtkFixed's put API requires its original GtkFixedLayout. Container
+        // peers use our layout, so attach directly through GtkWidget instead.
+        call(a, "gtk_widget_set_parent", [slot(128), slot(136)]);
+        a.jmp(parented);
+        a.label(rootParent);
         call(a, "gtk_fixed_put", [
             "rcx",
             slot(128),
             { double: { base: "r10", disp: 32 } },
             { double: { base: "r10", disp: 40 } },
         ]);
+        a.label(parented);
         call(a, "gtk_widget_set_can_target", [slot(128), 0]);
         call(a, "gtk_widget_set_focusable", [slot(128), 0]);
         a.load("rax", slot(120));
-        const noText = a.unique("noText");
+        const container = a.unique("container"),
+            noText = a.unique("noText");
         a.cmp("rax", 18);
-        a.jcc("e", noText);
+        a.jcc("e", container);
         a.cmp("rax", 27);
-        a.jcc("e", noText);
+        a.jcc("e", container);
         // These invisible, childless GtkLabels provide AT-SPI text only. An
         // empty BinLayout measures zero instead of the label's intrinsic text
         // size, so GtkFixed allocates the committed clipped size request even
@@ -270,6 +308,17 @@ export function guiAccessibility(b: RuntimeBuilder): void {
         a.load("rax", slot(56));
         a.add("rdx", "rax");
         call(a, "gtk_label_set_text", [slot(128), "rdx"]);
+        a.jmp(noText);
+        a.label(container);
+        a.lea("rdx", mem("measure"));
+        a.lea("r8", mem("allocate"));
+        call(a, "gtk_custom_layout_new", [0, "rdx", "r8"]);
+        a.test("rax", "rax");
+        a.jcc("e", fail);
+        call(a, "gtk_widget_set_layout_manager", [slot(128), "rax"]);
+        // Managed clipping already accounts for ancestors. Unclipped scene
+        // descendants may overflow even a zero-sized semantic container.
+        call(a, "gtk_widget_set_overflow", [slot(128), 0]);
         a.label(noText);
         a.load("r10", slot(112));
         a.load("r8", { base: "r10", disp: 12 }, 32);
@@ -332,6 +381,46 @@ export function guiAccessibility(b: RuntimeBuilder): void {
             { double: mem("zero") },
             { double: mem("zero") },
         ]);
+        a.label(done);
+    });
+}
+
+function accessibilityLayout(b: RuntimeBuilder): void {
+    // SysV GtkCustomMeasureFunc: child minima must never enlarge a semantic
+    // group/listbox. GTK adds this widget's committed size request separately.
+    b.fn("gui.a11y.measure", 8, (a) => {
+        a.mov("rax", 0);
+        a.store({ base: "rcx" }, "rax", 32);
+        a.store({ base: "r8" }, "rax", 32);
+        a.mov("rax", -1);
+        a.store({ base: "r9" }, "rax", 32);
+        a.load("r10", slot(16)); // seventh SysV argument, above return/frame
+        a.store({ base: "r10" }, "rax", 32);
+    });
+    // SysV GtkCustomAllocateFunc. Use only volatile registers and native GTK
+    // objects: no JS entry, GC safepoint or pointer into a submitted packet.
+    b.fn("gui.a11y.allocate", 104, (a) => {
+        call(a, "gtk_widget_get_first_child", ["rdi"]);
+        const loop = a.unique("child"),
+            done = a.unique("done");
+        a.label(loop);
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        a.store(slot(48), "rax");
+        a.lea("rdx", mem("position"));
+        call(a, "g_object_get_data", [slot(48), "rdx"]);
+        a.store(slot(64), "rax");
+        a.lea("rdx", slot(72));
+        a.lea("r8", slot(80));
+        call(a, "gtk_widget_get_size_request", [slot(48), "rdx", "r8"]);
+        a.lea("rdx", slot(64));
+        call(a, "gsk_transform_translate", [0, "rdx"]);
+        a.load("rdx", slot(72), 32);
+        a.load("r8", slot(80), 32);
+        // gtk_widget_allocate takes ownership of the transform.
+        call(a, "gtk_widget_allocate", [slot(48), "rdx", "r8", -1, "rax"]);
+        call(a, "gtk_widget_get_next_sibling", [slot(48)]);
+        a.jmp(loop);
         a.label(done);
     });
 }

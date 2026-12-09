@@ -86,7 +86,7 @@ test("scene accessibility rejects unsupported role/state combinations before nat
     assert.equal(m.calls(), 0);
 });
 
-test("desktop clipping fixture commits tiny and both scrolled multiline slices", () => {
+test("desktop accessibility fixture commits overflowing containers and clipped text", () => {
     const m = managed({
         setTimeout: () => 0,
         setInterval: () => 0,
@@ -98,6 +98,21 @@ test("desktop clipping fixture commits tiny and both scrolled multiline slices",
         "utf8",
     ).replace(/^import .*;\r?\n/gm, "");
     const { window, clipped } = m.evaluate(fixture + "\n({window,clipped});");
+    const snapshot = peers(m.packet());
+    const overflow = snapshot.filter((p) => /overflow/i.test(p.name));
+    assert.deepEqual(
+        overflow.map((p) => [p.name, p.role, p.x, p.y, p.width, p.height]),
+        [
+            ["Overflow group", 18, 400, 160, 10, 10],
+            ["Group overflow", 22, 50, 0, 100, 20],
+            ["Overflow listbox", 27, -20, 30, 10, 10],
+            ["Option overflow", 42, 50, 0, 100, 20],
+        ],
+    );
+    assert.deepEqual(
+        overflow.map((p) => (p.parent ? snapshot[p.parent - 1]!.name : null)),
+        [null, "Overflow group", "Overflow group", "Overflow listbox"],
+    );
     const geometry = () =>
         peers(m.packet())
             .filter((p) => /Tiny multiline|Scrolled /.test(p.name))
@@ -410,6 +425,43 @@ test("text and scroll accessibility discard retained reservations before rejecti
     assert.equal(peers(m.packet())[0]!.height, 20);
     w.dispose();
 });
+
+for (const stress of [false, true])
+    test(
+        `native accessibility container layout allocates overflowing children gcStress=${stress}`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const r = runGuiProbe(
+                guiAccessibilityProbe(
+                    guiWrapper +
+                        `
+const text = new Element("text", {x:50,y:3,width:100,height:20,text:"Overflow"});
+const group = new Element("stack", {width:10,height:10,role:"group"}, [text]);
+const w = new Window().setRoot(group).open();
+console.log(a11yLayout(0),a11yStat(10),a11yStat(11),a11yStat(12),a11yStat(13),a11yStat(14));
+const choice = new Element("text", {x:-12,y:15,width:80,height:30,text:"Choice",role:"option",selected:true});
+const list = new Element("stack", {x:30,y:20,width:10,height:10,role:"listbox"}, [choice]);
+w.setRoot(new Element("stack", {width:200,height:100,role:"group"}, [list]));
+console.log(a11yLayout(1),a11yStat(10),a11yStat(11),a11yStat(12),a11yStat(13),a11yStat(14));
+group.setChildren([text,new Element("text", {x:80,y:25,width:40,height:5,text:"Second"})]);
+w.setRoot(group);
+console.log(a11yLayout(0),a11yStat(14));
+w.setRoot(new Element("stack", {width:0,height:0,role:"group"}));
+console.log(a11yLayout(0),a11yStat(14));
+w.root.setChildren([new Element("text", {x:50,y:3,width:100,height:20,text:"Overflow"})]);
+console.log(a11yLayout(0),a11yStat(10),a11yStat(11),a11yStat(12),a11yStat(13),a11yStat(14));
+w.dispose();
+`,
+                    stress,
+                ),
+            );
+            assert.equal(r.status, 0, r.stdout + r.stderr);
+            assert.equal(
+                r.stdout.replaceAll("\r", ""),
+                "1 50 3 100 20 1\n1 -12 15 80 30 2\n1 4\n1 4\n1 50 3 100 20 5\n",
+            );
+        },
+    );
 
 for (const stress of [false, true])
     test(
