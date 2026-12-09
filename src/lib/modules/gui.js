@@ -22,12 +22,11 @@ export { Element };
 // Private, synchronous buffer borrowing. No managed pointers escape to GTK.
 const native = __nonaGui;
 delete globalThis.__nonaGui;
-const textScratchWords = 49168;
-let scratch = new Uint32Array(2048);
+let scratch = new Uint32Array(2048),
+    scratchView = new DataView(scratch.buffer),
+    titleBytes = new Uint8Array(scratch.buffer, 64, 512);
 const servicePacket = new Uint32Array(160);
 servicePacket[0] = 12;
-let scratchView = new DataView(scratch.buffer);
-let titleBytes = new Uint8Array(scratch.buffer, 64, 512);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const inputTypes = [
@@ -50,6 +49,7 @@ let registered = false,
     count = 0;
 
 function reserveTextScratch() {
+    const textScratchWords = 49168;
     if (scratch.length === textScratchWords) return;
     // Header, up to three UTF-8 bytes per UTF-16 unit, and the terminator.
     const packet = new Uint32Array(textScratchWords);
@@ -58,6 +58,12 @@ function reserveTextScratch() {
     scratch = packet;
     scratchView = view;
     titleBytes = title;
+}
+
+function prepareTextviewControl() {
+    // Native input can queue a full textview snapshot after attach.
+    reserveTextScratch();
+    return 3;
 }
 
 function size(value) {
@@ -566,7 +572,7 @@ export class Window {
                           ? 1
                           : s.kind === "toggle"
                             ? 2
-                            : 3;
+                            : prepareTextviewControl();
                 if (
                     attached.size >= 128 ||
                     s.id > 2147483647 ||
@@ -577,8 +583,6 @@ export class Window {
                     epoch = old ? old.epoch : s.epoch + 1;
                 if (epoch > 2147483647)
                     throw new RangeError("GUI control generations exhausted");
-                // Native input can queue a full textview snapshot after attach.
-                if (s.kind === "textview") reserveTextScratch();
                 // Props are immutable snapshots of what this attachment committed,
                 // unlike current state which native input can already have changed.
                 attached.set(

@@ -215,7 +215,17 @@ class Driver:
         self.state("Clipboard peer")
 
     def copy_to_peer(self, value):
+        def clipboard_owner():
+            return json.loads(shared.weston("clipboard-owner").removeprefix("ok "))
+        before = clipboard_owner() if self.args.backend == "wayland" else None
         self.key("ctrl", "c")
+        if before is not None:
+            # Wait until the compositor accepts the source's new selection
+            # while it still has focus. Both copy and paste remain physical.
+            def owned():
+                current = clipboard_owner()
+                return current["pid"] == self.app.pid and current["serial"] != before["serial"]
+            self.observe(owned, "Wayland source clipboard ownership")
         self.focus_peer()
         self.key("ctrl", "a", peer=True)
         self.key("ctrl", "v", peer=True)

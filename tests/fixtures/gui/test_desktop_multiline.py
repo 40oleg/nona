@@ -150,6 +150,7 @@ class MultilineGeometry(unittest.TestCase):
     def test_peer_keyboard_focus_is_observed_before_clipboard_shortcuts(self):
         driver = Driver.__new__(Driver)
         driver.app, driver.peer = SimpleNamespace(pid=101), SimpleNamespace(pid=102)
+        driver.args = SimpleNamespace(backend="x11")
         driver.expected = {"Clipboard peer": ""}
         calls = []
         driver.key = lambda *keys, **kwargs: calls.append(("key", keys, kwargs))
@@ -169,6 +170,29 @@ class MultilineGeometry(unittest.TestCase):
             ("key", ("ctrl", "v"), dict(peer=True)),
             ("state", "Clipboard peer", "Привет 🐈"),
             ("activate", (101, "Nona desktop acceptance")),
+        ])
+
+    def test_wayland_copy_waits_for_new_source_ownership_before_moving_focus(self):
+        driver = Driver.__new__(Driver)
+        driver.app = SimpleNamespace(pid=101, poll=lambda: None)
+        driver.peer = SimpleNamespace(pid=102)
+        driver.args, driver.errors = SimpleNamespace(backend="wayland"), []
+        driver.expected = {"Clipboard peer": ""}
+        driver.state = lambda name: dict(focused=True, actual=driver.expected[name])
+        calls = []
+        driver.key = lambda *keys, **kwargs: calls.append(("key", keys))
+        driver.activate = lambda pid, title: calls.append(("activate", pid))
+        owners = iter([(102, 11), (102, 11), (101, 12)])
+        def selection(command):
+            self.assertEqual(command, "clipboard-owner")
+            pid, serial = next(owners)
+            calls.append(("owner", pid, serial))
+            return 'ok {"pid":%d,"serial":%d}' % (pid, serial)
+        with patch("multiline_desktop.shared.weston", side_effect=selection):
+            self.assertEqual(driver.copy_to_peer("Ж🐈")["actual"], "Ж🐈")
+        self.assertEqual(calls[:5], [
+            ("owner", 102, 11), ("key", ("ctrl", "c")), ("owner", 102, 11),
+            ("owner", 101, 12), ("activate", 102),
         ])
 
     def test_paste_commits_with_native_caret_before_newline_input(self):

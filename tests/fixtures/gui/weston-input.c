@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <wayland-server-core.h>
 #include <libweston/libweston.h>
 #include <libweston/desktop.h>
 #include <libweston/windowed-output-api.h>
@@ -116,6 +117,13 @@ static int command(int fd, uint32_t mask, void *data) {
         strcpy(d->title, line + 7);
     } else if (strcmp(line, "ping") == 0) {
         snprintf(reply, sizeof(reply), "ok weston-13 native seat");
+    } else if (strcmp(line, "clipboard-owner") == 0) {
+        struct weston_data_source *source = d->seat.selection_data_source;
+        pid_t pid = 0;
+        if (source && source->resource)
+            wl_client_get_credentials(wl_resource_get_client(source->resource), &pid, NULL, NULL);
+        snprintf(reply, sizeof(reply), "ok {\"pid\":%ld,\"serial\":%u}",
+                 (long)pid, d->seat.selection_serial);
     } else if (sscanf(line, "key %u %u", &code, &state) == 2 && code < 768 && state < 2) {
         notify_key(&d->seat, &now, code, state, STATE_UPDATE_AUTOMATIC);
     } else if (sscanf(line, "button %u %u", &code, &state) == 2 && code == 272 && state < 2) {
