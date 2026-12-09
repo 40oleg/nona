@@ -149,16 +149,16 @@ class Driver:
         pid = node.owned_pid
         title = PEER_TITLE if pid == self.peer.pid else TITLE
         wid = self.activate(pid, title)
-        raw = self.observe(
-            lambda: a11y.component_receipt(node, self.atspi.WINDOW_COORDS, pid=pid),
-            "live pointer geometry " + name,
-        )
+        def verified_geometry():
+            receipt = a11y.component_receipt(node, self.atspi.WINDOW_COORDS, pid=pid)
+            a11y.validate_input(node)
+            return receipt
+        raw = self.observe(verified_geometry, "live pointer geometry " + name)
         bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], raw["window_bounds"])))
         if point is not None:
             x, y = point
             assert 0 < x < bounds.width and 0 < y < bounds.height, "probe outside native viewport"
             bounds = SimpleNamespace(x=bounds.x + x - 0.5, y=bounds.y + y - 0.5, width=1, height=1)
-        a11y.validate_input(node)
         record = dict(pid=pid, transport="weston-seat" if self.args.backend == "wayland" else "XTest", pointer=name, atspi=raw,
                       control_point=list(point) if point is not None else None)
         if self.args.backend == "wayland":

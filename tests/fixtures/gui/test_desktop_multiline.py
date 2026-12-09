@@ -147,6 +147,31 @@ class MultilineReceipts(unittest.TestCase):
 
 
 class MultilineGeometry(unittest.TestCase):
+    def test_pointer_rechecks_geometry_after_transient_validation_timeout(self):
+        driver = Driver.__new__(Driver)
+        driver.app = SimpleNamespace(pid=101, poll=lambda: None)
+        driver.peer = SimpleNamespace(pid=102)
+        driver.args, driver.errors = SimpleNamespace(backend="wayland"), []
+        driver.atspi = SimpleNamespace(WINDOW_COORDS=1)
+        driver.inputs = []
+        node = SimpleNamespace(owned_pid=101)
+        driver.node = lambda name, role: node
+        driver.activate = lambda pid, title: None
+        driver.state = lambda name: None
+        first = dict(window_bounds=[10, 20, 100, 40])
+        fresh = dict(window_bounds=[30, 40, 100, 40])
+        with (patch("multiline_desktop.a11y.component_receipt", side_effect=[first, fresh]) as geometry,
+              patch("multiline_desktop.a11y.validate_input", side_effect=[
+                  RuntimeError("validation RPC timed out: org.freedesktop.DBus.Properties.GetAll"), None,
+              ]) as validate_input,
+              patch("multiline_desktop.shared.wayland_click", return_value={}) as click):
+            receipt = driver.pointer("Output")
+        self.assertEqual(receipt["atspi"], fresh)
+        self.assertEqual(geometry.call_count, 2)
+        self.assertEqual(validate_input.call_count, 2)
+        click.assert_called_once()
+        self.assertEqual(click.call_args.args[0].x, 30)
+
     def test_peer_keyboard_focus_is_observed_before_clipboard_shortcuts(self):
         driver = Driver.__new__(Driver)
         driver.app, driver.peer = SimpleNamespace(pid=101), SimpleNamespace(pid=102)
