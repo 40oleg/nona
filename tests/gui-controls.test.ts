@@ -1966,8 +1966,8 @@ w.dispose();`;
 }
 
 for (const [fixture, requestCode, resultCode, progressDelay] of [
-    ["confirmation", 19, 21, 100],
-    ["file-choice", 21, 22, 250],
+    ["confirmation", 19, 27, 100],
+    ["file-choice", 21, 28, 250],
 ] as const)
     test(`GUI hosted ${fixture} owner close waits for its lifecycle signal and late cancellation`, async () => {
         const m = managed(),
@@ -2479,7 +2479,7 @@ function drain(){for(let i=0;i<100;i++){const n=loop.poll(0);if(!n)break;for(let
 const a=new Window().open(),b=new Window().open();drain();let folders=0;
 for(let i=0;i<32;i++)a.chooseFolder().then(p=>{if(p===null)folders++;if(folders===32)console.log('folders',folders);});
 a.chooseFolder().then(()=>console.log('overflow accepted'),e=>console.log('capacity',e.message.includes('-2')));
-command(19,a._session);scratch[15]=10001;titleBytes.fill(0);iconBytes.fill(0);console.log('folder arbitration',native(scratch)===-7);
+command(19,a._session);scratch[15]=10001;titleBytes.fill(0);scratch[160]=0;console.log('folder arbitration',native(scratch)===-7);
 b.confirm().then(r=>console.log('independent confirmation',r));
 console.log('pending',loop.total()===35);a.cancelFolder();
 globalThis.guiFoldersComplete();globalThis.guiConfirmComplete(0,1);drain();a.dispose();b.dispose();console.log('released',loop.total()===0);
