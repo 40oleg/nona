@@ -382,7 +382,7 @@ test("accessibility matches fresh scenes after retained subtree reuse and scale 
     w.dispose();
 });
 
-test("accessibility capacity rejection preserves the committed scene before native submission", () => {
+test("accessibility packet byte rejection preserves the committed scene before native submission", () => {
     const m = managed();
     const oldRoot = new m.Element("text", { text: "Committed" });
     const w = new m.Window().setRoot(oldRoot).open();
@@ -398,7 +398,10 @@ test("accessibility capacity rejection preserves the committed scene before nati
             () => new m.Element("text", { text: large, width: 1, height: 1 }),
         ),
     );
-    assert.throws(() => w.setRoot(candidate), /accessibility capacity/);
+    assert.throws(
+        () => w.setRoot(candidate),
+        /with accessibility exceeds 8 MiB/,
+    );
     assert.equal(m.calls(), calls);
     assert.equal(w.root, oldRoot);
     assert.equal(w._scene, scene);

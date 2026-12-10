@@ -204,7 +204,10 @@ export function guiAccessibility(b: RuntimeBuilder): void {
         a.label(checked);
         call(a, "gtk_fixed_get_type", []);
         a.lea("rdx", mem("role"));
-        call(a, "g_object_new", ["rax", "rdx", 43, 0]); // presentation root
+        // GTK 4.14 prunes a PRESENTATION widget in AT-SPI GetChildren
+        // without promoting its descendants. Expose an unnamed, nonfocusable
+        // GROUP so the semantic peers remain reachable.
+        call(a, "g_object_new", ["rax", "rdx", 27, 0]); // GTK_ACCESSIBLE_ROLE_GROUP
         a.test("rax", "rax");
         a.jcc("e", fail);
         call(a, "g_object_ref_sink", ["rax"]);
