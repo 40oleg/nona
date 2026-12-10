@@ -12,6 +12,9 @@ const sceneEncoder = new TextEncoder();
 const accessibilityLimit = new RangeError(
     "GUI accessibility capacity exceeded",
 );
+const accessibilityBytesLimit = new RangeError(
+    "GUI scene packet with accessibility exceeds 8 MiB",
+);
 const sceneNative = __nonaGui;
 const sceneNow = performance.now.bind(performance);
 const noSceneStrings = [0, 0, 0];
@@ -114,7 +117,7 @@ function buildAccessibleScenePacket(
         count = 0,
         bytes = packet.byteLength;
     for (let i = 0; i < bounds.length; i++) {
-        if ((i & 3) === 0) serviceScene();
+        if ((i & 1) === 0) serviceScene();
         const frame = bounds[i],
             s = state(frame.element),
             p = s.props,
@@ -204,7 +207,7 @@ function buildAccessibleScenePacket(
     }
     // Retained packets can carry reusable string reservations. Let the caller
     // retry fresh construction when those, plus peers, exceed the shared cap.
-    if (bytes > 8388608) throw accessibilityLimit;
+    if (bytes > 8388608) throw accessibilityBytesLimit;
     if (!count) return packet;
     const result = new Uint32Array(Math.ceil(bytes / 4)),
         start = packet.byteLength;
@@ -294,7 +297,7 @@ export function editAccessibleScenePacket(candidate, previous, element, props) {
     }
     const change = encoded ? encoded.length + 1 - (after - first) : 0,
         bytes = end + move + change;
-    if (bytes > 8388608) throw accessibilityLimit;
+    if (bytes > 8388608) throw accessibilityBytesLimit;
     const result = copyScenePacket(packet, Math.ceil(bytes / 4));
     serviceScene();
     copySceneBytes(
@@ -548,7 +551,11 @@ export function scenePacket(result, session) {
 // properties, drawings or mutable application buffers.
 const fullSceneLimit = {};
 export function sceneWriterOverflow(error) {
-    return error === fullSceneLimit || error === accessibilityLimit;
+    return (
+        error === fullSceneLimit ||
+        error === accessibilityLimit ||
+        error === accessibilityBytesLimit
+    );
 }
 function copyFullSceneBytes(source, target, start, length, offset) {
     if (length <= 4096) {

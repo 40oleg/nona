@@ -1582,7 +1582,9 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.load("r10", slot(88));
         a.movsd("xmm0", { base: "r10", disp: 64 });
         a.cvttsd2si("rdx", "xmm0");
-        call(a, "gtk_widget_set_sensitive", [slot(96), "rdx"]);
+        // Disable the clipping wrapper. Otherwise GtkScrolledWindow can
+        // claim Tab navigation even when its only child cannot take focus.
+        call(a, "gtk_widget_set_sensitive", [slot(104), "rdx"]);
         for (const widget of [136, 104]) {
             a.load("r10", slot(88));
             for (const [arg, reg] of [

@@ -976,8 +976,9 @@ native work. Password accessible names default to empty. Other accessible names 
 entry so its accessible name does not change with typed content. Names are
 published via GTK's accessible label property. GTK supplies the actual role,
 checked/disabled/focus state and text interfaces to the native accessibility
-tree. The hosted input probe queries AT-SPI rather than inferring a tree from
-the JavaScript properties.
+tree. A disabled control and its clipping wrapper stay out of keyboard focus
+traversal. The hosted input probe queries AT-SPI and exercises native Tab
+navigation.
 
 ### Image-and-label buttons
 

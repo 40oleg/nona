@@ -24,7 +24,7 @@ def pump():
         pass
 
 
-def wait(predicate, seconds=5):
+def wait(predicate, seconds=5, observation="password probe observation"):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         pump()
@@ -32,7 +32,7 @@ def wait(predicate, seconds=5):
         if value:
             return value
         time.sleep(0.01)
-    raise TimeoutError("password probe observation deadline")
+    raise TimeoutError(observation + " deadline")
 
 
 class Application:
@@ -224,13 +224,22 @@ def key(*names):
                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3)
 
 
-def focus(app, wid, name):
+def click_entry(app, wid, name, button):
     row = app.ask(name=name)
     x, y, width, height = row["bounds"]
     subprocess.run(["xdotool", "windowfocus", str(wid), "mousemove", "--window", str(wid),
-                    str(round(x + width / 2)), str(round(y + height / 2)), "click", "1"],
+                    str(round(x + width / 2)), str(round(y + height / 2)), "click", str(button)],
                    check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3)
+
+
+def focus(app, wid, name):
+    click_entry(app, wid, name, 1)
     wait(lambda: app.ask(name=name)["focused"])
+
+
+def context_menu(app, observer, root, wid, name):
+    click_entry(app, wid, name, 3)
+    return wait(lambda: menu_nodes(observer.tree(root)), observation=name + " context menu")
 
 
 def read_clipboard(clipboard):
@@ -360,7 +369,13 @@ def compatibility(app, observer, root, wid, evidence):
         # AND via middle-button paste into another native entry.
         app.ask("set", name, value=value)
         set_clipboard(primary, "peer-marker")
-        key("ctrl+a")
+        key("End", "ctrl+a")
+        app.ask(name=name)
+        if not protected:
+            # X11 delivers selection ownership to the separate GTK observer
+            # asynchronously. While it still owns PRIMARY a read returns its
+            # own marker, even though the native entry just selected the text.
+            wait(lambda: not primary.is_local(), observation="regular PRIMARY ownership")
         raw = read_clipboard(primary)
         if protected:
             evidence.check("secret-primary-selection", raw == "peer-marker" or masked(raw))
@@ -390,8 +405,7 @@ def compatibility(app, observer, root, wid, evidence):
                 elif route == "atspi":
                     observer.query(ref, "EditableText", "CopyText" if operation == "copy" else "CutText", 0, len(value))
                 else:
-                    key("shift+F10")
-                    menu = wait(lambda: menu_nodes(observer.tree(root)))
+                    menu = context_menu(app, observer, root, wid, name)
                     live(value)
                     candidates = [(r, n) for r, n in menu if n["name"].lower() == operation]
                     evidence.check(name + ":menu-" + operation + ":present", len(candidates) == 1)
@@ -411,8 +425,7 @@ def compatibility(app, observer, root, wid, evidence):
 
         if protected:
             app.ask("set", name, value=value)
-            key("shift+F10")
-            menu = wait(lambda: menu_nodes(observer.tree(root)))
+            menu = context_menu(app, observer, root, wid, name)
             live(value)
             reveal = [(r, n) for r, n in menu if "show text" in n["name"].lower()]
             for target, _ in reveal:

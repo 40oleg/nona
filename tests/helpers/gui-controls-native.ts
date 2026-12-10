@@ -6,7 +6,7 @@ import {
     guiControlSlots,
 } from "../../src/runtime/gui-input.js";
 import { prependFunctionBuiltin } from "../../src/runtime/function-builtin.js";
-import { guiProbe } from "./gui-native.js";
+import { guiProbe, guiProbeAccessibilityObject } from "./gui-native.js";
 import type { Assembler } from "../../src/backend/machine/context.js";
 
 export function guiControlProbe(
@@ -222,8 +222,8 @@ export function guiControlProbe(
         bump(a, 168);
         a.label(done);
     });
-    // Count actual synchronous GTK reconciliation calls, independently of JS
-    // packet flags. This storage belongs only to the CPU test executable.
+    // Count actual synchronous reconciliation of interactive controls.
+    // Passive accessibility peers have their own native transaction probe.
     for (const name of [
         "gtk_button_set_label",
         "gtk_check_button_set_label",
@@ -233,7 +233,13 @@ export function guiControlProbe(
         "gtk_fixed_move",
         "gtk_widget_set_visible",
     ])
-        replace(name, (a) => bump(a, 104));
+        replace(name, (a) => {
+            const peer = a.unique("accessibilityPeer");
+            a.cmp("rdi", guiProbeAccessibilityObject);
+            a.jcc("e", peer);
+            bump(a, 104);
+            a.label(peer);
+        });
     if (options.verifyTextPlacement) {
         // Give the actual native children and the password's private delegate
         // distinct identities. GtkFixed may move only widgets it put itself.
@@ -325,6 +331,9 @@ export function guiControlProbe(
             "gtk_accessible_update_property",
         ])
             replace(name, (a) => {
+                const peer = a.unique("accessibilityPeer");
+                a.cmp("rdi", guiProbeAccessibilityObject);
+                a.jcc("e", peer);
                 // Compare actual SysV GTK arguments byte-for-byte, including
                 // the terminator. A managed property/packet check misses a
                 // decoder that points zero offsets at the scene header.
@@ -366,6 +375,7 @@ export function guiControlProbe(
                 a.jcc("ne", loop);
                 a.sub("r10", "r11");
                 a.store(m(88), "r10");
+                a.label(peer);
             });
     }
     replace("gtk_check_button_get_active", (a) => a.mov("rax", 1));
