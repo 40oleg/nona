@@ -3,6 +3,7 @@
 Run only on an isolated GitHub-hosted Ubuntu 24.04 Xvfb + D-Bus session. A leak
 fails the job AFTER collecting the other surfaces, never as an expected failure.
 """
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 from password_contract import ALTERNATE, CONTROL, SECRET, Evidence, masked
 
@@ -259,18 +261,46 @@ def activate_context_item(app, observer, name, item, accessible):
     return activated
 
 
-def read_clipboard(clipboard):
+def primary_unowned():
+    x11 = ctypes.CDLL("libX11.so.6")
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XGetSelectionOwner.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    x11.XGetSelectionOwner.restype = ctypes.c_ulong
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    x11.XCloseDisplay.restype = ctypes.c_int
+    display = x11.XOpenDisplay(None)
+    if not display:
+        raise RuntimeError("cannot verify X11 PRIMARY owner")
+    try:
+        xa_primary = 1  # Predefined atom in X11/Xatom.h.
+        return x11.XGetSelectionOwner(display, xa_primary) == 0
+    finally:
+        x11.XCloseDisplay(display)
+
+
+def read_clipboard(clipboard, evidence=None, stage="", *, allow_unowned_primary=False):
     result = []
+
     def finished(source, response, *_):
         try:
             result.append((True, source.read_text_finish(response)))
         except GLib.Error as error:
-            result.append((False, str(error)))
+            result.append((False, error))
+
     clipboard.read_text_async(None, finished)
     wait(lambda: result)
-    if not result[0][0]:
-        raise RuntimeError("clipboard read failed")
-    return result[0][1] or ""
+    ok, value = result[0]
+    if ok:
+        return value or ""
+    if allow_unowned_primary and any(
+            value.matches(Gio.io_error_quark(), code)
+            for code in (Gio.IOErrorEnum.NOT_FOUND, Gio.IOErrorEnum.NOT_SUPPORTED)):
+        formats = clipboard.get_formats()
+        if not formats.get_gtypes() and not formats.get_mime_types() and primary_unowned():
+            evidence.check(stage + ":unowned", True)
+            return ""
+    raise RuntimeError("clipboard read failed") from value
 
 
 def set_clipboard(clipboard, value):
@@ -373,10 +403,12 @@ def compatibility(app, observer, root, wid, evidence):
         evidence.check(name + ":focus-and-activation", True)
         live(value + "Ж")
 
-        def exported(stage):
+        def exported(stage, cut):
             for selection, peer in [("clipboard", clipboard), ("primary", primary)]:
-                raw = read_clipboard(peer)
-                evidence.observe(stage + ":" + selection, raw)
+                observation = stage + ":" + selection
+                raw = read_clipboard(peer, evidence, observation,
+                                     allow_unowned_primary=cut and selection == "primary")
+                evidence.observe(observation, raw)
                 if protected:
                     evidence.check(stage + ":" + selection + ":no-value", raw == "peer-marker" or masked(raw))
                 elif selection == "clipboard":
@@ -435,7 +467,7 @@ def compatibility(app, observer, root, wid, evidence):
                 if not protected:
                     evidence.control("regular-" + route + ":" + operation + ":value",
                                      row["value"], "" if operation == "cut" else value)
-                exported(name + ":" + route + ":" + operation)
+                exported(name + ":" + route + ":" + operation, cut=operation == "cut")
                 live(row["value"])
 
         if protected:
@@ -498,12 +530,12 @@ def main():
         raise RuntimeError("desktop password probe is GitHub-hosted only")
     if 'VERSION_ID="24.04"' not in Path("/etc/os-release").read_text():
         raise RuntimeError("password contract requires actual Ubuntu 24.04 packages")
-    global GLib, Gdk, Gtk, GObject, Atspi, dbus
+    global GLib, Gdk, Gio, Gtk, GObject, Atspi, dbus
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
     gi.require_version("Atspi", "2.0")
-    from gi.repository import GLib, Gdk, Gtk, GObject, Atspi
+    from gi.repository import GLib, Gdk, Gio, Gtk, GObject, Atspi
     import dbus
     from dbus.mainloop.glib import DBusGMainLoop
     DBusGMainLoop(set_as_default=True)
@@ -544,7 +576,10 @@ def main():
         compatibility(app, observer, root, wid, evidence)
         complete = True
     except Exception as error:
-        evidence.rows.append(dict(stage="probe-exception-type", error_type=type(error).__name__))
+        lines = [line for frame, line in traceback.walk_tb(error.__traceback__)
+                 if frame.f_code.co_filename == __file__]
+        evidence.rows.append(dict(stage="probe-exception-type", error_type=type(error).__name__,
+                                  fixture_lines=lines[-8:]))
         evidence.observe("probe-exception", str(error))
         evidence.check("complete-observations", False)
     finally:
