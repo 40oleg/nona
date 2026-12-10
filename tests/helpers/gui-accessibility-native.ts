@@ -45,7 +45,7 @@ export function guiAccessibilityProbe(source: string, stress: boolean) {
         // GTK 4.14 prunes PRESENTATION roots and the descendants behind them.
         // A separate flag distinguishes this root from nested GROUP peers.
         a.load("rax", { base: "rdi" });
-        a.cmp("rax", 27); // GTK_ACCESSIBLE_ROLE_GROUP
+        a.cmp("rax", 18); // GTK_ACCESSIBLE_ROLE_GROUP
         failIf(a, "ne");
         a.mov("rax", 1);
         a.store({ base: "rdi", disp: 56 }, "rax");

@@ -84,7 +84,11 @@ function inspect(action) {
     });
 }
 function show(name) {
-    output.update({ text: records[name] });
+    const text = records[name];
+    trace("show-start", { name });
+    // Keep the current selection and viewport when the requested preview is
+    // already showing. The full log is copied separately from the data model.
+    if (output.properties.text !== text) output.update({ text });
     trace("show", { name });
 }
 function batch() {

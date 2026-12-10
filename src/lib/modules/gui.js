@@ -974,7 +974,7 @@ export class Window {
                 continue;
             if (next) this._sceneProps.set(b.element, s.props);
             const listeners = s.listeners?.get("viewportchange");
-            if (listeners && listeners.size) {
+            if (listeners?.first || listeners?.many?.size) {
                 if (!viewportChanges) viewportChanges = new Map();
                 viewportChanges.set(b.element, {
                     code: 21,
