@@ -26,7 +26,7 @@ test("scene interaction campaign requires all physical rows and keeps revision-b
         workflow,
         /if test '\$\{\{ matrix.backend \}\}-\$\{\{ matrix.scale \}\}' = wayland-1; then live=\(--live-scale\)/,
     );
-    assert.match(workflow, /const issueNumber = \[695, 664\]/);
+    assert.match(workflow, /const issueNumber = \[697, 695, 664\]/);
     assert.match(
         workflow,
         /\['enhancement', 'complex', 'full-ci', 'gc-stress'\]/,
@@ -404,6 +404,7 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         "dist/tests/gui-text-layout.test.js",
         "dist/tests/gui-throughput.test.js",
         "dist/tests/gui-controls.test.js",
+        "dist/tests/gui-selection.test.js",
     ]);
     assert.equal(new Set(files).size, files.length);
     // Derive the scenario budget from the actual driver slots and workflow.

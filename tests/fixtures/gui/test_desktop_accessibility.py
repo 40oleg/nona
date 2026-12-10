@@ -3307,6 +3307,51 @@ class WireDriver(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "changed accessible ancestry hint|detached or foreign accessible scope"):
             access.validate_input(row)
 
+    def test_selection_reaches_receipt_for_native_gtk_option_pane(self):
+        import sys
+        import selection
+
+        self.delay = 0
+        access._atspi.ROLE_LIST_BOX = 207
+        access._atspi.ROLE_OPTION_PANE = 36
+        access._atspi.ROLE_COMBO_BOX = 208
+        access._atspi.STATE_SELECTED = 23
+        access._atspi.WINDOW_COORDS = 1
+        self.nodes["/frame"][0] = "Nona desktop acceptance"
+        self.nodes["/box"][3].extend(["/repository", "/list"])
+        self.nodes["/repository"] = ["Repository", 208, "/box", []]
+        self.nodes["/list"] = ["Branch", 207, "/box", ["/row"]]
+        self.nodes["/row"] = ["Бета", 36, "/list", ["/label"]]
+        self.nodes["/label"] = ["Бета", 106, "/row", []]
+        self.states["/row"] = (1 << access._atspi.STATE_SELECTED) | (1 << access._atspi.STATE_FOCUSED)
+        self.exported.update(self.nodes)
+        events = [
+            dict(seq=1, type="surface", session=1, surface="test", mapped=True, width=400, height=390),
+            dict(seq=2, type="control-allocation", session=1, surface="test"),
+            *[dict(seq=3 + index, type="change", name=name, selectedId="б", property="б")
+              for index, name in enumerate(("Repository", "Branch"))],
+        ]
+
+        class SelectedSnapshotReached(Exception):
+            pass
+
+        def snapshot(path, *_args, **_kwargs):
+            if path.name == "selection-selected.json": raise SelectedSnapshotReached
+            return {"tree": [{}]}
+
+        # Stop at the first post-selection snapshot. Wire identity and state use
+        # the same real validation path as the GTK receipt.
+        with (patch.dict(sys.modules, {"pyatspi": access._atspi}),
+              patch.object(selection, "write_snapshot", side_effect=snapshot),
+              patch.object(selection, "component_receipt"),
+              patch.object(selection, "validate_geometry"),
+              self.assertRaises(SelectedSnapshotReached)):
+            selection.exercise(Path("."), SimpleNamespace(pid=42), lambda: events,
+                               lambda check, _description: check(),
+                               lambda name, role=None, **options: self.lookup(name, role, **options),
+                               lambda *_: None, lambda *_, **__: None, [], None,
+                               drag_scrollbar=None, backend="x11", scale=1)
+
     def test_wire_modal_scope_uses_the_current_owned_dialog_and_rejects_its_replacement(self):
         self.nodes["/root"][3].append("/dialog")
         self.nodes["/dialog"] = ["Owned chooser", 103, "/root", ["/select"]]
