@@ -64,6 +64,49 @@ class Contract(unittest.TestCase):
         evidence.denied("wrong-signature", "org.freedesktop.DBus.Error.InvalidArgs")
         self.assertEqual(len(evidence.failures), 2)
 
+    def test_primary_cut_accepts_only_a_confirmed_unowned_selection(self):
+        class ClipboardError(Exception):
+            def __init__(self, code):
+                super().__init__("synthetic clipboard error")
+                self.code = code
+
+            def matches(self, domain, code):
+                return domain == "gio-io-error" and self.code == code
+
+        gio = SimpleNamespace(io_error_quark=lambda: "gio-io-error",
+                              IOErrorEnum=SimpleNamespace(NOT_FOUND=1, NOT_SUPPORTED=2))
+        cases = [
+            ("unowned X11 PRIMARY", 1, [], [], True, True, True),
+            ("no supported formats", 2, [], [], True, True, True),
+            ("selection still owned", 1, [], [], False, True, False),
+            ("advertised GType", 1, ["string"], [], True, True, False),
+            ("advertised MIME", 2, [], ["text/plain"], True, True, False),
+            ("unexpected transfer failure", 3, [], [], True, True, False),
+            ("required clipboard read", 1, [], [], True, False, False),
+        ]
+        for name, code, gtypes, mime_types, unowned, allow_empty, accepted in cases:
+            with self.subTest(name=name):
+                evidence = Evidence()
+                formats = SimpleNamespace(get_gtypes=lambda: gtypes, get_mime_types=lambda: mime_types)
+
+                def finish(_):
+                    raise ClipboardError(code)
+
+                clipboard = SimpleNamespace(read_text_async=lambda _, callback: callback(clipboard, None),
+                                            read_text_finish=finish, get_formats=lambda: formats)
+                with patch.object(probe, "GLib", SimpleNamespace(Error=ClipboardError), create=True), \
+                     patch.object(probe, "Gio", gio, create=True), \
+                     patch.object(probe, "wait", lambda check: check()), \
+                     patch.object(probe, "primary_unowned", return_value=unowned, create=True):
+                    if accepted:
+                        self.assertEqual(probe.read_clipboard(clipboard, evidence, "cut:primary",
+                                                              allow_unowned_primary=allow_empty), "")
+                        self.assertTrue(any(row["stage"] == "cut:primary:unowned" for row in evidence.rows))
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "clipboard read failed"):
+                            probe.read_clipboard(clipboard, evidence, "cut:primary",
+                                                 allow_unowned_primary=allow_empty)
+
     def observer(self):
         observer = probe.Observer.__new__(probe.Observer)
         observer.evidence = Evidence()

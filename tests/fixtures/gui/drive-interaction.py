@@ -145,7 +145,8 @@ def drive(args):
                     wait(matches, "overflowing AT-SPI GetExtents " + name)
                     passive(name,role,text,selected)
 
-            passive("Build status","statusbar","Ready\nПривет 🐈")
+            # The wire observer normalizes AT-SPI ROLE_STATUS_BAR to two words.
+            passive("Build status","status bar","Ready\nПривет 🐈")
             passive("Pointer panel","label","Pointer panel")
             passive("Synthetic launcher","heading","Synthetic launcher")
             passive("Profile icon","image")
@@ -201,19 +202,19 @@ def drive(args):
                 wait(lambda: any(observed_surface(e,"wayland") and e["seq"] > baseline["seq"] and e["scaleFactor"] == 2 for e in events()),"first scaled presentation")
                 key("ctrl","4")  # ordinary physical input requests another scene/frame
                 receipts.append(wait(lambda: live_scale_transition(events(),baseline,baseline["seq"]),"same-surface live scale 1 -> 2"))
-                passive("Build status","statusbar","Ready\nПривет 🐈")
+                passive("Build status","status bar","Ready\nПривет 🐈")
                 clipped_peers(30,"live scale clip")
                 overflowing_peers("live scale overflow")
                 drag()
 
             click("Launch application")
             wait(lambda: seen("activate",actions=1),"pointer activation")
-            passive("Build status","statusbar","Launched\n第二行 🐈")
+            passive("Build status","status bar","Launched\n第二行 🐈")
             clipped_peers(30,"updated scene clip")
             overflowing_peers("updated scene overflow")
             passive("Local profile inactive","option pane","Local profile",False)
             key("Return"); wait(lambda: seen("activate",actions=2) and seen("rollback"),"Return and native rollback")
-            passive("Build status","statusbar","Launched\n第二行 🐈")
+            passive("Build status","status bar","Launched\n第二行 🐈")
             rollback = snapshot("rollback-accessibility")
             assert "Rejected status" not in [n["name"] for n in rollback["tree"]], "failed candidate leaked"
             key("space"); wait(lambda: seen("activate",actions=3),"Space activation")
