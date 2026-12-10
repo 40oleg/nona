@@ -1800,6 +1800,109 @@ for (const [fixture, requestCode, resultCode, progressDelay] of [
         }
     });
 
+for (const [method, properties] of [
+    ["confirm", { message: "Confirm?", detail: "Details" }],
+    [
+        "chooseFile",
+        {
+            title: "Choose",
+            initialFolder: "/tmp",
+            filters: [{ name: "Images", patterns: ["*.png"] }],
+        },
+    ],
+    ["chooseFolder", { title: "Choose", initialFolder: "/tmp" }],
+] as const) {
+    test(`GUI ${method} revalidates its session after option getters`, () => {
+        for (const [property, value] of Object.entries(properties))
+            for (const lifecycle of ["close", "dispose", "reopen"]) {
+                const m = managed(),
+                    w = new m.Window().open();
+                let read = false;
+                const options = Object.defineProperty({}, property, {
+                    get() {
+                        if (!read) {
+                            read = true;
+                            if (lifecycle === "dispose") w.dispose();
+                            else w.close();
+                            if (lifecycle === "reopen") w.open();
+                        }
+                        return value;
+                    },
+                });
+                assert.throws(() => {
+                    // Handle the old implementation's rejection so a failed
+                    // assertion cannot leave an unhandled Promise behind.
+                    w[method](options).catch(() => {});
+                }, /not open|disposed|session changed/);
+                assert.equal(read, true);
+                assert.equal(
+                    m.calls.some((p: Uint32Array) =>
+                        [8, 19, 21].includes(p[0]!),
+                    ),
+                    false,
+                    `${method}.${property} must not start native work after ${lifecycle}`,
+                );
+                assert.equal(m.poller.total(), lifecycle === "reopen" ? 1 : 0);
+                w.dispose();
+                assert.equal(m.poller.total(), 0);
+            }
+    });
+
+    test(`GUI ${method} preserves a confirmation opened by an option getter`, async () => {
+        const m = managed(),
+            w = new m.Window().open();
+        let pending: Promise<string> | undefined;
+        const options = Object.defineProperty(
+            {},
+            method === "confirm" ? "message" : "title",
+            {
+                get() {
+                    pending ??= w.confirm();
+                    return "Outer dialog";
+                },
+            },
+        );
+        const outer = w[method](options);
+        outer.catch(() => {});
+        const dialogs = m.calls.filter((p: Uint32Array) =>
+            [8, 19, 21].includes(p[0]!),
+        );
+        assert.equal(dialogs.length, 1);
+        await assert.rejects(outer, /pending/);
+        assert.equal(m.poller.total(), 2);
+        m.events.push({ code: 21, request: dialogs[0]![15], value: 1 });
+        m.drain();
+        assert.equal(await pending, "accept");
+        w.dispose();
+        assert.equal(m.poller.total(), 0);
+    });
+
+    test(`GUI ${method} removes work when native setup fails`, async () => {
+        const m = managed(),
+            w = new m.Window().open();
+        m.fail(-6);
+        await assert.rejects(w[method](), /operation failed/);
+        assert.equal(m.poller.total(), 1);
+        assert.equal(w._session.confirmation, null);
+        w.dispose();
+        assert.equal(m.poller.total(), 0);
+    });
+}
+
+for (const method of ["confirm", "chooseFile"])
+    test(`GUI ${method} removes work when modal setup throws before the native call`, async () => {
+        const m = managed(),
+            w = new m.Window().open(),
+            before = m.calls.length;
+        // Inject a failure after registration but before native ownership.
+        Object.freeze(w._session);
+        await assert.rejects(w[method](), /read only/);
+        assert.equal(m.calls.length, before);
+        assert.equal(m.poller.total(), 1);
+        w.dispose();
+        assert.equal(m.poller.total(), 0);
+    });
+
 test("GUI confirmation validates text, rejects overlaps and arbitrates choosers", async () => {
     const m = managed(),
         w = new m.Window().open();

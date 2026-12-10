@@ -875,7 +875,8 @@ export class Window {
     }
     _choose(options, file) {
         this._requireOpen();
-        if (this._session.confirmation)
+        const session = this._session;
+        if (session.confirmation)
             return Promise.reject(new Error("GUI confirmation is pending"));
         if (!options || typeof options !== "object")
             throw new TypeError("Expected folder chooser options");
@@ -898,7 +899,14 @@ export class Window {
         const path = encoder.encode(folder);
         if (path.length > 4095 || nextChooser > 2147483647)
             throw new RangeError("GUI chooser limit exceeded");
-        const session = this._session;
+        // Option getters can close/reopen the owner or start another dialog.
+        this._requireOpen();
+        if (this._session !== session)
+            throw new Error(
+                "GUI Window session changed while reading dialog options",
+            );
+        if (session.confirmation)
+            return Promise.reject(new Error("GUI confirmation is pending"));
         if (file)
             for (const work of choosers.values())
                 if (work.session === session)
@@ -916,39 +924,41 @@ export class Window {
                 confirmation: false,
                 file,
             };
-            choosers.set(request, work);
-            if (file) {
-                session.confirmation = work;
-                retireInput(session);
-            }
-            command(file ? 21 : 8, session);
-            scratch[15] = request;
-            titleBytes.fill(0);
-            titleBytes.set(caption);
-            const bytes = new Uint8Array(scratch.buffer, 640, 4096);
-            bytes.fill(0);
-            bytes.set(path);
-            const packet = file ? filePacket : scratch;
-            if (file) {
-                filePacket.fill(0);
-                filePacket.set(scratch.subarray(0, 1184));
-                filePacket[10] = filters.length;
-                for (let i = 0; i < filters.length; i++) {
-                    const filter = filters[i],
-                        offset = 4800 + i * 1168;
-                    new Uint8Array(packet.buffer, offset, 128).set(filter.name);
-                    packet[(offset + 128) / 4] = filter.patterns.length;
-                    packet[(offset + 132) / 4] = filter.mimeTypes.length;
-                    const rules = filter.patterns.concat(filter.mimeTypes);
-                    for (let j = 0; j < rules.length; j++)
-                        new Uint8Array(
-                            packet.buffer,
-                            offset + 144 + j * 128,
-                            128,
-                        ).set(rules[j]);
-                }
-            }
             try {
+                choosers.set(request, work);
+                if (file) {
+                    session.confirmation = work;
+                    retireInput(session);
+                }
+                command(file ? 21 : 8, session);
+                scratch[15] = request;
+                titleBytes.fill(0);
+                titleBytes.set(caption);
+                const bytes = new Uint8Array(scratch.buffer, 640, 4096);
+                bytes.fill(0);
+                bytes.set(path);
+                const packet = file ? filePacket : scratch;
+                if (file) {
+                    filePacket.fill(0);
+                    filePacket.set(scratch.subarray(0, 1184));
+                    filePacket[10] = filters.length;
+                    for (let i = 0; i < filters.length; i++) {
+                        const filter = filters[i],
+                            offset = 4800 + i * 1168;
+                        new Uint8Array(packet.buffer, offset, 128).set(
+                            filter.name,
+                        );
+                        packet[(offset + 128) / 4] = filter.patterns.length;
+                        packet[(offset + 132) / 4] = filter.mimeTypes.length;
+                        const rules = filter.patterns.concat(filter.mimeTypes);
+                        for (let j = 0; j < rules.length; j++)
+                            new Uint8Array(
+                                packet.buffer,
+                                offset + 144 + j * 128,
+                                128,
+                            ).set(rules[j]);
+                    }
+                }
                 call(packet);
             } catch (error) {
                 choosers.delete(request);
@@ -984,6 +994,7 @@ export class Window {
     }
     confirm(options = {}) {
         this._requireOpen();
+        const session = this._session;
         if (!options || typeof options !== "object")
             throw new TypeError("Expected confirmation options");
         const message = title(
@@ -992,7 +1003,12 @@ export class Window {
         const detail = title(
             options.detail === undefined ? "" : options.detail,
         );
-        const session = this._session;
+        // Do not transfer a request to a session created by an option getter.
+        this._requireOpen();
+        if (this._session !== session)
+            throw new Error(
+                "GUI Window session changed while reading dialog options",
+            );
         // Reject rather than cancelling/replacing a native dialog. Even a
         // cancelled chooser retains ownership until its completion is consumed.
         for (const work of choosers.values())
@@ -1012,33 +1028,22 @@ export class Window {
                 cancelled: false,
                 confirmation: true,
             };
-            choosers.set(request, work);
-            session.confirmation = work;
-            // Retire copied input synchronously. Completion cannot revive it,
-            // even when delivered before the outer batch finishes. No extra
-            // fields/allocations are needed on every ordinary captured event.
-            if (ready !== null)
-                for (let i = readyIndex; i < ready.length; i++) {
-                    const event = ready[i];
-                    if (
-                        event &&
-                        event.session === session &&
-                        event.code >= 4 &&
-                        event.code <= 13
-                    )
-                        ready[i] = null;
-                }
-            command(19, session);
-            scratch[15] = request;
-            titleBytes.fill(0);
-            titleBytes.set(message);
-            iconBytes.fill(0);
-            iconBytes.set(detail);
             try {
+                choosers.set(request, work);
+                session.confirmation = work;
+                // Completion cannot revive copied input, even when delivered
+                // before the outer batch finishes.
+                retireInput(session);
+                command(19, session);
+                scratch[15] = request;
+                titleBytes.fill(0);
+                titleBytes.set(message);
+                iconBytes.fill(0);
+                iconBytes.set(detail);
                 call();
             } catch (error) {
                 choosers.delete(request);
-                session.confirmation = null;
+                if (session.confirmation === work) session.confirmation = null;
                 reject(error);
             }
         });
