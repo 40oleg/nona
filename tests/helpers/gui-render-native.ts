@@ -18,6 +18,7 @@ export function runGuiRenderWork(
     source: string,
     gcStress: boolean,
     kind: "counts" | "shared" | "per-line" | "text-layout",
+    timeout = 60_000,
 ) {
     const directory = resolve(
         "work/gui-evidence/render-work-" + kind + "-gc-" + gcStress,
@@ -44,7 +45,7 @@ export function runGuiRenderWork(
         }),
     );
     const result = spawnSync(binary, [], {
-        timeout: 60000,
+        timeout,
         encoding: "utf8",
         windowsHide: true,
     });

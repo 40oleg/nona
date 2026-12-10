@@ -549,6 +549,8 @@ for (const gcStress of [false, true])
                 geometrySource(),
                 gcStress,
                 "text-layout",
+                // The forced-GC geometry sweep can take over a minute on Linux CI.
+                gcStress ? 90_000 : 60_000,
             );
             assert.equal(run.error, undefined);
             assert.equal(run.status, 0, run.stderr + run.stdout);
