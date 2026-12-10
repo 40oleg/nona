@@ -70,16 +70,21 @@ def fixture():
             windows[name] = window, button, events
             started = time.monotonic()
 
-            def mapped(widget, clock):
+            def mapped():
                 if time.monotonic() - started > 5:
-                    reply(dict(error="GTK mapping deadline"))
+                    reply(dict(error="GTK mapping deadline", name=name,
+                               realized=window.get_realized(), visible=window.get_visible()))
                     return False
-                if window.get_surface().get_mapped() and button.get_width() > 1:
+                surface = window.get_surface()
+                if surface and surface.get_mapped() and button.get_width() > 1:
                     reply(snapshot(name))
                     return False
                 return True
-            window.add_tick_callback(mapped)
             window.present()
+            # A decorated surface is not scheduled for frame ticks until the
+            # WM maps it. Observe mapping on the main context so the deadline
+            # also applies if the first frame does not arrive.
+            GLib.timeout_add(10, mapped)
         elif request["op"] == "snapshot":
             # Synchronize X, then run after already-delivered GDK events. No
             # arbitrary delay is used to infer physical delivery or its absence.

@@ -20,81 +20,22 @@ import { buttonContent } from "./gui-composite.js";
 import { guiScrolling } from "./gui-scroll.js";
 import { guiSecret, guiSecretCalls } from "./gui-secret.js";
 import { inspectControl } from "./gui-input-inspect.js";
+import { GuiControl, GuiEvent, guiControlSlots } from "./gui-input-records.js";
 
-export { GuiChooser } from "./gui-dialogs.js";
+export { GuiChooser } from "./gui-input-records.js";
+export {
+    GuiControl,
+    GuiEvent,
+    guiControlSlots,
+    guiTextBytes,
+} from "./gui-input-records.js";
 
-// All storage is native, process owned. No managed Value crosses a callback.
-export const GuiControl = {
-    size: 320,
-    widget: 0,
-    wrapper: 8,
-    owner: 16,
-    generation: 24,
-    id: 32,
-    epoch: 40,
-    kind: 48,
-    revision: 56,
-    muted: 64,
-    seen: 72,
-    key: 80,
-    focus: 88,
-    click: 96,
-    attached: 104,
-    layout: 112,
-    content: 120, // owned off-tree button candidate; zero outside transactions
-    // Per-kind storage. Password and textview records share these bytes.
-    // Guard reads and cleanup with kind before accessing either layout.
-    secret: 192,
-    delegate: 200,
-    secretMirror: 208,
-    secretInsert: 216,
-    secretDelete: 224,
-    secretVisibility: 232,
-    buffer: 192,
-    scroller: 200,
-    preedit: 208,
-    shortcutHeld: 216,
-    insertSignal: 224,
-    preeditSignal: 232,
-    bufferSignal: 240,
-    viewport: 248,
-    selection: 256,
-    pendingSelection: 264,
-    selected: 272,
-    selectionList: 280,
-    popover: 288,
-    selectionSignal: 296,
-    closedSignal: 304,
-    programmaticFocus: 312,
-} as const;
-export const GuiEvent = {
-    size: 128,
-    owner: 0,
-    generation: 8,
-    id: 16,
-    epoch: 24,
-    code: 32,
-    value: 40,
-    modifiers: 48,
-    revision: 56,
-    text: 64,
-    x: 72,
-    y: 80,
-    dx: 88,
-    dy: 96,
-} as const;
 const C = GuiControl,
     E = GuiEvent;
 // Only synthetic window records use these bytes. Keep modal capture separate
 // from scroll drag (C.click, signal IDs 176/184/192) and shortcutHeld at 216.
 const windowModalController = 256,
     windowModalSignal = 264;
-// A transaction may replace every live control before retiring the old tree.
-// Keep all 256 slots for 128 live + 128 staged widgets; window shortcuts have
-// their own record and cannot consume a staging slot.
-export const guiControlSlots = 256;
-// 65535 UTF-16 units require at most three bytes per unit (all BMP triples).
-export const guiTextBytes = 65535 * 3;
 const mem = (name: string, addend = 0) => ({
     rip: "gui.input." + name,
     addend,
@@ -478,46 +419,6 @@ function inputQueue(b: RuntimeBuilder) {
         a.jcc("ne", check);
         a.mov("rax", 0);
         for (const off of [0, 8, 16]) a.store(mem("indices", off), "rax");
-        a.label(done);
-    });
-    // Copies a complete bounded UTF-8 payload plus NUL. An undersized caller
-    // gets -2 and no partial text, so take() can retain the FIFO record.
-    b.fn("gui.input.copyText", 8, (a) => {
-        const scan = a.unique("scan"),
-            copy = a.unique("copy"),
-            loop = a.unique("loop"),
-            done = a.unique("done"),
-            short = a.unique("short");
-        a.mov("rax", 0);
-        a.label(scan);
-        a.cmp("rax", guiTextBytes + 1);
-        a.jcc("ae", short);
-        a.mov("r10", "rdx");
-        a.add("r10", "rax");
-        a.load("r11", { base: "r10" }, 8);
-        a.test("r11", "r11");
-        a.jcc("e", copy);
-        a.add("rax", 1);
-        a.jmp(scan);
-        a.label(copy);
-        a.mov("r10", "rax");
-        a.add("r10", 65);
-        a.cmp("r10", "r8");
-        a.jcc("a", short);
-        a.store({ base: "rcx", disp: 56 }, "rax", 32);
-        a.add("rcx", 64);
-        a.add("rax", 1);
-        a.label(loop);
-        a.load("r11", { base: "rdx" }, 8);
-        a.store({ base: "rcx" }, "r11", 8);
-        a.add("rcx", 1);
-        a.add("rdx", 1);
-        a.sub("rax", 1);
-        a.jcc("ne", loop);
-        a.mov("rax", 1);
-        a.jmp(done);
-        a.label(short);
-        a.mov("rax", -2);
         a.label(done);
     });
 }
@@ -1694,7 +1595,9 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.load("r10", slot(88));
         a.movsd("xmm0", { base: "r10", disp: 64 });
         a.cvttsd2si("rdx", "xmm0");
-        call(a, "gtk_widget_set_sensitive", [slot(96), "rdx"]);
+        // Disable the clipping wrapper. Otherwise GtkScrolledWindow can
+        // claim Tab navigation even when its only child cannot take focus.
+        call(a, "gtk_widget_set_sensitive", [slot(104), "rdx"]);
         for (const widget of [136, 104]) {
             a.load("r10", slot(88));
             for (const [arg, reg] of [

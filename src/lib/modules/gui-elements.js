@@ -773,29 +773,35 @@ export function state(element) {
 }
 // Preorder is paint order: a later sibling or eligible descendant wins. Bounds
 // are candidate-owned; inherited clipping includes scrolling ancestor viewports.
-export function sceneInputBounds(result, clip) {
-    const accessibleBounds = [];
+export function sceneInputBounds(result, clip, checkpoint) {
+    const accessibleBounds = [],
+        bounds = result.bounds;
     let pointers = null,
         viewportCount = 0;
-    for (let i = 0; i < result.bounds.length; i++) {
-        const frame = result.bounds[i];
-        if (frame.viewport) viewportCount++;
-        if (frame.control) continue;
-        const s = elementState.get(frame.element),
-            p = s.props;
-        if (s.kind === "text" || p.role) accessibleBounds.push(frame);
-        if (!p.pointerEvents) continue;
-        (pointers ||= []).push({
-            element: frame.element,
-            state: s,
-            clip: clip(
-                frame.inheritedClip,
-                frame.x,
-                frame.y,
-                frame.width,
-                frame.height,
-            ),
-        });
+    for (let start = 0; start < bounds.length; start += 4) {
+        const end = Math.min(start + 4, bounds.length);
+        checkpoint();
+        for (let i = start; i < end; i++) {
+            const frame = bounds[i];
+            viewportCount += frame.viewport ? 1 : 0;
+            if (!frame.control) {
+                const s = elementState.get(frame.element),
+                    p = s.props;
+                if (s.kind === "text" || p.role) accessibleBounds.push(frame);
+                if (p.pointerEvents)
+                    (pointers ||= []).push({
+                        element: frame.element,
+                        state: s,
+                        clip: clip(
+                            frame.inheritedClip,
+                            frame.x,
+                            frame.y,
+                            frame.width,
+                            frame.height,
+                        ),
+                    });
+            }
+        }
     }
     return { pointers, accessibleBounds, viewportCount };
 }

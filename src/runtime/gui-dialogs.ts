@@ -2,7 +2,13 @@ import { fileFilters } from "./gui-file-filters.js";
 import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler } from "../backend/machine/context.js";
 import { renderCall as call } from "./gui-render-api.js";
-import { GuiControl as C, guiControlSlots } from "./gui-input.js";
+import {
+    GuiChooser,
+    GuiControl as C,
+    guiControlSlots,
+} from "./gui-input-records.js";
+
+export { GuiChooser } from "./gui-input-records.js";
 
 const mem = (name: string) => ({ rip: "gui.input." + name });
 const f = (offset: number) => ({ base: "r10" as const, disp: offset });
@@ -71,23 +77,6 @@ export function guiDialogs(b: RuntimeBuilder) {
     confirmation(b);
 }
 
-export const GuiChooser = {
-    size: 128,
-    state: 0,
-    request: 8,
-    owner: 16,
-    generation: 24,
-    dialog: 32,
-    cancellable: 40,
-    path: 48,
-    cancelled: 56,
-    error: 64,
-    invoker: 72,
-    epoch: 80,
-    result: 88,
-    filters: 96,
-    packet: 104,
-} as const;
 function folderChooser(b: RuntimeBuilder, file = false) {
     const Q = GuiChooser,
         kind = file ? "file" : "folder",

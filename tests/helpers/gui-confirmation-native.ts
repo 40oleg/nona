@@ -4,7 +4,11 @@ import { RuntimeBuilder, slot, failIf } from "../../src/runtime/abi.js";
 import type { Assembler } from "../../src/backend/machine/context.js";
 import { prependFunctionBuiltin } from "../../src/runtime/function-builtin.js";
 import { guiControlProbe } from "./gui-controls-native.js";
-import { GuiChooser as Q } from "../../src/runtime/gui-dialogs.js";
+import {
+    GuiChooser as Q,
+    GuiControl as C,
+    guiControlSlots,
+} from "../../src/runtime/gui-input-records.js";
 
 export function guiConfirmationProbe(
     source: string,
@@ -89,7 +93,28 @@ export function guiConfirmationProbe(
         a.store(word(40), "rsi");
         bump(a, 56);
     });
-    replace("gtk_widget_is_sensitive", (a) => a.load("rax", { base: "rdi" }));
+    replace("gtk_widget_is_sensitive", (a) => {
+        // GTK reports effective sensitivity inherited from the clipping
+        // wrapper, whose flag is set by production input reconciliation.
+        const search = a.unique("control"),
+            found = a.unique("found"),
+            done = a.unique("sensitivity");
+        a.lea("r10", { rip: "gui.input.controls" });
+        a.mov("r11", 32 * guiControlSlots);
+        a.label(search);
+        a.load("rax", { base: "r10", disp: C.widget });
+        a.cmp("rax", "rdi");
+        a.jcc("e", found);
+        a.add("r10", C.size);
+        a.sub("r11", 1);
+        a.jcc("ne", search);
+        a.mov("rax", 0);
+        a.jmp(done);
+        a.label(found);
+        a.load("rax", { base: "r10", disp: C.wrapper });
+        a.load("rax", { base: "rax" });
+        a.label(done);
+    });
     replace("gtk_widget_set_sensitive", (a) => a.store({ base: "rdi" }, "rsi"));
     replace("gtk_widget_get_mapped", (a) => a.mov("rax", 1));
     replace("gtk_widget_is_ancestor", (a) => {

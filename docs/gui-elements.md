@@ -1074,8 +1074,9 @@ native work. Password accessible names default to empty. Other accessible names 
 entry so its accessible name does not change with typed content. Names are
 published via GTK's accessible label property. GTK supplies the actual role,
 checked/disabled/focus state and text interfaces to the native accessibility
-tree. The hosted input probe queries AT-SPI rather than inferring a tree from
-the JavaScript properties.
+tree. A disabled control and its clipping wrapper stay out of keyboard focus
+traversal. The hosted input probe queries AT-SPI and exercises native Tab
+navigation.
 
 ### Image-and-label buttons
 
@@ -1326,13 +1327,12 @@ Each window has 256 native control records for the 128 live widgets and up to
 128 staged replacements. The synthetic shortcut record has separate storage,
 so replacing an entire tree at the public limit does not exhaust staging.
 
-The generated Linux x64 scene protocol assigns control opcodes 13/14 to
-dropdown/list and 15 to textview. `GuiControl` in `gui-input.ts` establishes
-the shared 320-byte record stride and separate selection/text-buffer fields;
-input, text, focus and scene transactions use that layout. This private layout
-is not an application ABI. The mixed-control regression in
-[selection tests](../tests/gui-selection.test.ts) exercises textview input and
-mode changes alongside dropdown/list reconciliation and cleanup.
+The Linux x64 scene protocol assigns opcodes 13–17 to textview, password,
+passive pointer, dropdown and list, in that order. Selection changes use
+event code 25. [The native input records](../src/runtime/gui-input-records.ts)
+define the 320-byte control stride and the per-kind fields used by the input,
+focus and scene transactions. The [mixed-control regression](../tests/gui-selection.test.ts)
+exercises these private records together, including reconciliation and cleanup.
 
 `element.on(type, listener)` returns an idempotent unsubscribe function. Events
 are `activate`, `input`, `change`, `focus`, `blur`, `keydown`, `keyup`,

@@ -1,7 +1,7 @@
 import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler } from "../backend/machine/context.js";
 import { renderCall as call } from "./gui-render-api.js";
-import { GuiControl as C, GuiEvent as E } from "./gui-input.js";
+import { GuiControl as C, GuiEvent as E } from "./gui-input-records.js";
 
 // Owned native snapshots: header (count, kind), 256 identity records, copied
 // UTF-8 payload. Each snapshot owns its option rows; both visible and popup

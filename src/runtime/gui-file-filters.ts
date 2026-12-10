@@ -1,6 +1,6 @@
 import { RuntimeBuilder, slot } from "./abi.js";
 import { renderCall as call } from "./gui-render-api.js";
-import { GuiChooser as Q } from "./gui-dialogs.js";
+import { GuiChooser as Q } from "./gui-input-records.js";
 
 // Private command 21: header/title/initialFolder followed by up to eight
 // 1168-byte filter slots at 4800. Each slot has name[128], two u32 counts,
