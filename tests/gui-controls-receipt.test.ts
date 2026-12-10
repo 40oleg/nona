@@ -6,6 +6,39 @@ import { resolve, join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { matchesGlob } from "node:path";
 
+test("scene interaction campaign requires all physical rows and keeps revision-bound receipts", () => {
+    const workflow = readFileSync(".github/workflows/gui-desktop.yml", "utf8");
+    for (const axis of [
+        "backend: [x11, wayland]",
+        "scale: [1, 2]",
+        'gc: ["off", "on"]',
+    ])
+        assert.ok(workflow.includes(axis));
+    assert.match(
+        workflow,
+        /desktop\.py launch --interaction --backend '\$\{\{ matrix.backend \}\}' --scale '\$\{\{ matrix.scale \}\}'/,
+    );
+    assert.match(
+        workflow,
+        /interaction-\$\{\{ matrix.backend \}\}-\$\{\{ matrix.scale \}\}-\$\{\{ matrix.gc \}\}/,
+    );
+    assert.match(
+        workflow,
+        /if test '\$\{\{ matrix.backend \}\}-\$\{\{ matrix.scale \}\}' = wayland-1; then live=\(--live-scale\)/,
+    );
+    assert.match(workflow, /const issueNumber = \[700, 698, 697, 695, 664\]/);
+    assert.match(
+        workflow,
+        /\['enhancement', 'complex', 'full-ci', 'gc-stress'\]/,
+    );
+    assert.doesNotMatch(workflow, /continue-on-error/);
+    const source = readFileSync("tests/fixtures/gui/build-desktop.mjs", "utf8");
+    assert.match(
+        source,
+        /\["tests\/fixtures\/gui\/interaction.mjs", "interaction"\]/,
+    );
+});
+
 test("real controls gate compiles production in both modes and diagnostic replay cannot repair its failure", () => {
     // Execute the actual acceptance callbacks with substituted compiler/processes.
     // This regression never compiles an image or starts a native desktop.
@@ -160,6 +193,15 @@ test("GUI PR filters end with the Markdown exclusion and retain regression and m
             "tests/fixtures/gui/test_desktop_accessibility.py",
             "tests/gui-poll-bookkeeping.test.ts",
             "tests/gui-controls-receipt.test.ts",
+            "tests/gui-metadata.test.ts",
+            "tests/gui-file-choice.test.ts",
+            "site/samples/gui-media.linux.mjs",
+            "site/samples/gui-model.linux.mjs",
+            "tests/helpers/gui-file-choice-native.ts",
+            "tests/gui-text-layout.test.ts",
+            "tests/gui-accessibility.test.ts",
+            "tests/helpers/gui-accessibility-native.ts",
+            "tests/fixtures/gui/drive-interaction.py",
             "tests/gui-service-trace.test.ts",
             "tests/gui-input-trace.test.ts",
             "tests/helpers/gui-service-trace.ts",
@@ -175,11 +217,15 @@ test("GUI PR filters end with the Markdown exclusion and retain regression and m
 test("hosted GUI installers share authenticated Ubuntu archive failover without reducing validation", () => {
     const installers = {
         "gui-bridge.yml": [
-            "libgtk-4-1 libpangoft2-1.0-0 xvfb xauth dbus-x11 python3-pyatspi python3-xlib at-spi2-core xdotool",
+            "libgtk-4-1 libpangoft2-1.0-0 fonts-noto-color-emoji xvfb xauth dbus-x11 python3-pyatspi python3-xlib at-spi2-core xdotool",
         ],
         "gui-desktop.yml": [
             "libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config",
+            "libgtk-4-1 libpangoft2-1.0-0 python3-gi gir1.2-gtk-4.0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils build-essential pkg-config",
+            "libgtk-4-1 libpangoft2-1.0-0 python3-gi gir1.2-gtk-4.0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils build-essential pkg-config",
+            "libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-dbus gir1.2-atspi-2.0 at-spi2-core xvfb xdotool dbus-x11",
             "libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-xlib xvfb xdotool openbox wmctrl dbus-x11",
+            "libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config",
             "libgtk-4-1 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core imagemagick weston",
         ],
     };
@@ -187,7 +233,7 @@ test("hosted GUI installers share authenticated Ubuntu archive failover without 
         const source = readFileSync(".github/workflows/" + file, "utf8");
         const commands = [
             ...source.matchAll(
-                /test '\$\{\{ runner.environment \}\}' = github-hosted\r?\n\s+sudo python3 tests\/fixtures\/gui\/install_ubuntu_deps.py (.*)/g,
+                /test '\$\{\{ runner.environment \}\}' = github-hosted\r?\n\s+sudo (?:\/usr\/bin\/)?python3 tests\/fixtures\/gui\/install_ubuntu_deps.py (.*)/g,
             ),
         ].map((match) => match[1]);
         assert.deepEqual(commands, packages, file);
@@ -210,6 +256,39 @@ test("hosted GUI installers share authenticated Ubuntu archive failover without 
         "bash scripts/gui-baseline.sh",
     ])
         assert.ok(desktop.includes(command), command);
+});
+
+test("text geometry has both GC modes and mapped desktop evidence at both scales", () => {
+    const bridge = readFileSync(".github/workflows/gui-bridge.yml", "utf8");
+    const desktop = readFileSync(".github/workflows/gui-desktop.yml", "utf8");
+    assert.match(bridge, /dist\/tests\/gui-text-layout\.test\.js/);
+    assert.match(desktop, /--allocation-negatives --text-layout/);
+    assert.match(desktop, /backend: \[x11, wayland\]/);
+    assert.match(desktop, /scale: \[1, 2\]/);
+    assert.match(desktop, /gc: \["off", "on"\]/);
+    const builder = readFileSync(
+        "tests/fixtures/gui/build-desktop.mjs",
+        "utf8",
+    );
+    assert.match(
+        builder,
+        /\["tests\/fixtures\/gui\/text-layout\.mjs", "text-layout"\]/,
+    );
+    const driver = readFileSync(
+        "tests/fixtures/gui/text-layout-driver.mjs",
+        "utf8",
+    );
+    for (const observation of [
+        "s.scaleFactor",
+        "s.mapped",
+        "s.complete",
+        "receipt.bounds.height",
+        "imageSha256",
+        "receipt.json",
+        "weston-screenshooter",
+        "getwindowpid",
+    ])
+        assert.ok(driver.includes(observation), observation);
 });
 
 test("owned controls PR keeps the full bridge suite and separate replay; only explicit manual requests reduce coverage", () => {
@@ -284,7 +363,8 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         );
     }
     assert.ok(names.test("input diagnostic retains queued identity"));
-    assert.ok(names.test("input setter diagnostic reads only the first byte"));
+    assert.ok(names.test("input setter diagnostic records widget identity"));
+    assert.ok(names.test("input diagnostic records stay identical"));
     assert.ok(
         names.test(
             "GUI stdout retains the latest 28 logical lines independently of pipe segmentation",
@@ -314,6 +394,9 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
     assert.ok(full);
     const files = full[1]!.split(" ");
     assert.deepEqual(files, [
+        "dist/tests/gui-accessibility.test.js",
+        "dist/tests/gui-composite.test.js",
+        "dist/tests/gui-pointer.test.js",
         "dist/tests/gui-multiline-acceptance.test.js",
         "dist/tests/gui-text.test.js",
         "dist/tests/gui-control-geometry.test.js",
@@ -324,9 +407,13 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         "dist/tests/gui-startup.test.js",
         "dist/tests/child-process-fairness.test.js",
         "dist/tests/gui-bridge.test.js",
+        "dist/tests/gui-metadata.test.js",
+        "dist/tests/gui-file-choice.test.js",
         "dist/tests/gui-elements.test.js",
+        "dist/tests/gui-text-layout.test.js",
         "dist/tests/gui-throughput.test.js",
         "dist/tests/gui-controls.test.js",
+        "dist/tests/gui-selection.test.js",
     ]);
     assert.equal(new Set(files).size, files.length);
     // Derive the scenario budget from the actual driver slots and workflow.
@@ -344,10 +431,10 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
             )?.[1],
         ) * 60000;
     const jobMs = Number(workflow.match(/timeout-minutes: (\d+)/)?.[1]) * 60000;
-    // Keep the original ten-minute full-suite allowance, six one-minute real
+    // Keep the original ten-minute full-suite allowance, eight one-minute real
     // render subprocesses, and the two additional diagnostic driver slots.
     assert.ok(
-        focusedMs - 600000 - 6 * 60000 - watchdogs.reduce((a, b) => a + b, 0) >=
+        focusedMs - 600000 - 8 * 60000 - watchdogs.reduce((a, b) => a + b, 0) >=
             180000,
         "full coverage plus render regressions and separate replay leave compile/link headroom",
     );
@@ -355,7 +442,7 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         jobMs - focusedMs >= 600000,
         "ten minutes remain for setup and upload",
     );
-    assert.match(workflow, /bridge_timeout=20m/);
+    assert.match(workflow, /bridge_timeout=22m/);
     assert.match(workflow, /set -o pipefail/);
     assert.match(
         workflow,
@@ -366,4 +453,123 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         workflow,
         /uses: actions\/upload-artifact@v4\s+if: always\(\)\s+with:\s+name: gui-window-bridge\s+path: work\/gui-evidence/,
     );
+});
+
+test("file chooser desktop gate retains every backend, scale and compiler GC row", () => {
+    const workflow = readFileSync(".github/workflows/gui-desktop.yml", "utf8");
+    const job = workflow.slice(
+        workflow.indexOf("    file-choice:"),
+        workflow.indexOf("    xtest-input:"),
+    );
+    const dimensions = ["backend", "scale", "gc"].map((name) =>
+        JSON.parse(
+            job
+                .match(new RegExp(name + ": (\\[[^\\n]+\\])"))![1]!
+                .replaceAll("x11", '"x11"')
+                .replaceAll("wayland", '"wayland"'),
+        ),
+    );
+    const rows = dimensions[0].flatMap((backend: string) =>
+        dimensions[1].flatMap((scale: number) =>
+            dimensions[2].map((gc: string) => [backend, scale, gc]),
+        ),
+    );
+    assert.deepEqual(rows, [
+        ["x11", 1, "off"],
+        ["x11", 1, "on"],
+        ["x11", 2, "off"],
+        ["x11", 2, "on"],
+        ["wayland", 1, "off"],
+        ["wayland", 1, "on"],
+        ["wayland", 2, "off"],
+        ["wayland", 2, "on"],
+    ]);
+    assert.match(job, /--scale '\$\{\{ matrix.scale \}\}'/);
+    assert.match(job, /python3 -B tests\/fixtures\/gui\/file_choice.py/);
+    assert.match(job, /test_file_choice.py/);
+    assert.match(job, /NONA_GUI_EXPECT_GC: \$\{\{ matrix.gc \}\}/);
+    assert.match(job, /GDK_DEBUG: no-portals/);
+    assert.match(job, /if: always\(\)/);
+    assert.doesNotMatch(
+        job,
+        /continue-on-error|test-name-pattern|workflow_dispatch/,
+    );
+});
+
+test("GUI issue 698 metadata gate requires full native and GC validation labels", async () => {
+    const workflow = readFileSync(".github/workflows/gui-desktop.yml", "utf8");
+    const block = workflow.slice(
+        workflow.indexOf("                  script: |") +
+            "                  script: |".length,
+        workflow.indexOf("    desktop:"),
+    );
+    const source = block
+        .split("\n")
+        .map((line) => line.replace(/^ {22}/, ""))
+        .join("\n");
+    const execute = new (Object.getPrototypeOf(
+        async function () {},
+    ).constructor)("github", "context", "core", source);
+    for (const missing of [null, "full-ci", "gc-stress"]) {
+        const errors: string[] = [];
+        const labels = ["enhancement", "complex", "full-ci", "gc-stress"]
+            .filter((x) => x !== missing)
+            .map((name) => ({ name }));
+        await execute(
+            {
+                rest: {
+                    pulls: {
+                        get: async () => ({
+                            data: {
+                                number: 700,
+                                head: { ref: "nona/issue-698" },
+                                body: "Closes #698",
+                                labels,
+                                milestone: { number: 33 },
+                            },
+                        }),
+                    },
+                    issues: {
+                        get: async (args: any) => {
+                            assert.equal(args.issue_number, 698);
+                            return { data: { milestone: { number: 33 } } };
+                        },
+                    },
+                },
+            },
+            { repo: { owner: "40oleg", repo: "nona" }, issue: { number: 700 } },
+            {
+                info() {},
+                setFailed(message: string) {
+                    errors.push(message);
+                },
+            },
+        );
+        assert.deepEqual(
+            errors,
+            missing ? ["Missing PR label: " + missing] : [],
+        );
+    }
+});
+
+test("metadata and confirmation keep the same complete backend, scale and GC matrix", () => {
+    const workflow = readFileSync(".github/workflows/gui-desktop.yml", "utf8");
+    const job = workflow.slice(
+        workflow.indexOf("    window-metadata:"),
+        workflow.indexOf("    file-choice:"),
+    );
+    assert.match(job, /backend: \[x11, wayland\]/);
+    assert.match(job, /scale: \[1, 2\]/);
+    assert.match(job, /gc: \["off", "on"\]/);
+    const commands = job
+        .split("\n")
+        .filter((line) => line.includes("run: dbus-run-session"));
+    assert.equal(commands.length, 2);
+    for (const line of commands)
+        assert.match(line, /--scale '\$\{\{ matrix.scale \}\}'/);
+    assert.match(
+        job,
+        /name: gui-metadata-\$\{\{ matrix.backend \}\}-\$\{\{ matrix.scale \}\}-\$\{\{ matrix.gc \}\}/,
+    );
+    assert.doesNotMatch(job, /continue-on-error/);
 });

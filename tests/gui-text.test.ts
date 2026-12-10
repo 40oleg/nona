@@ -33,14 +33,14 @@ function managedText() {
                 p[1] = 0;
                 p[2] = ++generation;
             }
-            if (p[0] === 16) {
+            if (p[0] === 23) {
                 p[7] = anchor;
                 p[8] = caret;
                 const bytes = new TextEncoder().encode(text);
                 p[14] = bytes.length;
                 new Uint8Array(p.buffer).set(bytes, 64);
             }
-            if (p[0] === 18)
+            if (p[0] === 25)
                 clipboard = new TextDecoder().decode(
                     new Uint8Array(p.buffer, 64, p[14]),
                 );
@@ -114,7 +114,7 @@ test("GUI append validates before mutation, uses native text and invalidates que
     assert.equal(v.properties.text, "\nЖ\n尾🐈");
     assert.equal(old.text, "stale");
     assert.equal(m.state(v).revision, revision + 1);
-    const operation = m.calls.findLast((p: Uint32Array) => p[0] === 17)!;
+    const operation = m.calls.findLast((p: Uint32Array) => p[0] === 24)!;
     assert.equal(operation[3], 3);
     assert.equal(operation[4], 1);
     m.deliverEvent({
@@ -146,7 +146,7 @@ test("GUI clipboard requires an open window and validates Unicode before borrowi
     assert.equal(w.writeClipboardText("https://example.invalid/Ж/🐈\n"), w);
     const first = m.calls.at(-1)!;
     w.writeClipboardText("");
-    assert.equal(first[0], 18);
+    assert.equal(first[0], 25);
     assert.equal(
         new TextDecoder().decode(new Uint8Array(first.buffer, 64, first[14])),
         "https://example.invalid/Ж/🐈\n",
@@ -176,7 +176,7 @@ test("GUI clipboard transfers whole logs and its own Unicode boundary without en
         assert.equal(w.writeClipboardText(text), w);
         assert.equal(m.calls.length, count + 1);
         const packet = m.calls.at(-1)!;
-        assert.equal(packet[0], 18);
+        assert.equal(packet[0], 25);
         assert.ok(packet.length >= 160);
         const bytes = new TextEncoder().encode(text);
         assert.equal(packet[14], bytes.length);
@@ -242,21 +242,21 @@ w.inspectSurface();globalThis.guiTextClipboardCheck(0);
 w.writeClipboardText('replacement Ж🐈');globalThis.guiTextClipboardCheck(1);
 function rejected(action){const before=globalThis.guiTextStat(64);let failed=false;try{action();}catch(e){failed=true;}if(!failed||globalThis.guiTextStat(64)!==before)throw Error('rejection replaced provider');globalThis.guiTextClipboardCheck(1);}
 for(const value of ['界'.repeat(1048577),'🐈'.repeat(524288)+'x','\\ud800','\\udc00','x'.repeat(5000)+'\\ud800','a\\0b',42,null])rejected(()=>w.writeClipboardText(value));
-const p=new Uint32Array(160),raw=new Uint8Array(p.buffer);p[0]=18;p[1]=w._session.slot;p[2]=w._session.generation;
+const p=new Uint32Array(160),raw=new Uint8Array(p.buffer);p[0]=25;p[1]=w._session.slot;p[2]=w._session.generation;
 let badCase=0;function bad(code=-2){badCase++;const count=globalThis.guiTextStat(64),result=globalThis.guiNative(p);if(result!==code||globalThis.guiTextStat(64)!==count)throw Error('native packet admitted '+badCase+' result '+result);globalThis.guiTextClipboardCheck(1);}
 p[14]=576;bad();p[14]=3145729;bad();p[14]=4294967295;bad();
 p[14]=1;raw[64]=65;raw[65]=66;bad();
 p[14]=3;raw[64]=65;raw[65]=0;raw[66]=66;raw[67]=0;bad();
 for(const bytes of [[255],[128],[192,128],[226,130],[237,160,128],[244,144,128,128],[240,159,144]]){p[14]=bytes.length;raw.set(bytes,64);raw[64+bytes.length]=0;bad();}
 p[14]=0;raw[64]=0;p[2]++;bad(-3);p[2]--;p[1]=32;bad(-3);p[1]=w._session.slot;
-const tiny=new Uint32Array(159);tiny[0]=18;tiny[1]=p[1];tiny[2]=p[2];rejected(()=>globalThis.guiNative(tiny));
+const tiny=new Uint32Array(159);tiny[0]=25;tiny[1]=p[1];tiny[2]=p[2];rejected(()=>globalThis.guiNative(tiny));
 const oldSlot=p[1],oldGeneration=p[2];w.close();w.open();p[1]=oldSlot;p[2]=oldGeneration;bad(-3);
 w.writeClipboardText('');globalThis.guiTextClipboardCheck(2);
 w.writeClipboardText('界'.repeat(1048576));globalThis.guiTextClipboardCheck(3);
 w.writeClipboardText('🐈'.repeat(524288));globalThis.guiTextClipboardCheck(4);
 w.writeClipboardText('界'.repeat(1048574)+'🐈');globalThis.guiTextClipboardCheck(5);
 // A legal buffer capacity cannot relax the UTF-16 ceiling in the native API.
-const over=new Uint32Array(262161);over[0]=18;over[1]=w._session.slot;over[2]=w._session.generation;over[14]=1048577;const overRaw=new Uint8Array(over.buffer);overRaw.fill(65,64,1048641);overRaw[1048641]=0;
+const over=new Uint32Array(262161);over[0]=25;over[1]=w._session.slot;over[2]=w._session.generation;over[14]=1048577;const overRaw=new Uint8Array(over.buffer);overRaw.fill(65,64,1048641);overRaw[1048641]=0;
 const writes=globalThis.guiTextStat(64);if(globalThis.guiNative(over)!==-2||globalThis.guiTextStat(64)!==writes)throw Error('native unit limit');globalThis.guiTextClipboardCheck(5);
 // Accepted raw storage is borrowed synchronously, then reusable immediately.
 p[1]=w._session.slot;p[2]=w._session.generation;const replacement=new TextEncoder().encode('replacement Ж🐈');p[14]=replacement.length;raw.set(replacement,64);raw[64+replacement.length]=0;if(globalThis.guiNative(p)!==0)throw Error('raw packet');raw.fill(88);globalThis.guiTextClipboardCheck(1);
@@ -333,7 +333,7 @@ globalThis.__nonaIoLoop=()=>{};
 const v=new Element('textview',{text:'🐈界'}),w=new Window().setRoot(v).open();
 globalThis.guiTextState(2,0,0,0);const before=v.properties,rev=state(v).revision;
 for(const operation of [()=>v.appendText('x',{trimStart:1}),()=>v.appendText('x',{trimStart:4}),()=>v.appendText('\\ud800'),()=>v.appendText('a\\0b')]){let failed=false;try{operation();}catch(e){failed=true;}if(!failed||v.properties!==before||state(v).revision!==rev)throw Error('atomic validation');}
-const p=new Uint32Array(49168);p[0]=17;p[1]=w._session.slot;p[2]=w._session.generation;p[9]=rev+1;p[10]=v.id;p[11]=state(v).epoch;
+const p=new Uint32Array(49168);p[0]=24;p[1]=w._session.slot;p[2]=w._session.generation;p[9]=rev+1;p[10]=v.id;p[11]=state(v).epoch;
 for(const trim of [1,4]){p[3]=trim;if(globalThis.guiNative(p)!==-2)throw Error('native trim rejection');}
 p[3]=0;p[4]=2;if(globalThis.guiNative(p)!==-2)throw Error('native follow validation');p[4]=0;
 p[14]=65535;const raw=new Uint8Array(p.buffer);raw.fill(65,64,64+65535);raw[64+65535]=0;
@@ -342,7 +342,7 @@ p[14]=196606;if(globalThis.guiNative(p)!==-2)throw Error('native payload ceiling
 p[14]=3;raw[64]=65;raw[65]=0;raw[66]=66;raw[67]=0;if(globalThis.guiNative(p)!==-2)throw Error('native NUL validation');
 p[14]=1;raw[64]=255;raw[65]=0;if(globalThis.guiNative(p)!==-2)throw Error('native Unicode validation');
 p[14]=0;raw[64]=0;p[9]=rev;if(globalThis.guiNative(p)!==-2)throw Error('native revision validation');
-const short=new Uint32Array(160);short[0]=16;short[1]=w._session.slot;short[2]=w._session.generation;short[10]=v.id;short[11]=state(v).epoch;
+const short=new Uint32Array(160);short[0]=23;short[1]=w._session.slot;short[2]=w._session.generation;short[10]=v.id;short[11]=state(v).epoch;
 short[11]++;if(globalThis.guiNative(short)>=0)throw Error('native epoch validation');
 v.appendText('界'.repeat(65532));if(v.properties.text.length!==65535||v.getSelection().text!=='🐈界')throw Error('capacity/supplementary');
 const sets=globalThis.guiTextStat(32);let failed=false;try{v.appendText('x');}catch(e){failed=true;}if(!failed||globalThis.guiTextStat(32)!==sets)throw Error('capacity rejection');

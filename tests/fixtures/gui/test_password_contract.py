@@ -1,0 +1,169 @@
+"""Display-free checks of the password probe's fail-closed evidence handling."""
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from password_contract import Evidence, SECRET, masked, scrub
+import password_entry_probe as probe
+
+
+class Contract(unittest.TestCase):
+    def test_raw_text_and_character_exports_fail_before_redaction(self):
+        evidence = Evidence()
+        evidence.text("range", SECRET)
+        evidence.text("one-character-range", SECRET[2])
+        evidence.character("character-codepoint", ord(SECRET[3]))
+        for stage in ["range:masked-or-empty", "one-character-range:masked-or-empty",
+                      "character-codepoint:masked-or-zero"]:
+            self.assertIn(stage, evidence.failures)
+        emitted = json.dumps(evidence.rows, ensure_ascii=False)
+        self.assertNotIn(SECRET, emitted)
+        self.assertNotIn(SECRET[2], emitted)
+
+    def test_masked_or_empty_text_is_allowed_but_arbitrary_text_is_not(self):
+        self.assertTrue(masked(""))
+        self.assertTrue(masked("••●*"))
+        self.assertFalse(masked(SECRET[:1]))
+        evidence = Evidence()
+        evidence.text("masked", "••••")
+        evidence.text("empty", "")
+        evidence.character("masked-character", ord("•"))
+        self.assertFalse(evidence.failures)
+
+    def test_metadata_events_and_diagnostics_detect_partial_plaintext(self):
+        for raw in [{"description": SECRET}, ["insert", 0, 3, SECRET[:3]],
+                    "warning: " + SECRET[1:5]]:
+            evidence = Evidence()
+            evidence.observe("untrusted", raw)
+            self.assertTrue(evidence.failures)
+            self.assertNotIn(SECRET[:3], json.dumps(evidence.rows, ensure_ascii=False))
+
+    def test_split_metadata_and_codepoints_are_checked_before_redaction(self):
+        for raw in [list(SECRET), [ord(char) for char in SECRET],
+                    {str(i): char for i, char in enumerate(SECRET)}]:
+            evidence = Evidence()
+            evidence.observe("split-metadata", raw)
+            self.assertTrue(evidence.failures)
+
+    def test_redaction_covers_dictionary_keys_and_numeric_characters(self):
+        result = json.dumps(scrub({SECRET: [SECRET[:1], ord(SECRET[0])]}), ensure_ascii=False)
+        self.assertNotIn(SECRET, result)
+        self.assertNotIn(str(ord(SECRET[0])), result)
+
+    def test_positive_control_compares_raw_response(self):
+        evidence = Evidence()
+        evidence.control("plaintext", "control", "control")
+        evidence.control("redacted-is-not-proof", "<redacted>", "control")
+        self.assertEqual(len(evidence.failures), 1)
+
+    def test_unexpected_errors_cannot_certify_a_denied_export(self):
+        evidence = Evidence()
+        evidence.denied("supported-refusal", "org.freedesktop.DBus.Error.NotSupported")
+        evidence.denied("broken-observer", "org.freedesktop.DBus.Error.NoReply")
+        evidence.denied("wrong-signature", "org.freedesktop.DBus.Error.InvalidArgs")
+        self.assertEqual(len(evidence.failures), 2)
+
+    def observer(self):
+        observer = probe.Observer.__new__(probe.Observer)
+        observer.evidence = Evidence()
+        observer.owner = ":1.2"
+        observer.secret_refs = {"/secret"}
+        observer.events = []
+        return observer
+
+    def test_actual_event_handler_checks_single_character_payloads(self):
+        observer = self.observer()
+        observer.event("insert", 0, 1, SECRET[2], {}, path="/secret",
+                       sender=observer.owner, member="TextChanged")
+        self.assertIn("secret-event-payload:masked-or-empty", observer.evidence.failures)
+        self.assertNotIn(SECRET[2], json.dumps(observer.evidence.rows, ensure_ascii=False))
+
+    def test_character_leak_is_detected_even_when_ranges_are_masked(self):
+        observer = self.observer()
+        ref = (observer.owner, "/secret")
+        queried = []
+        def call(ref, interface, method, *args):
+            queried.append((method, args))
+            if method == "GetAll": return dict(CharacterCount=2)
+            if method == "GetCharacterAtOffset": return ord(SECRET[args[0]])
+            if method == "GetNSelections": return 1
+            if method == "GetSelection": return (0, 2)
+            if method == "GetText": return "••"
+            return ("••", 0, 2)
+        observer.call = call
+        with patch.object(probe, "dbus", SimpleNamespace(DBusException=RuntimeError, UInt32=int), create=True):
+            observer.text({ref: dict(name="secret", protected=True,
+                                    interfaces=[probe.PREFIX + "Text"])}, "")
+        self.assertIn("/secret:GetCharacterAtOffset:masked-or-zero", observer.evidence.failures)
+        self.assertEqual([args for method, args in queried if method == "GetCharacterAtOffset"], [(0,), (1,)])
+        self.assertIn(("GetSelection", (0,)), queried)
+        self.assertIn(("GetText", (0, -1)), queried)
+
+    def test_native_query_timeout_fails_instead_of_becoming_a_refusal(self):
+        class BusError(Exception):
+            def get_dbus_name(self): return "org.freedesktop.DBus.Error.NoReply"
+        observer = self.observer()
+        def timeout(*args): raise BusError(SECRET)
+        observer.call = timeout
+        with patch.object(probe, "dbus", SimpleNamespace(DBusException=BusError), create=True):
+            observer.query((observer.owner, "/secret"), "Text", "GetText", 0, 1, text=True)
+        self.assertTrue(observer.evidence.failures)
+        self.assertNotIn(SECRET, json.dumps(observer.evidence.rows))
+
+    def test_partial_tree_cannot_be_a_complete_observation(self):
+        observer = self.observer()
+        ref = (observer.owner, "/root")
+        def call(ref, interface, method, *args):
+            return {"GetAll": dict(Name="secret", ChildCount=1), "GetInterfaces": [],
+                    "GetRole": 0, "GetAttributes": {}, "GetRelationSet": [], "GetChildren": []}[method]
+        observer.call = call
+        observer.tree(ref)
+        self.assertIn("complete-child-count", observer.evidence.failures)
+
+    def test_native_menu_uses_sensitive_state_and_checks_activation(self):
+        observer = self.observer()
+        calls = []
+        def call(ref, interface, method, *args):
+            calls.append(method)
+            return {"GetInterfaces": [probe.PREFIX + "Action"], "GetState": [1 << 24, 0],
+                    "GetName": "click", "DoAction": True}[method]
+        observer.call = call
+        with patch.object(probe, "Atspi", SimpleNamespace(StateType=SimpleNamespace(SENSITIVE=24)), create=True):
+            self.assertTrue(probe.activate_menu(observer, (observer.owner, "/menu")))
+        self.assertIn("DoAction", calls)
+        self.assertFalse(observer.evidence.failures)
+
+    def test_sensitive_menu_that_does_not_activate_cannot_pass(self):
+        observer = self.observer()
+        def call(ref, interface, method, *args):
+            return {"GetInterfaces": [probe.PREFIX + "Action"], "GetState": [1 << 24, 0],
+                    "GetName": "click", "DoAction": False}[method]
+        observer.call = call
+        with patch.object(probe, "Atspi", SimpleNamespace(StateType=SimpleNamespace(SENSITIVE=24)), create=True):
+            self.assertFalse(probe.activate_menu(observer, (observer.owner, "/menu")))
+        self.assertIn("sensitive-native-menu-action-activated", observer.evidence.failures)
+
+
+
+    def test_mapped_menu_is_observed_even_when_not_in_accessible_children(self):
+        observer = self.observer()
+        observer.tree = lambda root: {}
+        app = SimpleNamespace(
+            ask=lambda operation, name: [
+                {"label": "Copy", "sensitive": False},
+                {"label": SECRET, "sensitive": True},
+            ]
+        )
+        with patch.object(probe, "click_entry") as click, patch.object(
+                probe, "wait", lambda predicate, **kwargs: predicate()), patch.object(
+                probe, "Atspi", SimpleNamespace(), create=True):
+            native, accessible = probe.context_menu(app, observer, "/root", 123, "secret")
+        click.assert_called_once_with(app, 123, "secret", 3)
+        self.assertEqual(native[0], {"label": "Copy", "sensitive": False})
+        self.assertFalse(accessible)
+        self.assertIn("secret:native-context-menu", observer.evidence.failures)
+        self.assertNotIn(SECRET, json.dumps(observer.evidence.rows))
+
+if __name__ == "__main__":
+    unittest.main()

@@ -151,7 +151,7 @@ test("GUI workflows explicitly retain multiline checks alongside existing entry 
     assert.ok(desktop.includes('gc: ["off", "on"]'));
     assert.ok(desktop.includes("multiline_desktop.py launch"));
     assert.ok(desktop.includes("desktop.py launch"));
-    assert.ok(desktop.includes("[664, 700].find"));
+    assert.ok(desktop.includes("[700, 698, 697, 695, 664].find"));
     assert.ok(
         desktop.includes("['enhancement', 'complex', 'full-ci', 'gc-stress']"),
     );

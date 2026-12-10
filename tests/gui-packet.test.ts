@@ -309,7 +309,15 @@ function check(action,fresh=true){
  const previous=window._scenePacket,saved=hex(previous),scene=window._scene,metadata=JSON.stringify([...scene.textRecords]);
  action();const candidate=window._scenePacket,actual=decoded(candidate),bounds=JSON.stringify(root.bounds),epoch=state(input).epoch;
  if(fresh)window._render();
- if((fresh&&actual!==decoded(window._scenePacket))||bounds!==JSON.stringify(root.bounds)||epoch!==state(input).epoch||hex(previous)!==saved||JSON.stringify([...scene.textRecords])!==metadata)throw Error('packet parity');
+ if(fresh) {
+  const expected=decoded(window._scenePacket);
+  if(actual!==expected) {
+   const left=JSON.parse(actual),right=JSON.parse(expected);
+   let index=0;while(index<left.length&&index<right.length&&JSON.stringify(left[index])===JSON.stringify(right[index]))index++;
+   throw Error('packet render parity '+JSON.stringify({check:checks,width:window._width,height:window._height,index,actual:left[index],expected:right[index]}));
+  }
+ }
+ if(bounds!==JSON.stringify(root.bounds)||epoch!==state(input).epoch||hex(previous)!==saved||JSON.stringify([...scene.textRecords])!==metadata)throw Error('packet state parity '+checks);
  checks++;console.log('receipt',checks,hex(candidate));
 }
 function data(end){let chunk='';while(next<end)chunk+='service stdout '+next+++'\\n';callbacks.data(Buffer.from(chunk));}
@@ -421,7 +429,9 @@ check(()=>status.update({text:'auto\\n\\n🐈\\n',height:'auto',lineHeight:13.3}
 check(()=>{const row=root.children[1];row.setChildren(row.children.reverse());});
 check(()=>{acceptControlState(input,{code:5,text:'new 🐈'});window._width=333.3;window._render(true);});
 check(()=>log.update({scrollX:0.1,scrollY:7.3}));
+if(log.properties.scrollY!==7.3)throw Error('scroll offset after a shared resize '+log.properties.scrollY);
 check(()=>log.setChildren([new Element('text',{text:'replacement\\n\\n',height:33.3})]));
+if(log.properties.scrollY!==0)throw Error('shortened content did not clamp the scroll offset '+log.properties.scrollY);
 check(()=>{window._height=104.1;window._render(true);});
 check(()=>{window._scene={...window._scene,layoutPlan:null};window._width=600.5;window._render(true);});
 check(()=>{root.update({padding:0,align:'stretch',justify:'start'});root.setChildren([
@@ -445,8 +455,21 @@ check(()=>{window._width=301.125;window._height=220.25;window._render(true);});
                 ),
             );
             assert.equal(result.error, undefined);
-            assert.equal(result.status, 0, result.stderr + result.stdout);
-            assert.match(result.stdout, /complete 28 585 7.3 new 🐈 301.125/);
+            assert.equal(
+                result.status,
+                0,
+                result.stderr +
+                    result.stdout
+                        .split("\n")
+                        .filter((line) => !line.startsWith("receipt "))
+                        .join("\n"),
+            );
+            assert.match(
+                result.stdout
+                    .split("\n")
+                    .find((line) => line.startsWith("complete ")) || "",
+                /complete 28 585 0 new 🐈 301.125/,
+            );
             receipts.push(
                 result.stdout
                     .split("\n")

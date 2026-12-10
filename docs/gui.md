@@ -3,9 +3,18 @@
 `nona:gui` is an opt-in, experimental Linux x64 host module for #664. The
 module implements native GTK 4 windows, deferred events, retained
 elements, layout, styling, drawing, local assets, native controls, input and
-asynchronous folder selection. A Nona-owned service-console example and hosted
+asynchronous folder selection and safe modal confirmation. A Nona-owned service-console example and hosted
 desktop acceptance workflow are included. All eight native desktop scenarios
 and the separate instrumented replay passed before #664 was closed.
+
+`measureText(text, options = {})` measures Pango logical/ink bounds, first
+baseline and visual line count without opening a window. Text elements share
+its fonts, wrapping, ellipsis, text alignment and Unicode color spans; see the
+[text layout contract](gui-elements.md#text-measurement-and-layout). The
+[multilingual sample](../site/samples/gui-text.linux.mjs) demonstrates measured
+labels, wrapped values and highlights. Build it with
+`node dist/cli.js build site/samples/gui-text.linux.mjs --target linux-x64 -o work/gui-text`.
+New #696 geometry receipts are separate from the earlier #664 acceptance.
 
 ## Platform and dependencies
 
@@ -20,7 +29,7 @@ Install `libgtk-4-1`; the loader resolves `libgtk-4.so.1`,
 `libfontconfig.so.1` and their system dependencies. The rendering baseline is
 GTK 4.14, GLib/GObject/GIO 2.80, Cairo 1.18, Pango 1.52 and Fontconfig 2.15,
 using Ubuntu 24.04 distribution packages. These are supported library floors;
-the newest directly imported GTK API is `GtkFileDialog` (4.10), while imported
+the newest directly imported GTK APIs are `GtkFileDialog` and `GtkAlertDialog` (4.10), while imported
 GLib/GObject/GIO APIs predate 2.80. Older combinations are unvalidated and
 unsupported. The hosted check on stock Ubuntu 20.04 confirmed that the non-GUI
 binary starts and produces the expected output. The GUI executable exits at the
@@ -45,6 +54,105 @@ The compiler includes the GUI provider for explicit imports or literal
 alone excludes this provider so console programs do not acquire GTK dependencies.
 A computed lookup can use the GUI module after an explicit request links it.
 
+## Native password entry (#693)
+
+`new Element("password", properties)` creates a protected native
+`GtkPasswordEntry` with masked display, password input purpose and AT-SPI
+`PASSWORD_TEXT` semantics. It uses the same layout, focus, enabled state and
+deferred input/activation API as an ordinary entry:
+
+```js
+const password = new Element("password", {
+    accessibleName: "Database password",
+    text: "", // application-supplied initial value
+});
+password.on("input", (event) => {
+    usePassword(event.text); // committed application input
+});
+// password.properties.text reads the last application-delivered value.
+password.update({ text: "" }); // clear; no application input event
+password.dispose();
+```
+
+The documented application input boundary is `properties.text` and the `text`
+field of an `input` event. The application can initialize/update the value
+through `text`. Values are strings without NUL, limited to 1,024 Unicode
+characters, like an ordinary entry. Paste, Cyrillic, native input-method
+composition/commit/cancellation, selection, deletion, Tab/Shift+Tab focus and
+Enter activation use GTK. Selection positions and the visible mask count are
+in Unicode characters; the value and its length are not concealed from the
+application. Programmatic updates use the existing revision checks to reject
+older queued input. Disposal disconnects the native edit handlers, clears and
+releases the private buffer, and invalidates delivery to the disposed element.
+
+The native bridge owns a separate `GtkPasswordEntryBuffer` which is **never
+attached to a widget or accessible object**. It intercepts the editable
+delegate's insert/delete signals before GTK's default handler runs. Only masks
+enter the displayed buffer, including while accessibility text-change events
+are emitted. A nested mask write cannot reinsert masks into the private value.
+Native buffer limits bound paste without splitting UTF-8 characters. GTK's
+password buffer uses its secure-allocation implementation; this API makes no
+additional process-memory or paging guarantees.
+
+This separation addresses the GTK 4.14 source findings recorded during #693:
+[AT-SPI text queries](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspitext.c)
+and [accessible clipboard commands](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspieditabletext.c)
+can read the widget's actual editable text. In this control that text contains
+only masks. Keyboard/context-menu copy and cut remain subject to GTK's native
+password restrictions; AT-SPI copy/cut and selection queries may export masks
+or empty text, and a cut may delete the selected value. They cannot export its
+plaintext. Pasting reads a clipboard value explicitly supplied by another
+application. The peek icon and native reveal action are disabled, visibility
+is reasserted if changed, and undo is disabled. Native input purpose and
+accessibility remain enabled. Ordinary entries keep their plaintext behavior.
+
+An omitted `accessibleName` stays empty for a password control; it never falls
+back to its value, including on incremental scene updates. Applications must
+not copy a value into an accessible name, ordinary label, drawing, log or
+diagnostic. Values are available to application code and may remain in
+application-owned strings, previously read snapshots and managed memory.
+This is not protection against application code, process memory inspection,
+a compromised display session, screen/input capture, or the originating
+clipboard owner. It does not promise secure erasure of managed strings.
+
+The hosted `password-contract` job in
+[GUI desktop acceptance](../.github/workflows/gui-desktop.yml) builds the
+[actual Nona application](../tests/fixtures/gui/password-entry.mjs) with both
+compiler GC modes. No Python GTK application stands in for the control.
+The private stdin/stdout pipe carries only application API requests/replies;
+the independent [AT-SPI/XTest observer](../tests/fixtures/gui/password_entry_probe.py)
+checks native paste, IM commit/cancellation, focus/activation, updates, clearing,
+disposal and ordinary-entry regression. Test-only FFI getters inspect the live
+native widget's visibility, peek, purpose and undo properties without adding a
+production test hook. The complete accessible subtree, text queries, single
+characters, selections, raw text-change signals, clipboard/cut routes, PRIMARY
+and middle-button paste are checked before redaction. Ordinary entries provide
+positive controls for readable text, text-change events and clipboard export.
+
+The job retains the production ELF hash, GC mode, tested revision and exact
+Ubuntu/GTK/GLib/AT-SPI package versions. It runs on an isolated Ubuntu 24.04 X11
+display at 1×; the existing desktop matrix covers the ordinary GUI's other
+backends/scales. Password-specific Wayland/scale receipts are not claimed.
+Missing observations, timeouts, errors and plaintext exposure fail the job;
+there is no expected-leak exception. New hosted receipts must pass before
+claiming native desktop acceptance for this control. Local Windows validation
+can compile the ELF and check the emitted native callback logic, but cannot
+certify the installed GTK package's behavior.
+
+Debug stdout/stderr is captured privately, checked against dummy values and
+redacted before artifact emission. The
+[display-free evidence regressions](../tests/fixtures/gui/test_password_contract.py)
+check that plaintext fragments, individual characters, codepoints and observer
+errors cannot be scrubbed into a passing result. The fixture-only native input
+diagnostic records identity, ownership, generations, revisions, event codes and
+queue state. It reads no setter text and records no entry text, lengths or
+printable keyvals, for either entry kind. The
+[diagnostic emitter regressions](../tests/gui-input-trace.test.ts) and
+[linked diagnostic regressions](../tests/gui-service-trace.test.ts) enforce
+that restricted schema. The [managed API tests](../tests/gui-password.test.ts)
+and [native callback tests](../tests/gui-password-native.test.ts) cover the
+label boundary, Unicode edits, limits, recursive masks, clearing and cleanup.
+
 ## Window API
 
 ```js
@@ -53,33 +161,54 @@ const window = new Window({
     title: "Nona",
     width: 640,
     height: 480,
+    minWidth: 320,
+    minHeight: 240,
+    iconName: "applications-system",
     onEvent(event) {
         console.log(event.type);
     },
 });
 window.open(); // creates and presents; returns this
 window.resize(800, 600); // requests a logical size, compositor decides final size
+window.setTitle("Nona — settings");
+window.setMinimumSize(400, 280);
+window.setIconName("document-open"); // themed icon name; null restores GTK default
 // window.show();    // present an already open window
+// window.hide();    // unmap without closing; cancels scene pointer capture
 // window.close();   // silently destroy this session; may reopen
 // window.dispose(); // silently close and permanently reject open/updates
 ```
 
 Title is a string without NUL, at most 511 UTF-8 bytes. Width and height are
 integers 1..16384, in GTK logical pixels. Defaults are Nona / 640 / 480.
+`minWidth` and `minHeight` use the same integer range and default to 1.
+`setTitle`, `setMinimumSize` and `setIconName` return the window, work before
+opening and while open, and reject disposed windows. Read their retained values
+with `title`, `minWidth`, `minHeight` and `iconName`. Validation and native failures
+leave the previous metadata intact. Successful metadata updates survive native
+close/reopen, including a failed creation followed by a retry. Minimum dimensions
+are [GTK widget size requests](https://docs.gtk.org/gtk4/method.Widget.set_size_request.html): content requirements may impose larger minimums,
+and the window manager/compositor controls allocation and placement.
 `onEvent` is an optional function. Invalid options throw before native work.
 `isOpen` reflects the managed session. Up to 32 simultaneous windows are
 supported, each independently owned. Opening an open/disposed instance throws.
-`show()` and `resize()` require an open instance. `close()` and `dispose()`
+`show()`, `hide()` and `resize()` require an open instance. Hiding keeps the
+session, tree and event-loop reference; `isOpen` stays true. `show()` presents
+the same session again. Hiding/unmap synchronously clears pointer capture and
+hover without synthesizing a release. `close()` and `dispose()`
 are idempotent. A failed creation disconnects handlers and destroys the
 partial window before releasing its slot; another open may be attempted.
 
-Events are `{type: "resize", width, height}`, `{type: "scale", scaleFactor}`
+Events are `{type: "resize", width, height}`, `{type: "scale", scaleFactor}`,
+`{type: "activation", active}`
 and `{type: "close"}`. Resize/scale report observations after GLib dispatch;
 their first positive observation is also delivered. Changes coalesce to the
 latest observed value. A request is not evidence that the compositor applied
 it. Retained layout keeps the last observed dimensions until a resize event
 arrives, including element updates after an ignored request. Before the first
-observation it uses the constructor dimensions. Close-request records a terminal
+observation it uses the last successfully requested dimensions, also reused on
+reopen. `resize()` saves its successful request without changing current layout;
+minimum-size updates likewise wait for observed allocations. Close-request records a terminal
 event and inhibits GTK default closing;
 the poller destroys the window before delivering `close`. It detaches the
 session before user code, allowing reopen from a listener. Explicit close or
@@ -110,6 +239,13 @@ IDs are stable; elements belong to their first window until disposal, including
 while detached. Closing retains the tree; window disposal releases all owned
 elements. See [native controls and input](gui-elements.md#native-controls-and-input)
 for editing, focus, accessibility and native propagation policies.
+Scene elements can opt into [pointer routing and drag capture](gui-elements.md#scene-pointer-routing-and-capture)
+with `pointerEvents: true` and `dragCapture: true`. Routing/capture decisions
+run synchronously during native dispatch, before deferred JavaScript listeners.
+Native composite buttons provide image-and-label activation and ordinary GTK
+focus traversal. Passive text and supported scene roles, names and selection
+metadata are exposed through AT-SPI; see the
+[scene accessibility contract](gui-elements.md#scene-accessibility).
 
 The [retained API reference](gui-elements.md) specifies typed properties,
 layout and clipping rules, scale conversion, drawing commands, native storage,
@@ -118,6 +254,84 @@ checked by [gui-elements.test.ts](../tests/gui-elements.test.ts) with
 [local fixtures](../tests/fixtures/gui/README.md). GTK draw callbacks only
 replay native-owned recordings, with no JS, asset decoding or widget mutation,
 following [GTK's drawing restrictions](https://docs.gtk.org/gtk4/method.DrawingArea.set_draw_func.html).
+
+## Asynchronous modal confirmation
+
+```js
+const result = await window.confirm({
+    message: "Delete the synthetic item?", // optional, default "Confirm action?"
+    detail: "This action cannot be undone.", // optional, default empty
+});
+if (result === "accept") deleteSyntheticItem();
+// window.cancelConfirmation(); // request cancellation; returns this
+```
+
+Requires an open window. Message and detail are strings without NUL, each at
+most 511 UTF-8 bytes. Invalid arguments throw; startup failures reject. The
+Promise resolves to exactly `"accept"` or `"cancel"`. Only explicitly choosing
+Accept returns `"accept"`; Escape, default Enter, dialog dismissal, cancellation,
+owner close/disposal and asynchronous GTK errors return `"cancel"`. The fixed
+buttons are Cancel (index 0) and Accept (index 1). Both GTK default and dismissal
+indices are Cancel. Applications must compare the result explicitly: both
+strings are truthy. See the [runnable sample](../site/samples/gui-confirmation.linux.mjs).
+
+The runtime uses [GtkAlertDialog.choose](https://docs.gtk.org/gtk4/method.AlertDialog.choose.html)
+and its asynchronous finish callback with a cancellable and an explicit modal
+parent. GTK confines native focus to the alert. Owner capture controllers block
+keyboard/pointer propagation before target/default handlers, and native callbacks
+drop owner control/shortcut signals. Managed delivery additionally rejects owner
+input copied before or during the confirmation, including remaining events in a
+poll batch after the confirmation completes. Programmatic `Element.focus()` is
+rejected while confirmation is pending. Timers, Promises and I/O continue through
+the ordinary poller; no nested main loop or blocking dialog call runs.
+
+One confirmation per owner may be pending. A second confirmation rejects; folder
+selection rejects during confirmation. Confirmation also rejects while any folder
+request for the same session remains outstanding, even after requesting its
+cancellation. Arbitration lasts until completion is consumed, so another chooser
+cannot steal modality. Existing overlapping folder requests and their 32-request
+capacity are preserved. Confirmation has a separate pool of 32 native records.
+All Nona windows use GTK's [default window group](https://docs.gtk.org/gtk4/class.WindowGroup.html),
+so native modality is application-wide: the alert also blocks user interaction
+with peer Nona windows. Request/cancellation ownership remains per window;
+timers, Promise jobs and I/O continue across windows. Stubbed native probes of
+independent owner bookkeeping do not establish physical peer interaction.
+
+Before showing the alert, the runtime queries the actual GTK focused widget,
+including an entry's internal child, and captures its control ID and attachment
+epoch. On completion it restores that control only if it remains attached,
+enabled, mapped and live in the same owner session. If detached, disposed,
+disabled, or removed and reattached, the deterministic fallback clears owner
+focus (`gtk_window_set_focus(NULL)`); it never selects another action implicitly.
+Ordinary subsequent Tab traversal follows GTK. Closed/disposed owners receive no
+focus restoration, and an old completion cannot change a reopened session's focus.
+
+The managed request map roots resolvers until completion delivery; native records,
+dialog and cancellable remain unrecycled until GTK finishes and the result is
+taken. Cancellation, close/disposal and reopen never synthesize early completion.
+Late results are consumed once and resolve cancelled/old sessions to `"cancel"`.
+Pending completion keeps both poller reference counts positive after owner close.
+These guarantees are established by `gui-dialogs.ts`, `gui-input.ts` and managed
+delivery in `gui.js`; callers rely on them when guarding destructive actions.
+The [managed/native regressions](../tests/gui-controls.test.ts) cover lifetime,
+arbitration, copied batches, focus identity and safe results in both GC modes.
+
+This API has the same Ubuntu 24.04/GTK 4.14 baseline on X11 and Wayland; there is
+no host-tool fallback. Compositor placement, decoration and focus presentation
+can differ. The [hosted fixtures](../tests/fixtures/gui/confirmation.py) exercise
+real Enter/Escape, Tab confinement, repeated owner pointer/hotkey input, explicit
+acceptance exactly once, invoker removal/disposal/reattachment and application-driven
+owner close while the alert is pending. The driver signals stdin EOF after
+observing the alert, trapped focus, repeated input and event-loop progress; the
+application calls `Window.close()` and records its cancellation result.
+GTK 4.14 [filters compositor delete events while a modal grab belongs to another window](https://github.com/GNOME/gtk/blob/4.14.5/gtk/gtkmain.c#L1543-L1551),
+so an owner decoration/WM/compositor close can be suppressed before Nona receives
+a close event. Dismiss the dialog before requesting compositor close, or use
+application-driven `Window.close()`/`dispose()` to cancel it while pending. This
+also applies to file and folder choosers; Nona cannot promise a cancellation
+result for a compositor close that GTK never delivers.
+Their X11/Wayland receipts at scales 1/2 in both GC modes remain pending hosted execution;
+CPU probes do not establish window-system behavior.
 
 ## Asynchronous folder selection
 
@@ -136,6 +350,8 @@ an absolute local path, or `null` for dismissal, explicit cancellation or parent
 close/disposal. Backend failures and nonlocal selections reject. The chooser is
 modal to its parent; it does not run a nested main loop. Up to 32 requests may
 be outstanding across all windows.
+Requests made during a pending file/confirmation dialog reject; see
+[dialog arbitration](#asynchronous-modal-confirmation).
 
 Each request keeps its native dialog, cancellable and managed resolver rooted
 until GTK finishes, even after cancellation or destruction of its parent.
@@ -145,7 +361,155 @@ once and releases its native objects/path/error; an old session cannot deliver
 a selected path into a reopened window. Closing the last window therefore waits
 for cancelled chooser completion as well as other referenced work.
 
+## Asynchronous filtered file selection
+
+```js
+const path = await window.chooseFile({
+    title: "Choose media or model", // optional, <=511 UTF-8 bytes without NUL
+    initialFolder: "/home/me", // optional absolute local folder, <=4095 bytes
+    filters: [
+        {
+            name: "Images",
+            patterns: ["*.png", "*.jpg"],
+            mimeTypes: ["image/png"],
+        },
+        { name: "Models", patterns: ["*.gguf", "*.onnx"] },
+    ],
+});
+if (path !== null) console.log(path);
+// window.cancelFile(); // request cancellation of this window's file chooser
+```
+
+`chooseFile()` requires an open window and returns one absolute local path, at
+most 4095 UTF-8 bytes, or `null` for dismissal, Escape, `cancelFile()` or owner
+close/disposal. Backend errors, nonlocal selections, non-UTF-8 filenames and paths
+exceeding that bound reject the Promise. A portal document exposed as an absolute local path
+can be returned; Nona does not convert remote URIs into paths or download files.
+An absent `filters` or an empty array leaves the chooser unfiltered. Each of at
+most eight filters needs a nonempty `name` and one to eight combined `patterns`
+and `mimeTypes` rules. These arrays are optional individually. Each name/rule
+is at most 127 UTF-8 bytes without control characters. Patterns are GTK basename
+globs (for example `*.png`, `model-?.gguf`, `*`), without path separators.
+MIME rules use `type/subtype` or `type/*` (for example `image/png`, `audio/*`).
+Rules within a filter are alternatives; the first filter is selected initially
+and the host chooser offers switching. Invalid options throw before starting
+native work. Filters guide browsing; validate file contents before consuming
+them, since host choosers can permit explicitly entered nonmatching names and
+MIME classification depends on the host's content database.
+
+Only one file/confirmation dialog may own a window at a time; file requests
+reject while any owner dialog, including an outstanding folder choice, remains
+pending. Folder requests reject while a file/confirmation dialog owns the window.
+`cancelFile`, `cancelFolder` and `cancelConfirmation` affect only their own kind.
+Cancellation does not interrupt another window. File dialogs suppress owner
+input and hotkeys, retire already queued owner input, and use the same live
+identity/attachment-epoch focus restoration and clear-focus fallback as
+[confirmation](#asynchronous-modal-confirmation). Timers, Promise jobs and I/O
+continue during selection. Cancellation remains effective after native extraction
+but before managed delivery. Owner destruction or a stale session always resolves
+to `null`; it cannot deliver a path or restore focus into a reopened window.
+
+The bridge uses GTK 4.10+ `GtkFileDialog.open/open_finish` on the supported Ubuntu
+24.04 x64 / GTK 4.14 baseline, on X11 or Wayland. It supplies a `GListStore` of
+`GtkFileFilter` objects, following GTK's
+[list-model filter contract](https://docs.gtk.org/gtk4/method.FileDialog.set_filters.html).
+GTK may delegate to an installed desktop portal/host chooser; without an available
+portal it uses its GTK host chooser. Appearance, filter presentation, MIME support,
+placement and activation depend on that backend and compositor. GTK may fall back
+to its host chooser when a portal request fails; errors reported by GTK's finish
+operation reject the Promise. Nona has no shell/Zenity fallback, save dialog,
+multiple-file selection or Windows/macOS GUI backend. Ubuntu 20.04's stock GTK
+cannot provide this API.
+
+`gui.js` validates and bounds the request; `gui-file-filters.ts` rechecks packet
+and rule bounds before GTK work. `gui-dialogs.ts` copies the borrowed request into
+native storage, owns every filter through its list-model reference, and retains
+the model, dialog, cancellable, packet and extracted path until completion is
+taken. No managed pointer escapes to GTK. Cancelled requests keep the poller
+referenced and their native records unrecycled until the callback and take finish.
+These guarantees support asynchronous launcher code; the
+[managed/native tests](../tests/gui-file-choice.test.ts) cover invalid options and
+packets, Unicode, kind-scoped cancellation, errors, focus and stale completions.
+
+The independent [file chooser desktop scenarios](../tests/fixtures/gui/file_choice.py)
+observe matching/nonmatching files, pattern/MIME switching, Unicode selection,
+Escape/API cancellation, application-driven owner close/disposal/reopen, detached invokers and timer/
+Promise/I/O progress. Required hosted `gui-desktop` rows cover X11/Wayland, scales
+1/2 and compiler GC off/on. The pending-owner-close driver first observes the native
+chooser and event-loop progress, then signals stdin EOF for the application's
+`Window.close()`; its receipt requires the application close before null completion.
+GTK host chooser modality uses the same default window group and compositor-close
+suppression described for [confirmation](#asynchronous-modal-confirmation);
+portal behavior depends on the host. Each receipt binds the binary hash and compiler mode
+to the tested commit, requires the requested GC row and records the actual GDK
+backend and scale. These fixtures pin the GTK host chooser with
+`GDK_DEBUG=no-portals`; the older `GTK_USE_PORTAL`/`GIO_USE_PORTALS` switches alone
+do not pin `GtkFileDialog` on GTK 4.14. They do not establish every portal
+implementation's behavior. Hosted receipts and full validation must pass on the final revision
+before acceptance; local CPU probes alone do not establish desktop behavior.
+
+The [media sample](../site/samples/gui-media.linux.mjs) and
+[model sample](../site/samples/gui-model.linux.mjs) need no assets:
+
+```sh
+node dist/cli.js build site/samples/gui-media.linux.mjs --target linux-x64 -o work/gui-media
+node dist/cli.js build site/samples/gui-model.linux.mjs --target linux-x64 -o work/gui-model
+./work/gui-media
+./work/gui-model
+```
+
 ## Acceptance application
+
+### Metadata and top-level activity
+
+[`gui-metadata.linux.mjs`](../site/samples/gui-metadata.linux.mjs) is a standalone
+metadata example requiring no assets:
+
+```sh
+mkdir -p work
+node dist/cli.js build site/samples/gui-metadata.linux.mjs --target linux-x64 -o work/gui-metadata
+./work/gui-metadata
+```
+
+`iconName` and `setIconName(name)` implement GTK's
+[named themed icon contract](https://docs.gtk.org/gtk4/method.Window.set_icon_name.html),
+not an image-file loader. Names are nonempty strings without NUL or path
+separators, at most 511 UTF-8 bytes; `null` clears the window override. Install
+custom icons into the desktop's icon theme search path (for example a matching
+name under `~/.local/share/icons/hicolor/`), and install a `.desktop` entry with
+its `Icon=` field for launcher/task-switcher identity. These are deployment steps,
+not files written by Nona. Choosing a themed icon does not establish application
+identity or install desktop integration. This bridge uses standalone `GtkWindow`,
+without a public `GtkApplication`/application-ID API; matching Wayland app IDs and
+desktop-file IDs is not currently configurable. X11 window decorations may use
+the themed icon; Wayland shells commonly use installed desktop application
+identity instead. GTK explicitly allows platforms to ignore the window icon.
+A successful setter confirms the GTK request, not visible icon pixels.
+
+`isActive` starts false and resets on close/reopen. After ordinary GLib dispatch,
+the bridge samples
+[`GtkWindow.is-active`](https://docs.gtk.org/gtk4/property.Window.is-active.html)
+and defers changed activity to `onEvent`, setting `isActive` before the callback.
+The first observed active state is reported; inactive windows do not emit an
+initial false notification. Observations coalesce between polls, and transient
+changes entirely between samples are not reported. No application callback runs
+inside GTK signals or the service-only pump. Slot/generation and managed session
+checks discard stale observations after close/reopen or disposal. Activity is a
+top-level property: Tab/click movement between controls still emits their element
+`focus`/`blur` events without an activation event. Returning from another
+application can refresh access in an `activation` handler. `show()` requests
+presentation; compositor focus-stealing policy can deny activation, particularly
+on Wayland. Activity notifications describe observations, not a focus guarantee.
+
+The hosted **window-metadata** job runs separate `window-focus.mjs` and
+`window-activation.mjs` fixtures under private X11/Openbox and Wayland/Weston
+displays in both GC modes. The latter switches the compositor seat to a separate
+GTK Python application and back. Receipts require both activity edges, distinguish
+control focus from activity, and compare updated titles and minimum allocations
+with native window-system observations. CPU ABI probes do not establish compositor
+behavior. These new acceptance rows require a hosted run on the shipping commit.
+
+### Service console
 
 Install the runtime packages on **Ubuntu 24.04 Desktop x86-64**:
 
@@ -173,7 +537,9 @@ local PNG image, custom drawing and a separate settings page with a native toggl
 and system folder chooser. Tab/Shift+Tab traverse controls; Enter/Space activate
 native buttons. Ctrl+S switches pages, Ctrl+L changes the log scroll offset and
 Ctrl+R requests an 820×700 content size. The Scroll log button also changes the
-offset; automatic scrollbars/wheel scrolling are not implemented. GTK owns text
+offset. Scroll containers also accept wheel/touchpad input, draggable overlay
+scrollbars and focused keyboard scrolling, with content clamping and viewport
+notifications; see [scrolling and focus](gui-elements.md#scrolling-input-and-focus). GTK owns text
 entry, IM composition, focus and accessible roles/names.
 
 Closing the native window deliberately reopens the retained tree after 100 ms.
@@ -228,7 +594,7 @@ decoration extents; retained `Element.bounds` uses content coordinates. Device
 fixture conversion multiplies logical bounds by the measured integer scale.
 
 `window.inspectControl(element)` requires an open window and an attached native
-button, entry or toggle. It returns copied `id`, `epoch`, `border`, `viewport`
+button, entry, textview, password or toggle. It returns copied `id`, `epoch`, `border`, `viewport`
 and `contentOrigin` fields. Both rectangles have `{x, y, width, height}` in the
 real `GtkWindow`'s logical coordinate system. Native command 13 validates the
 window slot/session and element ID/epoch, requires mapped widgets in that root,
@@ -268,15 +634,48 @@ canvas floats remain raw observations and independently corroborate device edges
 they need not have identical bits. See the
 [native extent evidence and raster contract](../tests/fixtures/gui/x11-extent-7a539ba7.md).
 
-## Private bridge protocol, version 4
+<a id="private-bridge-protocol-version-4"></a>
+
+<a id="private-bridge-protocol-version-5"></a>
+
+## Private bridge protocol, version 6
+
+Scene records use **13** for textviews, **14** for password fields, **15** for
+pointer regions, **16** for dropdowns and **17** for lists. These numbers belong
+to scene records. The dropdown and list records retain the existing
+control geometry, ID/epoch, enabled flag and state revision. Numeric argument 6
+is the one-based selected ordinal; zero means no selection. The string offset
+at byte 124 addresses an owned-by-packet UTF-8 item payload: repeated
+`id U+001F label U+001E`, terminated by NUL; offset zero is an empty list.
+Native validation proves UTF-8, unique nonempty IDs, 255-byte IDs, 1024-byte labels,
+at most 256 items, valid separators and a selected ordinal within the item count
+before native mutation. General packet/offset/termination and scene bounds also
+apply. No packet address survives the call. Native staging copies strings and
+owns references to persistent option rows; GTK sorting does not unparent
+surviving rows, including inside an open dropdown. Rollback releases pending
+snapshots without changing the committed rows; removal/close/disposal disconnect
+signals and release both pending and committed snapshots.
+
+Input event code **25** carries the accepted one-based ordinal in word 12 and the
+captured state revision in word 9, alongside the normal control ID/epoch and
+window slot/generation. Zero denotes no selection. The managed wrapper resolves
+the ordinal to `selectedId` only after all lifetime/revision checks, updates
+properties without requiring a subscription, then delivers an immutable deferred
+`change`. Stale ordinals are discarded, programmatic changes emit no synthetic
+event, and popup provisional navigation/cancellation emits no change. See
+[selection semantics and limits](gui-elements.md#dropdown-and-visible-list-selection).
+Selection scenes currently fall back to full serialization for every rendering
+route so cached/reflow/scroll packets cannot retain old items or revisions.
 
 The module captures/removes `__nonaGui`. Its single argument is a Uint32Array
 with at least 160 elements over a fixed, nonshared, attached ArrayBuffer,
 borrowed only for a synchronous call. A view with a nonzero byte offset is
 valid; the bridge borrows that view's bytes. Other element types, undersized,
 detached, shared and resizable backing stores throw before GTK is touched.
-Window commands supply 49,168 words (196,672 bytes) to fit complete multiline input;
-scene commands supply a larger packet. Service-only calls still use 160 words. Words:
+The wrapper expands its window-command buffer to 49,168 words (196,672 bytes)
+before attaching a textview, so complete
+multiline input fits. Scene commands supply a larger packet. Service-only calls
+still use 160 words. Words:
 0 operation; 1 slot (0..31); 2 generation; 3 width; 4 height; 5 timeout ms;
 6 event type; 7 observed width; 8 observed height; 9 observed integer scale.
 Bytes 64..575 hold a NUL-terminated UTF-8 title (512 bytes). Operations are
@@ -284,7 +683,23 @@ Bytes 64..575 hold a NUL-terminated UTF-8 title (512 bytes). Operations are
 7 focus control, 8 choose folder, 9 cancel request, 10 replace shortcuts,
 11 inspect the mapped native surface, 12 service the native context only,
 13 inspect a control's native window allocation, 14 take an already-buffered event,
-15 inspect the same allocation plus semantic canvas coordinates.
+15 inspect the same allocation plus semantic canvas coordinates,
+16 set title, 17 set minimum logical dimensions, 18 set themed icon name,
+19 confirm, 20 cancel confirmation request, 21 choose file, 22 cancel file request,
+23 snapshot multiline text and selection, 24 append and trim multiline text,
+25 write to the system clipboard, 26 hide the window, and 27 measure text without
+an open window. These operation numbers are separate from scene and event kinds.
+Create requires at least 288 words (1152 bytes), reads minimum width/height at
+words 10/11, and a second 512-byte NUL-terminated string at bytes 640..1151 for
+the icon name (empty means GTK's null/default). Title and icon updates use bytes
+64..575; minimum updates use words 3/4. Create and dimension updates validate
+1..16384 limits before GTK; all metadata mutations validate slot/generation.
+GTK copies string arguments during the call; no borrowed pointer survives it.
+Activity event code 26 writes the observed boolean in word 12. The native
+sampler keeps one image-owned activity word per slot, resets it on destruction
+and reports changes through the normal dirty-record path after resize/scale.
+It installs no additional native callbacks. Close dominates pending activity;
+buffered takes and the service pump never resample top-level activity.
 Operation 12 never takes a queued event, samples/removes a window, requests
 sleep or invokes a managed callback. Its caller must retain the ordinary
 poll/take/run path for event delivery and resource cleanup.
@@ -341,25 +756,52 @@ typed-array view and borrow its actual byte offset. Geometry remains Linux x64
 only; other targets retain the GUI import rejection.
 
 Scene words 10/11 are record count and exact packet byte length (max 8 MiB).
+Scene word 15 is the managed count of committed scroll viewports (0..4096).
+Native validation checks its bound before graphics work; successful scene
+replacement publishes it to the window's synthetic input record and makes the
+canvas focusable while nonzero. Recording-only edits preserve this count and
+native control identity. Focus command 7 with ID zero selects that canvas;
+positive IDs retain the native-control ID/epoch lookup.
 At byte 640 are up to 16384 128-byte records: u32 opcode at 0, primary string
 offset at 4, fourteen f64 slots at 8..119, family/font offsets at 120/124.
 Integers and floats are little-endian, matching the supported x64 backend;
 the JS encoder bulk-copies numeric arguments into the aligned record area.
 UTF-8 NUL-terminated strings follow all records; zero offset means empty.
 Opcodes are save, restore, rounded clip, rounded fill, rounded stroke, text,
-PNG, line, circle (1..9), button, entry, checkbox (10..12), textview (13). Control scalar slots
-are ID, element generation, x/y/width/height, checked, enabled, state revision,
+PNG, line, circle (1..9), button, entry, checkbox (10..12), textview (13),
+password (14), and pointer region (15). Control scalar slots are ID, element generation,
+x/y/width/height, checked, enabled, state revision,
 clip x/y/width/height. Scalar 13 contains textview flags (bit 0 editable, bit 1
-wrap); other controls write zero. Strings are text and accessible label; font is unused.
+wrap); other controls write zero. Strings are text and accessible label. A
+button with an image stores its resolved asset path in the font offset.
+Pointer-region records carry ID, generation, clipped x/y/width/height,
+and a boolean for drag capture.
 The full writer, retained subtree writer and geometry reflow all serialize the
 same opcode/flags. Native validation checks textview flags and the 65,535-unit
-text limit before staging. Opcode 13 is a scene record, independent of bridge
-operation 13 (control inspection). This extends private version 4 within the
-same compiled image; packets are not a cross-version public interface.
+text limit before staging. The bridge uses a separate operation numbering for
+control inspection and event polling. These private records belong to the same
+compiled image.
+The native password setter borrows text only for its private buffer. The
+displayed GTK editable receives masks and the accessible label defaults to
+empty. Password and textview control records share per-kind storage, and their
+signal handlers and cleanup select that storage by record kind.
 Native validation bounds counts/offsets, requires
 terminated strings, finite scalar slots within 2^30 and a balanced save stack
 of at most 65 before allocating graphics resources. Native records hold only
 GTK/Cairo handles; no managed pointers survive the synchronous call.
+
+Scene header words 13/14 optionally describe an accessibility trailer: a byte
+offset and count (at most 4096). Zero count requires zero offset. The table
+follows the complete retained draw packet and contains 64-byte little-endian
+records: u32 GTK role, u32 parent (zero for root, otherwise a preceding peer's
+one-based index), u32 text/name offsets at 8/12, i32 selected at 16 (-1, 0, 1),
+reserved bytes through 31, then f64 relative x/y/width/height at 32/40/48/56.
+Terminated UTF-8 strings follow the table. Role/state/parent combinations,
+finite geometry and string bounds are checked again before any peer creation.
+This submission-only trailer never changes retained drawing indices or string
+offsets. Header word 12's repaint-only mode retains native controls while still
+reconciling the accessibility candidate. GTK owns all peer strings after the
+synchronous call; no borrowed packet address is retained.
 
 Each native slot contains a GTK pointer, signal ID, generation, pending close
 bit, observed dimensions/scale and coalesced dirty bits. There is no unbounded
@@ -373,7 +815,12 @@ so nested signals cannot revive a session. Slots are reused only after cleanup.
 
 Input uses a separate 256-record process-wide FIFO. Each window's 256 control
 slots support 128 live plus 128 staged widgets; a separate native record owns
-its shortcut controller. Native handlers copy scalar
+its shortcut, scrolling and modal-capture controllers. That synthetic record
+uses bytes 256/264 for the modal controller/signal, independently of scrolling's
+controller at 96 and signal IDs at 176/184/192, and shortcut repeat state at 216.
+Control records remain 320 bytes and window records remain 128 bytes; per-kind
+control storage for textviews, passwords and choices is accessed only by kind.
+Native handlers copy scalar
 event data and own UTF-8 entry/text-buffer snapshots before returning; they never
 retain a GTK text pointer or a managed address. A record carries the window
 generation, element ID/generation and state revision. Poll copies text into the
@@ -414,15 +861,15 @@ selection, incremental/replacement semantics and the composition-aware Ctrl+Ente
 The [multiline desktop fixture](#multiline-desktop-acceptance-692) validates these
 guarantees against the production-compiled public sample and a separate GTK peer.
 
-Bridge commands 16/17/18 are synchronous native selection snapshot, incremental
-append/trim and clipboard write. Commands 16/17 resolve live textviews using the
+Bridge commands 23/24/25 are synchronous native selection snapshot, incremental
+append/trim and clipboard write. Commands 23/24 resolve live textviews using the
 window session and words 10/11 (element ID/attachment epoch). Snapshot returns
 UTF-16 anchor/caret in words 7/8 and full owned buffer text at byte 64, with its
 byte count in word 14. The wrapper derives the sorted range and selected text
 from that same read. Append uses words 3/4 for trim units/follow flag, word 9 for
 the next revision, and word 14/byte 64 for explicit UTF-8 length/text. Clipboard
 uses a separately sized transfer packet and validates the open window session.
-Command 18 requires at least 160 `Uint32` words, with the existing 64-byte header,
+Command 25 requires at least 160 `Uint32` words, with the existing 64-byte header,
 explicit byte length in word 14 and room for the entire UTF-8 payload plus NUL.
 Its independent limits are 1,048,576 UTF-16 units and 3,145,728 payload bytes
 excluding the terminator. Native validation checks the actual borrowed packet
@@ -455,11 +902,45 @@ separate.
 Folder command 8 places request ID in word 15, title at byte 64, initial path
 at byte 640 (4096 bytes). Completion code 20 reports request ID in word 15,
 error status in word 12, UTF-8 byte count in word 14 and local path at byte 64.
+Confirmation command 19 requires at least 1152 bytes: word 15 is the positive
+request ID, message is at bytes 64..575 and detail at 640..1151, each NUL-terminated.
+Command 20 cancels by request ID without requiring a live owner. Completion code
+27 reports request ID in word 15 and explicit accept=1/cancel=0 in word 12, with
+zero text length. Native status -7 means conflicting owner dialog. The focused
+`gui-dialogs.ts` module owns all three dialog pools; folder packet/results are unchanged.
+File command 21 and cancellation command 22 use a separate request pool with
+the same 128-byte chooser record, including owned filter and packet fields at
+96/104. File completion code 28 has the same request/status/path fields as folder
+completion. Confirmation completion 27 and activity event 26 therefore cannot
+collide with scrolling (15..19), synthetic viewport notifications (21), scene
+pointers (22..24), or choice changes (25). While confirmation owns an owner,
+both native capture and managed batch filtering suppress all its control, scene
+pointer, scrolling, shortcut and choice input, including input copied in the
+same batch as the completion.
+Modal focus restoration reuses the dropdown/list focus helper, preserving the
+committed selection without producing a synthetic choice change.
 Control events use words 10/11 for ID/generation, 12/13 for value/modifiers,
 9 for revision and 14 for UTF-8 length; pointer x/y are float32 at bytes 28/32.
 Codes 4..11 are activate/input/change/focus/blur/keydown/keyup/pointerdown;
-12 is a consumed shortcut, 13 pointerup, 14 overflow. Shortcut command 10
+12 is a consumed shortcut, 13 pointerup, 14 overflow. Codes 22, 23 and 24
+are pointermove, pointerenter and pointerleave. Bridge command 26 hides
+the native window while preserving its session. Shortcut command 10
 holds count in word 10 and up to 32 `(id,keyval,modifiers)` triples at byte 64.
+
+Scrolling uses the same bounded FIFO and window generation checks: code 15 is
+wheel/touchpad input; 16/17/18 are drag begin/update/end; 19 is a canvas-focused
+scrolling key. Code 15 copies float64 dx/dy at bytes 64/72 and the GDK scroll unit
+in word 12 (wheel=0, surface=1); word 13 holds modifiers. Its float32 x/y at
+28/32 are relative to the actual canvas, converted from surface coordinates using
+`gtk_native_get_surface_transform` and `gtk_widget_compute_bounds`. Drag begin
+converts window-local GTK coordinates to canvas-local; updates/end carry logical
+offsets relative to the initial press. Drag callbacks ignore sequences starting
+on native controls and do not claim their GTK gestures. Code 19 carries keyval in
+word 12 and is consumed only with canvas focus, after shortcut matching. Native
+callbacks hold no element pointer: the managed wrapper resolves the latest
+committed hit/scroll owner at delivery. Overflow cancels managed drag ownership;
+closing disconnects all controller signals and purges queued records before slot
+reuse. See [scrolling ownership and focus](gui-elements.md#scrolling-input-and-focus).
 
 Win64-shaped runtime calls cross dedicated SysV wrappers, preserving RDI/RSI
 and full XMM6..15 with aligned calls. Private scalar signatures stage Win64's
@@ -3262,6 +3743,53 @@ The hosted native receipts confirmed all four acceptance criteria for #664.
 
 The hosted Nona-owned service-console example passed the P1 input, folder
 selection and cancellation, background progress and disposal checks.
+
+### Scene interaction and accessibility receipts
+
+Issue #695 adds an independent synthetic splitter/composite/status campaign to
+each existing desktop matrix row. `tests/fixtures/gui/interaction.mjs` runs as a
+production ELF, compiled separately with GC stress off/on. The private desktop
+launcher invokes `drive-interaction.py` with the same XTest/Weston-seat transport
+and coordinate conversion used by the existing drivers. Physical press, motion
+outside the original splitter, release, hide/detach/close cancellation and
+reacquisition are required. Native pointer, Enter, Space and Tab/Shift+Tab input
+must produce exactly one activation or the expected native focus transition.
+
+Live AT-SPI observations require full Unicode/multiline text, role/name, selected
+and unselected states, no passive focus stops, one composite announcement and
+removal after detach/disposal. Live `Component.GetExtents` queries must also
+match 1×1 text allocations and the top/bottom clipped bounds of multiline labels
+after scrolling, including a one-pixel remaining slice. Receipts retain raw
+window extents, the content origin, logical expected/actual bounds and scale;
+clipping must preserve full Unicode text and remove fully clipped peers.
+The same queries must match the independent 10×10 bounds of a group and nested
+listbox with overflowing 100×20 children, including the listbox's negative
+parent-relative position. Check both containers and children after scene
+replacement and the live scale transition too.
+A deliberately failing composite image candidate
+must retain the previous text/tree. All X11/Wayland × scale 1/2 × GC off/on rows
+are required; both Wayland scale-1 rows also require a scale callback and another
+completed, presented frame on the same surface after moving to scale 2, followed
+by another physical drag, clipped-bounds check and text query.
+
+The `interaction-<backend>-<scale>-<gc>` evidence directories retain
+`environment.json` (revision, compiler GC mode, production image hash and fixture
+hashes), raw application/driver logs, `input.json`, `interaction.json`,
+`accessibility.json`, initial/updated tree snapshots and `PASS.json`/`FAIL.txt`.
+A successful receipt proves only the recorded revision/image. Before the PR's
+CI-triggering push, apply `full-ci` and `gc-stress`; after the hosted campaigns,
+retain links to successful runs and their tested commit. Full check/compare and
+physical desktops stay hosted; local checks use focused serial tests. Adding a
+workflow or compiling a Linux ELF on another OS does not establish desktop
+acceptance.
+
+The interaction driver uses the shared bounded accessibility wait to dispatch
+AT-SPI registration, cache and removal signals while observing physical input.
+Offline driver regressions cover that dispatch as well as capture cancellation
+and reject missing motion, missing release and foreign-process drag receipts.
+X11 held-button actions share the existing verified root-coordinate transport:
+stationary targets skip motion, and live pointer-path checks precede each button
+press or release. They never wait for a stationary `xdotool mousemove --sync`.
 
 ## Multiline desktop acceptance (#692)
 

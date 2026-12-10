@@ -28,11 +28,12 @@ class CanonicalBudget(unittest.TestCase):
             service_diagnostic=False, allocation_negatives=False, expect_allocation_failure=None) | changes))
 
     def launch(self, args, *, timeout=False, broken_report=False, elapsed=1):
-        self.waits, self.environments, self.cleaned = [], [], []
+        self.waits, self.environments, self.cleaned, self.commands = [], [], [], []
         clock = [100.0]
         @contextmanager
         def owned(command, **kwargs):
             if command[0] == "dbus-run-session":
+                self.commands.append(command)
                 self.environments.append(dict(kwargs["env"]))
                 if "--expect-allocation-failure" in command:
                     Path(command[command.index("--output")+1], "REJECTED.json").write_text("{}")
@@ -213,6 +214,26 @@ class CanonicalBudget(unittest.TestCase):
                 else: self.launch(args, elapsed=elapsed)
                 result = json.loads(Path(args.output, "driver-budget.json").read_text())
                 self.assertEqual(result["canonical_exceeded"], exceeded)
+
+
+    def test_scene_interaction_owns_driver_budget_and_production_image_evidence(self):
+        (desktop.ROOT / "work").mkdir(exist_ok=True)
+        for gc in [False,True]:
+            with tempfile.TemporaryDirectory(dir=desktop.ROOT / "work") as directory:
+                root = Path(directory)
+                binary = self.image(root,gc=gc,name="interaction")
+                args = self.args(root,binary,interaction=True)
+                self.expected_outer = 255
+                self.launch(args)
+                self.assertEqual(Path(self.commands[0][3]).name,"drive-interaction.py")
+                metadata = json.loads(Path(args.output,"environment.json").read_text())
+                self.assertEqual(metadata["mode"],"scene-interaction")
+                self.assertEqual(metadata["compiler"]["gcStress"],gc)
+                self.assertEqual(metadata["binary_sha256"],lifecycle.sha256(binary))
+                self.assertEqual(len(metadata["interaction_sources"]),3)
+                binary.write_bytes(b"different ELF")
+                with self.assertRaisesRegex(AssertionError,"production image"):
+                    self.launch(args)
 
 
 if __name__ == "__main__": unittest.main()

@@ -452,6 +452,9 @@ export function guiServiceProbe(
                     };
                     snapshot("enter");
                     traceInput(a, kind, "enter", inputRecord);
+                    // Arguments/results of managed code and GTK text setters
+                    // can contain application input. The default phase records
+                    // carry no payload; traceInput uses identity/state only.
                     a.mov("rdx", 0);
                     a.mov("r8", 0);
                     if (kind === "gui") {

@@ -6,7 +6,7 @@ import {
     guiControlSlots,
 } from "../../src/runtime/gui-input.js";
 import { prependFunctionBuiltin } from "../../src/runtime/function-builtin.js";
-import { guiProbe } from "./gui-native.js";
+import { guiProbe, guiProbeAccessibilityObject } from "./gui-native.js";
 import type { Assembler } from "../../src/backend/machine/context.js";
 
 export function guiControlProbe(
@@ -19,9 +19,12 @@ export function guiControlProbe(
         controlStrings?: string[];
         failSecondRecording?: boolean;
         fixedClock?: boolean;
+        selection?: boolean;
+        selectionFailRowAt?: number;
         inputText?: string;
         copyBytes?: number;
         copySlots?: number;
+        verifyTextPlacement?: boolean;
     } = {},
 ) {
     const program = guiProbe(source, stress, {
@@ -174,6 +177,8 @@ export function guiControlProbe(
         "gtk_event_controller_key_new",
         "gtk_event_controller_focus_new",
         "gtk_gesture_click_new",
+        "gtk_file_filter_new",
+        "g_list_store_new",
         "gtk_file_dialog_new",
         "g_cancellable_new",
     ])
@@ -186,6 +191,7 @@ export function guiControlProbe(
             a.add("rax", "r10");
         });
     replace("g_object_ref_sink", (a) => a.mov("rax", "rdi"));
+    replace("g_utf8_validate", (a) => a.mov("rax", 1));
     replace("gtk_editable_get_text", (a) =>
         a.lea("rax", { rip: "gui.test.text" }),
     );
@@ -221,8 +227,8 @@ export function guiControlProbe(
         bump(a, 168);
         a.label(done);
     });
-    // Count actual synchronous GTK reconciliation calls, independently of JS
-    // packet flags. This storage belongs only to the CPU test executable.
+    // Count actual synchronous reconciliation of interactive controls.
+    // Passive accessibility peers have their own native transaction probe.
     for (const name of [
         "gtk_button_set_label",
         "gtk_check_button_set_label",
@@ -232,7 +238,90 @@ export function guiControlProbe(
         "gtk_fixed_move",
         "gtk_widget_set_visible",
     ])
-        replace(name, (a) => bump(a, 104));
+        replace(name, (a) => {
+            const peer = a.unique("accessibilityPeer");
+            a.cmp("rdi", guiProbeAccessibilityObject);
+            a.jcc("e", peer);
+            bump(a, 104);
+            a.label(peer);
+        });
+    if (options.verifyTextPlacement) {
+        // Give the actual native children and the password's private delegate
+        // distinct identities. GtkFixed may move only widgets it put itself.
+        const password = { rip: "gui.test.placedPassword" },
+            delegate = { rip: "gui.test.placedDelegate" },
+            textview = { rip: "gui.test.placedTextview" },
+            scroller = { rip: "gui.test.placedScroller" };
+        for (const location of [password, delegate, textview, scroller])
+            b.data(location.rip, new Uint8Array(16), ".data");
+        replace("gtk_password_entry_new", (a) => a.lea("rax", password));
+        replace("gtk_editable_get_delegate", (a) => a.lea("rax", delegate));
+        replace("gtk_text_view_new", (a) => a.lea("rax", textview));
+        replace("gtk_scrolled_window_set_child", (a) => {
+            a.lea("rax", textview);
+            a.cmp("rsi", "rax");
+            const done = a.unique("done");
+            a.jcc("ne", done);
+            a.store(scroller, "rdi");
+            a.label(done);
+        });
+        replace("gtk_fixed_put", (a) => a.store({ base: "rsi" }, "rdi"));
+        replace("gtk_widget_set_size_request", (a) => {
+            a.lea("rax", delegate);
+            a.cmp("rdi", "rax");
+            failIf(a, "e");
+            a.lea("rax", textview);
+            a.cmp("rdi", "rax");
+            failIf(a, "e");
+            const multiline = a.unique("multiline"),
+                checked = a.unique("checked"),
+                done = a.unique("done");
+            a.lea("rax", password);
+            a.cmp("rdi", "rax");
+            a.jcc("ne", multiline);
+            a.cmp("rsi", 93);
+            failIf(a, "ne");
+            a.cmp("rdx", 41);
+            failIf(a, "ne");
+            a.jmp(checked);
+            a.label(multiline);
+            a.load("rax", scroller);
+            a.cmp("rdi", "rax");
+            a.jcc("ne", done);
+            a.cmp("rsi", 83);
+            failIf(a, "ne");
+            a.cmp("rdx", 61);
+            failIf(a, "ne");
+            a.label(checked);
+            bump(a, 176);
+            a.label(done);
+        });
+        replace("gtk_fixed_move", (a) => {
+            a.load("rax", { base: "rsi" });
+            a.cmp("rdi", "rax");
+            failIf(a, "ne");
+            const multiline = a.unique("multiline"),
+                checked = a.unique("checked"),
+                done = a.unique("done");
+            a.lea("rax", password);
+            a.cmp("rsi", "rax");
+            a.jcc("ne", multiline);
+            a.cvttsd2si("rax", "xmm0");
+            a.cmp("rax", -13);
+            failIf(a, "ne");
+            a.jmp(checked);
+            a.label(multiline);
+            a.load("rax", scroller);
+            a.cmp("rsi", "rax");
+            a.jcc("ne", done);
+            a.cvttsd2si("rax", "xmm0");
+            a.cmp("rax", -8);
+            failIf(a, "ne");
+            a.label(checked);
+            bump(a, 184);
+            a.label(done);
+        });
+    }
     if (options.controlStrings) {
         const expected = options.controlStrings;
         b.data(
@@ -247,6 +336,9 @@ export function guiControlProbe(
             "gtk_accessible_update_property",
         ])
             replace(name, (a) => {
+                const peer = a.unique("accessibilityPeer");
+                a.cmp("rdi", guiProbeAccessibilityObject);
+                a.jcc("e", peer);
                 // Compare actual SysV GTK arguments byte-for-byte, including
                 // the terminator. A managed property/packet check misses a
                 // decoder that points zero offsets at the scene header.
@@ -288,10 +380,236 @@ export function guiControlProbe(
                 a.jcc("ne", loop);
                 a.sub("r10", "r11");
                 a.store(m(88), "r10");
+                a.label(peer);
             });
     }
     replace("gtk_check_button_get_active", (a) => a.mov("rax", 1));
     replace("gtk_check_button_set_active", (a) => bump(a, 16));
+    if (options.selection) {
+        // CPU-only GTK stand-ins. Production snapshot parsing, ownership,
+        // callbacks, revision stamps and deferred FIFO remain unmodified.
+        b.data(
+            "gui.test.selectionArena",
+            new Uint8Array(8 * 1024 * 1024),
+            ".data",
+        );
+        b.data("gui.test.selectionState", new Uint8Array(48), ".data");
+        const sm = (n: number) => ({
+            rip: "gui.test.selectionState",
+            addend: n,
+        });
+        replace("g_try_malloc0", (a) => {
+            a.load("rax", sm(16));
+            a.add("rax", 1);
+            a.store(sm(16), "rax");
+            a.load("rax", sm(0));
+            a.mov("r10", "rax");
+            a.add("r10", "rdi");
+            a.add("r10", 7);
+            a.and("r10", -8);
+            a.cmp("r10", 8 * 1024 * 1024);
+            failIf(a, "ae");
+            a.store(sm(0), "r10");
+            a.lea("r10", { rip: "gui.test.selectionArena" });
+            a.add("rax", "r10");
+        });
+        replace("g_utf8_validate", (a) => a.mov("rax", 1));
+        for (const [name, delta] of [
+            ["g_object_ref", 1],
+            ["g_object_unref", -1],
+        ] as const)
+            replace(name, (a) => {
+                const done = a.unique("done");
+                a.lea("r10", { rip: "gui.test.objects" });
+                a.cmp("rdi", "r10");
+                a.jcc("b", done);
+                a.add("r10", 65536);
+                a.cmp("rdi", "r10");
+                a.jcc("ae", done);
+                a.load("rax", { base: "rdi", disp: 8 });
+                a.cmp("rax", 42);
+                a.jcc("ne", done);
+                a.load("rax", { base: "rdi" });
+                a.add("rax", delta);
+                failIf(a, "s");
+                a.store({ base: "rdi" }, "rax");
+                a.test("rax", "rax");
+                a.jcc("ne", done);
+                a.load("rax", sm(40));
+                a.sub("rax", 1);
+                a.store(sm(40), "rax");
+                a.label(done);
+                a.mov("rax", "rdi");
+            });
+        replace("g_strcmp0", (a) => {
+            const loop = a.unique("loop"),
+                done = a.unique("done"),
+                different = a.unique("different");
+            a.label(loop);
+            a.load("rax", { base: "rdi" }, 8);
+            a.load("r10", { base: "rsi" }, 8);
+            a.cmp("rax", "r10");
+            a.jcc("ne", different);
+            a.test("rax", "rax");
+            a.jcc("e", done);
+            a.add("rdi", 1);
+            a.add("rsi", 1);
+            a.jmp(loop);
+            a.label(different);
+            a.mov("rax", 1);
+            a.label(done);
+        });
+        for (const name of [
+            "gtk_list_box_new",
+            "gtk_list_box_row_new",
+            "gtk_label_new",
+            "g_object_new",
+            "gtk_popover_new",
+        ])
+            replace(name, (a) => {
+                if (name === "g_object_new" && options.selectionFailRowAt) {
+                    const ready = a.unique("ready"),
+                        done = a.unique("done");
+                    a.cmp("rdx", 42);
+                    a.jcc("ne", ready);
+                    a.load("rax", sm(32));
+                    a.add("rax", 1);
+                    a.store(sm(32), "rax");
+                    a.cmp("rax", options.selectionFailRowAt);
+                    a.jcc("ne", ready);
+                    a.mov("rax", 0);
+                    a.jmp(done);
+                    a.label(ready);
+                    bump(a, 0);
+                    a.shl("rax", 4);
+                    a.lea("r10", { rip: "gui.test.objects" });
+                    a.add("rax", "r10");
+                    a.label(done);
+                } else {
+                    bump(a, 0);
+                    a.shl("rax", 4);
+                    a.lea("r10", { rip: "gui.test.objects" });
+                    a.add("rax", "r10");
+                }
+                if (name === "g_object_new") {
+                    const done = a.unique("done");
+                    a.test("rax", "rax");
+                    a.jcc("e", done);
+                    a.cmp("rdx", 42);
+                    a.jcc("ne", done);
+                    a.mov("r10", 42);
+                    a.store({ base: "rax", disp: 8 }, "r10");
+                    a.mov("r10", 1);
+                    a.store({ base: "rax" }, "r10");
+                    a.load("r10", sm(40));
+                    a.add("r10", 1);
+                    a.store(sm(40), "r10");
+                    a.label(done);
+                }
+            });
+        for (const name of ["gtk_list_box_row_get_index"])
+            replace(name, (a) => {
+                a.load("rax", sm(8));
+                a.sub("rax", 1);
+            });
+        prependFunctionBuiltin(
+            b,
+            "gui.select",
+            "guiSelect",
+            2,
+            "rt.globalObject",
+        );
+        b.fn("gui.select.code", 88, (a) => {
+            a.store(slot(48), "rcx");
+            a.movsd("xmm0", { base: "r8", disp: 8 });
+            a.cvttsd2si("r9", "xmm0");
+            a.movsd("xmm0", { base: "r8", disp: 24 });
+            a.cvttsd2si("rax", "xmm0");
+            a.store(sm(8), "rax");
+            a.load("r10", { rip: "gui.records", addend: 112 });
+            a.mov("r11", guiControlSlots);
+            const loop = a.unique("loop"),
+                found = a.unique("found"),
+                next = a.unique("next"),
+                done = a.unique("done"),
+                dropdown = a.unique("dropdown");
+            a.label(loop);
+            a.load("rax", { base: "r10" });
+            a.test("rax", "rax");
+            a.jcc("e", next);
+            a.load("rax", { base: "r10", disp: C.kind });
+            a.cmp("rax", "r9");
+            a.jcc("e", found);
+            a.label(next);
+            a.add("r10", C.size);
+            a.sub("r11", 1);
+            a.jcc("ne", loop);
+            failIf(a, "e");
+            a.label(found);
+            a.load("rdi", { base: "r10" });
+            a.cmp("r9", 16);
+            a.jcc("e", dropdown);
+            a.mov("rdx", "r10");
+            a.mov("rsi", 0x6000);
+            a.call("gui.selection.listCallback");
+            a.jmp(done);
+            a.label(dropdown);
+            a.mov("rdx", "r10");
+            a.mov("rsi", 0x6000);
+            a.call("gui.selection.dropdownCallback");
+            a.label(done);
+            a.load("rcx", slot(48));
+            a.mov("rax", 0);
+            a.store({ base: "rcx" }, "rax");
+        });
+        prependFunctionBuiltin(
+            b,
+            "gui.selectionRow",
+            "guiSelectionRow",
+            2,
+            "rt.globalObject",
+        );
+        b.fn("gui.selectionRow.code", 40, (a) => {
+            a.movsd("xmm0", { base: "r8", disp: 8 });
+            a.cvttsd2si("r9", "xmm0");
+            a.movsd("xmm0", { base: "r8", disp: 24 });
+            a.cvttsd2si("rdx", "xmm0");
+            const counter = a.unique("counter"),
+                loop = a.unique("loop"),
+                next = a.unique("next"),
+                found = a.unique("found"),
+                done = a.unique("done");
+            a.test("r9", "r9");
+            a.jcc("e", counter);
+            a.load("r10", { rip: "gui.records", addend: 112 });
+            a.mov("r11", guiControlSlots);
+            a.label(loop);
+            a.load("rax", { base: "r10", disp: C.kind });
+            a.cmp("rax", "r9");
+            a.jcc("e", found);
+            a.label(next);
+            a.add("r10", C.size);
+            a.sub("r11", 1);
+            a.jcc("ne", loop);
+            failIf(a, "e");
+            a.label(found);
+            a.load("r10", { base: "r10", disp: C.selection });
+            a.shl("rdx", 6);
+            a.add("r10", "rdx");
+            a.load("rax", { base: "r10", disp: 32 });
+            a.jmp(done);
+            a.label(counter);
+            a.shl("rdx", 3);
+            a.lea("r10", sm(16));
+            a.add("r10", "rdx");
+            a.load("rax", { base: "r10" });
+            a.label(done);
+            a.cvtsi2sd("xmm0", "rax");
+            a.mov("rax", 3);
+            a.store({ base: "rcx" }, "rax");
+            a.storesd({ base: "rcx", disp: 8 }, "xmm0");
+        });
+    }
     replace("g_strdup", (a) => {
         a.load("rax", m(24));
         a.cmp("rax", copySlots);
@@ -317,6 +635,20 @@ export function guiControlProbe(
         const done = a.unique("done");
         a.test("rdi", "rdi");
         a.jcc("e", done);
+        if (options.selection) {
+            const outside = a.unique("outside");
+            a.lea("r10", { rip: "gui.test.selectionArena" });
+            a.cmp("rdi", "r10");
+            a.jcc("b", outside);
+            a.add("r10", 8 * 1024 * 1024);
+            a.cmp("rdi", "r10");
+            a.jcc("ae", outside);
+            const count = { rip: "gui.test.selectionState", addend: 24 };
+            a.load("rax", count);
+            a.add("rax", 1);
+            a.store(count, "rax");
+            a.label(outside);
+        }
         // Font environments use the probe's separate native arena; this stat
         // continues to count only copied control/event strings.
         const string = a.unique("string");
@@ -348,20 +680,51 @@ export function guiControlProbe(
         a.call("gui.input.activateCallback");
         a.mov("rax", 1);
     });
-    replace("gtk_file_dialog_select_folder", (a) => {
-        a.store(m(40), "r8");
+    b.data("gui.test.filePacket", new Uint8Array(32 * 16384), ".data");
+    b.data("gui.test.fileCopies", new Uint8Array(8), ".data");
+    replace("g_memdup2", (a) => {
+        a.load("rax", { rip: "gui.test.fileCopies" });
+        a.mov("r10", "rax");
+        a.add("rax", 1);
+        a.store({ rip: "gui.test.fileCopies" }, "rax");
+        a.cmp("r10", 32);
+        failIf(a, "ae");
+        a.shl("r10", 14);
+        a.lea("rax", { rip: "gui.test.filePacket" });
+        a.add("rax", "r10");
+        a.mov("r10", "rax");
+        const loop = a.unique("copy");
+        a.label(loop);
+        a.load("r11", { base: "rdi" }, 8);
+        a.store({ base: "r10" }, "r11", 8);
+        a.add("rdi", 1);
+        a.add("r10", 1);
+        a.sub("rsi", 1);
+        a.jcc("ne", loop);
     });
+    for (const name of [
+        "gtk_file_dialog_select_folder",
+        "gtk_file_dialog_open",
+    ])
+        replace(name, (a) => {
+            a.store(m(40), "r8");
+            a.store(m(120), "rcx");
+        });
     replace("g_cancellable_cancel", (a) => bump(a, 48));
-    replace("gtk_file_dialog_select_folder_finish", (a) => {
-        a.load("rax", m(56));
-        const done = a.unique("done");
-        a.cmp("rax", 2);
-        a.jcc("ne", done);
-        a.lea("r10", { rip: "gui.test.folderError" });
-        a.store({ base: "rdx" }, "r10");
-        a.mov("rax", 0);
-        a.label(done);
-    });
+    for (const name of [
+        "gtk_file_dialog_select_folder_finish",
+        "gtk_file_dialog_open_finish",
+    ])
+        replace(name, (a) => {
+            a.load("rax", m(56));
+            const done = a.unique("done");
+            a.cmp("rax", 2);
+            a.jcc("ne", done);
+            a.lea("r10", { rip: "gui.test.folderError" });
+            a.store({ base: "rdx" }, "r10");
+            a.mov("rax", 0);
+            a.label(done);
+        });
     replace("gtk_dialog_error_quark", (a) => a.mov("rax", 10));
     replace("g_io_error_quark", (a) => a.mov("rax", 20));
     replace("g_error_matches", (a) => {
@@ -525,9 +888,19 @@ export function guiControlProbe(
         a.mov("rax", 1);
         a.store({ base: "rcx", disp: 8 }, "rax");
     });
-    prependFunctionBuiltin(b, "gui.emit", "guiEmit", 2, "rt.globalObject");
+    prependFunctionBuiltin(b, "gui.emit", "guiEmit", 3, "rt.globalObject");
     b.fn("gui.emit.code", 104, (a) => {
         a.store(slot(48), "rcx");
+        // Optional third argument selects the real GDK keyval. In particular,
+        // Space/Tab must propagate; only Return/KP_Enter are consumed by Nona.
+        a.mov("rax", 65293);
+        const defaultKey = a.unique("defaultKey");
+        a.cmp("rdx", 3);
+        a.jcc("b", defaultKey);
+        a.movsd("xmm0", { base: "r8", disp: 40 });
+        a.cvttsd2si("rax", "xmm0");
+        a.label(defaultKey);
+        a.store(slot(80), "rax");
         // Optional window slot lets probes verify independent synthetic records.
         a.mov("rax", 0);
         const firstWindow = a.unique("firstWindow");
@@ -613,7 +986,7 @@ export function guiControlProbe(
         a.cmp("rax", 8);
         a.jcc("ae", pointer);
         a.label(key);
-        a.mov("rsi", 65293);
+        a.load("rsi", slot(80));
         a.mov("rdx", 36);
         a.mov("rcx", 0);
         a.load("r8", slot(64));
@@ -622,7 +995,18 @@ export function guiControlProbe(
         a.cmp("rax", 11);
         a.jcc("e", releaseKey);
         a.call("gui.input.key-pressedCallback");
-        a.cmp("rax", 1);
+        a.load("r10", slot(80));
+        a.mov("r11", 0);
+        const consumed = a.unique("consumed"),
+            checkKey = a.unique("checkKey");
+        a.cmp("r10", 65293);
+        a.jcc("e", consumed);
+        a.cmp("r10", 65421);
+        a.jcc("ne", checkKey);
+        a.label(consumed);
+        a.mov("r11", 1);
+        a.label(checkKey);
+        a.cmp("rax", "r11");
         failIf(a, "ne");
         a.jmp(done);
         a.label(releaseKey);
@@ -666,7 +1050,8 @@ export function guiControlProbe(
         a.load("rdx", m(40));
         a.mov("rdi", 0);
         a.mov("rsi", 0);
-        a.call("gui.folder.callback");
+        a.load("rax", m(120));
+        a.callRegister("rax");
         a.jmp(done);
         a.label(close);
         a.load("rsi", slot(72));

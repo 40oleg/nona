@@ -1,0 +1,769 @@
+import { RuntimeBuilder, slot } from "./abi.js";
+import type { Assembler } from "../backend/machine/context.js";
+import { renderCall as call } from "./gui-render-api.js";
+import type { GuiControl, GuiEvent } from "./gui-input.js";
+
+// Per-window image-owned state. Tables contain only copied native scalars, never
+// addresses into the borrowed scene packet or managed objects. The first 72
+// bytes of a hit record match GuiControl for the bounded input FIFO's reserve.
+export const GuiPointer = {
+    size: 256,
+    controller: 0,
+    eventSignal: 8,
+    unmapSignal: 16,
+    owner: 24,
+    generation: 32,
+    table: 40,
+    count: 48,
+    capture: 56,
+    captureEpoch: 64,
+    captureButton: 72,
+    hover: 80,
+    hoverEpoch: 88,
+    x: 96,
+    y: 104,
+    modifiers: 112,
+    visible: 128,
+    mapSignal: 136,
+    widget: 144,
+} as const;
+export const GuiHit = {
+    size: 128,
+    x: 72,
+    y: 80,
+    width: 88,
+    height: 96,
+    capture: 104,
+} as const;
+const P = GuiPointer,
+    H = GuiHit;
+const f = (offset: number) => ({ base: "r10" as const, disp: offset });
+export const guiPointerCalls: [string, string, string][] = [
+    ["gtk_event_controller_legacy_new", ""],
+    ["gdk_event_get_event_type", "p"],
+    ["gdk_event_get_position", "ppp"],
+    ["gdk_event_get_modifier_state", "p"],
+    ["gdk_button_event_get_button", "p"],
+].map(([name, signature]) => ["libgtk-4.so.1", name!, signature!]);
+
+// RCX=GuiRecord -> R10=its pointer state; record size stays 128 bytes.
+function pointerState(a: Assembler) {
+    a.mov("r10", "rcx");
+    a.lea("r11", { rip: "gui.records" });
+    a.sub("r10", "r11");
+    a.shl("r10", 1);
+    a.lea("r11", { rip: "gui.pointer.windows" });
+    a.add("r10", "r11");
+}
+function clear(a: Assembler) {
+    a.mov("rax", 0);
+    for (const off of [
+        P.capture,
+        P.captureEpoch,
+        P.captureButton,
+        P.hover,
+        P.hoverEpoch,
+    ])
+        a.store(f(off), "rax");
+}
+
+export function guiPointer(
+    b: RuntimeBuilder,
+    C: typeof GuiControl,
+    E: typeof GuiEvent,
+): void {
+    b.data("gui.pointer.windows", new Uint8Array(32 * P.size), ".data");
+    for (const signal of ["event", "map", "unmap"])
+        b.data(
+            "gui.pointer." + signal,
+            new TextEncoder().encode(signal + "\0"),
+        );
+    b.fn("gui.pointer.clear", 8, (a) => {
+        pointerState(a);
+        clear(a);
+    });
+    pointerTables(b, C);
+    pointerRouting(b, C, E);
+    pointerCallbacks(b);
+}
+
+function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
+    // A validated command-15 has [id, epoch, clipped x,y,w,h, capture]. Prepare
+    // runs before either scene/control commit. Failure leaves all live state.
+    // RAX=candidate table (0 when no eligible elements), R8=count, -1=failure.
+    b.fn("gui.pointer.prepare", 136, (a) => {
+        a.store(slot(48), "rcx");
+        a.store(slot(56), "rdx");
+        a.load("r9", { base: "rdx", disp: 40 }, 32);
+        a.add("rdx", 640);
+        a.mov("r8", 0);
+        a.mov("rcx", 0);
+        const scan = a.unique("scan"),
+            next = a.unique("next"),
+            counted = a.unique("counted"),
+            failed = a.unique("failed"),
+            done = a.unique("done");
+        a.label(scan);
+        a.test("r9", "r9");
+        a.jcc("e", counted);
+        a.load("rax", { base: "rdx" }, 32);
+        a.cmp("rax", 10);
+        a.jcc("b", next);
+        a.add("r8", 1);
+        a.cmp("rax", 15);
+        a.jcc("ne", next);
+        a.add("rcx", 1);
+        a.label(next);
+        a.add("rdx", 128);
+        a.sub("r9", 1);
+        a.jmp(scan);
+        a.label(counted);
+        a.mov("rax", 0);
+        a.test("rcx", "rcx");
+        const nonempty = a.unique("nonempty");
+        a.jcc("ne", nonempty);
+        a.mov("r8", 0);
+        a.jmp(done);
+        a.label(nonempty);
+        a.cmp("rcx", 4096);
+        a.jcc("a", failed);
+        a.cmp("r8", 4224);
+        a.jcc("a", failed);
+        a.store(slot(64), "r8");
+        a.mov("rcx", "r8");
+        a.shl("rcx", 7);
+        call(a, "g_try_malloc0", ["rcx"]);
+        a.test("rax", "rax");
+        a.jcc("e", failed);
+        a.store(slot(72), "rax");
+        a.store(slot(80), "rax");
+        a.load("r10", slot(56));
+        a.load("rax", f(40), 32);
+        a.store(slot(88), "rax");
+        a.add("r10", 640);
+        a.store(slot(96), "r10");
+        const loop = a.unique("loop"),
+            skip = a.unique("skip"),
+            finish = a.unique("finish"),
+            bad = a.unique("bad"),
+            control = a.unique("control"),
+            copied = a.unique("copied");
+        a.label(loop);
+        a.load("rax", slot(88));
+        a.test("rax", "rax");
+        a.jcc("e", finish);
+        a.load("r10", slot(96));
+        a.load("rax", f(0), 32);
+        a.cmp("rax", 10);
+        a.jcc("b", skip);
+        a.load("r11", slot(80));
+        a.cmp("rax", 15);
+        a.jcc("ne", control);
+        for (const [arg, off] of [
+            [0, C.id],
+            [1, C.epoch],
+            [6, H.capture],
+        ] as const) {
+            a.movsd("xmm0", f(8 + arg * 8));
+            a.cvttsd2si("rax", "xmm0");
+            a.cvtsi2sd("xmm1", "rax");
+            a.ucomisd("xmm0", "xmm1");
+            a.jcc("ne", bad);
+            a.cmp("rax", arg === 6 ? 0 : 1);
+            a.jcc("l", bad);
+            a.cmp("rax", arg === 6 ? 1 : 0x7fffffff);
+            a.jcc("a", bad);
+            a.store({ base: "r11", disp: off }, "rax");
+        }
+        // Reject duplicate identities before publishing any table. Bounded by
+        // the same 4096-element tree limit; ordinary routing is linear.
+        a.load("r9", slot(72));
+        const unique = a.unique("unique"),
+            duplicate = a.unique("duplicate");
+        a.label(duplicate);
+        a.cmp("r9", "r11");
+        a.jcc("ae", unique);
+        a.load("rax", { base: "r9", disp: C.id });
+        a.load("rdx", { base: "r11", disp: C.id });
+        a.cmp("rax", "rdx");
+        a.jcc("e", bad);
+        a.add("r9", 128);
+        a.jmp(duplicate);
+        a.label(unique);
+        for (const [arg, off] of [
+            [2, H.x],
+            [3, H.y],
+            [4, H.width],
+            [5, H.height],
+        ] as const) {
+            a.load("rax", f(8 + arg * 8));
+            if (arg >= 4) {
+                a.test("rax", "rax");
+                a.jcc("s", bad);
+            }
+            a.store({ base: "r11", disp: off }, "rax");
+        }
+        a.mov("rax", 1);
+        a.store({ base: "r11", disp: C.kind }, "rax");
+        a.store({ base: "r11", disp: C.widget }, "rax");
+        a.load("rdx", slot(48));
+        a.store({ base: "r11", disp: C.owner }, "rdx");
+        a.load("rax", { base: "rdx", disp: 16 });
+        a.store({ base: "r11", disp: C.generation }, "rax");
+        a.jmp(copied);
+        a.label(control);
+        // Native GTK overlays win over every scene hit, even when disabled.
+        for (const [arg, off] of [
+            [9, H.x],
+            [10, H.y],
+            [11, H.width],
+            [12, H.height],
+        ] as const) {
+            a.load("rax", f(8 + arg * 8));
+            a.store({ base: "r11", disp: off }, "rax");
+        }
+        a.label(copied);
+        a.add("r11", 128);
+        a.store(slot(80), "r11");
+        a.label(skip);
+        a.load("rax", slot(96));
+        a.add("rax", 128);
+        a.store(slot(96), "rax");
+        a.load("rax", slot(88));
+        a.sub("rax", 1);
+        a.store(slot(88), "rax");
+        a.jmp(loop);
+        a.label(finish);
+        a.load("rax", slot(72));
+        a.load("r8", slot(64));
+        a.jmp(done);
+        a.label(bad);
+        call(a, "g_free", [slot(72)]);
+        a.label(failed);
+        a.mov("rax", -1);
+        a.label(done);
+    });
+    // Atomic publication is between native dispatches: no JS/GLib service here.
+    b.fn("gui.pointer.commit", 88, (a) => {
+        a.store(slot(48), "rcx");
+        pointerState(a);
+        a.store(slot(56), "r10");
+        a.load("rax", f(P.table));
+        a.store(slot(64), "rax");
+        a.store(f(P.table), "rdx");
+        a.store(f(P.count), "r8");
+        for (const [id, epoch, capture] of [
+            [P.capture, P.captureEpoch, true],
+            [P.hover, P.hoverEpoch, false],
+        ] as const) {
+            a.load("r10", slot(56));
+            a.mov("rcx", "r10");
+            a.load("rdx", f(id));
+            a.load("r8", f(epoch));
+            a.call("gui.pointer.find");
+            const keep = a.unique("keep"),
+                remove = a.unique("remove");
+            a.test("rax", "rax");
+            a.jcc("e", remove);
+            if (capture) {
+                a.load("rax", { base: "rax", disp: H.capture });
+                a.test("rax", "rax");
+                a.jcc("e", remove);
+            }
+            a.jmp(keep);
+            a.label(remove);
+            a.load("r10", slot(56));
+            a.mov("rax", 0);
+            a.store(f(id), "rax");
+            a.store(f(epoch), "rax");
+            if (capture) a.store(f(P.captureButton), "rax");
+            a.label(keep);
+        }
+        call(a, "g_free", [slot(64)]);
+    });
+    b.fn("gui.pointer.find", 8, (a) => {
+        a.load("r10", { base: "rcx", disp: P.table });
+        a.load("r11", { base: "rcx", disp: P.count });
+        const loop = a.unique("loop"),
+            next = a.unique("next"),
+            none = a.unique("none"),
+            done = a.unique("done");
+        a.label(loop);
+        a.test("r11", "r11");
+        a.jcc("e", none);
+        a.load("rax", f(C.kind));
+        a.test("rax", "rax");
+        a.jcc("e", next);
+        a.load("rax", f(C.id));
+        a.cmp("rax", "rdx");
+        a.jcc("ne", next);
+        a.load("rax", f(C.epoch));
+        a.cmp("rax", "r8");
+        a.jcc("ne", next);
+        a.mov("rax", "r10");
+        a.jmp(done);
+        a.label(next);
+        a.add("r10", 128);
+        a.sub("r11", 1);
+        a.jmp(loop);
+        a.label(none);
+        a.mov("rax", 0);
+        a.label(done);
+    });
+    b.fn("gui.pointer.hit", 8, (a) => {
+        a.load("r10", { base: "rcx", disp: P.table });
+        a.load("r11", { base: "rcx", disp: P.count });
+        a.movsd("xmm0", { base: "rcx", disp: P.x });
+        a.movsd("xmm1", { base: "rcx", disp: P.y });
+        a.mov("r9", 0);
+        const loop = a.unique("loop"),
+            next = a.unique("next"),
+            blocked = a.unique("blocked"),
+            done = a.unique("done");
+        a.label(loop);
+        a.test("r11", "r11");
+        a.jcc("e", done);
+        for (const [pos, size, reg] of [
+            [H.x, H.width, "xmm0"],
+            [H.y, H.height, "xmm1"],
+        ] as const) {
+            a.movsd("xmm2", f(pos));
+            a.ucomisd(reg, "xmm2");
+            a.jcc("b", next);
+            a.jcc("p", next);
+            a.addsd("xmm2", f(size));
+            a.ucomisd(reg, "xmm2");
+            a.jcc("ae", next);
+        }
+        a.load("rax", f(C.kind));
+        a.test("rax", "rax");
+        a.jcc("e", blocked);
+        a.mov("r9", "r10"); // last eligible scene hit wins
+        a.label(next);
+        a.add("r10", 128);
+        a.sub("r11", 1);
+        a.jmp(loop);
+        a.label(blocked);
+        a.mov("r9", 0);
+        a.label(done);
+        a.mov("rax", "r9");
+    });
+}
+
+function pointerRouting(
+    b: RuntimeBuilder,
+    C: typeof GuiControl,
+    E: typeof GuiEvent,
+) {
+    // RCX=pointer state, RDX=hit, R8=event code. Queue failure may clear capture;
+    // callers never restore it after reserve. State precedes deferred listeners.
+    b.fn("gui.pointer.emit", 88, (a) => {
+        a.store(slot(48), "rcx");
+        a.store(slot(56), "r8");
+        a.mov("rcx", "rdx");
+        a.mov("rdx", "r8");
+        a.call("gui.input.reserve");
+        const done = a.unique("done");
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        a.load("r10", slot(48));
+        for (const [src, dest] of [
+            [P.x, E.x],
+            [P.y, E.y],
+            [P.modifiers, E.modifiers],
+        ] as const) {
+            a.load("r11", f(src));
+            a.store({ base: "rax", disp: dest }, "r11");
+        }
+        a.load("r11", slot(56));
+        const value = a.unique("value");
+        a.cmp("r11", 11);
+        a.jcc("e", value);
+        a.cmp("r11", 13);
+        a.jcc("ne", done);
+        a.label(value);
+        a.load("r11", { base: "r10", disp: 120 });
+        a.store({ base: "rax", disp: E.value }, "r11");
+        a.label(done);
+    });
+    b.fn("gui.pointer.hover", 104, (a) => {
+        a.store(slot(48), "rcx");
+        a.store(slot(56), "rdx");
+        a.mov("r10", "rcx");
+        a.mov("r9", 0);
+        a.mov("r8", 0);
+        const compare = a.unique("compare"),
+            done = a.unique("done"),
+            leave = a.unique("leave"),
+            enter = a.unique("enter");
+        a.test("rdx", "rdx");
+        a.jcc("e", compare);
+        a.load("r9", { base: "rdx", disp: C.id });
+        a.load("r8", { base: "rdx", disp: C.epoch });
+        a.label(compare);
+        a.store(slot(64), "r9");
+        a.store(slot(72), "r8");
+        a.load("rax", f(P.hover));
+        a.cmp("rax", "r9");
+        a.jcc("ne", leave);
+        a.load("rax", f(P.hoverEpoch));
+        a.cmp("rax", "r8");
+        a.jcc("e", done);
+        a.label(leave);
+        a.load("rdx", f(P.hover));
+        a.load("r8", f(P.hoverEpoch));
+        a.call("gui.pointer.find");
+        a.test("rax", "rax");
+        a.jcc("e", enter);
+        a.load("rcx", slot(48));
+        a.mov("rdx", "rax");
+        a.mov("r8", 24);
+        a.call("gui.pointer.emit");
+        a.label(enter);
+        a.load("r10", slot(48));
+        a.load("rax", slot(64));
+        a.store(f(P.hover), "rax");
+        a.load("rax", slot(72));
+        a.store(f(P.hoverEpoch), "rax");
+        a.load("rdx", slot(56));
+        a.test("rdx", "rdx");
+        a.jcc("e", done);
+        a.load("rcx", slot(48));
+        a.mov("r8", 23);
+        a.call("gui.pointer.emit");
+        a.label(done);
+    });
+    // Internal scalar ABI: RCX=window, RDX=GdkEventType, R8=button,
+    // R9=GdkModifierType, XMM4/5=window logical x/y. RAX=consume GTK dispatch.
+    b.fn("gui.pointer.route", 168, (a) => {
+        a.store(slot(48), "rcx");
+        a.store(slot(64), "rdx");
+        a.store(slot(72), "r8");
+        a.store(slot(80), "r9");
+        a.storesd(slot(88), "xmm4");
+        a.storesd(slot(96), "xmm5");
+        pointerState(a);
+        a.store(slot(56), "r10");
+        const no = a.unique("no"),
+            cancel = a.unique("cancel"),
+            motion = a.unique("motion"),
+            supported = a.unique("supported"),
+            uncaptured = a.unique("uncaptured"),
+            target = a.unique("target"),
+            after = a.unique("after"),
+            done = a.unique("done");
+        a.load("rax", { base: "rcx" });
+        a.test("rax", "rax");
+        a.jcc("e", no);
+        a.load("rax", { base: "rcx", disp: 24 });
+        a.test("rax", "rax");
+        a.jcc("ne", no);
+        a.load("rax", { base: "rcx", disp: 16 });
+        a.load("r11", f(P.generation));
+        a.cmp("rax", "r11");
+        a.jcc("ne", no);
+        a.load("rax", f(P.visible));
+        a.test("rax", "rax");
+        a.jcc("e", no);
+        a.cmp("rdx", 16);
+        a.jcc("e", cancel);
+        for (const type of [1, 2, 3, 6, 7]) {
+            a.cmp("rdx", type);
+            a.jcc("e", supported);
+        }
+        a.jmp(no);
+        a.label(cancel);
+        clear(a);
+        a.jmp(no);
+        a.label(supported);
+        for (const [src, dest] of [
+            [88, P.x],
+            [96, P.y],
+            [80, P.modifiers],
+            [72, 120],
+        ] as const) {
+            a.load("rax", slot(src));
+            a.store(f(dest), "rax");
+        }
+        a.mov("rcx", "r10");
+        a.load("rdx", f(P.capture));
+        a.load("r8", f(P.captureEpoch));
+        a.call("gui.pointer.find");
+        a.mov("r11", 1);
+        a.store(slot(112), "r11");
+        a.test("rax", "rax");
+        a.jcc("ne", target);
+        a.label(uncaptured);
+        a.mov("rax", 0);
+        a.store(slot(112), "rax");
+        a.load("rax", slot(64));
+        a.cmp("rax", 7);
+        a.mov("rax", 0);
+        a.jcc("e", motion);
+        a.load("rcx", slot(56));
+        a.call("gui.pointer.hit");
+        a.label(motion);
+        a.store(slot(104), "rax");
+        a.load("rcx", slot(56));
+        a.mov("rdx", "rax");
+        a.call("gui.pointer.hover");
+        a.load("rax", slot(104));
+        a.test("rax", "rax");
+        a.jcc("e", no);
+        a.label(target);
+        a.store(slot(104), "rax");
+        a.load("rdx", slot(64));
+        a.cmp("rdx", 6);
+        a.jcc("e", no);
+        a.cmp("rdx", 7);
+        a.jcc("e", no);
+        const press = a.unique("press"),
+            release = a.unique("release"),
+            emit = a.unique("emit");
+        a.cmp("rdx", 2);
+        a.jcc("e", press);
+        a.cmp("rdx", 3);
+        a.jcc("e", release);
+        a.mov("r8", 22);
+        a.jmp(emit);
+        a.label(press);
+        a.load("r10", slot(56));
+        a.load("rax", f(P.capture));
+        a.test("rax", "rax");
+        a.jcc("ne", after);
+        a.load("r11", slot(104));
+        a.load("rax", { base: "r11", disp: H.capture });
+        a.test("rax", "rax");
+        a.jcc("e", after);
+        a.load("rax", { base: "r11", disp: C.id });
+        a.store(f(P.capture), "rax");
+        a.load("rax", { base: "r11", disp: C.epoch });
+        a.store(f(P.captureEpoch), "rax");
+        a.load("rax", slot(72));
+        a.store(f(P.captureButton), "rax");
+        a.label(after);
+        a.mov("r8", 11);
+        a.jmp(emit);
+        a.label(release);
+        a.mov("r8", 13);
+        a.label(emit);
+        a.load("rcx", slot(56));
+        a.load("rdx", slot(104));
+        a.call("gui.pointer.emit");
+        // Release/cancellation cleanup is unconditional, including queue overflow.
+        a.load("rax", slot(64));
+        a.cmp("rax", 3);
+        const consumed = a.unique("consumed");
+        a.jcc("ne", consumed);
+        a.load("r10", slot(56));
+        a.load("rax", f(P.captureButton));
+        a.load("r11", slot(72));
+        a.cmp("rax", "r11");
+        a.jcc("ne", consumed);
+        a.mov("rax", 0);
+        for (const off of [P.capture, P.captureEpoch, P.captureButton])
+            a.store(f(off), "rax");
+        a.mov("rcx", "r10");
+        a.call("gui.pointer.hit");
+        a.load("rcx", slot(56));
+        a.mov("rdx", "rax");
+        a.call("gui.pointer.hover");
+        a.label(consumed);
+        a.mov("rax", 1);
+        a.jmp(done);
+        a.label(no);
+        a.mov("rax", 0);
+        a.label(done);
+    });
+}
+
+function pointerCallbacks(b: RuntimeBuilder) {
+    b.fn("gui.pointer.hide", 56, (a) => {
+        a.store(slot(48), "rcx");
+        pointerState(a);
+        clear(a);
+        a.mov("rax", 0);
+        a.store(f(P.visible), "rax");
+        a.load("r10", slot(48));
+        a.load("rcx", f(0));
+        call(a, "gtk_widget_set_visible", ["rcx", 0]);
+    });
+    b.fn("gui.pointer.eventCallback", 152, (a) => {
+        // SysV controller,event,data. Read GDK synchronously; no borrowed event
+        // or surface pointer survives this callback. Capture phase precedes GTK
+        // control handling, so a captured release cannot activate an overlay.
+        a.store(slot(48), "rdx");
+        a.store(slot(56), "rsi");
+        call(a, "gdk_event_get_event_type", [slot(56)]);
+        a.shl("rax", 32);
+        a.shr("rax", 32);
+        a.store(slot(64), "rax");
+        const dispatch = a.unique("dispatch"),
+            done = a.unique("done"),
+            cancel = a.unique("cancel");
+        a.cmp("rax", 16);
+        a.jcc("e", cancel);
+        for (const type of [1, 2, 3, 6, 7]) {
+            a.cmp("rax", type);
+            a.jcc("e", dispatch);
+        }
+        a.mov("rax", 0);
+        a.jmp(done);
+        a.label(dispatch);
+        a.lea("rdx", slot(72));
+        a.lea("r8", slot(80));
+        call(a, "gdk_event_get_position", [slot(56), "rdx", "r8"]);
+        a.shl("rax", 32);
+        a.shr("rax", 32);
+        a.test("rax", "rax");
+        const position = a.unique("position");
+        a.jcc("ne", position);
+        a.mov("rax", 0);
+        a.jmp(done);
+        a.label(position);
+        a.load("r10", slot(48));
+        a.load("rcx", f(0));
+        a.lea("rdx", slot(88));
+        a.lea("r8", slot(96));
+        call(a, "gtk_native_get_surface_transform", ["rcx", "rdx", "r8"]);
+        // GtkNative coordinates include any client decorations/content offset.
+        // Convert to the committed drawing canvas, whose origin layout uses.
+        // Graphene points contain two floats, not the two doubles above.
+        for (const [position, translation, out] of [
+            [72, 88, 120],
+            [80, 96, 124],
+        ] as const) {
+            a.movsd("xmm0", slot(position));
+            a.addsd("xmm0", slot(translation));
+            a.cvtsd2ss("xmm0", "xmm0");
+            a.movqFromXmm("rax", "xmm0");
+            a.store(slot(out), "rax", 32);
+        }
+        a.load("r10", slot(48));
+        a.load("rdx", f(64));
+        a.test("rdx", "rdx");
+        a.jcc("e", cancel);
+        a.load("rcx", f(0));
+        a.lea("r8", slot(120));
+        a.lea("r9", slot(128));
+        call(a, "gtk_widget_compute_point", ["rcx", "rdx", "r8", "r9"]);
+        a.shl("rax", 32);
+        a.shr("rax", 32);
+        a.test("rax", "rax");
+        a.jcc("e", cancel);
+        call(a, "gdk_event_get_modifier_state", [slot(56)]);
+        a.shl("rax", 32);
+        a.shr("rax", 32);
+        a.store(slot(104), "rax");
+        a.mov("rax", 0);
+        a.store(slot(112), "rax");
+        a.load("rax", slot(64));
+        const button = a.unique("button"),
+            routed = a.unique("routed");
+        a.cmp("rax", 2);
+        a.jcc("e", button);
+        a.cmp("rax", 3);
+        a.jcc("ne", routed);
+        a.label(button);
+        call(a, "gdk_button_event_get_button", [slot(56)]);
+        a.shl("rax", 32);
+        a.shr("rax", 32);
+        a.store(slot(112), "rax");
+        a.label(routed);
+        a.load("rcx", slot(48));
+        a.load("rdx", slot(64));
+        a.load("r8", slot(112));
+        a.load("r9", slot(104));
+        a.cvtss2sd("xmm4", slot(128));
+        a.cvtss2sd("xmm5", slot(132));
+        a.call("gui.pointer.route");
+        a.jmp(done);
+        a.label(cancel);
+        a.load("rcx", slot(48));
+        a.call("gui.pointer.clear");
+        a.mov("rax", 0);
+        a.label(done);
+    });
+    for (const [signal, visible] of [
+        ["map", 1],
+        ["unmap", 0],
+    ] as const)
+        b.fn("gui.pointer." + signal + "Callback", 8, (a) => {
+            a.mov("rcx", "rsi");
+            pointerState(a);
+            clear(a);
+            a.mov("rax", visible);
+            a.store(f(P.visible), "rax");
+        });
+    b.fn("gui.pointer.initialize", 88, (a) => {
+        a.store(slot(48), "rcx");
+        pointerState(a);
+        clear(a);
+        a.store(f(P.owner), "rcx");
+        a.load("rax", { base: "rcx", disp: 16 });
+        a.store(f(P.generation), "rax");
+        a.load("rax", { base: "rcx" });
+        a.store(f(P.widget), "rax");
+        a.mov("rax", 1);
+        a.store(f(P.visible), "rax");
+        call(a, "gtk_event_controller_legacy_new", []);
+        a.store(slot(56), "rax");
+        a.load("rcx", slot(48));
+        pointerState(a);
+        a.store(f(P.controller), "rax");
+        for (const [signal, off] of [
+            ["event", P.eventSignal],
+            ["map", P.mapSignal],
+            ["unmap", P.unmapSignal],
+        ] as const) {
+            a.lea("rdx", { rip: "gui.pointer." + signal });
+            a.lea("r8", { rip: "gui.pointer." + signal + "Callback" });
+            a.load("r10", slot(48));
+            if (signal === "event") a.load("rcx", slot(56));
+            else a.load("rcx", f(0));
+            call(a, "g_signal_connect_data", [
+                "rcx",
+                "rdx",
+                "r8",
+                slot(48),
+                0,
+                0,
+            ]);
+            a.load("rcx", slot(48));
+            pointerState(a);
+            a.store(f(off), "rax");
+        }
+        call(a, "gtk_event_controller_set_propagation_phase", [slot(56), 1]);
+        a.load("r10", slot(48));
+        a.load("rcx", f(0));
+        call(a, "gtk_widget_add_controller", ["rcx", slot(56)]);
+    });
+    b.fn("gui.pointer.destroy", 88, (a) => {
+        a.store(slot(48), "rcx");
+        pointerState(a);
+        a.store(slot(56), "r10");
+        clear(a);
+        a.load("rax", f(P.table));
+        a.store(slot(64), "rax");
+        a.mov("rax", 0);
+        for (const off of [P.owner, P.generation, P.table, P.count, P.visible])
+            a.store(f(off), "rax");
+        for (const [signal, widget] of [
+            [P.eventSignal, P.controller],
+            [P.mapSignal, P.widget],
+            [P.unmapSignal, P.widget],
+        ] as const) {
+            a.load("r10", slot(56));
+            a.load("rdx", f(signal));
+            const skip = a.unique("skip");
+            a.test("rdx", "rdx");
+            a.jcc("e", skip);
+            a.load("rcx", f(widget));
+            a.mov("rax", 0);
+            a.store(f(signal), "rax");
+            call(a, "g_signal_handler_disconnect", ["rcx", "rdx"]);
+            a.label(skip);
+        }
+        call(a, "g_free", [slot(64)]);
+    });
+}

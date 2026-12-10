@@ -488,7 +488,7 @@ test("GUI deterministic layout, scrolling, clipping, resize and device coverage 
             .map((c: any) => c.args);
         assert.equal(clips.length, 6);
         assert.deepEqual(json(clips[0]), [0, 0, width, height, 0]);
-        assert.deepEqual(json(clips[3]), [8, 30, width! - 16, 72, 4]);
+        assert.deepEqual(json(clips[3]), [8, 36, width! - 16, 72, 4]);
     }
     assert.deepEqual(
         json(
@@ -526,7 +526,7 @@ image.dispose();text.dispose();
 loop.poll(0);loop.run();
 console.log(id===text.id,text.disposed,image.disposed,art.bounds.width);
 w.close();w.open();w.dispose();
-console.log(root.disposed,art.disposed,globalThis.guiStat(8)===globalThis.guiStat(10),globalThis.guiStat(10)===globalThis.guiStat(11),globalThis.guiStat(9)===globalThis.guiStat(8)+globalThis.guiStat(19),globalThis.guiStat(13),globalThis.guiStat(12)>0,globalThis.guiStat(20)===globalThis.guiStat(21));
+console.log(root.disposed,art.disposed,globalThis.guiStat(8)===globalThis.guiStat(10),globalThis.guiStat(10)===globalThis.guiStat(11),globalThis.guiStat(9)===globalThis.guiStat(8)+globalThis.guiStat(19),globalThis.guiStat(13),globalThis.guiStat(12)>0,globalThis.guiStat(20)===globalThis.guiStat(28));
 `;
             const run = runGuiProbe(
                 guiProbe(source, gcStress, {
@@ -551,9 +551,10 @@ for (const gcStress of [false, true])
             const run = runGuiProbe(
                 guiProbe(
                     `
-const raw=globalThis.guiNative, p=new Uint32Array(256), bytes=new Uint8Array(p.buffer), view=new DataView(p.buffer);
-p[0]=1;p[3]=64;p[4]=64;console.log(raw(p));
+const raw=globalThis.guiNative, p=new Uint32Array(new ArrayBuffer(1152),0,256), bytes=new Uint8Array(p.buffer), view=new DataView(p.buffer);
+p[0]=1;p[3]=64;p[4]=64;p[10]=1;p[11]=1;console.log(raw(new Uint32Array(p.buffer)));
 p[0]=6;p[10]=16385;p[11]=p.byteLength;console.log(raw(p));
+p[10]=0;p[15]=4097;console.log(raw(p));p[15]=0;
 p[10]=2;p[160]=1;p[192]=2;view.setFloat64(648,Infinity,true);console.log(raw(p));
 view.setFloat64(648,0,true);p[161]=1023;bytes[1023]=65;console.log(raw(p));
 p[161]=0;p[160]=2;console.log(raw(p));
@@ -567,7 +568,7 @@ console.log(globalThis.guiStat(8));p[0]=2;console.log(raw(p));
             assert.equal(run.status, 0, run.stderr);
             assert.equal(
                 run.stdout.replaceAll("\r", ""),
-                "0\n-3\n-3\n-3\n-3\n-3\n0\n0\n",
+                "0\n-3\n-3\n-3\n-3\n-3\n-3\n0\n0\n",
             );
         },
     );

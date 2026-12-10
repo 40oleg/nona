@@ -27,7 +27,7 @@ import { HeapLayout as H } from "../src/runtime/heap-layout.js";
 
 // Reuse the full source/render fixture for opaque inputs, never for timings.
 // Pin the hosted executable directory's width so the genuine asset strings
-// retain the receipt's 9084/13132-byte shapes on every host, without padding.
+// retain stable packet shapes on every host, including scrollbar overlays.
 const packetApp = guiThroughput(
     "/home/runner/work/nona/nona/work/gui-probe-source/probe",
 );
@@ -119,12 +119,16 @@ window.dispose();`;
 
 test("GUI desktop packet fixture retains real initial and 28-line scene contents", () => {
     assert.deepEqual(
+        desktopPackets.map((p) => p[13]),
+        [9596, 13644],
+    );
+    assert.deepEqual(
         desktopPackets.map((p) => p.byteLength),
-        [9084, 13132],
+        [9956, 14472],
     );
     assert.deepEqual(
         desktopPackets.map((p) => p[10]),
-        [61, 88],
+        [65, 92],
     );
     assert.notEqual(desktopPackets[0]!.buffer, desktopPackets[1]!.buffer);
     assert.equal(packetApp.sample.lines, 28);
@@ -364,7 +368,9 @@ test("GUI ordinary packet allocation receipts preserve all bytes across POSIX ex
                     (line) =>
                         Buffer.from(line.split(" ").at(-1)!, "hex").length,
                 ),
-                [6600, 6600, 6732, 6732, 6732, 6860],
+                [6600, 6600, 6732, 6732, 6732, 6860].map(
+                    (bytes) => bytes + 4 * 128,
+                ),
             );
             assertUpdateFonts(
                 stdout,
@@ -973,9 +979,18 @@ test(
             const result = runGuiProbe(program);
             assert.equal(result.error, undefined, result.stdout);
             assert.equal(result.status, 0, result.stderr + result.stdout);
+            const resultLine = result.stdout
+                .split("\n")
+                .find((line) => line.startsWith("full-result "));
             assert.match(
-                result.stdout,
-                /^full-result 685 28 gateway🐈x 104 820 788$/m,
+                resultLine ?? "",
+                /^full-result 685 28 gateway🐈x 0 820 788$/m,
+                resultLine ??
+                    result.stderr +
+                        result.stdout
+                            .split("\n")
+                            .filter((line) => !line.startsWith("full-receipt "))
+                            .join("\n"),
             );
             const next = result.stdout
                 .split("\n")

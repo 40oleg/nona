@@ -118,6 +118,7 @@ function application(
         recordings = 0,
         full = 0,
         textOnly = 0,
+        submissionBytes = 0,
         fail: boolean | "service" = false,
         borrowed = false,
         constructing = true,
@@ -139,7 +140,11 @@ function application(
         bulkCopies: 0,
     };
     let renderWorkSince: number | null = null,
-        maxWorkGap = 0;
+        maxWorkGap = 0,
+        textAccessibilityWork = 0,
+        accessibilityWork = 0,
+        accessibilityCopies = 0,
+        measuringAccessibility = false;
     const workNow = () => ticks + copies.runtimeStatements;
     const stringWork = { searches: 0, splits: 0, splitParts: 0 };
     const serviceWork: { ticks: number; builtin: number; phase: string }[] = [];
@@ -350,6 +355,7 @@ function application(
                     packets.push(p.slice());
                     if (fail === true) return -6;
                 }
+                if (p[0] === 6) submissionBytes = p.byteLength;
                 if (p[0] === 3 || p[0] === 14) {
                     scratch = p;
                     takes++;
@@ -382,7 +388,7 @@ function application(
                 readFileSync(sourceRoot + "/" + name + ".js", "utf8")
                     .replace(/^import [\s\S]*?;\r?\n/gm, "")
                     .replace(/^export \{ Element \};\r?\n/gm, "")
-                    .replace(/export (class|function) /g, "$1 "),
+                    .replace(/export (class|const|function) /g, "$1 "),
                 name,
             ),
         )
@@ -441,6 +447,16 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
 }});\n` +
             managed +
             "\nconst originalScene = scene; scene = (...args) => { if (isMeasuring()) layoutCall(); if (forceFullLayout()) args.length = 3; return originalScene(...args); };\n" +
+            `
+if (typeof editAccessibleScenePacket === "function") {
+    const submitTextAccessibility = editAccessibleScenePacket;
+    editAccessibleScenePacket = (...args) =>
+        countAccessibility(() => submitTextAccessibility(...args), true);
+    const submitAccessibility = accessibleScenePacket;
+    accessibleScenePacket = (...args) =>
+        countAccessibility(() => submitAccessibility(...args), false);
+}
+` +
             "\n" +
             instrument(decoder, "decoder") +
             "\n" +
@@ -450,6 +466,22 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
             isMeasuring: () => measuring,
             forceFullLayout: () => forceFull,
             layoutCall: () => layouts++,
+            countAccessibility<T>(submit: () => T, incremental: boolean) {
+                if (measuringAccessibility) return submit();
+                const before = workNow(),
+                    beforeCopies = copies.sets + copies.bulkCopies;
+                measuringAccessibility = true;
+                try {
+                    return submit();
+                } finally {
+                    measuringAccessibility = false;
+                    const work = workNow() - before;
+                    accessibilityWork += work;
+                    if (incremental) textAccessibilityWork += work;
+                    accessibilityCopies +=
+                        copies.sets + copies.bulkCopies - beforeCopies;
+                }
+            },
         }),
     );
     constructing = false;
@@ -461,6 +493,9 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
         ...context.app,
         clock: context.performance,
         packets,
+        get submissionBytes() {
+            return submissionBytes;
+        },
         queue,
         encodedValues,
         events,
@@ -574,6 +609,9 @@ globalThis.Uint8Array = new Proxy(NativeBytes, {construct(target,args) {
                 maxGap,
                 maxRenderGap,
                 maxWorkGap,
+                textAccessibilityWork,
+                accessibilityWork,
+                accessibilityCopies,
                 services,
                 recordings,
                 full,
@@ -692,14 +730,17 @@ test("GUI genuine post-stdout scroll reuses paint and controls against a fresh f
         newBytes = Buffer.from(app.window._scenePacket.buffer),
         first = 640 + span.first * 128,
         after = 640 + span.after * 128;
-    // Only the affected leaf's paint coordinates and private transaction flag
+    // The leaf's paint, four scrollbar overlay rectangles and transaction flag
     // may change. Keep unrelated commands, controls and all payload bytes exact.
     assert.deepEqual(newBytes.subarray(0, 48), oldBytes.subarray(0, 48));
     assert.deepEqual(
         newBytes.subarray(52, first),
         oldBytes.subarray(52, first),
     );
-    assert.deepEqual(newBytes.subarray(after), oldBytes.subarray(after));
+    assert.deepEqual(
+        newBytes.subarray(after + 4 * 128),
+        oldBytes.subarray(after + 4 * 128),
+    );
     assert.equal(retained.recordings, 1);
     assert.equal(
         retained.layouts,
@@ -797,7 +838,7 @@ test("GUI complete scrolled desktop resize reuses geometry rules with bounded wo
         app.events.filter((e: any) => e.type === "stdout").at(-1).lines,
         585,
     );
-    assert.equal(app.window._scenePacket[10], 88);
+    assert.equal(app.window._scenePacket[10], 92);
     const prior = app.window._scenePacket,
         saved = prior.slice(),
         scene = app.window._scene,
@@ -812,7 +853,7 @@ test("GUI complete scrolled desktop resize reuses geometry rules with bounded wo
     checkPacketSpans(app);
     assert.deepEqual(prior, saved);
     assert.equal(JSON.stringify([...scene.textRecords]), metadata);
-    assert.equal(app.window._scenePacket[10], 88);
+    assert.equal(app.window._scenePacket[10], 92);
     assert.equal(app.input.properties.text, "gateway🐈x");
     assert.equal(app.log.properties.scrollY, 104);
     assert.equal(app.events.at(-1).type, "resize");
@@ -821,10 +862,13 @@ test("GUI complete scrolled desktop resize reuses geometry rules with bounded wo
             after.ticks -
             before.ticks +
             after.copies.runtimeStatements -
-            before.copies.runtimeStatements;
-    t.diagnostic(JSON.stringify({ work }));
+            before.copies.runtimeStatements,
+        accessibility = after.accessibilityWork - before.accessibilityWork;
+    t.diagnostic(JSON.stringify({ work, accessibility }));
+    assert.ok(accessibility > 0 && accessibility <= 360);
     assert.ok(
-        work < 1800,
+        // Includes viewport clamping/publication and four scrollbar overlays.
+        work - accessibility < 2000,
         "complete reflow must remove repeated geometry interpretation: " + work,
     );
 });
@@ -1246,7 +1290,8 @@ test("GUI completed 550-line resize reuses its working packet and committed cont
             after.copies.sets +
                 after.copies.bulkCopies -
                 before.copies.sets -
-                before.copies.bulkCopies,
+                before.copies.bulkCopies -
+                (after.accessibilityCopies - before.accessibilityCopies),
             turn === 0 ? 2 : 1,
             "copy again only when the native edit grows past packet storage",
         );
@@ -1348,7 +1393,12 @@ test("GUI captured 579-line resize shares immutable indices and publishes materi
         sameGeometry(app, reference);
         checkPacketSpans(app);
         assert.equal(app.window._scene.structure, old.structure);
-        assert.equal(app.window._scene.scrollRecords, old.scrollRecords);
+        assert.notEqual(app.window._scene.scrollRecords, old.scrollRecords);
+        assert.equal(
+            app.window._scene.scrollRecords.get(app.log).frame.viewport
+                .viewportWidth,
+            app.window._width - 48,
+        );
         assert.equal(
             app.state(app.logText).bounds,
             app.window._scene.textRecords.get(app.logText).bounds,
@@ -1452,7 +1502,9 @@ test("GUI reflow commits control string snapshots only after success and repairs
             assert.equal(
                 app.receipt().copies.sets +
                     app.receipt().copies.bulkCopies -
-                    copies,
+                    copies -
+                    (app.receipt().accessibilityCopies -
+                        before.accessibilityCopies),
                 1,
                 "changed UTF-8 within capacity needs only layout's copy",
             );
@@ -2408,7 +2460,8 @@ test("GUI real 368/413-line stdout deliveries use private byte copies with full 
         // Artifact 15435435461: keep every delivered byte and all 28 visible lines.
         for (const count of [31, 101, 36, 60, 51, 45, 44, 45]) {
             app.turn();
-            const before = { ...app.receipt().copies },
+            const receipt = app.receipt(),
+                before = { ...receipt.copies },
                 packet = app.window._scenePacket,
                 saved = packet.slice(),
                 chunk =
@@ -2425,7 +2478,13 @@ test("GUI real 368/413-line stdout deliveries use private byte copies with full 
             assert.deepEqual(packet, saved);
             if (next >= 368) {
                 const after = app.receipt();
-                assert.equal(after.copies.bulkCopies - before.bulkCopies, 2);
+                const accessibility =
+                    after.accessibilityCopies - receipt.accessibilityCopies;
+                assert.ok(accessibility > 0 && accessibility <= 4);
+                assert.equal(
+                    after.copies.bulkCopies - before.bulkCopies - accessibility,
+                    2,
+                );
                 assert.equal(after.copies.sets - before.sets, 0);
             }
         }
@@ -2445,11 +2504,18 @@ test("GUI real 368/413-line stdout deliveries use private byte copies with full 
             text + "\nlast",
         ]) {
             const before = app.receipt().copies.bulkCopies,
+                accessibility = app.receipt().accessibilityCopies,
                 packet = app.window._scenePacket,
                 bytes = packet.slice();
             app.update(value);
             full.update(value);
-            assert.equal(app.receipt().copies.bulkCopies - before, 2);
+            const after = app.receipt();
+            assert.equal(
+                after.copies.bulkCopies -
+                    before -
+                    (after.accessibilityCopies - accessibility),
+                2,
+            );
             assert.deepEqual(
                 effectiveScene(app.window._scenePacket),
                 effectiveScene(full.window._scenePacket),
@@ -2579,6 +2645,8 @@ for (const first of [19, 24])
                 name,
                 phases,
                 statements: after.ticks - before.ticks,
+                accessibility:
+                    after.textAccessibilityWork - before.textAccessibilityWork,
                 builtin:
                     after.copies.runtimeStatements -
                     before.copies.runtimeStatements,
@@ -2675,9 +2743,14 @@ for (const first of [19, 24])
             firstStatus.sets <= 3,
             "first status growth must avoid unrelated relocation copies",
         );
+        const statusWork = firstStatus.statements + firstStatus.builtin;
         assert.ok(
-            firstStatus.statements + firstStatus.builtin < 200,
-            "improve the cold first status, not only warmed reuse",
+            statusWork - firstStatus.accessibility < 200,
+            "preserve the cold draw and event work limit",
+        );
+        assert.ok(
+            firstStatus.accessibility < 60,
+            "bound the incremental accessibility trailer work",
         );
     });
 
@@ -3059,7 +3132,7 @@ test("GUI text span growth retains native command and memory limits with rollbac
             limit === "commands"
                 ? []
                 : Array.from(
-                      { length: 42 },
+                      { length: 21 },
                       () =>
                           new E("text", {
                               text: "\u0800".repeat(65535),
@@ -3103,7 +3176,7 @@ test("GUI reserved text compacts on demand when a fresh scene fits the byte cap"
         a.window.setRoot(
             new E("stack", {}, [
                 ...Array.from(
-                    { length: 42 },
+                    { length: 21 },
                     () =>
                         new E("text", {
                             text: "\u0800".repeat(65535),
@@ -3116,9 +3189,7 @@ test("GUI reserved text compacts on demand when a fresh scene fits the byte cap"
         a.labels = labels;
     }
     const cap = 8388608;
-    const length = Math.floor(
-        (cap - reference.window._scene.bytes + 5 - 256) / 3,
-    );
+    const length = Math.floor((cap - reference.submissionBytes + 10 - 256) / 6);
     assert.ok(length > 0 && length < 65536);
     const oldPacket = app.window._scenePacket,
         oldBytes = oldPacket.slice();
@@ -3131,7 +3202,7 @@ test("GUI reserved text compacts on demand when a fresh scene fits the byte cap"
         0,
         "on-demand compact full serialization",
     );
-    assert.ok(app.window._scenePacket.byteLength <= cap);
+    assert.ok(app.submissionBytes <= cap);
     assert.deepEqual(
         effectiveScene(app.window._scenePacket),
         effectiveScene(reference.window._scenePacket),
@@ -3158,7 +3229,7 @@ test("GUI cold short-label append compacts at the cap when the fresh first statu
         a.window.setRoot(
             new E("stack", {}, [
                 ...Array.from(
-                    { length: 42 },
+                    { length: 21 },
                     () =>
                         new E("text", {
                             text: "\u0800".repeat(65535),
@@ -3170,14 +3241,12 @@ test("GUI cold short-label append compacts at the cap when the fresh first statu
             ]),
         );
     }
-    const length = Math.floor((cap - reference.window._scene.bytes - 48) / 3);
+    const length = Math.floor((cap - reference.submissionBytes - 48) / 6);
     assert.ok(length > 0 && length < 65536);
     for (const a of [app, reference])
         a.edit(a.filler, { text: "\u0800".repeat(length) });
-    assert.ok(
-        cap - app.window._scene.bytes >= 48 &&
-            cap - app.window._scene.bytes < 51,
-    );
+    const remaining = cap - app.submissionBytes;
+    assert.ok(remaining >= 48 && remaining < 56, String(remaining));
     const packet = app.window._scenePacket,
         bytes = packet.slice(),
         scene = app.window._scene,
@@ -3189,7 +3258,7 @@ test("GUI cold short-label append compacts at the cap when the fresh first statu
         0,
         "compact fallback, not a rejected fitting edit",
     );
-    assert.ok(app.window._scenePacket.byteLength <= cap);
+    assert.ok(app.submissionBytes <= cap);
     assert.deepEqual(
         effectiveScene(app.window._scenePacket),
         effectiveScene(reference.window._scenePacket),
@@ -3502,7 +3571,8 @@ test("GUI full desktop open and actual page switches bound complete work with fr
         }),
     );
     assert.ok(
-        app.receipt().initialTicks + app.receipt().initialBuiltin < 8300,
+        // Includes committed viewport publication and four overlay rectangles.
+        app.receipt().initialTicks + app.receipt().initialBuiltin < 9000,
         "complete cold open work",
     );
     assert.ok(
