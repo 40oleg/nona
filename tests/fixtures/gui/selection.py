@@ -62,15 +62,16 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         observed = validate_geometry(surface, native, raw, frame, backend=backend, scale=scale, pid=app.pid)
         geometry_receipts.append(dict(stage=stage, surface=surface, native=native, raw=raw, observed=observed))
 
-    def selected(name, label):
-        parent = control(name, "list box")
-        row = accessible(label, within=(parent, name, "list box"))
-        # GtkListBoxRow exposes list-item/selected, its label exposes static text.
-        if not row.getState().contains(pyatspi.STATE_SELECTED):
-            row = row.parent
-        row.identity = (row.name, row.getRoleName())
-        assert row.getRoleName() == "list item"
+    def option(parent, name, label):
+        # GTK's accessible OPTION role maps to AT-SPI option pane. The GtkLabel
+        # inside the row has the same name, so lookup must match the native role.
+        row = accessible(label, "option pane", within=(parent, name, "list box"))
         validate_input(parent, row)
+        assert reference(row.parent) == reference(parent), "option is not a direct child of its list box"
+        return row
+
+    def selected(name, label):
+        row = option(control(name, "list box"), name, label)
         assert row.getState().contains(pyatspi.STATE_SELECTED), (name, label, "unselected")
         receipts.append(dict(stage="selected", name=name, label=label,
                              reference=reference(row), role=row.getRoleName(),
@@ -78,13 +79,7 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         return reference(row)
 
     def focused_option(label):
-        parent = control("Branch", "list box")
-        row = accessible(label, within=(parent, "Branch", "list box"))
-        if row.getRoleName() != "list item":
-            row = row.parent
-        row.identity = (row.name, row.getRoleName())
-        validate_input(parent, row)
-        assert row.getRoleName() == "list item"
+        row = option(control("Branch", "list box"), "Branch", label)
         assert row.getState().contains(pyatspi.STATE_FOCUSED), "removed focus did not clamp"
         assert not row.getState().contains(pyatspi.STATE_SELECTED), "focus selected a choice"
         receipts.append(dict(stage="focused-unselected", label=label, reference=reference(row),
@@ -95,14 +90,7 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         return accessible("", "list box", within=(combo, "Repository", "combo box"))
 
     def popup_option(label):
-        box = popup()
-        row = accessible(label, within=(box, "", "list box"))
-        if row.getRoleName() != "list item":
-            row = row.parent
-        row.identity = (row.name, row.getRoleName())
-        validate_input(box, row)
-        assert row.getRoleName() == "list item"
-        return row
+        return option(popup(), "", label)
 
     def popup_row(label):
         row = popup_option(label)
@@ -146,7 +134,7 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
     key("Down")
     key("Return")
     changed("Repository", "б", 0)
-    click("Бета", within=(control("Branch", "list box"), "Branch", "list box"))
+    click("Бета", "option pane", within=(control("Branch", "list box"), "Branch", "list box"))
     changed("Branch", "б", 0)
     row = selected("Branch", "Бета")
     snapshot("selected")
@@ -212,7 +200,7 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         click("Repository", "combo box")
         box = popup()
         before = max(e["seq"] for e in events())
-        click("Alpha", within=(box, "", "list box"))
+        click("Alpha", "option pane", within=(box, "", "list box"))
         changed("Repository", "a", before)
     # Exercise the maximum valid choice count, far taller than the screen.
     # End must reveal the last option before acceptance, in both GTK backends.
