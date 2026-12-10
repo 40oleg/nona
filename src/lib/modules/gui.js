@@ -48,8 +48,14 @@ const inputTypes = [
 const choosers = new Map();
 let viewportChanges = null;
 let nextChooser = 1;
-const sessions = [];
-for (let i = 0; i < 32; i++) sessions[i] = null;
+// Match the 32 native window slots. A dense literal creates all slots at once.
+// prettier-ignore
+const sessions = [
+    null, null, null, null, null, null, null, null,
+    null, null, null, null, null, null, null, null,
+    null, null, null, null, null, null, null, null,
+    null, null, null, null, null, null, null, null,
+];
 let registered = false,
     ready = null,
     readyIndex = 0,
@@ -748,6 +754,7 @@ export class Window {
         const { pointers, accessibleBounds, viewportCount } = sceneInputBounds(
             result,
             sceneClip,
+            serviceScene,
         );
         const pointerCount = pointers ? pointers.length : 0;
         result.pointers = pointerCount ? [] : null;
@@ -793,14 +800,25 @@ export class Window {
         const packet = candidate.packet;
         packet[15] = viewportCount;
         serviceScene();
-        const status = native(
-            accessibleScenePacket(
+        let submission;
+        try {
+            submission = accessibleScenePacket(
                 packet,
                 accessibleBounds,
                 candidate.scene.textRecords,
                 candidate.scene.structure,
-            ),
-        );
+            );
+        } catch (error) {
+            if (
+                fresh ||
+                !sceneWriterOverflow(error) ||
+                (!result.packet && !result.writer)
+            )
+                throw error;
+            this._render(false, true);
+            return;
+        }
+        const status = native(submission);
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         const viewports = publishBounds(result);
@@ -948,7 +966,7 @@ export class Window {
             )
                 continue;
             if (next) this._sceneProps.set(b.element, s.props);
-            const listeners = s.listeners.get("viewportchange");
+            const listeners = s.listeners?.get("viewportchange");
             if (listeners && listeners.size) {
                 if (!viewportChanges) viewportChanges = new Map();
                 viewportChanges.set(b.element, {

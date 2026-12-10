@@ -418,7 +418,7 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
     // Resolve listeners at delivery, after earlier callbacks may register them.
     // Unobserved records still own their fields and update native control state,
     // but need neither a public detail object nor a listener snapshot.
-    const listeners = s.listeners.get(type);
+    const listeners = s.listeners?.get(type);
     if (!listeners || listeners.size === 0) return;
     const detail =
         type === "viewportchange"
@@ -472,11 +472,12 @@ export function state(element) {
 // immutable sizing rules stay usable when their exact inputs still match.
 // Preorder is paint order: a later sibling or eligible descendant wins. Bounds
 // are candidate-owned; inherited clipping includes scrolling ancestor viewports.
-export function sceneInputBounds(result, clip) {
+export function sceneInputBounds(result, clip, checkpoint) {
     const accessibleBounds = [];
     let pointers = null,
         viewportCount = 0;
     for (let i = 0; i < result.bounds.length; i++) {
+        if ((i & 3) === 0) checkpoint();
         const frame = result.bounds[i];
         if (frame.viewport) viewportCount++;
         if (frame.control) continue;
@@ -624,7 +625,7 @@ export function disposeWindowElements(window) {
         s.parent = null;
         s.owner = null;
         s.root = null;
-        s.listeners.clear();
+        s.listeners?.clear();
     }
     window._elements.clear();
     window._root = null;
@@ -649,7 +650,7 @@ export class Element {
             viewport: null,
             layout: null,
             version: 0,
-            listeners: new Map(),
+            listeners: null,
             epoch: 0,
             revision: 1,
         });
@@ -804,7 +805,7 @@ export class Element {
             typeof listener !== "function"
         )
             throw new TypeError("Expected a GUI element event and listener");
-        let listeners = s.listeners.get(type);
+        let listeners = (s.listeners ||= new Map()).get(type);
         if (!listeners) {
             listeners = new Set();
             s.listeners.set(type, listeners);
@@ -876,7 +877,7 @@ export class Element {
             c.owner = null;
             c.bounds = null;
             c.viewport = null;
-            c.listeners.clear();
+            c.listeners?.clear();
         };
         release(this);
     }

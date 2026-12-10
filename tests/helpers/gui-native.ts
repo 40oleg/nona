@@ -35,6 +35,7 @@ import type { Target } from "../../src/target.js";
 export const canRunGuiProbe =
     (process.platform === "win32" || process.platform === "linux") &&
     process.arch === "x64";
+export const guiProbeAccessibilityObject = 0x9000;
 // Stable hosted-shape input for stubbed CPU packet comparisons. Relative assets
 // in the physical application still resolve beside its executable.
 export const guiProbeFont =
@@ -533,9 +534,9 @@ export function guiProbe(
                     bump(a, 20);
                     a.mov("rax", 0x4000);
                 } else if (name === "g_object_unref") {
-                    const peer = a.unique("notFont");
-                    a.cmp("rdi", 0x4000);
-                    a.jcc("ne", peer);
+                    const peer = a.unique("accessibilityPeer");
+                    a.cmp("rdi", guiProbeAccessibilityObject);
+                    a.jcc("e", peer);
                     bump(a, 21);
                     a.label(peer);
                 } else if (
@@ -552,12 +553,13 @@ export function guiProbe(
         stub(
             name,
             (a) => {
-                a.mov(
-                    "rax",
-                    name.endsWith("_new") || name === "g_object_ref_sink"
-                        ? 0x6000
-                        : 0,
-                );
+                if (name === "g_object_new") {
+                    a.mov("rax", guiProbeAccessibilityObject);
+                } else if (name === "g_object_ref_sink") {
+                    a.mov("rax", "rdi");
+                } else {
+                    a.mov("rax", name.endsWith("_new") ? 0x6000 : 0);
+                }
             },
             40,
         );
