@@ -1,7 +1,7 @@
 import { Window, Element } from "nona:gui";
 import { readFile } from "node:fs/promises";
 
-const scenario = process.argv[2] || "enter";
+const scenario = process.argv[1] || "enter";
 let seq = 0,
     actions = 0,
     attempts = 0,

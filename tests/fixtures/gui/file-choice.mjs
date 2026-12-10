@@ -1,8 +1,8 @@
 import { Window, Element } from "nona:gui";
 import { readFile } from "node:fs/promises";
 
-const scenario = process.argv[2] || "matching";
-const initialFolder = process.argv[3];
+const scenario = process.argv[1] || "matching";
+const initialFolder = process.argv[2];
 let seq = 0,
     request = 0,
     pending = false;

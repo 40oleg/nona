@@ -207,7 +207,7 @@ export function guiAccessibility(b: RuntimeBuilder): void {
         // GTK 4.14 prunes a PRESENTATION widget in AT-SPI GetChildren
         // without promoting its descendants. Expose an unnamed, nonfocusable
         // GROUP so the semantic peers remain reachable.
-        call(a, "g_object_new", ["rax", "rdx", 27, 0]); // GTK_ACCESSIBLE_ROLE_GROUP
+        call(a, "g_object_new", ["rax", "rdx", 18, 0]); // GTK_ACCESSIBLE_ROLE_GROUP
         a.test("rax", "rax");
         a.jcc("e", fail);
         call(a, "g_object_ref_sink", ["rax"]);

@@ -3276,6 +3276,37 @@ class WireDriver(unittest.TestCase):
                 self.assertEqual(self.actions, [])
                 self.pid, self.states = 42, {}
 
+    def test_scoped_list_row_requires_live_control_identity_and_ancestry(self):
+        self.delay = 0
+        access._atspi.ROLE_LIST_BOX = 207
+        access._atspi.ROLE_LIST_ITEM = 208
+        self.nodes["/box"][3].extend(["/list", "/other"])
+        self.nodes["/list"] = ["Branch", 207, "/box", ["/row"]]
+        self.nodes["/row"] = ["Бета", 208, "/list", []]
+        self.nodes["/other"] = ["Бета", 208, "/box", []]
+        self.exported.update(self.nodes)
+        branch = self.lookup("Branch", "list box")
+        self.assertIsNotNone(branch)
+        scope = (branch, "Branch", "list box")
+
+        row = self.lookup("Бета", "list item", within=scope)
+        self.assertIsNotNone(row)
+        self.assertEqual(access.reference(row), self.ref("/row"))
+        access.validate_input(row)
+
+        for index, value in [(0, "Unrelated"), (1, 101)]:
+            with self.subTest(changed_field=index):
+                original = self.nodes["/list"][index]
+                self.nodes["/list"][index] = value
+                with self.assertRaisesRegex(RuntimeError, "stale or unavailable control scope"):
+                    access.validate_input(row)
+                self.nodes["/list"][index] = original
+
+        self.nodes["/row"][2] = "/box"
+        self.assertIsNone(self.lookup("Бета", "list item", within=scope))
+        with self.assertRaisesRegex(RuntimeError, "changed accessible ancestry hint|detached or foreign accessible scope"):
+            access.validate_input(row)
+
     def test_wire_modal_scope_uses_the_current_owned_dialog_and_rejects_its_replacement(self):
         self.nodes["/root"][3].append("/dialog")
         self.nodes["/dialog"] = ["Owned chooser", 103, "/root", ["/select"]]
