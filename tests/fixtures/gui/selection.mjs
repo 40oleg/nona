@@ -135,6 +135,23 @@ finish.on("activate", () => {
     clearInterval(observations);
     log("done");
 });
+function hasAllocation(control) {
+    const content = control.content;
+    return (
+        content &&
+        [
+            control.border,
+            control.viewport,
+            content.root,
+            content.rootLocal,
+            content.canvas,
+            content.canvasWindow,
+            content.border,
+            content.viewport,
+            content.window,
+        ].every((bounds) => bounds.width > 0 && bounds.height > 0)
+    );
+}
 // Observe the real surface after mapping/presentation, including after reopen.
 // Requested GDK_SCALE/GDK_BACKEND values alone are not acceptance evidence.
 const observations = setInterval(() => {
@@ -148,15 +165,16 @@ const observations = setInterval(() => {
             (!surface.complete || surface.presentationTime <= 0))
     )
         return;
+    const repository = window.inspectControl(dropdown);
+    const branch = window.inspectControl(list);
+    // A mapped surface can precede GTK's allocation of its children.
+    if (!hasAllocation(repository) || !hasAllocation(branch)) return;
     log("surface", surface);
     log("control-allocation", {
         slot: surface.slot,
         surface: surface.surface,
         scaleFactor: surface.scaleFactor,
-        controls: {
-            repository: window.inspectControl(dropdown),
-            branch: window.inspectControl(list),
-        },
+        controls: { repository, branch },
     });
     inspectedSession = session;
 }, 150);

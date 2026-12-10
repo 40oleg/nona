@@ -621,9 +621,10 @@ class WireNode:
         accessible = "org.a11y.atspi.Accessible"
         state = None
         prefetched = {}
-        modal_scope = self.scope if getattr(self.scope, "require_modal", False) else None
-        if modal_scope is not None:
-            wire_node(reference(modal_scope), self.application, self.scope)
+        require_modal = getattr(self.scope, "require_modal", None)
+        guarded_scope = self.scope if require_modal is not None else None
+        if guarded_scope is not None:
+            wire_node(reference(guarded_scope), self.application, self.scope)
         if pid_checked:
             # Snapshot's explicit start/end PID checks and serial root guard
             # surround its separately batched full-tree evidence. Keep that
@@ -635,7 +636,7 @@ class WireNode:
                           GLib.Variant("(s)", (accessible,)), "(a{sv})")
                 batch.add("role", self, accessible, "GetRole", None, "(u)")
                 batch.add("state", self, accessible, "GetState", None, "(au)")
-                expected_pid = getattr(self, "owned_pid", None)
+                expected_pid = getattr(self, "owned_pid", getattr(guarded_scope, "owned_pid", None))
                 if expected_pid is not None:
                     daemon = SimpleNamespace(app=SimpleNamespace(bus_name="org.freedesktop.DBus"), path="/org/freedesktop/DBus")
                     batch.add("pid", daemon, "org.freedesktop.DBus", "GetConnectionUnixProcessID",
@@ -686,32 +687,31 @@ class WireNode:
                 top, current = current, parent
         if current != owner or not scoped:
             raise RuntimeError("detached or foreign accessible scope")
-        if modal_scope is not None:
-            # These facts must follow ALL button ancestry replies. Early modal
-            # state/Parent can survive an in-flight detach or loss of MODAL;
-            # GTK's DoAction checks visibility/sensitivity, not this scope.
-            with GioCalls("modal-validation", limit=4) as batch:
-                batch.add("properties", modal_scope, "org.freedesktop.DBus.Properties", "GetAll",
+        if guarded_scope is not None:
+            # Recheck scope identity after all descendant ancestry replies.
+            # For dialogs, input also requires the late showing and modal bits.
+            kind = "modal" if require_modal else "control"
+            with GioCalls(kind + "-validation", limit=4) as batch:
+                batch.add("properties", guarded_scope, "org.freedesktop.DBus.Properties", "GetAll",
                           GLib.Variant("(s)", (accessible,)), "(a{sv})")
-                batch.add("role", modal_scope, accessible, "GetRole", None, "(u)")
-                batch.add("state", modal_scope, accessible, "GetState", None, "(au)")
+                batch.add("role", guarded_scope, accessible, "GetRole", None, "(u)")
+                batch.add("state", guarded_scope, accessible, "GetState", None, "(au)")
                 scope_props = batch.take("properties")
                 scope_role, scope_state = wire_role(batch.take("role")), WireState(batch.take("state"))
             if not isinstance(scope_props, dict) or not isinstance(scope_props.get("Name"), str) or "Parent" not in scope_props:
-                raise RuntimeError("invalid modal GetAll reply")
-            modal_record = record["modal_scope"] = dict(live_name=scope_props["Name"], live_role=scope_role,
-                                                       validation="stale", defunct=scope_state.contains(_atspi.STATE_DEFUNCT),
-                                                       modal=scope_state.contains(_atspi.STATE_MODAL),
-                                                       showing=scope_state.contains(_atspi.STATE_SHOWING),
-                                                       active=scope_state.contains(_atspi.STATE_ACTIVE))
-            # GTK 4.14 reports ACTIVE only for APPLICATION, not DIALOG. Record
-            # the actual bit; an absent dialog bit is not focus evidence.
-            if ((scope_props["Name"], scope_role) != modal_scope.identity or scope_role != "dialog" or
-                    modal_record["defunct"] or not all(modal_record[k] for k in ["modal", "showing"])):
-                raise RuntimeError("stale or unavailable modal scope")
-            # Reprove the exact scope's attachment, including nested dialogs.
-            # The earlier chain supplies identities only; every tail edge is
-            # fresh, starting with this late GetAll's Parent. Top levels follow.
+                raise RuntimeError("invalid " + kind + " GetAll reply")
+            scope_record = record[kind + "_scope"] = dict(live_name=scope_props["Name"], live_role=scope_role,
+                                                          validation="stale", defunct=scope_state.contains(_atspi.STATE_DEFUNCT))
+            if require_modal:
+                # GTK 4.14 reports ACTIVE only for APPLICATION, not DIALOG.
+                scope_record.update(modal=scope_state.contains(_atspi.STATE_MODAL),
+                                    showing=scope_state.contains(_atspi.STATE_SHOWING),
+                                    active=scope_state.contains(_atspi.STATE_ACTIVE))
+            if ((scope_props["Name"], scope_role) != guarded_scope.identity or scope_record["defunct"] or
+                    (require_modal and (scope_role != "dialog" or not scope_record["modal"] or not scope_record["showing"]))):
+                raise RuntimeError("stale or unavailable " + kind + " scope")
+            # Reprove the exact scope's attachment. The earlier chain supplies
+            # identities only; every tail edge starts at this late GetAll's Parent.
             tail = record["live_ancestry"][next(i for i, edge in enumerate(record["live_ancestry"]) if edge["child"] == scope):]
             guard = wire_node(scope, self.application, self.application)
             guard.parent_hints = tuple(edge["parent"] for edge in tail)
@@ -720,7 +720,7 @@ class WireNode:
                     parent = next(parents)
                     wire_node(parent, self.application, self.scope)
                     if tuple(parent) != edge["parent"]:
-                        raise RuntimeError("changed modal scope ancestry")
+                        raise RuntimeError("changed " + kind + " scope ancestry")
         # Check attachment after the dependent ancestry reads, so a window
         # removed during validation cannot reuse its earlier visible membership.
         attachments = child_references(self.application)
@@ -728,7 +728,7 @@ class WireNode:
         for ref in attachments: wire_node(ref, self.application, self.scope)
         if top is not None and top not in [tuple(r) for r in attachments]:
             raise RuntimeError("detached accessible window")
-        if modal_scope is not None: modal_record["validation"] = "live"
+        if guarded_scope is not None: scope_record["validation"] = "live"
         self.identity = (record["live_name"], record["live_role"])
         self.parent_hints = tuple(edge["parent"] for edge in record["live_ancestry"])
         record["validation"] = "live"
@@ -1226,9 +1226,9 @@ def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=Non
             retained_scope = (within[0] if within is not None and isinstance(within[0], WireNode) and
                               getattr(within[0], "owned_pid", None) == pid and pid is not None else None)
             if found is None and retained_scope is not None:
-                # The prior dialog supplies only the actual owner reference.
-                # Candidate validation proves its unique D-Bus owner/PID, modal
-                # identity/state, live chain and attachment in this observation.
+                # The retained scope supplies only the actual owner reference.
+                # Candidate validation reproves PID, scope identity, live ancestry
+                # and attachment, plus modality for dialogs.
                 roots = [(retained_scope.application, None)]
             elif found is None and pid is not None:
                 roots = []
@@ -1251,7 +1251,10 @@ def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=Non
                     tree, scope_name, scope_role = within
                     scope_record = {"name": scope_name, "role": scope_role}
                     observation["scope"] = scope_record
-                    if retained_scope is None and not modal_scope(application, within, pid, query_errors, scope_record): continue
+                    # Ordinary controls require a retained wire identity. The
+                    # legacy scoped lookup remains available for modal dialogs.
+                    if retained_scope is None and (scope_role != "dialog" or
+                            not modal_scope(application, within, pid, query_errors, scope_record)): continue
                     if retained_scope is not None:
                         wire_node(reference(tree), application, application)
                 receipt = {}
@@ -1259,7 +1262,8 @@ def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=Non
                 bulk = BulkLookup(application if pid is not None else None, tree, query_errors, receipt)
                 if within is not None and isinstance(bulk.tree, WireNode):
                     guard = wire_node(reference(tree), application, application)
-                    guard.identity, guard.owned_pid, guard.require_modal = (scope_name, scope_role), pid, True
+                    guard.identity, guard.owned_pid = (scope_name, scope_role), pid
+                    guard.require_modal = scope_role == "dialog"
                     guard.parent_hints = tree.parent_hints if isinstance(tree, WireNode) else ()
                     bulk.tree.parent_hints = guard.parent_hints
                     bulk.tree.scope = guard
@@ -1271,7 +1275,8 @@ def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=Non
                     for node in bulk.candidates(name, role):
                         yield node, bulk.metadata(node)
                     receipt["fallback"] = "live-tree"  # snapshots never prove absence
-                    with closing(search(bulk.tree, bulk, count, within is not None and role == "push button", name, role)) as stream:
+                    modal_action = within is not None and scope_role == "dialog" and role == "push button"
+                    with closing(search(bulk.tree, bulk, count, modal_action, name, role)) as stream:
                         for node, record in stream:
                             if not isinstance(bulk.tree, WireNode) and bulk.refresh():
                                 for candidate in bulk.candidates(name, role):
@@ -1329,7 +1334,8 @@ def find_candidate(stream, name, role, required_state, pid, observation, visited
                 receipt["phase"] = "live-validation"
                 state = live(node, name, role, record)
                 if state:
-                    if "modal_scope" in record: observation["scope"] = record["modal_scope"]
+                    for scope_key in ("modal_scope", "control_scope"):
+                        if scope_key in record: observation["scope"] = record[scope_key]
                     if required_state is not None and not query(state.contains, required_state, operation="State.contains FOCUSED"):
                         record["validation"] = "not-focused"
                         continue

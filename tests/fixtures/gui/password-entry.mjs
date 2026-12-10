@@ -232,8 +232,10 @@ process.stdin.on("data", (chunk) => {
             reply({ disposed: true, inputs: counters[name].changed });
         } else if (request.op === "status") {
             reply({ inputs: counters.secret.changed });
-        } else if (request.op === "menu" || request.op === "menu-activate") {
-            reply(nativeMenu(request.label));
+        } else if (request.op === "menu") {
+            reply({ menu: nativeMenu() });
+        } else if (request.op === "menu-activate") {
+            reply({ activated: nativeMenu(request.label) });
         } else {
             if (request.op === "set")
                 entries[name].update({ text: request.value });

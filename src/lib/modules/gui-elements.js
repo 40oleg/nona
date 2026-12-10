@@ -715,8 +715,8 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
     // Resolve listeners at delivery, after earlier callbacks may register them.
     // Unobserved records still own their fields and update native control state,
     // but need neither a public detail object nor a listener snapshot.
-    const listeners = s.listeners?.get(type);
-    if (!listeners || listeners.size === 0) return;
+    const registered = s.listeners?.get(type);
+    if (!registered || (!registered.first && !registered.many?.size)) return;
     const detail =
         event.code === 25
             ? freezeProperties({
@@ -750,15 +750,12 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
                       x: event.x,
                       y: event.y,
                   };
-    if (listeners.size === 1) {
-        // Returning after the captured listener excludes additions made by it.
-        // No user code runs between selecting it and the call.
-        for (const listener of listeners) {
-            listener.call(element, detail);
-            return;
-        }
+    if (registered.first) {
+        registered.first.call(element, detail);
+        return;
     }
     // Snapshot additions, but honor removal/disposal during delivery.
+    const listeners = registered.many;
     for (const listener of Array.from(listeners)) {
         if (s.disposed) break;
         if (!listeners.has(listener)) continue;
@@ -1133,22 +1130,31 @@ export class Element {
                 ? !s.props.scroll
                 : !elementEvents.includes(type) ||
                   (controlRoles[s.kind]
-                      ? [
-                            "pointermove",
-                            "pointerenter",
-                            "pointerleave",
-                        ].includes(type)
+                      ? type === "pointermove" ||
+                        type === "pointerenter" ||
+                        type === "pointerleave"
                       : !type.startsWith("pointer"))) ||
             typeof listener !== "function"
         )
             throw new TypeError("Expected a GUI element event and listener");
-        let listeners = (s.listeners ||= new Map()).get(type);
-        if (!listeners) {
-            listeners = new Set();
-            s.listeners.set(type, listeners);
+        let registered = (s.listeners ||= new Map()).get(type);
+        if (!registered) {
+            registered = { first: listener, many: null };
+            s.listeners.set(type, registered);
+        } else if (registered.many) {
+            registered.many.add(listener);
+        } else if (!registered.first) {
+            registered.first = listener;
+        } else if (registered.first !== listener) {
+            registered.many = new Set([registered.first, listener]);
+            registered.first = null;
         }
-        listeners.add(listener);
-        return () => listeners.delete(listener);
+        return () => {
+            if (registered.many) return registered.many.delete(listener);
+            if (registered.first !== listener) return false;
+            registered.first = null;
+            return true;
+        };
     }
     focus() {
         const s = state(this);

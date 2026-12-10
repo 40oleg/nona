@@ -149,12 +149,10 @@ class Contract(unittest.TestCase):
     def test_mapped_menu_is_observed_even_when_not_in_accessible_children(self):
         observer = self.observer()
         observer.tree = lambda root: {}
-        app = SimpleNamespace(
-            ask=lambda operation, name: [
-                {"label": "Copy", "sensitive": False},
-                {"label": SECRET, "sensitive": True},
-            ]
-        )
+        app = SimpleNamespace(ask=lambda operation, name: {
+            "menu": [{"label": "Copy", "sensitive": False},
+                     {"label": SECRET, "sensitive": True}]
+        })
         with patch.object(probe, "click_entry") as click, patch.object(
                 probe, "wait", lambda predicate, **kwargs: predicate()), patch.object(
                 probe, "Atspi", SimpleNamespace(), create=True):
@@ -164,6 +162,13 @@ class Contract(unittest.TestCase):
         self.assertFalse(accessible)
         self.assertIn("secret:native-context-menu", observer.evidence.failures)
         self.assertNotIn(SECRET, json.dumps(observer.evidence.rows))
+
+    def test_native_menu_activation_reads_the_boolean_reply(self):
+        observer = self.observer()
+        app = SimpleNamespace(ask=lambda *args, **kwargs: {"activated": False})
+        item = {"label": "Copy", "sensitive": False}
+        self.assertIs(probe.activate_context_item(app, observer, "secret", item, []), False)
+        self.assertFalse(observer.evidence.failures)
 
 if __name__ == "__main__":
     unittest.main()
