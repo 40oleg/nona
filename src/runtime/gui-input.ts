@@ -20,69 +20,11 @@ import { guiScrolling } from "./gui-scroll.js";
 import { guiSecret, guiSecretCalls } from "./gui-secret.js";
 import { folderChooser, guiFolderCalls } from "./gui-folder.js";
 import { inspectControl } from "./gui-input-inspect.js";
+import { GuiControl, GuiEvent } from "./gui-input-records.js";
 
 export { GuiChooser } from "./gui-folder.js";
+export { GuiControl, GuiEvent } from "./gui-input-records.js";
 
-// All storage is native, process owned. No managed Value crosses a callback.
-export const GuiControl = {
-    size: 320,
-    widget: 0,
-    wrapper: 8,
-    owner: 16,
-    generation: 24,
-    id: 32,
-    epoch: 40,
-    kind: 48,
-    revision: 56,
-    muted: 64,
-    seen: 72,
-    key: 80,
-    focus: 88,
-    click: 96,
-    attached: 104,
-    layout: 112,
-    content: 120, // owned off-tree button candidate; zero outside transactions
-    // Per-kind storage. Password and textview records share these bytes.
-    // Guard reads and cleanup with kind before accessing either layout.
-    secret: 192,
-    delegate: 200,
-    secretMirror: 208,
-    secretInsert: 216,
-    secretDelete: 224,
-    secretVisibility: 232,
-    buffer: 192,
-    scroller: 200,
-    preedit: 208,
-    shortcutHeld: 216,
-    insertSignal: 224,
-    preeditSignal: 232,
-    bufferSignal: 240,
-    viewport: 248,
-    selection: 256,
-    pendingSelection: 264,
-    selected: 272,
-    selectionList: 280,
-    popover: 288,
-    selectionSignal: 296,
-    closedSignal: 304,
-    programmaticFocus: 312,
-} as const;
-export const GuiEvent = {
-    size: 128,
-    owner: 0,
-    generation: 8,
-    id: 16,
-    epoch: 24,
-    code: 32,
-    value: 40,
-    modifiers: 48,
-    revision: 56,
-    text: 64,
-    x: 72,
-    y: 80,
-    dx: 88,
-    dy: 96,
-} as const;
 const C = GuiControl,
     E = GuiEvent;
 // A transaction may replace every live control before retiring the old tree.
@@ -1635,7 +1577,9 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.load("r10", slot(88));
         a.movsd("xmm0", { base: "r10", disp: 64 });
         a.cvttsd2si("rdx", "xmm0");
-        call(a, "gtk_widget_set_sensitive", [slot(96), "rdx"]);
+        // Disable the clipping wrapper. Otherwise GtkScrolledWindow can
+        // claim Tab navigation even when its only child cannot take focus.
+        call(a, "gtk_widget_set_sensitive", [slot(104), "rdx"]);
         for (const widget of [136, 104]) {
             a.load("r10", slot(88));
             for (const [arg, reg] of [

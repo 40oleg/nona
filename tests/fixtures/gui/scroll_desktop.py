@@ -98,7 +98,9 @@ def drive(args):
                 else: run(["xdotool", "click", "5"])
                 inputs.append({"wheel": "vertical"})
                 observe(lambda: current("table")["scrollY"] > 0, "vertical wheel")
-                if args.backend == "wayland": weston("axis 1 12 0")
+                # Weston 13 sends axis_discrete. GTK 4.14 maps a negative
+                # horizontal detent to GDK_SCROLL_RIGHT for this protocol.
+                if args.backend == "wayland": weston("axis 1 -12 0")
                 else: run(["xdotool", "click", "7"])
                 inputs.append({"wheel": "horizontal"})
                 observe(lambda: current("table")["scrollX"] > 0, "horizontal wheel")

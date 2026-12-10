@@ -787,6 +787,7 @@ export class Window {
         const { pointers, accessibleBounds, viewportCount } = sceneInputBounds(
             result,
             sceneClip,
+            serviceScene,
         );
         const pointerCount = pointers ? pointers.length : 0;
         result.pointers = pointerCount ? [] : null;
@@ -832,14 +833,25 @@ export class Window {
         const packet = candidate.packet;
         packet[15] = viewportCount;
         serviceScene();
-        const status = native(
-            accessibleScenePacket(
+        let submission;
+        try {
+            submission = accessibleScenePacket(
                 packet,
                 accessibleBounds,
                 candidate.scene.textRecords,
                 candidate.scene.structure,
-            ),
-        );
+            );
+        } catch (error) {
+            if (
+                fresh ||
+                !sceneWriterOverflow(error) ||
+                (!result.packet && !result.writer)
+            )
+                throw error;
+            this._render(false, true);
+            return;
+        }
+        const status = native(submission);
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         const viewports = publishBounds(result);

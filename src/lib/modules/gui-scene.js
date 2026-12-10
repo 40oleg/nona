@@ -9,10 +9,16 @@ import {
 // This packet is borrowed only while the runtime builds a Cairo recording.
 // Cairo owns all paths, glyphs and image references after the synchronous call.
 const sceneEncoder = new TextEncoder();
-let accessibilityLimit = null;
+let accessibilityLimit = null,
+    accessibilityBytesLimit = null;
 function accessibilityOverflow() {
     return (accessibilityLimit ||= new RangeError(
         "GUI accessibility capacity exceeded",
+    ));
+}
+function accessibilityBytesOverflow() {
+    return (accessibilityBytesLimit ||= new RangeError(
+        "GUI scene packet with accessibility exceeds 8 MiB",
     ));
 }
 const sceneNative = __nonaGui;
@@ -117,7 +123,7 @@ function buildAccessibleScenePacket(
         count = 0,
         bytes = packet.byteLength;
     for (let i = 0; i < bounds.length; i++) {
-        if ((i & 3) === 0) serviceScene();
+        if ((i & 1) === 0) serviceScene();
         const frame = bounds[i],
             s = state(frame.element),
             p = s.props,
@@ -207,7 +213,7 @@ function buildAccessibleScenePacket(
     }
     // Retained packets can carry reusable string reservations. Let the caller
     // retry fresh construction when those, plus peers, exceed the shared cap.
-    if (bytes > 8388608) throw accessibilityOverflow();
+    if (bytes > 8388608) throw accessibilityBytesOverflow();
     if (!count) return packet;
     const result = new Uint32Array(Math.ceil(bytes / 4)),
         start = packet.byteLength;
@@ -297,7 +303,7 @@ export function editAccessibleScenePacket(candidate, previous, element, props) {
     }
     const change = encoded ? encoded.length + 1 - (after - first) : 0,
         bytes = end + move + change;
-    if (bytes > 8388608) throw accessibilityOverflow();
+    if (bytes > 8388608) throw accessibilityBytesOverflow();
     const result = copyScenePacket(packet, Math.ceil(bytes / 4));
     serviceScene();
     copySceneBytes(
@@ -554,7 +560,8 @@ const fullSceneLimit = {};
 export function sceneWriterOverflow(error) {
     return (
         error === fullSceneLimit ||
-        (accessibilityLimit !== null && error === accessibilityLimit)
+        (accessibilityLimit !== null && error === accessibilityLimit) ||
+        (accessibilityBytesLimit !== null && error === accessibilityBytesLimit)
     );
 }
 function copyFullSceneBytes(source, target, start, length, offset) {
