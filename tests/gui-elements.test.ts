@@ -526,7 +526,7 @@ image.dispose();text.dispose();
 loop.poll(0);loop.run();
 console.log(id===text.id,text.disposed,image.disposed,art.bounds.width);
 w.close();w.open();w.dispose();
-console.log(root.disposed,art.disposed,globalThis.guiStat(8)===globalThis.guiStat(10),globalThis.guiStat(10)===globalThis.guiStat(11),globalThis.guiStat(9)===globalThis.guiStat(8)+globalThis.guiStat(19),globalThis.guiStat(13),globalThis.guiStat(12)>0,globalThis.guiStat(20)===globalThis.guiStat(21));
+console.log(root.disposed,art.disposed,globalThis.guiStat(8)===globalThis.guiStat(10),globalThis.guiStat(10)===globalThis.guiStat(11),globalThis.guiStat(9)===globalThis.guiStat(8)+globalThis.guiStat(19),globalThis.guiStat(13),globalThis.guiStat(12)>0,globalThis.guiStat(20)===globalThis.guiStat(24));
 `;
             const run = runGuiProbe(
                 guiProbe(source, gcStress, {

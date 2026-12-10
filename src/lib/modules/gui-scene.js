@@ -297,10 +297,10 @@ export function editAccessibleScenePacket(candidate, previous, element, props) {
         submission.buffer,
         result.buffer,
         oldStart,
-        first - oldStart,
+        (change ? first : end) - oldStart,
         start,
     );
-    if (encoded) {
+    if (encoded)
         copySceneBytes(
             encoded.buffer,
             result.buffer,
@@ -308,6 +308,7 @@ export function editAccessibleScenePacket(candidate, previous, element, props) {
             encoded.length,
             first + move,
         );
+    if (change) {
         serviceScene();
         copySceneBytes(
             submission.buffer,
