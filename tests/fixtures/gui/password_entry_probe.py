@@ -239,7 +239,23 @@ def focus(app, wid, name):
 
 def context_menu(app, observer, root, wid, name):
     click_entry(app, wid, name, 3)
-    return wait(lambda: menu_nodes(observer.tree(root)), observation=name + " context menu")
+    # GtkText's popup can be mapped while its internal editable delegate is
+    # omitted from the public AT-SPI tree. Audit both observations independently.
+    native = wait(lambda: app.ask("menu", name), observation=name + " mapped GTK context menu")
+    observer.evidence.observe(name + ":native-context-menu", native)
+    return native, menu_nodes(observer.tree(root))
+
+
+def activate_context_item(app, observer, name, item, accessible):
+    label = item["label"]
+    matching = [ref for ref, node in accessible if node["name"] == label]
+    if len(matching) > 1:
+        raise RuntimeError("ambiguous accessible context action")
+    activated = (activate_menu(observer, matching[0]) if matching
+                 else app.ask("menu-activate", name, label=label))
+    observer.evidence.check(name + ":native-menu-action-matches-state",
+                            bool(activated) == item["sensitive"])
+    return activated
 
 
 def read_clipboard(clipboard):
@@ -405,15 +421,13 @@ def compatibility(app, observer, root, wid, evidence):
                 elif route == "atspi":
                     observer.query(ref, "EditableText", "CopyText" if operation == "copy" else "CutText", 0, len(value))
                 else:
-                    menu = context_menu(app, observer, root, wid, name)
+                    menu, accessible = context_menu(app, observer, root, wid, name)
                     live(value)
-                    candidates = [(r, n) for r, n in menu if n["name"].lower() == operation]
+                    candidates = [item for item in menu if item["label"].lower() == operation]
                     evidence.check(name + ":menu-" + operation + ":present", len(candidates) == 1)
                     if len(candidates) == 1:
-                        target, _ = candidates[0]
-                        activated = activate_menu(observer, target)
-                        if not protected:
-                            evidence.check("regular-context-action-activated", activated)
+                        activated = activate_context_item(app, observer, name, candidates[0], accessible)
+                        evidence.check(name + ":context-action-state", bool(activated) == (not protected))
                     key("Escape")
                 # A fresh pipe round trip is an application-side dispatch barrier.
                 row = app.ask(name=name)
@@ -425,11 +439,12 @@ def compatibility(app, observer, root, wid, evidence):
 
         if protected:
             app.ask("set", name, value=value)
-            menu = context_menu(app, observer, root, wid, name)
+            menu, accessible = context_menu(app, observer, root, wid, name)
             live(value)
-            reveal = [(r, n) for r, n in menu if "show text" in n["name"].lower()]
-            for target, _ in reveal:
-                evidence.check("native-reveal-action-disabled", not activate_menu(observer, target))
+            reveal = [item for item in menu if "show text" in item["label"].lower()]
+            for item in reveal:
+                evidence.check("native-reveal-action-disabled",
+                               not activate_context_item(app, observer, name, item, accessible))
             key("Escape")
             row = app.ask(name=name)
             evidence.check("revealing-disabled-including-context-menu",

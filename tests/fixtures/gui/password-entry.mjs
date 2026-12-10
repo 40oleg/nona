@@ -45,6 +45,85 @@ const undo = define(
     "gtk_editable_get_enable_undo",
     "i32(ptr)",
 );
+
+const popoverType = define(
+    "libgtk-4.so.1",
+    "gtk_popover_menu_get_type",
+    "u64()",
+);
+const typeFromName = define(
+    "libgobject-2.0.so.0",
+    "g_type_from_name",
+    "u64(str)",
+);
+const mapped = define("libgtk-4.so.1", "gtk_widget_get_mapped", "i32(ptr)");
+const sensitive = define(
+    "libgtk-4.so.1",
+    "gtk_widget_is_sensitive",
+    "i32(ptr)",
+);
+const activate = define("libgtk-4.so.1", "gtk_widget_activate", "i32(ptr)");
+const getString = define(
+    "libgobject-2.0.so.0",
+    "g_object_get",
+    "void(ptr,str,buf,ptr)",
+);
+const copyString = define("libglib-2.0.so.0", "g_strlcpy", "u64(buf,ptr,u64)");
+const free = define("libglib-2.0.so.0", "g_free", "void(ptr)");
+
+function mappedWidgets(widget, type, found) {
+    if (!mapped(widget)) return;
+    if (isA(widget, type)) found.push(widget);
+    for (let child = first(widget); child; child = next(child)) {
+        mappedWidgets(child, type, found);
+    }
+}
+
+function menuLabel(button) {
+    const pointer = new Uint32Array(2);
+    getString(button, "text", pointer, null);
+    const text = pointer[0] + pointer[1] * 0x100000000;
+    if (!text) throw new Error("GTK menu button has no label");
+    try {
+        const bytes = new Uint8Array(256);
+        const length = copyString(bytes, text, bytes.length);
+        if (length >= bytes.length) throw new Error("GTK menu label too long");
+        return new TextDecoder().decode(bytes.subarray(0, length));
+    } finally {
+        free(text);
+    }
+}
+
+function nativeMenu(label) {
+    const nativeWindow = item(toplevels(), 0);
+    if (!nativeWindow) throw new Error("GTK window unavailable");
+    try {
+        const popovers = [];
+        mappedWidgets(nativeWindow, popoverType(), popovers);
+        if (popovers.length === 0 && label === undefined) return null;
+        if (popovers.length !== 1)
+            throw new Error("Expected one mapped GTK context menu");
+        const buttons = [];
+        const buttonType = typeFromName("GtkModelButton");
+        if (!buttonType) throw new Error("GTK model button type unavailable");
+        mappedWidgets(popovers[0], buttonType, buttons);
+        if (label === undefined) {
+            return buttons.map((button) => ({
+                label: menuLabel(button),
+                sensitive: !!sensitive(button),
+            }));
+        }
+        const matching = buttons.filter(
+            (button) => menuLabel(button) === label,
+        );
+        if (matching.length !== 1)
+            throw new Error("Expected one GTK menu action");
+        return !!sensitive(matching[0]) && !!activate(matching[0]);
+    } finally {
+        unref(nativeWindow);
+    }
+}
+
 function findPassword(widget) {
     if (isA(widget, passwordType())) return widget;
     let child = first(widget);
@@ -153,6 +232,8 @@ process.stdin.on("data", (chunk) => {
             reply({ disposed: true, inputs: counters[name].changed });
         } else if (request.op === "status") {
             reply({ inputs: counters.secret.changed });
+        } else if (request.op === "menu" || request.op === "menu-activate") {
+            reply(nativeMenu(request.label));
         } else {
             if (request.op === "set")
                 entries[name].update({ text: request.value });
