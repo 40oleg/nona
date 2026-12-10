@@ -29,6 +29,7 @@ import { hostTarget, linkHost } from "./program.js";
 import type { NativeProgram } from "../../src/backend/machine/model.js";
 import { guiRenderCalls } from "../../src/runtime/gui-render-api.js";
 import { guiInputCalls } from "../../src/runtime/gui-input.js";
+import { guiTextCalls } from "../../src/runtime/gui-text.js";
 import type { Target } from "../../src/target.js";
 
 export const canRunGuiProbe =
@@ -56,10 +57,14 @@ export const guiManagedSource = [
         )
             .replace(/^import [\s\S]*?;\r?\n/gm, "")
             .replace(/^export \{ Element \};\r?\n/gm, "")
-            .replace(/export (class|function) /g, "$1 "),
+            .replace(/export (class|const|function) /g, "$1 "),
     )
     .join("\n");
 export const guiWrapper = guiManagedSource
+    .replace(
+        "const textNative = __nonaGui;",
+        "const textNative = globalThis.guiNative;",
+    )
     .replace(
         "const sceneNative = __nonaGui;",
         "const sceneNative = globalThis.guiNative;",
@@ -71,6 +76,10 @@ export const guiWrapper = guiManagedSource
     // Flattened CPU probes do not have linker-owned builtin module bodies.
     // Supply their native primitives explicitly, like the other GTK test hooks.
     .replaceAll("__nonaGuiFreeze", "globalThis.guiFreezeProperties")
+    .replaceAll(
+        "__nonaGuiHasPangoSeparators",
+        "globalThis.guiHasPangoSeparators",
+    )
     .replaceAll("__nonaGuiCopy", "globalThis.guiCopySceneBytes")
     .replaceAll("__nonaGuiPackLines", "globalThis.guiPackLines")
     .replaceAll("__nonaGuiWriteRecord", "globalThis.guiWriteRecord")
@@ -148,6 +157,8 @@ type Options = {
     surface?: boolean;
     activeFromIterations?: boolean;
 };
+export const guiPangoForegroundAlphaStat = 23;
+
 // Executable native doubles isolate Nona's machine code from GTK. Stats are
 // test-only builtins, never production exports. The real GTK fixture is separate.
 export function guiProbe(
@@ -160,6 +171,7 @@ export function guiProbe(
     b.bundle = program;
     for (const [name, code, length] of [
         ["guiFreezeProperties", "rt.Object.freeze.fn.code", 1],
+        ["guiHasPangoSeparators", "gui.hasPangoSeparators.code", 1],
         ["guiCopySceneBytes", "rt.arrayBufferCopy.fn.code", 5],
         ["guiPackLines", "gui.packLines.code", 5],
         ["guiWriteRecord", "gui.writeRecord.code", 4],
@@ -206,6 +218,7 @@ export function guiProbe(
     b.data("gui.test.stats", new Uint8Array(256), ".data");
     b.data("gui.test.windows", new Uint8Array(1024), ".data");
     b.data("gui.test.fontOwners", new Uint8Array(65536), ".data");
+    b.data("gui.test.textLayout", new Uint8Array(96), ".data");
     const stat = (index: number) => ({
         rip: "gui.test.stats",
         addend: index * 8,
@@ -540,6 +553,29 @@ export function guiProbe(
                     a.mov("rax", 0xfeedbeef00000000n);
                 else if (name === "FcConfigAppFontAddFile")
                     a.mov("rax", 0xfeedbeef00000001n);
+                else if (name === "pango_attr_foreground_alpha_new") {
+                    a.store(stat(guiPangoForegroundAlphaStat), "rdi");
+                    a.lea("rax", { rip: "gui.test.textLayout" });
+                } else if (
+                    [
+                        "pango_layout_get_iter",
+                        "pango_layout_iter_get_line_readonly",
+                        "pango_attr_list_new",
+                        "pango_attr_foreground_new",
+                    ].includes(name)
+                )
+                    a.lea("rax", { rip: "gui.test.textLayout" });
+                else if (name === "pango_layout_iter_get_line_extents") {
+                    for (const [reg, values] of [
+                        ["rsi", [1024, 3072, 30720, 14336]],
+                        ["rdx", [0, 0, 32768, 19456]],
+                    ] as const)
+                        for (const [i, value] of values.entries()) {
+                            a.mov("rax", value);
+                            a.store({ base: reg, disp: i * 4 }, "rax", 32);
+                        }
+                } else if (name === "pango_layout_iter_get_baseline")
+                    a.mov("rax", 15360);
                 else if (
                     [
                         "pango_cairo_font_map_new",
@@ -551,19 +587,23 @@ export function guiProbe(
                 ) {
                     bump(a, 20);
                     a.mov("rax", 0x4000);
+                } else if (name === "g_object_unref") {
+                    const peer = a.unique("notFont");
+                    a.cmp("rdi", 0x4000);
+                    a.jcc("ne", peer);
+                    bump(a, 21);
+                    a.label(peer);
                 } else if (
-                    [
-                        "pango_font_description_free",
-                        "g_object_unref",
-                        "FcConfigDestroy",
-                    ].includes(name)
+                    ["pango_font_description_free", "FcConfigDestroy"].includes(
+                        name,
+                    )
                 )
                     bump(a, 21);
                 else a.mov("rax", 0);
             },
             40,
         );
-    for (const [, name] of guiInputCalls)
+    for (const [, name] of [...guiInputCalls, ...guiTextCalls])
         stub(
             name,
             (a) => {

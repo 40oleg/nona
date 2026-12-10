@@ -42,6 +42,8 @@ function managed() {
         height?: number;
         x?: number;
         y?: number;
+        dx?: number;
+        dy?: number;
     }[] = [];
     const calls: Uint32Array[] = [];
     const borrowed: Uint32Array[] = [];
@@ -84,6 +86,10 @@ function managed() {
                 const view = new DataView(p.buffer);
                 view.setFloat32(28, e.x, true);
                 view.setFloat32(32, e.y!, true);
+                if (e.code === 15) {
+                    view.setFloat64(64, e.dx || 0, true);
+                    view.setFloat64(72, e.dy || 0, true);
+                }
             }
             return 1;
         },
@@ -116,6 +122,230 @@ function managed() {
             for (let i = 0; i < n; i++) poller.run(i);
         },
     };
+}
+
+test("GUI textview validates Unicode limits and immutable modes before native work", () => {
+    const m = managed(),
+        text = "Ж\n🐈".repeat(2000),
+        view = new m.Element("textview", { text });
+    assert.equal(text.length, 8000);
+    assert.equal(view.properties.editable, true);
+    assert.equal(view.properties.wrap, true);
+    assert.equal(view.properties.role, "textbox");
+    const old = view.properties;
+    view.update({ editable: false, wrap: false });
+    assert.equal(old.editable, true);
+    assert.equal(view.properties.editable, false);
+    for (const text of ["x".repeat(65536), "\ud800", "\udc00", "a\0b"])
+        assert.throws(() => view.update({ text }));
+    for (const props of [{ editable: 0 }, { wrap: "yes" }])
+        assert.throws(() => view.update(props));
+    assert.throws(() => new m.Element("entry", { editable: false }));
+    assert.throws(() => new m.Element("text", { wrap: true }));
+    new m.Element("entry", { text: "🐈".repeat(1024) });
+    assert.throws(() => new m.Element("entry", { text: "🐈".repeat(1025) }));
+    assert.equal(m.calls.length, 0);
+});
+
+test("GUI textview owns large input and empty edits, rejects stale revisions and rolls back", () => {
+    const m = managed(),
+        text = "Ж\n🐈".repeat(2000),
+        view = new m.Element("textview", { width: "fill", height: 140 }),
+        label = new m.Element("text", { text: "state", height: 20 }),
+        root = new m.Element("column", { clip: true }, [view, label]),
+        w = new m.Window().setRoot(root).open(),
+        seen: string[] = [];
+    view.on("input", (e: any) => {
+        seen.push(e.text);
+        w.show();
+    });
+    const old = view.properties;
+    m.events.push(
+        { code: 5, id: view.id, text },
+        { code: 5, id: view.id, text: "" },
+    );
+    m.drain();
+    assert.deepEqual(seen, [text, ""]);
+    assert.equal(old.text, "");
+    assert.equal(view.properties.text, "");
+    m.events.push({ code: 5, id: view.id, text: "stale" });
+    assert.equal(m.poller.poll(0), 1);
+    view.update({ text });
+    m.poller.run(0);
+    assert.equal(view.properties.text, text);
+    const packet = w._scenePacket,
+        saved = packet.slice(),
+        props = view.properties,
+        revision = m.state(view).revision,
+        epoch = m.state(view).epoch;
+    m.fail(-6);
+    assert.throws(() =>
+        view.update({ text: "replacement", editable: false, wrap: false }),
+    );
+    assert.equal(view.properties, props);
+    assert.equal(m.state(view).revision, revision);
+    assert.deepEqual(packet, saved);
+    view.update({ editable: false, wrap: false });
+    assert.equal(m.state(view).revision, revision);
+    assert.equal(m.state(view).epoch, epoch);
+    const layouts = m.layouts;
+    label.update({ text: "paint" });
+    assert.equal(m.layouts, layouts);
+    m.events.push({ code: 2, width: 480, height: 320 });
+    m.drain();
+    const commands = w._scenePacket,
+        index = Array.from({ length: commands[10] }, (_, i) => i).find(
+            (i) => commands[160 + i * 32] === 13,
+        )!;
+    assert.ok(index >= 0);
+    const args = new Float64Array(commands.buffer, 640 + index * 128 + 8, 14);
+    assert.equal(args[13], 0);
+    assert.equal(args[0], view.id);
+    m.events.push({ code: 5, id: view.id, revision, text: "old session" });
+    assert.equal(m.poller.poll(0), 1);
+    w.close();
+    w.open();
+    m.poller.run(0);
+    assert.equal(view.properties.text, text);
+    assert.ok(m.state(view).epoch > epoch);
+    w.dispose();
+});
+
+for (const stress of [false, true]) {
+    test(
+        `GUI native textview transports bounded Unicode and preserves identity (GC stress ${stress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const text = "Ж\n🐈".repeat(2000);
+            const source = `${guiWrapper}
+let loop; globalThis.__nonaIoLoop=p=>{loop=p;};
+function drain(){for(let n=loop.poll(0);n;n=loop.poll(0))for(let i=0;i<n;i++)loop.run(i);}
+const text='Ж\\n🐈'.repeat(2000), v=new Element('textview',{text,width:'fill',height:120}),
+ label=new Element('text',{text:'state',height:20}),w=new Window().setRoot(new Element('column',{clip:true},[v,label])).open();drain();
+if(globalThis.guiControlStat(120)!==1)throw Error('not a native textview');
+let seen=0;const old=v.properties;
+v.on('input',e=>{if(e.text!==(seen===0?text:''))throw Error('lossy payload');seen++;w.show();});
+globalThis.guiTextviewEmit(0);globalThis.guiTextviewEmit(1);drain();
+if(seen!==2||v.properties.text!==''||old.text!==text)throw Error('owned snapshots');
+globalThis.guiTextviewEmit(0);if(loop.poll(0)!==1)throw Error('take');
+v.update({text:'application'});loop.run(0);
+if(v.properties.text!=='application'||seen!==2)throw Error('stale revision');
+const sets=globalThis.guiControlStat(8),epoch=state(v).epoch;
+v.update({editable:false,wrap:false});label.update({text:'paint'});w.resize(400,300);drain();
+if(globalThis.guiControlStat(8)!==sets||state(v).epoch!==epoch||globalThis.guiControlStat(120)!==1)throw Error('replaced buffer');
+if(globalThis.guiControlStat(136)!==0||globalThis.guiControlStat(152)!==0)throw Error('readonly/wrap flags');
+globalThis.guiTextviewEmit(2);globalThis.guiTextviewEmit(3);globalThis.guiTextviewEmit(4);
+w.close();w.open();drain();
+if(globalThis.guiControlStat(120)!==2||state(v).epoch<=epoch)throw Error('reopen');
+w.dispose();console.log('multiline',seen,globalThis.guiControlStat(24)===globalThis.guiControlStat(32));`;
+            const run = runGuiProbe(
+                guiControlProbe(source, stress, { inputText: text }),
+            );
+            assert.equal(run.error, undefined);
+            assert.equal(run.status, 0, run.stderr + run.stdout);
+            assert.equal(run.stdout, "multiline 2 true\n");
+        },
+    );
+
+    test(
+        `GUI native textview submission respects composition, focus and repeat (GC stress ${stress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const source = `${guiWrapper}
+let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
+function drain(){for(let n=loop.poll(0);n;n=loop.poll(0))for(let i=0;i<n;i++)loop.run(i);}
+const v=new Element('textview'),w=new Window().setRoot(v).open();let submits=0;
+w.addShortcut(65293,4,()=>{submits++;});drain();
+globalThis.guiTextviewEmit(2);drain();if(submits)throw Error('ordinary Enter submitted');
+globalThis.guiTextviewEmit(5);drain();if(submits)throw Error('composition submitted');
+globalThis.guiTextviewEmit(6);globalThis.guiTextviewEmit(7);globalThis.guiTextviewEmit(7);drain();
+if(submits)throw Error('composition commit auto-repeat submitted before release');
+globalThis.guiTextviewEmit(8);globalThis.guiTextviewEmit(7);globalThis.guiTextviewEmit(7);drain();
+if(submits!==1)throw Error('duplicate submit');
+globalThis.guiTextviewEmit(8);globalThis.guiTextviewEmit(7);drain();
+if(submits!==2)throw Error('release latch');
+globalThis.guiTextviewEmit(5);globalThis.guiTextviewEmit(9);globalThis.guiTextviewEmit(7);drain();
+if(submits!==3)throw Error('focus latch');
+w.dispose();console.log('submission',submits);`;
+            const run = runGuiProbe(guiControlProbe(source, stress));
+            assert.equal(run.error, undefined);
+            assert.equal(run.status, 0, run.stderr + run.stdout);
+            assert.equal(run.stdout, "submission 3\n");
+        },
+    );
+
+    test(
+        `GUI native textview failure preserves committed buffer (GC stress ${stress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const source = `${guiWrapper}
+globalThis.__nonaIoLoop=()=>{};
+const v=new Element('textview',{text:'old'}),w=new Window().setRoot(v).open(),packet=w._scenePacket,
+ props=v.properties,epoch=state(v).epoch,sets=globalThis.guiControlStat(8);let failed=false;
+try{v.update({text:'new',editable:false,wrap:false});}catch(e){failed=true;}
+if(!failed||v.properties!==props||state(v).epoch!==epoch||w._scenePacket!==packet||globalThis.guiControlStat(8)!==sets)throw Error('rollback');
+v.update({text:'new'});if(v.properties.text!=='new'||globalThis.guiControlStat(120)!==1)throw Error('retry');
+w.dispose();console.log('rollback true');`;
+            const run = runGuiProbe(
+                guiControlProbe(source, stress, { failSecondRecording: true }),
+            );
+            assert.equal(run.error, undefined);
+            assert.equal(run.status, 0, run.stderr + run.stdout);
+            assert.equal(run.stdout, "rollback true\n");
+        },
+    );
+}
+
+for (const stress of [false, true]) {
+    test(
+        `GUI native textview large UTF-8 transfer retries without dropping FIFO ownership (GC stress ${stress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const text = "界".repeat(8000);
+            const source = `${guiWrapper}
+let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
+function drain(){for(let n=loop.poll(0);n;n=loop.poll(0))for(let i=0;i<n;i++)loop.run(i);}
+const v=new Element('textview',{text:'界'.repeat(8000)}),w=new Window().setRoot(v).open();drain();
+let seen=0;v.on('input',e=>{if(e.text!==(seen===0?'界'.repeat(8000):''))throw Error('payload');seen++;});
+globalThis.guiTextviewEmit(0);globalThis.guiTextviewEmit(1);
+const short=new Uint32Array(160);short[0]=14;
+const freed=globalThis.guiControlStat(32);
+if(globalThis.guiNative(short)!==-2||globalThis.guiControlStat(32)!==freed)throw Error('destructive short take');
+drain();if(seen!==2)throw Error('FIFO retry');
+globalThis.guiTextviewEmit(0);const before=globalThis.guiControlStat(24);
+for(let i=0;i<260;i++)globalThis.guiTextviewEmit(0);
+if(globalThis.guiControlStat(24)!==before+255)throw Error('overflow allocated newest');
+w.close();if(globalThis.guiControlStat(24)!==globalThis.guiControlStat(32))throw Error('purge leaked');
+w.open();drain();w.dispose();console.log('maximum 24000 true');`;
+            const run = runGuiProbe(
+                guiControlProbe(source, stress, { inputText: text }),
+            );
+            assert.equal(run.error, undefined);
+            assert.equal(run.status, 0, run.stderr + run.stdout);
+            assert.equal(run.stdout, "maximum 24000 true\n");
+        },
+    );
+
+    test(
+        `GUI native textview staged failure disconnects buffer and preedit sources (GC stress ${stress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const source = `${guiWrapper}
+globalThis.__nonaIoLoop=()=>{};
+const w=new Window().open(),v=new Element('textview',{text:'preserved'});let failed=false;
+const before=globalThis.guiControlStat(168);
+try{w.setRoot(v);}catch(e){failed=true;}
+if(!failed||w.root!==null||v.properties.text!=='preserved'||globalThis.guiControlStat(120)!==1||globalThis.guiControlStat(8)!==0)throw Error('staged rollback');
+if(globalThis.guiControlStat(168)-before!==9)throw Error('buffer/view/controller handlers not disconnected');
+w.dispose();console.log('staged rollback true');`;
+            const run = runGuiProbe(
+                guiControlProbe(source, stress, { failArea: true }),
+            );
+            assert.equal(run.error, undefined);
+            assert.equal(run.status, 0, run.stderr + run.stdout);
+            assert.equal(run.stdout, "staged rollback true\n");
+        },
+    );
 }
 
 test("GUI batch owns text, excludes new work and rejects reentrant replacement", () => {
@@ -703,6 +933,27 @@ test("GUI controls redraw leaves an I/O opportunity after a slow synchronous upd
         "IME discovery must observe real completions after the first three samples",
     );
 });
+
+for (const stress of [false, true])
+    test(
+        `GUI textview and password size and move their direct GTK children (GC stress ${stress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const source = `${guiWrapper}
+const view=new Element('textview',{x:-8,y:-4,width:83,height:61});
+const password=new Element('password',{x:-13,y:66,width:93,height:41,text:'secret'});
+const root=new Element('stack',{width:100,height:120,clip:true},[view,password]);
+const w=new Window({width:100,height:120}).setRoot(root).open();
+console.log('placement',globalThis.guiControlStat(176),globalThis.guiControlStat(184));
+w.dispose();`;
+            const result = runGuiProbe(
+                guiControlProbe(source, stress, { verifyTextPlacement: true }),
+            );
+            assert.equal(result.error, undefined);
+            assert.equal(result.status, 0, result.stderr + result.stdout);
+            assert.equal(result.stdout, "placement 2 2\n");
+        },
+    );
 
 test("GUI controls deliver copied Unicode state before listeners and invalidate detached events", () => {
     const m = managed(),
@@ -1342,7 +1593,7 @@ w.dispose();`;
         () => {
             const source = `${guiWrapper}
 globalThis.__nonaIoLoop=()=>{};
-for(const kind of ['entry','button','toggle']){
+for(const kind of ['entry','button','toggle','textview']){
     const control=new Element(kind),w=new Window().setRoot(control).open();
     control.update({text:'日本語 é 🐈',accessibleName:'Label 🐈'});
     control.update({text:'',accessibleName:''});
@@ -1351,7 +1602,7 @@ for(const kind of ['entry','button','toggle']){
 console.log('checked strings',globalThis.guiControlStat(80));`;
             const run = runGuiProbe(
                 guiControlProbe(source, gcStress, {
-                    controlStrings: Array.from({ length: 3 }, () => [
+                    controlStrings: Array.from({ length: 4 }, () => [
                         "",
                         "",
                         "日本語 é 🐈",
@@ -1363,7 +1614,7 @@ console.log('checked strings',globalThis.guiControlStat(80));`;
             );
             assert.equal(run.error, undefined, run.stdout);
             assert.equal(run.status, 0, run.stderr + run.stdout);
-            assert.equal(run.stdout, "checked strings 18\n");
+            assert.equal(run.stdout, "checked strings 24\n");
         },
     );
     test(
@@ -1870,7 +2121,7 @@ for (const [method, properties] of [
         assert.equal(dialogs.length, 1);
         await assert.rejects(outer, /pending/);
         assert.equal(m.poller.total(), 2);
-        m.events.push({ code: 21, request: dialogs[0]![15], value: 1 });
+        m.events.push({ code: 27, request: dialogs[0]![15], value: 1 });
         m.drain();
         assert.equal(await pending, "accept");
         w.dispose();
@@ -1934,12 +2185,67 @@ test("GUI confirmation validates text, rejects overlaps and arbitrates choosers"
     await assert.rejects(w.confirm(), /pending dialog/);
     await assert.rejects(w.chooseFolder(), /confirmation is pending/);
     assert.equal(m.poller.total(), 2);
-    m.events.push({ code: 21, request: packet[15], value: 1 });
+    m.events.push({ code: 27, request: packet[15], value: 1 });
     m.drain();
     assert.equal(await pending, "accept");
     m.fail(-6);
     await assert.rejects(w.confirm(), /operation failed/);
     assert.equal(m.poller.total(), 1);
+    w.dispose();
+});
+
+test("GUI merged pointer, scroll, choice and dialog events remain distinct", async () => {
+    const m = managed(),
+        pointer = new m.Element("stack", {
+            pointerEvents: true,
+            height: 200,
+        }),
+        choice = new m.Element("dropdown", {
+            items: [{ id: "one", label: "One" }],
+        }),
+        root = new m.Element("column", { scroll: true }, [pointer, choice]),
+        w = new m.Window({ width: 200, height: 80 }).setRoot(root).open(),
+        seen: string[] = [];
+    for (const type of ["pointermove", "pointerenter", "pointerleave"])
+        pointer.on(type, (event: any) => {
+            assert.equal(event.x, 12.5);
+            assert.equal(event.y, 20.25);
+            seen.push(event.type);
+        });
+    choice.on("change", () => seen.push("choice"));
+    root.on("viewportchange", () => seen.push("viewport"));
+    for (const code of [22, 23, 24])
+        m.events.push({ code, id: pointer.id, x: 12.5, y: 20.25 });
+    m.events.push(
+        { code: 25, id: choice.id, value: 1 },
+        { code: 26, value: 1 },
+        { code: 15, x: 10, y: 10, dy: 10, value: 1 },
+    );
+    m.drain();
+    m.drain(); // Viewport publication is deferred to the next poll turn.
+    assert.equal(w.isActive, true);
+    assert.equal(choice.properties.selectedId, "one");
+    assert.equal(root.viewport.scrollY, 10);
+    assert.deepEqual(seen, [
+        "pointermove",
+        "pointerenter",
+        "pointerleave",
+        "choice",
+        "viewport",
+    ]);
+    const pending = w.confirm(),
+        request = m.calls.at(-1)![15];
+    m.events.push(
+        { code: 27, request, value: 1 },
+        { code: 22, id: pointer.id, x: 12.5, y: 20.25 },
+        { code: 25, id: choice.id, value: 0 },
+        { code: 15, x: 10, y: 10, dy: 10, value: 1 },
+    );
+    m.drain();
+    assert.equal(await pending, "accept");
+    assert.equal(seen.length, 5);
+    assert.equal(root.viewport.scrollY, 10);
+    assert.equal(choice.properties.selectedId, "one");
     w.dispose();
 });
 
@@ -1978,7 +2284,7 @@ test("GUI confirmation suppresses copied owner actions throughout a poll batch",
     // the lock in the first delivery must not admit the following actions.
     const request = m.calls.find((p: Uint32Array) => p[0] === 19)![15];
     m.events.push(
-        { code: 21, request, value: 1 },
+        { code: 27, request, value: 1 },
         { code: 4, id: button.id },
         { code: 12, value: 1 },
     );
@@ -2013,7 +2319,7 @@ test("GUI confirmation is rooted until late completion, cancels once and ignores
     assert.equal(m.calls.filter((p: Uint32Array) => p[0] === 20).length, 1);
     assert.equal(m.poller.active(), 2);
     await assert.rejects(w.chooseFolder(), /pending/);
-    m.events.push({ code: 21, request, value: 1 });
+    m.events.push({ code: 27, request, value: 1 });
     m.drain();
     assert.equal(await pending, "cancel");
     const old = begin(),
@@ -2023,15 +2329,15 @@ test("GUI confirmation is rooted until late completion, cancels once and ignores
     const fresh = begin(),
         freshRequest = m.calls.at(-1)![15];
     m.events.push(
-        { code: 21, request: oldRequest, value: 1 },
-        { code: 21, request: oldRequest, value: 1 },
+        { code: 27, request: oldRequest, value: 1 },
+        { code: 27, request: oldRequest, value: 1 },
     );
     m.drain();
     assert.equal(await old, "cancel");
     assert.equal(m.poller.total(), 2);
     m.events.push(
-        { code: 21, request: freshRequest, value: 1 },
-        { code: 21, request: freshRequest, value: 1 },
+        { code: 27, request: freshRequest, value: 1 },
+        { code: 27, request: freshRequest, value: 1 },
     );
     m.drain();
     assert.equal(await fresh, "accept");
@@ -2040,7 +2346,7 @@ test("GUI confirmation is rooted until late completion, cancels once and ignores
         last = m.calls.at(-1)![15];
     w.dispose();
     assert.equal(m.poller.total(), 1);
-    m.events.push({ code: 21, request: last, value: 1 });
+    m.events.push({ code: 27, request: last, value: 1 });
     m.drain();
     assert.equal(await disposed, "cancel");
     assert.equal(m.poller.total(), 0);
@@ -2052,7 +2358,7 @@ test("GUI confirmation close event and cancellation after extraction fail safe",
         w = new m.Window().open();
     let pending = w.confirm(),
         request = m.calls.at(-1)![15];
-    m.events.push({ code: 21, request, value: 1 });
+    m.events.push({ code: 27, request, value: 1 });
     assert.equal(m.poller.poll(0), 1);
     w.cancelConfirmation();
     m.poller.run(0);
@@ -2061,7 +2367,7 @@ test("GUI confirmation close event and cancellation after extraction fail safe",
     request = m.calls.at(-1)![15];
     m.events.push({ code: 1 });
     m.drain();
-    m.events.push({ code: 21, request, value: 1 });
+    m.events.push({ code: 27, request, value: 1 });
     m.drain();
     assert.equal(await pending, "cancel");
     assert.equal(m.poller.total(), 0);
@@ -2080,7 +2386,7 @@ test("GUI confirmation can retire a sole ready input before close and reopen", a
     w.close();
     w.open();
     m.poller.run(0);
-    m.events.push({ code: 21, request, value: 1 });
+    m.events.push({ code: 27, request, value: 1 });
     m.drain();
     assert.equal(await pending, "cancel");
     assert.equal(actions, 0);
@@ -2133,6 +2439,35 @@ input.focus();owner.confirm().then(r=>console.log('reattached',r));owner.setRoot
             );
         },
     );
+
+test(
+    "GUI native mixed-control modal focus retains state",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `${guiWrapper}
+let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
+function drain(){for(let i=0;i<100;i++){const n=loop.poll(0);if(!n)break;for(let j=0;j<n;j++)loop.run(j);}}
+const root=new Element('column'),w=new Window().setRoot(root).open();let events=0,request=0;
+for(const kind of ['entry','textview','dropdown','list']){
+ const props=kind==='dropdown'||kind==='list'?{items:[{id:'a',label:'A'},{id:'b',label:'B'}],selectedId:'b'}:{text:'Synthetic 🐈'};
+ const control=new Element(kind,props);root.setChildren([control]);drain();
+ control.on(kind==='dropdown'||kind==='list'?'change':'input',()=>events++);
+ control.focus();const focus=globalThis.guiConfirmStat(40),before=JSON.stringify(control.properties);
+ w.confirm();globalThis.guiConfirmComplete(request++,0);drain();
+ console.log(kind,globalThis.guiConfirmStat(40)===focus,JSON.stringify(control.properties)===before,events===0);
+}
+w.dispose();
+`;
+        const result = runGuiProbe(
+            guiConfirmationProbe(source, false, { selection: true }),
+        );
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(
+            result.stdout,
+            "entry true true true\ntextview true true true\ndropdown true true true\nlist true true true\n",
+        );
+    },
+);
 
 test(
     "GUI extracted folder ownership keeps 32 slots independent of confirmation",

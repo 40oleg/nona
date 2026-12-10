@@ -19,3 +19,34 @@ node dist/cli.js build site/samples/gui-model.linux.mjs --target linux-x64 -o wo
 <<< ../../../samples/gui-media.linux.mjs{js}
 
 <<< ../../../samples/gui-model.linux.mjs{js}
+
+## Pango text layout
+
+[Multilingual text sample](https://github.com/40oleg/nona/blob/main/site/samples/gui-text.linux.mjs): measured long labels, wrapped values and highlighted Unicode text. See the [text layout contract](../../reference/gui-elements#text-measurement-and-layout).
+
+Le bouton avec image et libellé conserve un seul arrêt de tabulation. Le texte passif, les rôles pris en charge, les noms et la sélection sont exposés via AT-SPI et publiés avec la scène ; les éléments détachés disparaissent de l’arbre. Voir l’[exemple et le contrat d’accessibilité](/examples/gui#composite-buttons-and-accessible-scene-text).
+
+Scroll containers support two-axis wheel/touchpad input, draggable scrollbars, focused keyboard scrolling and [viewport notifications](/reference/gui-elements#scroll-geometry-and-viewport-notifications). The shared reference includes a wide-table and append-to-end sample; hosted interaction receipts remain pending.
+
+## Selection controls
+
+The [dropdown/list API](/reference/gui-elements#dropdown-and-visible-list-selection)
+uses stable IDs, preserves surviving selection/focus, and supports dependent
+repository/branch choices. Build this Ubuntu 24.04 example with:
+
+```sh
+node dist/cli.js build site/samples/gui-selection.linux.mjs --target linux-x64 -o work/gui-selection
+./work/gui-selection
+```
+
+<<< ../../../samples/gui-selection.linux.mjs{js}
+
+## Multiline input and selectable output
+
+The maintained English [multiline example and build command](/examples/gui#multiline-input-and-selectable-output)
+cover editable JSON/questions, read-only selectable logs/SQL/diffs/cell values,
+Ctrl+Enter submission, batched append/head trimming, explicit followEnd and
+Unicode clipboard writing. The sample is `site/samples/gui-multiline.linux.mjs`;
+it needs no external assets or Python child. See the shared [API contract](/reference/gui-elements#multiline-textview)
+and [X11/Wayland acceptance protocol](/reference/gui#multiline-desktop-acceptance-692).
+Hosted acceptance for the final revision remains pending.

@@ -1,0 +1,209 @@
+// Build: node dist/cli.js build site/samples/gui-multiline.linux.mjs --target linux-x64 -o work/multiline
+import { Window, Element } from "nona:gui";
+
+let seq = 0,
+    ticks = 0,
+    submissions = 0;
+const acceptance = process.env.NONA_GUI_ACCEPTANCE === "1";
+function trace(type, detail = {}) {
+    if (acceptance)
+        console.log(
+            JSON.stringify({
+                seq: ++seq,
+                type,
+                pid: process.pid,
+                ticks,
+                ...detail,
+            }),
+        );
+}
+function button(text, action) {
+    const node = new Element("button", {
+        text,
+        accessibleName: text,
+        width: 138,
+        height: 32,
+    });
+    node.on("activate", action);
+    return node;
+}
+function logLines(start, count) {
+    let text = "";
+    for (let i = start; i < start + count; i++)
+        text += "log " + String(i).padStart(3, "0") + ": ready Ж🐈\n";
+    return text;
+}
+const records = {
+    Logs: logLines(0, 120),
+    SQL: "id\tname\tvalue\n1\tПривет 🐈\tNULL\n2\t東京\t3.14159\n",
+    Diff: "--- before.js\n+++ after.js\n@@ -1 +1 @@\n-old('Ж');\n+new('🐈');\n",
+    Cells: "NULL\t\t0\t-12.5\ttrue\t2026-12-08\tПривет 🐈\t東京\n",
+};
+const question = new Element("textview", {
+    text: "",
+    accessibleName: "Question",
+    width: "fill",
+    height: 140,
+    wrap: true,
+});
+const output = new Element("textview", {
+    text: records.Logs,
+    accessibleName: "Output",
+    width: "fill",
+    height: 200,
+    editable: false,
+    wrap: true,
+});
+const entry = new Element("entry", {
+    text: "Single line",
+    accessibleName: "Single line",
+    width: "fill",
+    height: 32,
+});
+const status = new Element("text", {
+    text: "Enter: newline; Ctrl+Enter: submit",
+    height: 28,
+});
+const window = new Window({
+    title: "Nona desktop acceptance",
+    width: 760,
+    height: 690,
+    onEvent(event) {
+        if (event.type === "close") {
+            clearInterval(timer);
+            clearTimeout(watchdog);
+            window.dispose();
+        }
+    },
+});
+function inspect(action) {
+    trace("selection", {
+        action,
+        selection: output.getSelection(),
+        text: output.properties.text,
+    });
+}
+function show(name) {
+    output.update({ text: records[name] });
+    trace("show", { name });
+}
+function batch() {
+    output.appendText(logLines(120, 2));
+    output.appendText(logLines(122, 2));
+    inspect("batch");
+}
+function trim() {
+    // Remove ten complete old lines; offsets are JavaScript UTF-16 units.
+    output.appendText(logLines(124, 2), { trimStart: logLines(0, 10).length });
+    output.appendText(logLines(126, 2));
+    inspect("trim");
+}
+function follow() {
+    output.appendText("END 🐈\n", { followEnd: true });
+    inspect("follow");
+}
+function capacity() {
+    output.update({ text: "界".repeat(65535) });
+    let rejected = 0;
+    const before = output.properties;
+    for (const action of [
+        () => output.appendText("x"),
+        () => output.appendText("\ud800"),
+        () => output.appendText("a\0b"),
+        () => output.appendText("", { trimStart: -1 }),
+    ]) {
+        try {
+            action();
+        } catch {
+            rejected++;
+        }
+    }
+    trace("capacity", {
+        rejected,
+        unchanged: output.properties === before,
+        length: output.properties.text.length,
+    });
+    question.update({ text: "界".repeat(65535) });
+}
+function submit() {
+    submissions++;
+    trace("submit", { submissions, text: question.properties.text });
+    status.update({ text: "Submitted " + submissions + " times" });
+}
+const url = "https://example.invalid/Ж/🐈?q=東京%20тест";
+const finish = button("Finish", () => {
+    clearInterval(timer);
+    clearTimeout(watchdog);
+    window.dispose();
+    trace("finished");
+});
+window.setRoot(
+    new Element("column", { padding: 12, gap: 8 }, [
+        status,
+        question,
+        new Element("row", { gap: 6 }, [
+            button("Submit", submit),
+            button("Copy URL", () => {
+                window.writeClipboardText(url);
+                trace("clipboard", { text: url });
+            }),
+            button("Inspect selection", () => inspect("inspect")),
+        ]),
+        output,
+        new Element("row", { gap: 6 }, [
+            button("Logs", () => show("Logs")),
+            button("SQL", () => show("SQL")),
+            button("Diff", () => show("Diff")),
+            button("Cells", () => show("Cells")),
+        ]),
+        new Element("row", { gap: 6 }, [
+            button("Batch append", batch),
+            button("Trim head", trim),
+            button("Follow end", follow),
+            button("Capacity", capacity),
+        ]),
+        entry,
+        finish,
+    ]),
+);
+// Window capture handles focus inside Question and suppresses IM preedit/repeat.
+window.addShortcut(65293, 4, submit);
+window.addShortcut(98, 4, batch); // Ctrl+B
+window.addShortcut(116, 4, trim); // Ctrl+T
+window.addShortcut(102, 4, follow); // Ctrl+F
+window.addShortcut(105, 4, () => inspect("inspect")); // Ctrl+I
+for (const [node, name] of [
+    [question, "Question"],
+    [output, "Output"],
+    [entry, "Single line"],
+]) {
+    for (const type of ["input", "focus", "blur", "keydown", "keyup"])
+        node.on(type, (event) =>
+            trace(type, {
+                name,
+                text: event.text,
+                keyval: event.keyval,
+                modifiers: event.modifiers,
+            }),
+        );
+}
+window.open();
+const timer = setInterval(() => {
+    ticks++;
+    status.update({
+        text: "Enter: newline; Ctrl+Enter: submit — tick " + ticks,
+    });
+    if (acceptance) trace("surface", window.inspectSurface());
+}, 500);
+const watchdog = acceptance
+    ? setTimeout(
+          () => {
+              trace("deadline");
+              clearInterval(timer);
+              window.dispose();
+              process.exitCode = 91;
+          },
+          process.env.NONA_GUI_CANONICAL_GC ? 180000 : 80000,
+      )
+    : undefined;
+trace("ready");

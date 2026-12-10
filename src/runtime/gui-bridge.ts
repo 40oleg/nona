@@ -8,6 +8,7 @@ import { guiSystemCall } from "./gui-abi.js";
 import { guiRendering } from "./gui-render.js";
 import { guiInput, GuiControl, guiControlSlots } from "./gui-input.js";
 import { dialogGuard } from "./gui-dialogs.js";
+import { guiText } from "./gui-text.js";
 
 // Image-owned native records; none of these words contains a managed pointer.
 export const guiSlots = 32;
@@ -67,6 +68,7 @@ export function guiHelpers(): RuntimeBuilder {
     const b = new RuntimeBuilder();
     guiRendering(b);
     guiInput(b);
+    guiText(b);
     for (const name of guiSurfaceCalls) guiSystemCall(b, "libgtk-4.so.1", name);
     guiSystemCall(b, "libgobject-2.0.so.0", "g_type_name_from_instance");
     for (const name of [
@@ -195,13 +197,15 @@ export function guiHelpers(): RuntimeBuilder {
         a.mov("rax", 0);
     });
 
-    b.fn("gui.recordClose", 8, (a) => {
+    b.fn("gui.recordClose", 40, (a) => {
         const done = a.unique("done");
         a.load("rax", { base: "rdx", disp: R.window });
         a.cmp("rax", "rcx");
         a.jcc("ne", done);
         a.mov("rax", 1);
         a.store({ base: "rdx", disp: R.close }, "rax");
+        a.mov("rcx", "rdx");
+        a.call("gui.pointer.clear");
         a.label(done);
         a.mov("rax", 1); // inhibit GTK default destruction; defer to the poller
     });
@@ -411,11 +415,15 @@ export function guiHelpers(): RuntimeBuilder {
             poll = a.unique("poll"),
             destroy = a.unique("destroy"),
             present = a.unique("present"),
+            hide = a.unique("hide"),
             resize = a.unique("resize"),
             scene = a.unique("scene");
         a.jcc("ne", wrongThread);
         a.load("r10", slot(72));
         a.load("rax", { base: "r10" }, 32);
+        const measure = a.unique("measure");
+        a.cmp("rax", 27);
+        a.jcc("e", measure);
         a.cmp("rax", 1);
         a.jcc("e", create);
         a.cmp("rax", 3);
@@ -441,7 +449,9 @@ export function guiHelpers(): RuntimeBuilder {
             minimum = a.unique("minimum"),
             icon = a.unique("icon"),
             confirm = a.unique("confirm"),
-            cancelConfirmation = a.unique("cancelConfirmation");
+            cancelConfirmation = a.unique("cancelConfirmation"),
+            text = a.unique("text"),
+            clipboard = a.unique("clipboard");
         a.cmp("rax", 9);
         a.jcc("e", cancel);
         a.cmp("rax", 20);
@@ -480,11 +490,44 @@ export function guiHelpers(): RuntimeBuilder {
             [18, icon],
             [19, confirm],
             [21, file],
+            [23, text],
+            [24, text],
+            [25, clipboard],
+            [26, hide],
         ] as const) {
             a.cmp("rax", op);
             a.jcc("e", label);
         }
         a.jmp(invalid);
+        a.label(measure);
+        a.load("rcx", slot(72));
+        a.load("rdx", slot(112));
+        a.call("gui.measureText");
+        a.jmp(done);
+        a.label(text);
+        a.load("rcx", slot(80));
+        a.load("rdx", slot(72));
+        a.call("gui.text.find");
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.mov("rcx", "rax");
+        a.load("rdx", slot(72));
+        a.load("r8", slot(112));
+        a.load("rax", { base: "rdx" }, 32);
+        const append = a.unique("append");
+        a.cmp("rax", 24);
+        a.jcc("e", append);
+        a.call("gui.text.snapshot");
+        a.jmp(done);
+        a.label(append);
+        a.call("gui.text.append");
+        a.jmp(done);
+        a.label(clipboard);
+        a.load("rcx", slot(80));
+        a.load("rdx", slot(72));
+        a.load("r8", slot(112));
+        a.call("gui.text.clipboard");
+        a.jmp(done);
         a.label(inspectControl);
         a.load("rcx", slot(80));
         a.load("rdx", slot(72));
@@ -558,6 +601,18 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("r11", slot(80));
         dialogGuard(a, invalid);
         a.load("r10", slot(72));
+        a.load("rax", { base: "r10", disp: 40 }, 32);
+        const nativeControlFocus = a.unique("nativeControlFocus");
+        a.test("rax", "rax");
+        a.jcc("ne", nativeControlFocus);
+        a.load("r11", slot(80));
+        a.load("rcx", { base: "r11", disp: R.drawingArea });
+        a.test("rcx", "rcx");
+        a.jcc("e", invalid);
+        api(a, "gtk_widget_grab_focus");
+        a.jmp(success);
+        a.label(nativeControlFocus);
+        a.load("r11", slot(80));
         a.load("r11", { base: "r11", disp: R.controls });
         a.mov("r9", guiControlSlots);
         const focusLoop = a.unique("focusLoop"),
@@ -574,6 +629,16 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("rcx", { base: "r11", disp: GuiControl.widget });
         a.test("rcx", "rcx");
         a.jcc("e", invalid);
+        a.load("rax", { base: "r11", disp: GuiControl.kind });
+        const ordinaryFocus = a.unique("ordinaryFocus");
+        a.cmp("rax", 16);
+        a.jcc("b", ordinaryFocus);
+        a.cmp("rax", 17);
+        a.jcc("a", ordinaryFocus);
+        a.mov("rcx", "r11");
+        a.call("gui.selection.focus");
+        a.jmp(success);
+        a.label(ordinaryFocus);
         api(a, "gtk_widget_grab_focus");
         a.jmp(success);
         a.label(focusNext);
@@ -619,6 +684,10 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("r10", slot(80));
         a.load("rcx", field(R.window));
         api(a, "gtk_window_present");
+        a.jmp(success);
+        a.label(hide);
+        a.load("rcx", slot(80));
+        a.call("gui.pointer.hide");
         a.jmp(success);
         const validSize = (a: Assembler) => {
             a.load("r10", slot(72));
@@ -878,7 +947,7 @@ export function guiHelpers(): RuntimeBuilder {
         activity(a);
         a.load("rax", { base: "r11" });
         a.store({ base: "rdx", disp: 48 }, "rax", 32);
-        a.mov("rax", 15);
+        a.mov("rax", 26);
         a.jmp(emit);
         a.label(terminal);
         // A terminal take releases its native slot. Never prefetch it ahead
@@ -933,6 +1002,8 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("rcx", slot(72));
         a.load("rdx", slot(112));
         a.call("gui.input.take");
+        // A textview payload can need 196670 bytes including header/NUL. An
+        // undersized private caller receives -2 with the FIFO record retained.
         a.test("rax", "rax");
         a.jcc("ne", done);
         // Overflow lives outside the FIFO and terminal close storage.

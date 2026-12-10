@@ -46,7 +46,10 @@ def _device_edges(rect, scale):
     return [math.floor(edge * scale + 0.5) for edge in [x, y, x+width, y+height]]
 
 
-def _control_observations(native, raw, frame, fixture, surface):
+CONTROL_IDENTITIES = (("input", "Service name", "text"), ("run", "Run service", "push button"))
+
+
+def _control_observations(native, raw, frame, fixture, surface, identities=CONTROL_IDENTITIES):
     """Compare independently queried GTK borders and clipping viewports.
 
     AT-SPI WINDOW extents remain raw: GTK 4.14 uses a content origin and a
@@ -62,7 +65,7 @@ def _control_observations(native, raw, frame, fixture, surface):
     assert frame["window_bounds"] == [0, 0, *fixture["contentSize"]], "window allocation"
     result = {}
     content_identity = None
-    for key, name, role in [("input", "Service name", "text"), ("run", "Run service", "push button")]:
+    for key, name, role in identities:
         assert key in native["controls"] and key in raw, "missing actual control " + key
         actual, accessible = native["controls"][key], raw[key]
         assert actual["id"] > 0 and actual["epoch"] > 0, "missing native control identity"
@@ -100,8 +103,8 @@ def _control_observations(native, raw, frame, fixture, surface):
             observed[field + "_window"] = window_rect
             observed[field + "_window_device"] = [v * scale for v in window_rect]
         result[key] = observed
-    assert native["controls"]["input"]["id"] != native["controls"]["run"]["id"], "aliased controls"
-    assert raw["input"]["reference"] != raw["run"]["reference"], "aliased accessibles"
+    assert len({native["controls"][key]["id"] for key, _, _ in identities}) == len(identities), "aliased controls"
+    assert len({tuple(raw[key]["reference"]) for key, _, _ in identities}) == len(identities), "aliased accessibles"
     return result
 
 
@@ -121,8 +124,8 @@ def _assert_raw_origins(native, raw):
                                             math.ceil(actual["border"]["width"]), math.ceil(actual["border"]["height"])], "AT-SPI/content origin mismatch"
 
 
-def validate_control_allocations(native, raw, frame, fixture, surface):
-    observed = _control_observations(native, raw, frame, fixture, surface)
+def validate_control_allocations(native, raw, frame, fixture, surface, *, identities=CONTROL_IDENTITIES):
+    observed = _control_observations(native, raw, frame, fixture, surface, identities)
     _assert_control_fixture(observed, fixture, native["scaleFactor"])
     _assert_raw_origins(native, raw)
     return observed

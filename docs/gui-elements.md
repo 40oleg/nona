@@ -48,9 +48,105 @@ window.dispose();
 
 ## Trees and transactions
 
+### Scroll geometry and viewport notifications
+
+`scroll: true` establishes a two-axis viewport. `scrollX` and `scrollY` are
+nonnegative logical pixels, independent of device scale. Successful layout clamps
+them to the allocated content minus the padded viewport, including after resize,
+child replacement and content shrink. Content extents include the allocated
+direct children's positions, sizes and gaps, not glyph or drawing overflow.
+Use explicit child dimensions for a wide table or a virtualized content surface.
+Offsets are capped at 1048576 logical pixels per axis.
+
+`element.scrollTo(x, y)` updates both offsets; `element.scrollToEnd()` requests
+the current vertical end while retaining the horizontal position. Both return
+the element. Call `scrollToEnd()` after each log append to follow its end; it does
+not install a persistent follow mode. Detached/closed trees keep requested
+offsets until their next successful layout. Negative/non-finite offsets reject.
+
+`element.viewport` is null before layout and otherwise returns a copy of the
+last committed geometry: `scrollX`, `scrollY`, `viewportWidth`, `viewportHeight`,
+`contentWidth`, `contentHeight`, `maxScrollX`, `maxScrollY`, and the visible
+content rectangle `x`, `y`, `width`, `height`. That rectangle also accounts for
+ancestor/window clipping; its coordinates are relative to the padded content
+origin before scroll subtraction. Detached elements retain their last snapshot.
+Removing `scroll` clears it on the next successful layout.
+
+`element.on("viewportchange", listener)` observes committed offset, extent or
+visibility changes. Delivery is deferred to the I/O loop, after the transaction
+has installed its tree and properties. Multiple changes before delivery coalesce
+to the latest snapshot per element. The event supplies `target` and a copied
+`viewport`; listener changes/disposal follow the ordinary element event rules.
+The managed poller reserves space for pending viewport notifications alongside
+native input in each bounded batch, so sustained wheel/touchpad input does not
+delay notifications until idle. Pending snapshots precede newly taken input;
+terminal close events remain exclusive and discard that window's notifications.
+Failed recordings publish neither geometry nor notifications. Closing a window
+discards its pending notifications. Virtualizers can use this snapshot without
+mutating layout from inside native dispatch. The focused regressions are in
+[gui-scroll.test.ts](../tests/gui-scroll.test.ts).
+
+### Scrolling input and focus
+
+GTK's [scroll controller](https://docs.gtk.org/gtk4/class.EventControllerScroll.html)
+handles wheel and touchpad deltas on both axes. Wheel units move 48 logical pixels;
+surface units retain their fractional logical-pixel deltas. Shift+vertical wheel
+maps to horizontal movement. The bridge queues scalar input and converts surface
+positions through the actual native-window transform and canvas allocation.
+For GTK 4.14 scroll events, it obtains the position from the event seat's
+logical pointer. This supplies XInput with its required master pointer.
+JavaScript selects ownership against the latest committed scene at delivery.
+Wheel input does not move keyboard focus. Momentum is supplied by the input
+device/compositor; Nona adds no kinetic animation.
+
+The innermost scrolling element under the pointer owns a wheel record if it can
+move in either requested direction. Otherwise the nearest movable scrolling
+ancestor owns it. Each record has one owner; leftover distance does not propagate
+to another container or a sibling underneath. Ancestor/window clipping applies
+to hit testing. A native textview's inner scroller keeps wheel and touchpad
+input over that widget. For other targets, windows with scroll containers
+consume GTK scroll records at capture, and positions outside every scroll
+container have no managed effect.
+
+Overflowing axes have 10-pixel overlay tracks and proportional thumbs (minimum
+20 pixels, capped by the track). Drag a thumb to move that axis, including beyond
+the original thumb; clicking its track pages by 90% of the viewport. A drag uses
+its press-time travel ratio and clamps against current geometry after resize or
+content shrink. Detaching/disposing its owner cancels further managed movement.
+Tracks paint over Cairo content without reserving layout space. An ancestor's
+visible track owns input over nested scrolling content, matching the overlay
+paint order. Native controls remain above the Cairo layer, so keep those edges
+free of overlapping controls when the tracks must remain exposed.
+
+Clicking painted content gives the shared canvas keyboard focus and selects its
+innermost scroll container. `scrollElement.focus()` selects it programmatically
+while attached in an open window. Tab/Shift+Tab traverse native controls and the
+shared focusable canvas; entering the canvas uses the last selected attached
+scroller, or the first attached scroller initially. Arrow keys move 48 pixels;
+Page Up/Down move 90% of the viewport height; Home/End move to the vertical
+start/end. Control/Alt/Super/Hyper/Meta combinations retain native propagation.
+An active textview input method receives keys before window shortcuts and
+retained scrolling. Registered window shortcuts otherwise take precedence over
+scrolling. Focused native controls keep their editing and key behavior.
+Scrolling itself emits
+`viewportchange`, not synthetic control activation/input events.
+
+The [wide table and append-to-end sample](../site/samples/gui-scroll.linux.mjs)
+includes both-axis tracks, a native entry and log append/shrink controls. Build
+it using the GUI sample command in [the GUI reference](gui.md#acceptance-application),
+substituting its source filename and copying the same `gui-assets/` directory.
+The `scrolling` job in [GUI desktop acceptance](../.github/workflows/gui-desktop.yml)
+drives XTest and the private Weston seat at scales 1/2, with/without GC stress.
+It archives owned-PID input traces, binary hashes, screenshots and a
+`SCROLL-PASS.json` only after wheel input, both scrollbar drags, Home/End and
+append/end/shrink checks succeed. Wayland additionally sends fractional finger
+axis input; X11 uses physical wheel button events. Local callback probes use GTK
+doubles and do not constitute compositor evidence. Hosted scrolling receipts
+remain pending until these jobs run successfully on the changed source.
+
 `new Element(kind, properties = {}, children = [])` supports `row`, `column`,
-`stack`, `text`, `image`, `drawing`, `button`, `entry` and `toggle`. Only the
-three containers accept children.
+`stack`, `text`, `image`, `drawing`, `button`, `entry`, `password`, `toggle`,
+`dropdown`, `list` and `textview`. Only the three containers accept children.
 `id` is a process-unique monotonically increasing safe integer, never reused,
 and remains readable after disposal. `kind`, `properties`, `children`, `bounds`
 and `disposed` are readable. Properties, padding and copied drawing commands
@@ -87,7 +183,7 @@ properties, child relationships, root, ownership and bounds. Removing a visible
 subtree through `dispose()` obeys this transaction too. GTK presents queued
 redraws asynchronously: success commits scene ownership, not a displayed frame.
 
-Text-only paints keep the committed layout when line count is unchanged, or
+Plain-text-only paints keep the committed layout when line count is unchanged, or
 height is numeric/`fill`. The packet writer may reserve at most 4096 spare UTF-8
 payload bytes per edited text element, including after shrink. Its contiguous
 line payload retains separate native text records, fonts, clips and y positions.
@@ -122,9 +218,11 @@ range and its origin before scroll subtraction. The writer copies the packet
 once and reconstructs every leaf's background, border, clip and line positions
 in full-layout arithmetic order, including fractional offsets and negative
 origins. It publishes every affected leaf's bounds and effective clip only after
-native recording succeeds. The container's own paint and clip, unrelated packet
+native recording succeeds. The container's background and clip, unrelated packet
 regions and all native control records remain unchanged; GTK keeps the same
-widgets, input state and attachment generations. The native reader still builds
+widgets, input state and attachment generations. Both geometry interpreters
+publish the updated viewport frame for subsequent scroll-only patches. The
+four scrollbar rectangles move with their committed offsets. The native reader still builds
 a real recording and rechecks assets synchronously before success.
 
 Mixed patches, nested container descendants, interactive descendants, stale
@@ -458,25 +556,26 @@ timing must still establish end-to-end headroom at the unchanged deadline.
 Lengths are finite logical pixels, including fractions. `x`/`y` allow
 -1048576..1048576; other lengths allow 0..1048576.
 
-| Properties                                       | Meaning and default                                                                                                                          |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `width`, `height`                                | Number, `"auto"` (default) or `"fill"`; allocated border box.                                                                                |
-| `minWidth`, `minHeight`, `maxWidth`, `maxHeight` | Clamp allocations; defaults 0 and 1048576.                                                                                                   |
-| `x`, `y`                                         | Offset from computed position, default 0; does not affect flow sizing.                                                                       |
-| `padding`                                        | Number or `[top,right,bottom,left]`, default 0, inside border box. Border width does not add padding.                                        |
-| `gap`                                            | Space between row/column children, default 0.                                                                                                |
-| `align`                                          | Cross-axis `"start"` (default), `"center"`, `"end"`, `"stretch"`; both axes in stacks. Stretch affects auto sizes only.                      |
-| `justify`                                        | Flow-axis `"start"` (default), `"center"`, `"end"`; ignored in stacks.                                                                       |
-| `clip`, `scroll`                                 | Booleans, default false; either clips descendants to the rounded border box.                                                                 |
-| `scrollX`, `scrollY`                             | Nonnegative logical offsets, default 0; translate children only when `scroll` is true. No automatic clamping, scrollbars or wheel input yet. |
-| `background`, `color`, `borderColor`             | `#RRGGBB` or `#RRGGBBAA`; defaults transparent, black, black. No style inheritance.                                                          |
-| `borderWidth`, `radius`                          | Default 0; border centres on border-box path and is clipped by ancestors. Radius clamps to half the smaller dimension.                       |
+| Properties                                       | Meaning and default                                                                                                                                                    |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `width`, `height`                                | Number, `"auto"` (default) or `"fill"`; allocated border box.                                                                                                          |
+| `minWidth`, `minHeight`, `maxWidth`, `maxHeight` | Clamp allocations; defaults 0 and 1048576.                                                                                                                             |
+| `x`, `y`                                         | Offset from computed position, default 0; does not affect flow sizing.                                                                                                 |
+| `padding`                                        | Number or `[top,right,bottom,left]`, default 0, inside border box. Border width does not add padding.                                                                  |
+| `gap`                                            | Space between row/column children, default 0.                                                                                                                          |
+| `align`                                          | Cross-axis `"start"` (default), `"center"`, `"end"`, `"stretch"`; both axes in stacks. Stretch affects auto sizes only.                                                |
+| `justify`                                        | Flow-axis `"start"` (default), `"center"`, `"end"`; ignored in stacks.                                                                                                 |
+| `clip`, `scroll`                                 | Booleans, default false; either clips descendants to the rounded border box.                                                                                           |
+| `scrollX`, `scrollY`                             | Nonnegative logical-pixel offsets, default 0; clamp to content and viewport when `scroll` is true. See [scroll geometry](#scroll-geometry-and-viewport-notifications). |
+| `background`, `color`, `borderColor`             | `#RRGGBB` or `#RRGGBBAA`; defaults transparent, black, black. No style inheritance.                                                                                    |
+| `borderWidth`, `radius`                          | Default 0; border centres on border-box path and is clipped by ancestors. Radius clamps to half the smaller dimension.                                                 |
 
 Rows flow left to right, columns top to bottom. Stacks paint children in array
 order and position them with alignment plus offsets. Container auto dimensions
 use the sum (flow axis) or maximum (cross axis) of child extents, plus gaps and
-padding. Auto text width uses available width; height is LF-separated line
-count times `lineHeight`, plus padding. Auto images/drawings have zero intrinsic
+padding. Auto text width uses available width; height uses visual line count at
+the resolved content width times `lineHeight`, plus padding (LF-only default
+text retains LF counting). Auto images/drawings have zero intrinsic
 content size: specify dimensions. The root fills the observed window unless
 given numeric dimensions, then clamps to constraints.
 
@@ -496,13 +595,83 @@ specify two sizes independently. [Pixel fixtures](../tests/fixtures/gui/pixels.j
 check actual recording replay at device scales 1/2; these are offscreen checks,
 not receipts for mapped window-system scaling.
 
+## Text measurement and layout
+
+`measureText(text, options = {})` returns
+`{logical: {x,y,width,height}, ink: {x,y,width,height}, baseline, lineCount}`.
+All values use logical pixels, independent of device scale. Rectangles are
+relative to the text content origin, before clipping. The first baseline is a
+y coordinate from that origin. Logical bounds unite shaped line widths and
+explicit line boxes; their height is `lineCount * lineHeight`. Ink bounds unite
+glyph extents, including overhangs outside those boxes. They describe glyph
+geometry even for transparent colors, and can exceed a requested width/height.
+Empty ink returns a zero rectangle. Measurements do not include element padding,
+borders, ancestor clipping or device-pixel rounding. Drawing clips to the text
+element's border box and ancestor clips; measurement does not clip its bounds.
+Cairo's font hinting can shift the visible raster edge at different scales.
+
+Options shared with text elements are `fontFamily`, executable-relative `font`
+(or an absolute local path), `fontSize`, `fontWeight`, `lineHeight`, `color`,
+`wrap`, `ellipsis`, `textAlign` and `spans`. Font defaults remain sans,
+16, 400 and 19.2; changing font size never changes line height implicitly.
+Measurement has an optional numeric `width`; elements use their resolved
+content width after padding. Width is finite, 0..1048576 inclusive. Measurement
+without a width is unbounded and requires the default layout modes.
+Zero width suppresses all ink and returns zero logical width with one visual
+line per explicit paragraph. Width never multiplies by device scale.
+
+| Option      | Default   | Supported values and behavior                                                                                                                                                              |
+| ----------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `wrap`      | `"none"`  | `"word"`, `"char"`, `"word-char"` use Pango word, character, or word-with-character-fallback wrapping. Word mode can exceed width for an unbreakable word.                                 |
+| `ellipsis`  | `"none"`  | `"start"`, `"middle"`, `"end"` ellipsize each explicit paragraph to one visual line at the width. Cannot combine with wrapping.                                                            |
+| `textAlign` | `"start"` | `"center"`, `"end"` align each visual line horizontally to the content width. Start/end are physical left/right, independent of bidi text direction. Container `align` is separate.        |
+| `spans`     | `[]`      | At most 4096 `{start,end,color}` records, copied and frozen, including each record. Colors use the normal #RRGGBB/#RRGGBBAA syntax. Later spans override earlier overlapping colors/alpha. |
+
+A span uses half-open UTF-16 code-unit indices: `[start,end)`, with
+`0 <= start < end <= text.length`. Both endpoints must be integers and must
+not split a surrogate pair. Combining-sequence boundaries are allowed; shaping
+and cluster coloring follow Pango. Lone surrogates use TextEncoder replacement
+encoding. The wrapper translates validated endpoints to UTF-8 byte indices
+required by [Pango attributes](https://docs.gtk.org/Pango/struct.Attribute.html).
+Pango foreground/alpha attributes preserve one shaped layout rather than
+shaping colored substrings separately. The renderer composites opacity over
+each shaped run, including intrinsic-color glyphs such as emoji.
+A text-only edit revalidates retained
+spans before its early return; update spans and text together when needed.
+
+Empty text is one visual line. LF, CR, CRLF and Unicode paragraph separator
+U+2029 delimit paragraphs; CRLF is one break. Consecutive and trailing paragraph
+delimiters retain empty lines. Unicode line separator U+2028 breaks visual lines
+within a paragraph using Pango's line behavior. These rules apply to both
+default and styled text. Every visual line's logical top is placed at
+`i * lineHeight`, with the font's
+baseline offset within that line; glyphs can overlap if lineHeight is small.
+Default text containing only LF separators retains its separate single-line
+commands. Text containing CR, U+2028 or U+2029 uses the shared Pango layout for
+measurement and drawing, so adding a color span preserves its geometry.
+
+For trees with wrapping, ellipsis, non-default text alignment, spans or those
+additional separators, the wrapper measures auto-height at the resolved
+horizontal allocation, including row fill widths, padding and stretch. Resize,
+text edits, scroll edits and cached subtrees fall back to full
+layout/serialization: the older independent axis, LF-count and packet-relocation
+proofs apply only to LF-only default text.
+No font environment survives a measurement or recording, so file isolation and
+asset revalidation remain in force. Measurement borrows a checked packet of at
+most 1 MiB synchronously; native validation checks lengths, offsets, span counts
+and byte endpoints before borrowing. Layouts, iterators, attributes,
+descriptions and font owners are released on success and failure. Failed
+validation, measurement or drawing leaves committed properties, bounds, packets,
+controls and pixels intact. Geometry and rollback checks live in
+[gui-text-layout.test.ts](../tests/gui-text-layout.test.ts); mapped X11/Wayland
+receipts supplement offscreen scale-1/2 glyph captures and are hosted checks.
+
 ## Text, images and assets
 
 Text properties: `text` (empty), `fontFamily` (`"sans"`), positive `fontSize`
 (16), integer `fontWeight` (100..1000, default 400), positive `lineHeight`
-(19.2) and optional `font` path. Pango shapes each LF-separated line and places
-its top at exact `lineHeight` intervals. There is no automatic wrapping,
-ellipsis or measurement API. Fallback/weight synthesis follow Pango/Fontconfig;
+(19.2) and optional `font` path. Pango shapes text; explicit line tops remain at
+exact `lineHeight` intervals. Fallback/weight synthesis follow Pango/Fontconfig;
 bundle the intended family and name it explicitly for reproducible glyphs.
 Changing fontSize does not implicitly change lineHeight. Strings are limited
 to 65535 UTF-16 code units and cannot contain NUL.
@@ -662,7 +831,206 @@ remain on the main runtime thread and perform no managed allocation. Future
 helpers retaining Values across allocation must use the documented
 [runtime rooting rules](runtime-memory.md).
 
+## Scene pointer routing and capture
+
+Non-native elements (`row`, `column`, `stack`, `text`, `image`, `drawing`) accept
+`pointerEvents` and `dragCapture`, both boolean and false by default.
+`dragCapture: true` requires `pointerEvents: true`; disabling eligibility must
+also disable capture in the same patch. These properties reject on native
+controls, which keep their existing GTK input behavior. Listener registration
+does not change eligibility and may precede attachment or enabling input.
+
+```js
+const splitter = new Element("drawing", {
+    width: 8,
+    height: "fill",
+    pointerEvents: true,
+    dragCapture: true,
+});
+let startX = 0;
+splitter.on("pointerdown", (event) => {
+    startX = event.x;
+});
+splitter.on("pointermove", (event) => {
+    if (event.modifiers & 256) console.log("drag delta", event.x - startX);
+});
+splitter.on("pointerup", (event) => console.log("released", event.x));
+```
+
+Scene subscriptions support `pointerdown`, `pointerup`, `pointermove`,
+`pointerenter` and `pointerleave`. Each detail owns `{ type, target, x, y,
+button, modifiers }`; the listener receiver is `target`. Scene `x`/`y` are
+window-content logical coordinates, shared with retained `bounds`, after
+ancestor scroll offsets. They are not element-local or device pixels and are
+not multiplied by the scale factor. Coordinates may be fractional or outside
+the window during a captured drag; transport rounds them to float32, as for
+native control pointer records. `button` is the GDK button number on press/up
+(1 primary, 2 middle, 3 secondary), otherwise zero. `modifiers` is the native
+GDK modifier mask at that input: Shift 1, Control 4, Alt 8, button 1 held 256,
+with other GDK bits preserved. Press/release masks describe the state reported
+by GDK, rather than a JavaScript-maintained pressed-button state.
+
+Layout supplies rectangular border-box hit regions intersected with the window
+and every ancestor clip/scroll viewport. Empty regions cannot be hit. Radius,
+transparent paint, drawing paths and image alpha do not alter hit testing.
+The last eligible element in scene paint order wins, including an eligible
+descendant over its ancestor; ineligible elements do not intercept input.
+Native-control clipping viewports take precedence over every scene element,
+including an eligible ancestor of a native control and disabled controls.
+Events target one element with no bubbling to ancestors.
+
+On uncaptured input, a target change queues old `pointerleave`, then new
+`pointerenter`, then the press, release or motion record. A native surface
+enter/leave updates these boundaries without an extra motion record. On press,
+the target's declarative `dragCapture` policy takes effect **during native
+dispatch**, before queueing the press or running any JavaScript. Subsequent
+motion, additional button presses and releases target that attachment across
+element bounds, clipped areas and native-control regions. Hover stays on the
+captured attachment until the initiating button is released. Release queues
+`pointerup`, clears capture, then queues leave/enter for the actual hit target.
+Releasing a different button does not end the initiating drag. There is one
+mouse-pointer capture per window; windows keep independent routing state.
+This is pointer dragging, not native file drag-and-drop or multi-touch support.
+
+Capture and hover clear synchronously on a broken GDK grab, `Window.hide()`,
+native unmap, close request, close or disposal. A successful detach, subtree
+disposal or eligibility removal retires the corresponding routing identity;
+turning off `dragCapture` clears that element's capture. Cancellation does not
+synthesize `pointerup` or promise a final boundary event. An application must
+not rely on receiving a release after cancellation. Queue overflow also clears
+capture before returning from native dispatch, even when the release record
+cannot fit. Existing `{ type: "overflow", dropped }` window notifications report
+lost input. Capturing again requires another press.
+
+The native renderer copies validated hit records into bounded native storage,
+stages them beside the candidate recording and controls, and publishes all
+three in the same successful synchronous scene transaction. At most 4096 scene
+regions and 128 native-overlay regions are retained per window; scene hit
+records share the existing 16384-command/8 MiB packet limits. Allocation,
+recording, asset or control-preparation failure preserves the old paint, hit
+table, attachments and capture. Detach/re-attach increments the attachment
+generation; window reopen increments the session generation. Deferred records
+are revalidated at delivery, so an earlier listener can detach/dispose/reopen
+without later stale records reaching a replacement attachment. Property-only
+commits keep a surviving attachment's capture, even when its geometry moves.
+
+JavaScript listeners run later through the bounded input FIFO; return values
+cannot change targeting, capture, GTK propagation or default actions. The
+window-level [GTK capture-phase controller](https://docs.gtk.org/gtk4/input-handling.html#event-propagation)
+consumes routed scene input, including captured input above native controls;
+uncaptured native-control input propagates normally. Existing native controls
+retain control-local pointer coordinates and keyboard/IME behavior. Scene
+pointer eligibility supplies no focus, Tab traversal, activation semantics or
+accessibility peer; those are subsequent parts of #695.
+
+Retained text-only paint updates preserve the committed hit table. Pointer
+scenes use full layout for geometry/scroll changes so clipping and hit regions
+cannot lag behind paint. This does not change the optimized reflow/scroll paths
+for scenes without pointer regions. [Pointer tests](../tests/gui-pointer.test.ts)
+exercise the managed contract and production native routing/queue/callback
+machine code in both compiler GC modes with GTK service doubles. These CPU
+probes are not real desktop, compositor or AT-SPI acceptance; the desktop and
+accessibility validation belongs to the later #695 steps.
+
 ## Native controls and input
+
+### Dropdown and visible list selection
+
+```js
+const repositories = new Element("dropdown", {
+    accessibleName: "Repository",
+    items: [
+        { id: "nona", label: "Nona" },
+        { id: "пример", label: "Пример" },
+    ],
+});
+const branches = new Element("list", {
+    accessibleName: "Branch",
+    items: [],
+    selectedId: null,
+    height: 180,
+});
+repositories.on("change", (event) => {
+    branches.update({ items: branchesFor(event.selectedId) });
+});
+```
+
+Both controls accept `items: [{ id, label }]` and `selectedId: string | null`.
+The default is an empty list with no selection, including after adding the first
+items. IDs are unique, nonempty strings; labels may be empty or identical.
+Labels never serve as identities. Item arrays and their `{id, label}` records
+are copied by index using the array length captured before reading records,
+then frozen. Custom iterators are not invoked; getters cannot extend the copy
+beyond that captured length. Previously published property/event snapshots remain
+unchanged after native input, replacement or disposal.
+
+Each control holds at most **256 items**. IDs occupy at most **255 UTF-8 bytes**,
+labels at most **1024 UTF-8 bytes**. Both must contain well-formed Unicode and
+exclude NUL, U+001E and U+001F. The shared 128-control/window, 4096-element/tree,
+64-level depth and 8 MiB scene limits still apply. Invalid or duplicate IDs,
+invalid labels and an explicitly supplied unknown `selectedId` reject the entire
+candidate, preserving properties, revisions, native rows and the prior scene.
+
+Replacing `items` without `selectedId` preserves the selected ID if it survives,
+otherwise clears selection to `null`. Supplying `selectedId: null` explicitly
+clears selection. Reordering or renaming a surviving ID preserves selection.
+Programmatic updates, including removal/empty-list clearing, emit no `change`.
+Keyboard focus is independent: a surviving focused row keeps its ID and native
+row, even when selection changes. Removing that row focuses the item at its
+former position, clamped to the remaining range. An empty list retains focus on
+the control, without selecting an item. Replacement never takes focus from
+another control. `focus()` also preserves selection.
+
+The visible list supports pointer selection and GTK keyboard navigation. Tab and
+Shift+Tab traverse controls. The dropdown uses a native GTK menu button with a
+combobox accessible role and a native popover/listbox with option rows. The
+popup uses a scrolling viewport bounded to 320 logical pixels in height, with
+a vertical scrollbar when needed; keyboard focus scrolls rows into view. Enter or
+Space opens it; arrows move provisional focus/selection inside the popup. Enter,
+Space or a pointer activation accepts the choice and closes it. Escape or
+outside dismissal cancels provisional navigation and restores the accepted
+selection. Replacing options keeps an open popup and surviving native rows;
+removing its focused item uses the same clamped focus rule. No table
+virtualization is provided. Default extents are 240 by 36 logical pixels for
+dropdowns and 240 by 180 for lists; normal size/clip properties apply. Set
+`accessibleName`; optional `role` assertions are `combobox` and `listbox`.
+
+User acceptance/selection queues one deferred, frozen
+`{type: "change", target, selectedId}` event. Properties update **before** listeners,
+even if no listener subscribes. Reaccepting the already selected ID emits no
+duplicate change. FIFO delivery, attachment epochs and window sessions follow
+the existing controls contract. An item/selection update advances the state
+revision; queued old ordinals are discarded rather than interpreted against a
+replacement list. Listener additions wait for the next event; removals/disposal
+take effect during delivery. A listener may replace a dependent list safely.
+
+The managed wrapper establishes snapshots, validation, replacement and event
+semantics; the native bridge validates payload bounds before mutation, stages
+owned snapshots/new rows, then reconciles surviving rows in place. GTK sorting
+uses only native state. Callbacks retain no managed Values and execute no JS.
+Rollback, removal, window close and disposal release staged/live item references
+and disconnect native signals. Selection scenes deliberately use full
+serialization for reflow, scroll and text redraw, preserving live revisions and
+options until an equivalent retained encoding is implemented.
+
+See the runnable [dependent-selector sample](../site/samples/gui-selection.linux.mjs)
+and [focused regressions](../tests/gui-selection.test.ts). Physical input and
+live AT-SPI acceptance run in the hosted GUI bridge/desktop workflows. New
+selection acceptance is pending successful hosted receipts at the tested commit;
+the earlier #664 desktop receipts do not certify these controls.
+Acceptance requires successful hosted `check`, `compare`, GUI bridge and all
+eight X11/Wayland × scale 1/2 × GC off/on desktop rows at that revision. Retain
+`selection-input.json`, the complete live accessibility snapshots and
+`SELECTION-PASS.json` with the executable/source receipts. The harness must apply
+`full-ci` and `gc-stress` to the PR before its CI-triggering push.
+Selection receipts bind both initial and reopened controls to the owned PID and
+session, a mapped/presented surface, the measured GTK backend/scale and exact
+native allocations corroborated by live AT-SPI identities and ancestry.
+Overflow coverage requires the last of 256 choices to start outside the popup
+viewport and become fully visible through keyboard navigation before acceptance.
+Wayland rows also drag the native scrollbar and click that final choice using
+the compositor seat. Live component receipts bound the viewport height and
+record the final row's visibility; navigation alone must not emit a change.
 
 ```js
 const name = new Element("entry", {
@@ -681,10 +1049,14 @@ const removeShortcut = window.addShortcut(115, 4, () =>
 );
 ```
 
-GTK `GtkButton`, `GtkEntry` and `GtkCheckButton` own control painting, native
-editing, selection, clipboard, focus and IME preedit/commit. Nona does not
+GTK `GtkButton`, `GtkEntry`, `GtkPasswordEntry`, `GtkCheckButton` and
+`GtkTextView` own control painting, native editing, selection, clipboard, focus
+and IME preedit/commit. Nona does not
 reimplement text entry from raw key events. Entries hold at most 1024 Unicode
-characters. Default control extent is 120 by 36 logical pixels (entry width
+characters. Password controls use a separate private buffer and expose only
+masks to GTK's displayed editable; see the
+[password input and confidentiality contract](gui.md#native-password-entry-693).
+Default control extent is 120 by 36 logical pixels (entry/password width
 240), constrained by the available width; explicit sizing uses the retained
 layout. Native GTK minimums can exceed the content allocation and are clipped
 by the control viewport. Controls form an overlay above the Cairo scene, in
@@ -696,13 +1068,252 @@ elements. Rounded ancestor clipping of native controls is rectangular for now.
 
 Control properties add `text`, `enabled` (default true), `accessibleName` and,
 for toggles, `checked` (default false). `role` may assert the kind's native role:
-`button`, `textbox`, `checkbox`, respectively; incompatible roles reject before
-native work. Accessible names default to `text`; use an explicit label for an
+`button`, `textbox`, `password`, `checkbox` for buttons, entries, passwords and
+toggles; incompatible roles reject before
+native work. Password accessible names default to empty. Other accessible names default to `text`; use an explicit label for an
 entry so its accessible name does not change with typed content. Names are
 published via GTK's accessible label property. GTK supplies the actual role,
 checked/disabled/focus state and text interfaces to the native accessibility
 tree. The hosted input probe queries AT-SPI rather than inferring a tree from
 the JavaScript properties.
+
+### Image-and-label buttons
+
+`button` also accepts an optional `src` image path. Set `src: null` to return
+to a text-only button; empty paths, NUL and non-string values other than null
+are rejected. Relative paths resolve beside `process.execPath`, independently
+of the working directory, just like scene image assets. Use packaged PNG files
+for portable results; the GTK texture loader may support additional formats.
+Construction of an unopened tree does not read the file.
+
+The managed layout reserves 146×36 logical pixels by default for a button with
+an image (120×36 for text-only buttons). The image occupies 20 logical pixels
+with a six-pixel gap before the label. Numeric/fill sizes, available width,
+constraints and padding still apply; long labels should use an explicit width.
+GTK scales the image and content with the window's device scale.
+
+There is exactly one native `GtkButton`, with a passive horizontal image/label
+box as its child. The box, image and label are not independently focusable and
+have no scene IDs, listeners or attachment generations. GTK supplies ordinary
+Tab/Shift+Tab traversal, visible focus, pressed feedback and disabled behavior.
+An image does not add a tab stop. The effective accessible name is always
+`accessibleName || text`; the filename never becomes the name. Give an image-only
+button a nonempty `accessibleName`. On every content replacement Nona explicitly
+sets GTK's accessible label, including when it becomes empty, as required by
+[GTK's child-content contract](https://docs.gtk.org/gtk4/method.Button.set_child.html).
+The native button retains its identity and focus across successful content edits.
+
+The native transaction decodes the image and builds independently owned child
+content before publication. Asset/decoding/widget-construction or recording
+failure releases candidate resources and keeps the committed child, name, state,
+packet and bounds. A failure later in a multi-button candidate also releases
+earlier staged children. Full scene reconciliation rechecks the image file;
+text-only scene repaint paths retain the committed GTK child. Replacing content,
+removing `src`, detaching, closing or disposing releases the old child and its
+texture. Closed windows rebuild content on reopening.
+
+Buttons remain leaf elements: **all** scene children are rejected, including
+passive text/images, containers and other interactive controls. Describe the
+button with properties rather than nesting elements. An interactive scene
+ancestor does not receive a second activation or pointer notification for a
+native button hit. Native controls take precedence over scene hit regions even
+when disabled, so a disabled button cannot activate an interactive ancestor.
+
+Captured pointer notifications (`pointerdown`, then `pointerup` on release)
+precede the button's semantic `activate` in GTK signal order. Nona does not
+synthesize activation from these notifications: GTK's `clicked` signal is the
+single semantic source. Return and KP_Enter first queue `keydown`, request GTK
+activation once and consume the native press. Space propagates to GTK, which
+provides its usual pressed feedback and release activation. `keyup` is queued
+at native capture; GTK may defer `clicked`, so do not assume activation has
+already arrived in a keyup listener. Events are delivered later in FIFO signal
+order, directly to the button, with no bubbling to scene ancestors. Window
+shortcuts still run before target handling and may consume a matching key.
+
+The runnable [image-and-label sample](../site/samples/gui-composite.linux.mjs)
+uses an explicit accessible name and updates passive status text on activation:
+
+```sh
+mkdir -p work/gui-composite/gui-assets
+node dist/cli.js build site/samples/gui-composite.linux.mjs --target linux-x64 -o work/gui-composite/demo
+cp site/samples/gui-assets/pixels.png work/gui-composite/gui-assets/
+./work/gui-composite/demo
+```
+
+The [composite tests](../tests/gui-composite.test.ts) run managed packet checks
+and native CPU probes in both GC modes, including actual GTK argument decoding,
+single activation routing, resource ownership and fault rollback. CPU probes
+replace GTK and do not establish physical keyboard or focus behavior. The
+opt-in [desktop fixture](../tests/fixtures/gui/composite.mjs) and
+[driver](../tests/fixtures/gui/drive-composite.py) check physical pointer,
+Return/KP_Enter/Space activation, mixed entry/button/toggle Tab/Shift+Tab traversal,
+disabled controls, content/name changes and missing-asset rollback through GTK
+and AT-SPI. Run only on a disposable Ubuntu desktop with the
+[desktop dependencies](gui.md#validation-and-acceptance-receipts):
+
+```sh
+xvfb-run -a dbus-run-session -- env NONA_GUI_COMPOSITE_DESKTOP=1 GTK_A11Y=atspi GDK_SCALE=1 node --test --test-concurrency=1 --test-name-pattern='physical GTK composite' dist/tests/gui-composite.test.js
+```
+
+Repeat with `GDK_SCALE=2`. Each invocation selects both compiler GC modes;
+hosted validation supplies real desktop evidence. General passive scene
+accessibility and live scale-change acceptance belong to the following step.
+
+### Multiline textview
+
+```js
+const question = new Element("textview", {
+    text: '{\n  "question": "Привет 🐈"\n}',
+    width: "fill",
+    height: 160,
+    editable: true,
+    wrap: true,
+    accessibleName: "Question",
+});
+const output = new Element("textview", {
+    editable: false,
+    height: 180,
+    accessibleName: "Output",
+});
+question.on("input", (event) => console.log(event.text));
+// Install on the owning window, including when question has input focus.
+const removeSubmit = window.addShortcut(65293, 4, () => {
+    console.log(question.properties.text); // Ctrl+Return
+});
+// Optional numeric-keypad equivalent: window.addShortcut(65421, 4, submit).
+```
+
+`textview` is a leaf native control with one `GtkTextBuffer` and one
+[`GtkTextView`](https://docs.gtk.org/gtk4/class.TextView.html). `editable` and
+`wrap` are booleans, both defaulting to true and accepted only for this kind.
+The default extent is 240 by 120 logical pixels, constrained by available width.
+Wrapping prefers words and also breaks long words. Setting `wrap: false` enables
+horizontal scrolling. GTK supplies automatic scrollbars, pointer and keyboard
+selection across lines, caret navigation, copy/cut/paste shortcuts and input
+methods. Enter inserts a newline; it never activates a textview. Read-only mode
+keeps the widget focusable and selectable, including native copy shortcuts and
+GTK's accessible text interface. `enabled: false` separately disables interaction.
+The inner scroller stays inside the existing ancestor-clipped control viewport;
+it does not change an ancestor's retained `scrollX` or `scrollY`.
+
+`text` accepts well-formed Unicode without NUL, up to **65,535 UTF-16 code units**
+in both modes. Newlines count as one unit; a supplementary character such as
+`🐈` counts as two. This is JavaScript string-length indexing, not GTK's Unicode
+character offsets. Lone surrogates and over-limit programmatic updates throw
+before native work. Native insertion that would exceed the limit is rejected
+as a whole, without truncating a character. GTK may already have deleted a
+selection before a replacement paste's insertion is rejected. The text-event
+bridge carries up to 196,605 UTF-8 bytes plus its terminator, so every accepted
+string fits, including 65,535 three-byte BMP characters. NUL, lone high/low
+surrogates and strings above the ceiling are rejected with `TypeError`, rather
+than truncating or replacing them. The ceiling matches the existing GUI string
+contract; it is a buffer capacity, not a log retention policy.
+
+An `input` event owns a complete committed buffer snapshot, including empty
+edits, and updates `properties.text` before listeners. IM preedit is not committed
+text. Explicit `update({text})` replaces the whole native buffer, clears the
+selection, puts the caret at offset zero and scrolls to the beginning. It cancels
+pending incremental viewport restoration, emits no user input event, and invalidates older
+queued input by revision, even for the same string. Layout, caption paints,
+`editable` and `wrap` updates reuse the existing view/buffer and do not write its
+text. Earlier property/scene snapshots stay immutable and a failed candidate
+does not change the committed native buffer. Close/reopen restores managed text
+in a new native view; unpolled edits discarded by close are not restored.
+
+The submission pattern uses synchronous native window capture: a matched
+Ctrl+Return or Ctrl+KP_Enter is consumed before GTK inserts a newline and queues
+one callback until that key is released. Focus loss clears the repeat latch.
+While the focused textview reports nonempty GTK
+[`preedit-changed`](https://docs.gtk.org/gtk4/signal.TextView.preedit-changed.html)
+text, shortcuts propagate to its input method without submitting. A Ctrl+Enter
+press used during composition stays suppressed until release, even if its
+commit clears preedit before an auto-repeat arrives. Use this
+window shortcut rather than trying to cancel a deferred `keydown` listener.
+As with other shortcuts, FIFO overflow can drop the callback after consumption.
+
+#### Selection and incremental output
+
+`textview.getSelection()` requires an attached control in an open window. It
+returns a fresh `{start, end, anchor, caret, text}` snapshot from one synchronous
+native buffer read, including native edits whose deferred `input` event has not
+yet run. Offsets are zero-based **UTF-16 code units**; `[start, end)` is the sorted,
+half-open range. `anchor` is the fixed selection bound and `caret` is the moving
+insertion position, so backward selection has `anchor > caret`. With no
+selection all four offsets are equal and `text` is `""`. GTK character offsets
+are converted explicitly across supplementary characters. Returned strings and
+offsets remain owned by the caller after later edits, replacement or disposal.
+Reading selection does not deliver input or change `properties.text`.
+
+`textview.appendText(text, {trimStart: 0, followEnd: false})` returns the element
+and also requires an attached textview in an open window. It removes `trimStart`
+units from the **old native buffer**, then appends `text` in one native insertion.
+New text is not part of the trim. For example, trimming three units from
+`"a🐈\nЖ"` and appending `"\nresult"` gives `"\nЖ\nresult"`.
+
+`trimStart` must be an integer in `[0, oldText.length]` and must not split a
+surrogate pair. Invalid offsets, a resulting buffer above 65,535 units and
+revision exhaustion throw `RangeError`. Text uses the Unicode validation above;
+`followEnd` must be a boolean and options must be an object (`TypeError`). The
+complete operation is validated and its managed/native storage prepared before
+mutation; rejected operations preserve text, selection, viewport and revision.
+Both editable and read-only buffers accept programmatic appends.
+
+The native bridge deletes/inserts ranges without replacing the buffer. Selection
+direction and each caret/bound remain on the same old text, including insertion
+exactly at a selection boundary; appending at an old end does not extend a
+selection. A position `p` becomes `max(0, p - trimStart)`. The visible text anchor
+and its horizontal/vertical pixel offsets are retained through GTK wrapping and
+head deletion; removed anchors clamp to the beginning, within GTK's available
+scroll range. `followEnd: true` explicitly scrolls to the new end while retaining
+the caret and selection. Without it, output stays at its existing text anchor,
+even if that anchor used to be at the end. An empty append is still a
+programmatic mutation and invalidates older queued edits.
+
+After success `properties.text` contains the complete updated native text;
+older properties snapshots stay immutable. No synthetic `input` is emitted and
+older queued edit snapshots are invalidated by revision. Viewport restoration
+runs in a native GLib idle after GTK has validated wrapped line heights; keep the
+normal Nona event loop running to finish it. Multiple appends before that idle
+share a native mark that follows the retained text. Replacement, detachment,
+window closure and disposal cancel that idle and release its native mark/storage.
+Pending requests compose in call order: a follow request targets that append's
+end with bottom/right alignment; a later default append retains that target and
+alignment, while another follow request retargets the latest end. This preserves
+the previously requested viewport without waiting for an idle between batches.
+
+The bridge establishes these guarantees for applications; GTK owns editing,
+accessible text/selection, rendering and desktop clipboard transfer. Focused
+[managed and native CPU probes](../tests/gui-text.test.ts) exercise the UTF-16,
+mutation, ownership and viewport-operation contract in both GC modes. These
+probes replace GTK calls and do not prove actual layout or desktop transfer.
+The [runnable multiline/output sample](../site/samples/gui-multiline.linux.mjs)
+demonstrates these APIs. Dedicated [physical desktop acceptance](gui.md#multiline-desktop-acceptance-692)
+checks X11/Wayland composition, selection, accessibility and cross-window clipboard
+transfer; successful hosted receipts for the final revision remain required.
+
+#### Clipboard writing
+
+`window.writeClipboardText(text)` returns the window and requires it to be open.
+It writes to the desktop's regular clipboard (not X11 primary selection).
+Text accepts the same well-formed Unicode, NUL rejection and 65,535-unit ceiling
+as textviews. Empty text replaces the previous clipboard content with an empty
+string. Validation failure leaves the previous clipboard content in place.
+
+The call synchronously passes UTF-8 to
+[`gdk_clipboard_set_text`](https://docs.gtk.org/gdk4/method.Clipboard.set_text.html),
+which copies it into a native GDK-owned string provider. No pointer into a JS
+string, transfer buffer or element survives the call. A later write replaces
+the prior provider; it is independent of selection and control lifetimes.
+Closing or disposing the writing window does not clear the clipboard while the
+process/display connection remains alive. Other applications may replace it.
+External paste requests are asynchronous: keep at least one window open and the
+normal Nona/GLib event loop running. Closing the last window stops the GUI poller
+from servicing GTK, even if a timer or other I/O keeps the process alive. Clipboard
+availability without a servicing window, and persistence after process exit,
+depend on a desktop clipboard manager and are not promised;
+Nona does not request a persistent clipboard-store operation.
+
+### Shared control events and ownership
 
 At most 128 controls may be attached to a window. Control IDs, attachment
 generations and state revisions must fit positive signed 32-bit integers;
@@ -715,9 +1326,18 @@ Each window has 256 native control records for the 128 live widgets and up to
 128 staged replacements. The synthetic shortcut record has separate storage,
 so replacing an entire tree at the public limit does not exhaust staging.
 
+The generated Linux x64 scene protocol assigns control opcodes 13/14 to
+dropdown/list and 15 to textview. `GuiControl` in `gui-input.ts` establishes
+the shared 320-byte record stride and separate selection/text-buffer fields;
+input, text, focus and scene transactions use that layout. This private layout
+is not an application ABI. The mixed-control regression in
+[selection tests](../tests/gui-selection.test.ts) exercises textview input and
+mode changes alongside dropdown/list reconciliation and cleanup.
+
 `element.on(type, listener)` returns an idempotent unsubscribe function. Events
 are `activate`, `input`, `change`, `focus`, `blur`, `keydown`, `keyup`,
-`pointerdown`, `pointerup`. Only native controls accept these subscriptions.
+`pointerdown`, `pointerup`. Native controls accept these subscriptions; scene
+pointer subscriptions follow the [scene pointer contract](#scene-pointer-routing-and-capture).
 The receiver and `event.target` are the element. `input` supplies `text`,
 `change` supplies `checked`, key events supply a GDK `keyval` and `modifiers`,
 pointer events supply `button`, control-local logical `x`/`y` and `modifiers`.
@@ -745,7 +1365,7 @@ GTK changes committed text. GTK can emit multiple intermediate changes for one
 edit; each copied snapshot is delivered separately. Ordinary observed keys
 propagate to GTK. Return/KP_Enter on buttons/toggles invoke GTK activation and
 consume the press at native capture, so default handling cannot activate again;
-entries retain GTK propagation and IME handling. Gestures do not claim sequences,
+entries and textviews retain GTK propagation and IME handling. Gestures do not claim sequences,
 and JS listener return values are ignored. There is no `preventDefault`, synchronous JS propagation decision,
 DOM bubbling or promise that the current native state equals an older queued
 snapshot. Listener additions take effect on the next event; removals/disposal
@@ -795,3 +1415,132 @@ See [folder selection](gui.md#asynchronous-folder-selection) for asynchronous
 chooser ownership and cancellation during parent close/disposal. Actual IME
 composition and backend-specific desktop evidence remain required acceptance
 receipts; Unicode transport probes alone do not establish them.
+
+## Scene accessibility
+
+Committed passive text is exposed through GTK's AT-SPI Text interface, including
+Unicode, combining characters and embedded newlines. Its default role is `label`
+and its name defaults to the full text. `accessibleName` overrides the name
+without replacing accessible text. An image remains decorative unless it has
+`role: "img"` and an accessible name. Supported passive metadata is deliberately
+limited to these combinations:
+
+| Element kind                | Supported explicit roles               | `selected`                         |
+| --------------------------- | -------------------------------------- | ---------------------------------- |
+| `text`                      | `label`, `heading`, `status`, `option` | Boolean only with `option`         |
+| `image`                     | `img`                                  | Unsupported                        |
+| `row`, `column`, `stack`    | `group`, `listbox`                     | Unsupported                        |
+| `drawing`                   | None                                   | Unsupported                        |
+| `button`, `entry`, `toggle` | Their existing native roles            | Unsupported; toggle uses `checked` |
+
+The empty role resets passive metadata to its default. `selected: null` means
+unspecified; `false` explicitly exposes selectable but unselected, and `true`
+exposes selected. An `option` must be a direct scene child of a `listbox`.
+Names on non-text passive elements require an explicit supported role. Unknown
+roles, invalid types and unsupported role/state combinations throw during managed
+validation; invalid option ancestry rejects publication before submitting the
+candidate to GTK. GTK 4.14 maps `group` to AT-SPI `grouping`, `status` to `statusbar`
+and `option` to `option pane`; these are the role names reported through AT-SPI.
+
+```js
+const status = new Element("text", {
+    text: "Ready\nNo work pending",
+    role: "status",
+    accessibleName: "Build status",
+    height: 56,
+});
+const profile = new Element("text", {
+    text: "Local profile",
+    role: "option",
+    selected: true,
+});
+const profiles = new Element(
+    "column",
+    {
+        role: "listbox",
+        accessibleName: "Profiles",
+    },
+    [profile],
+);
+// After a successful application selection:
+profile.update({ selected: false });
+status.update({ text: "Finished\nNo work pending" });
+```
+
+These roles describe passive content. They add no keyboard handlers, selection
+actions or Tab stops. Applications implement selection policy using their
+controls/shortcuts; use native buttons for keyboard-activatable cards and
+image-and-label navigation. A `status` role exposes current information; automatic
+screen-reader speech and live-region announcement timing are outside this API.
+
+The managed encoder derives accessibility from candidate bounds and private
+validated properties for every publication path: full scenes, retained subtrees,
+geometry/scale reflow, text-only edits and scroll-only edits. Text reuses the
+packet's UTF-8 encoding, restoring line separators for AT-SPI. The native
+`gui-accessibility.ts` module validates a bounded trailer and stages an off-tree
+GTK peer subtree. GTK copies text/names synchronously. Recording, controls,
+pointer regions and peers publish during one synchronous native transaction
+without dispatching GTK or JS between preparation and commit. A failed candidate
+discards its peers and leaves all committed state intact.
+
+Scroll-only publication keeps the complete peer tree, including unchanged
+siblings and role-bearing ancestors. Its translated bounds become the retained
+geometry for subsequent text-only updates; a rejected scroll leaves both the
+previous peer tree and retained geometry intact.
+If retained string reservations leave insufficient room for accessibility, full,
+text-only and scroll-only updates retry fresh construction before rejecting a
+scene that exceeds the complete submission limit.
+
+There are at most 4096 passive peers per window plus one presentation container;
+the complete submitted packet remains bounded by 8 MiB. Peers follow logical
+clipped bounds; a fully clipped leaf is omitted. Partially clipped text exposes
+its complete text. Text-only GTK label peers use an empty `GtkBinLayout` to
+replace intrinsic text measurement: their minimum and natural content sizes are
+zero, allowing `GtkFixed` to allocate the requested clipped bounds even for
+one-pixel multiline text. A GTK size request alone is only a minimum, and
+ellipsizing cannot constrain intrinsic height. Passive group/listbox peers use
+`GtkCustomLayout` with zero minimum/natural content measurement and allocate
+each child at its copied parent-relative position and committed size request.
+Overflowing descendants therefore cannot enlarge a container's allocation,
+including nested containers. Passive containers allow GTK overflow because
+managed bounds already include inherited clipping; children remain exposed
+outside an unclipped container. These layouts are confined to invisible
+passive peers; native controls keep GTK's ordinary measurement.
+Detach, root replacement and disposal remove the corresponding
+peers; closing a window releases its subtree and reopening builds fresh peers.
+AT-SPI object paths are snapshot identities and may change on successful updates;
+clients must rediscover current objects. Passive role containers organize passive
+peers; native controls retain their authoritative GTK overlay objects.
+
+Peers cannot target pointer input, paint content or take focus: their presentation
+container has zero opacity and every peer is non-focusable/non-targetable. Cairo
+remains the visual source. Native controls receive no duplicate scene peers;
+GTK's single composite button remains the semantic image-and-label control.
+Its explicit `accessibleName` remains authoritative when an image is removed
+and GTK replaces the composite child with a plain visual label.
+The existing native overlay precedence, nested scene hit testing and FIFO event
+ordering therefore continue to apply. Scene press/motion/release notifications
+do not add bubbling or synchronous JS propagation decisions.
+
+The scene builder reuses bounded scratch storage for accessible geometry.
+Each native submission owns the copied trailer, so another layout or a failed
+recording cannot overwrite a committed accessibility snapshot.
+
+[Accessibility tests](../tests/gui-accessibility.test.ts) check managed validation,
+candidate rollback, Unicode, retained/scroll geometry and native construction
+failure in both GC modes. The synthetic
+[desktop fixture](../tests/fixtures/gui/interaction.mjs) and
+[physical driver](../tests/fixtures/gui/drive-interaction.py) require actual AT-SPI
+text, roles, names, selected-state changes and removal, physical splitter
+press/motion/release and capture cancellation on hide, detach and close, plus
+pointer/Enter/Space activation and mixed native Tab traversal. Real
+`Component.GetExtents` must match the clipped logical allocation for 1×1
+multiline text and both edges of partially scrolled multiline labels, including
+a one-pixel remaining slice, while `Text.GetText` still returns their full text.
+Scrolling fully out of view must remove the peer. The fixture also covers
+10×10 groups and nested listboxes with overflowing 100×20 children: real
+container and child extents must each match their own committed bounds before
+and after a scene update and live scaling. Hosted rows cover
+X11/Wayland, scales 1/2 and GC off/on; Wayland scale-1 rows also require another
+presented frame on the same surface after a live transition to scale 2. See the
+[evidence contract](gui.md#scene-interaction-and-accessibility-receipts).

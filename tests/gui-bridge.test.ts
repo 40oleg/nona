@@ -10,6 +10,7 @@ import { supportedNativeTargets, type Target } from "../src/target.js";
 import { isFfiLibraryImport, parseFfiSignature } from "../src/ffi.js";
 import { RuntimeBuilder, slot, failIf } from "../src/runtime/abi.js";
 import { guiSystemCall } from "../src/runtime/gui-abi.js";
+import { guiHelpers } from "../src/runtime/gui-bridge.js";
 import { prependFunctionBuiltin } from "../src/runtime/function-builtin.js";
 import { replaceImport } from "./helpers/native.js";
 import {
@@ -29,6 +30,16 @@ const wrapper = guiManagedSource;
 const source = `import {Window} from 'nona:gui';
 const w = new Window({title:'Nona bridge',width:320,height:240});
 w.open(); w.resize(400,300); w.show(); w.dispose();`;
+
+test("GUI integrated runtime emits each native symbol once", () => {
+    const bundle = withNativeTarget("linux-x64", () => guiHelpers().bundle);
+    for (const names of [
+        bundle.imports.map((entry) => entry.symbol),
+        bundle.fragments.map((entry) => entry.name),
+        bundle.functions.map((entry) => entry.begin),
+    ])
+        assert.equal(new Set(names).size, names.length);
+});
 
 test("GUI surface inspection requires an open session and copies native observations", () => {
     const m = managed();
@@ -263,7 +274,7 @@ test("GUI top-level activation is deferred, session checked and independent of e
         },
     }).open();
     assert.equal(w.isActive, false);
-    m.events.push([0, 1, 15, 1]);
+    m.events.push([0, 1, 26, 1]);
     const n = m.poller.poll(0);
     assert.equal(w.isActive, false);
     for (let i = 0; i < n; i++) m.poller.run(i);
@@ -272,14 +283,14 @@ test("GUI top-level activation is deferred, session checked and independent of e
     const focus = m.poller.poll(0);
     for (let i = 0; i < focus; i++) m.poller.run(i);
     assert.deepEqual(seen, [true]);
-    m.events.push([0, 1, 15, 0]);
+    m.events.push([0, 1, 26, 0]);
     m.poller.poll(0);
     w.close();
     w.open();
     m.poller.run(0);
     assert.equal(w.isActive, false);
     assert.deepEqual(seen, [true]);
-    m.events.push([0, 1, 15, 1], [0, 2, 15, 1], [0, 2, 15, 0]);
+    m.events.push([0, 1, 26, 1], [0, 2, 26, 1], [0, 2, 26, 0]);
     const fresh = m.poller.poll(0);
     for (let i = 0; i < fresh; i++) m.poller.run(i);
     assert.deepEqual(seen, [true, true, false]);
@@ -872,7 +883,7 @@ send(2);open();console.log('reopen',cmd[2]);
 for(let i=0;i<3;i++)console.log('event',send(i===0?3:14),cmd[6],cmd[12]);
 send(2);console.log('empty',send(3));
 `,
-                "event 1 2 0\nevent 1 3 0\nevent 1 15 1\ninactive 1 15 0\nreopen 2\nevent 1 2 0\nevent 1 3 0\nevent 1 15 1\nempty 0\n",
+                "event 1 2 0\nevent 1 3 0\nevent 1 26 1\ninactive 1 26 0\nreopen 2\nevent 1 2 0\nevent 1 3 0\nevent 1 26 1\nempty 0\n",
                 gcStress,
                 { activeFromIterations: true },
             );

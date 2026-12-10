@@ -6,6 +6,39 @@ import { resolve, join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { matchesGlob } from "node:path";
 
+test("scene interaction campaign requires all physical rows and keeps revision-bound receipts", () => {
+    const workflow = readFileSync(".github/workflows/gui-desktop.yml", "utf8");
+    for (const axis of [
+        "backend: [x11, wayland]",
+        "scale: [1, 2]",
+        'gc: ["off", "on"]',
+    ])
+        assert.ok(workflow.includes(axis));
+    assert.match(
+        workflow,
+        /desktop\.py launch --interaction --backend '\$\{\{ matrix.backend \}\}' --scale '\$\{\{ matrix.scale \}\}'/,
+    );
+    assert.match(
+        workflow,
+        /interaction-\$\{\{ matrix.backend \}\}-\$\{\{ matrix.scale \}\}-\$\{\{ matrix.gc \}\}/,
+    );
+    assert.match(
+        workflow,
+        /if test '\$\{\{ matrix.backend \}\}-\$\{\{ matrix.scale \}\}' = wayland-1; then live=\(--live-scale\)/,
+    );
+    assert.match(workflow, /const issueNumber = \[698, 697, 695, 664\]/);
+    assert.match(
+        workflow,
+        /\['enhancement', 'complex', 'full-ci', 'gc-stress'\]/,
+    );
+    assert.doesNotMatch(workflow, /continue-on-error/);
+    const source = readFileSync("tests/fixtures/gui/build-desktop.mjs", "utf8");
+    assert.match(
+        source,
+        /\["tests\/fixtures\/gui\/interaction.mjs", "interaction"\]/,
+    );
+});
+
 test("real controls gate compiles production in both modes and diagnostic replay cannot repair its failure", () => {
     // Execute the actual acceptance callbacks with substituted compiler/processes.
     // This regression never compiles an image or starts a native desktop.
@@ -165,6 +198,10 @@ test("GUI PR filters end with the Markdown exclusion and retain regression and m
             "site/samples/gui-media.linux.mjs",
             "site/samples/gui-model.linux.mjs",
             "tests/helpers/gui-file-choice-native.ts",
+            "tests/gui-text-layout.test.ts",
+            "tests/gui-accessibility.test.ts",
+            "tests/helpers/gui-accessibility-native.ts",
+            "tests/fixtures/gui/drive-interaction.py",
             "tests/gui-service-trace.test.ts",
             "tests/gui-input-trace.test.ts",
             "tests/helpers/gui-service-trace.ts",
@@ -187,6 +224,7 @@ test("hosted GUI installers share authenticated Ubuntu archive failover without 
             "libgtk-4-1 libpangoft2-1.0-0 python3-gi gir1.2-gtk-4.0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils build-essential pkg-config",
             "libgtk-4-1 libpangoft2-1.0-0 python3-gi gir1.2-gtk-4.0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils build-essential pkg-config",
             "libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-xlib xvfb xdotool openbox wmctrl dbus-x11",
+            "libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config",
             "libgtk-4-1 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core imagemagick weston",
         ],
     };
@@ -217,6 +255,39 @@ test("hosted GUI installers share authenticated Ubuntu archive failover without 
         "bash scripts/gui-baseline.sh",
     ])
         assert.ok(desktop.includes(command), command);
+});
+
+test("text geometry has both GC modes and mapped desktop evidence at both scales", () => {
+    const bridge = readFileSync(".github/workflows/gui-bridge.yml", "utf8");
+    const desktop = readFileSync(".github/workflows/gui-desktop.yml", "utf8");
+    assert.match(bridge, /dist\/tests\/gui-text-layout\.test\.js/);
+    assert.match(desktop, /--allocation-negatives --text-layout/);
+    assert.match(desktop, /backend: \[x11, wayland\]/);
+    assert.match(desktop, /scale: \[1, 2\]/);
+    assert.match(desktop, /gc: \["off", "on"\]/);
+    const builder = readFileSync(
+        "tests/fixtures/gui/build-desktop.mjs",
+        "utf8",
+    );
+    assert.match(
+        builder,
+        /\["tests\/fixtures\/gui\/text-layout\.mjs", "text-layout"\]/,
+    );
+    const driver = readFileSync(
+        "tests/fixtures/gui/text-layout-driver.mjs",
+        "utf8",
+    );
+    for (const observation of [
+        "s.scaleFactor",
+        "s.mapped",
+        "s.complete",
+        "receipt.bounds.height",
+        "imageSha256",
+        "receipt.json",
+        "weston-screenshooter",
+        "getwindowpid",
+    ])
+        assert.ok(driver.includes(observation), observation);
 });
 
 test("owned controls PR keeps the full bridge suite and separate replay; only explicit manual requests reduce coverage", () => {
@@ -291,7 +362,8 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         );
     }
     assert.ok(names.test("input diagnostic retains queued identity"));
-    assert.ok(names.test("input setter diagnostic reads only the first byte"));
+    assert.ok(names.test("input setter diagnostic records widget identity"));
+    assert.ok(names.test("input diagnostic records stay identical"));
     assert.ok(
         names.test(
             "GUI stdout retains the latest 28 logical lines independently of pipe segmentation",
@@ -321,6 +393,11 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
     assert.ok(full);
     const files = full[1]!.split(" ");
     assert.deepEqual(files, [
+        "dist/tests/gui-accessibility.test.js",
+        "dist/tests/gui-composite.test.js",
+        "dist/tests/gui-pointer.test.js",
+        "dist/tests/gui-multiline-acceptance.test.js",
+        "dist/tests/gui-text.test.js",
         "dist/tests/gui-control-geometry.test.js",
         "dist/tests/gui-controls-receipt.test.js",
         "dist/tests/gui-poll-bookkeeping.test.js",
@@ -332,8 +409,10 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         "dist/tests/gui-metadata.test.js",
         "dist/tests/gui-file-choice.test.js",
         "dist/tests/gui-elements.test.js",
+        "dist/tests/gui-text-layout.test.js",
         "dist/tests/gui-throughput.test.js",
         "dist/tests/gui-controls.test.js",
+        "dist/tests/gui-selection.test.js",
     ]);
     assert.equal(new Set(files).size, files.length);
     // Derive the scenario budget from the actual driver slots and workflow.
@@ -351,10 +430,10 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
             )?.[1],
         ) * 60000;
     const jobMs = Number(workflow.match(/timeout-minutes: (\d+)/)?.[1]) * 60000;
-    // Keep the original ten-minute full-suite allowance, six one-minute real
+    // Keep the original ten-minute full-suite allowance, eight one-minute real
     // render subprocesses, and the two additional diagnostic driver slots.
     assert.ok(
-        focusedMs - 600000 - 6 * 60000 - watchdogs.reduce((a, b) => a + b, 0) >=
+        focusedMs - 600000 - 8 * 60000 - watchdogs.reduce((a, b) => a + b, 0) >=
             180000,
         "full coverage plus render regressions and separate replay leave compile/link headroom",
     );
@@ -362,7 +441,7 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         jobMs - focusedMs >= 600000,
         "ten minutes remain for setup and upload",
     );
-    assert.match(workflow, /bridge_timeout=20m/);
+    assert.match(workflow, /bridge_timeout=22m/);
     assert.match(workflow, /set -o pipefail/);
     assert.match(
         workflow,

@@ -6,8 +6,12 @@ import { prependFunctionBuiltin } from "../../src/runtime/function-builtin.js";
 import { guiControlProbe } from "./gui-controls-native.js";
 import { GuiChooser as Q } from "../../src/runtime/gui-dialogs.js";
 
-export function guiConfirmationProbe(source: string, stress: boolean) {
-    const program = guiControlProbe(source, stress),
+export function guiConfirmationProbe(
+    source: string,
+    stress: boolean,
+    options: Parameters<typeof guiControlProbe>[2] = {},
+) {
+    const program = guiControlProbe(source, stress, options),
         b = new RuntimeBuilder();
     b.bundle = program;
     b.data("gui.test.confirm", new Uint8Array(1024), ".data");

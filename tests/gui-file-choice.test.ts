@@ -120,7 +120,7 @@ test("GUI file filters validate before native work and encode named pattern/MIME
     assert.equal(text(4800 + 144, 128), "*.png");
     assert.equal(text(4800 + 144 + 256, 128), "image/png");
     assert.equal(text(4800 + 1168, 128), "Models");
-    m.events.push({ code: 22, request: packet[15], path: "/tmp/猫.png" });
+    m.events.push({ code: 28, request: packet[15], path: "/tmp/猫.png" });
     m.drain();
     assert.equal(await pending, "/tmp/猫.png");
     w.dispose();
@@ -167,7 +167,7 @@ test("GUI file filters accept the maximum encoded packet without truncation", as
         "p".repeat(127),
     );
     assert.equal(final[127], 0);
-    m.events.push({ code: 22, request: packet[15] });
+    m.events.push({ code: 28, request: packet[15] });
     m.drain();
     assert.equal(await selection, null);
     w.dispose();
@@ -184,7 +184,7 @@ test("GUI file cancellation is scoped, survives extraction and rejects backend e
     m.events.push({ code: 20, request, path: "/wrong-kind" });
     m.drain();
     assert.equal(m.poller.total(), 2);
-    m.events.push({ code: 22, request, path: "/selected" });
+    m.events.push({ code: 28, request, path: "/selected" });
     assert.equal(m.poller.poll(0), 1);
     w.cancelFile();
     assert.equal(m.calls.at(-1)![0], 22);
@@ -194,7 +194,7 @@ test("GUI file cancellation is scoped, survives extraction and rejects backend e
         const failed = w.chooseFile(),
             id = m.calls.at(-1)![15];
         const rejection = assert.rejects(failed, /file selection failed/);
-        m.events.push({ code: 22, request: id, error });
+        m.events.push({ code: 28, request: id, error });
         m.drain();
         await rejection;
     }
@@ -218,21 +218,21 @@ test("GUI file close, disposal and late completions never reach a reopened sessi
     w.open();
     const second = w.chooseFile(),
         current = m.calls.at(-1)![15];
-    m.events.push({ code: 22, request: old, path: "/stale" });
+    m.events.push({ code: 28, request: old, path: "/stale" });
     m.drain();
     assert.equal(await first, null);
     assert.equal(m.poller.total(), 2);
-    m.events.push({ code: 22, request: current, path: "/fresh" });
+    m.events.push({ code: 28, request: current, path: "/fresh" });
     m.drain();
     assert.equal(await second, "/fresh");
     const last = w.chooseFile(),
         id = m.calls.at(-1)![15];
     w.dispose();
     assert.equal(m.poller.active(), 1);
-    m.events.push({ code: 22, request: id, path: "/disposed" });
+    m.events.push({ code: 28, request: id, path: "/disposed" });
     m.drain();
     assert.equal(await last, null);
-    m.events.push({ code: 22, request: id, path: "/duplicate" });
+    m.events.push({ code: 28, request: id, path: "/duplicate" });
     m.drain();
     assert.equal(m.poller.total(), 0);
 });

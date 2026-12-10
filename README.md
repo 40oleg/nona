@@ -150,9 +150,38 @@ explicit accept/cancel results, with Cancel as the default action.
 Windows support runtime titles, themed icon names, minimum logical sizes and
 deferred top-level activation; see the [metadata sample](site/samples/gui-metadata.linux.mjs)
 and [desktop limitations](docs/gui.md#metadata-and-top-level-activity).
+
+Scene elements support opt-in pointer events and drag capture; `Window.hide()`
+unmaps a window while retaining its session.
+Buttons can combine an image and text in one native focusable control with an
+explicit accessible name ([example](site/samples/gui-composite.linux.mjs)).
+Committed passive text and supported scene roles, names and option selection
+are exposed through AT-SPI without adding focus stops; see the
+[accessibility contract](docs/gui-elements.md#scene-accessibility).
+
+The multiline [`textview`](docs/gui-elements.md#multiline-textview) supports
+editable or selectable read-only text up to 65,535 UTF-16 units, selection
+snapshots, incremental append/trim and Unicode clipboard writing; its hosted
+desktop acceptance is pending.
+The runnable [multiline/output example](site/samples/gui-multiline.linux.mjs)
+shows Ctrl+Enter submission, selectable logs/SQL/diffs/cells, batched append,
+head trimming, explicit follow-to-end and a Unicode clipboard button. See its
+[build command and hosted acceptance protocol](docs/gui.md#multiline-desktop-acceptance-692).
+
+Native `password` entries expose committed values through the application
+`text`/`input` API while GTK accessibility and clipboard queries see only masks
+or empty text ([password reference](docs/gui.md#native-password-entry-693)).
+
+Scroll containers support two-axis wheel/touchpad input, draggable scrollbars,
+keyboard scrolling and [viewport notifications](docs/gui-elements.md#scroll-geometry-and-viewport-notifications).
 `Window.inspectControl` reads actual GTK control borders and clipping viewports
 independently of retained layout.
+`measureText` returns Pango bounds and baselines in logical pixels; text elements
+share wrapping, ellipsis, alignment and Unicode color spans. The
+[text sample](site/samples/gui-text.linux.mjs) measures labels and wraps values.
 The baseline is Ubuntu 24.04 x64 with GTK 4.14; GUI libraries are opt-in.
+[Dropdown and visible list controls](docs/gui-elements.md#dropdown-and-visible-list-selection)
+use stable item IDs for dependent selectors; see the [selection sample](site/samples/gui-selection.linux.mjs).
 The [service-console example](site/samples/gui.linux.mjs) includes service/log and
 settings screens, local assets, native input and a real stdout child. Its log
 retains the latest 28 logical lines; identical-font setup is shared within each

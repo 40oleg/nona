@@ -226,11 +226,30 @@ def wayland_click(bounds, weston):
     return dict(window_logical_point=point, compositor_seat_reply=reply)
 
 
+def wayland_scrollbar_drag(bounds, weston):
+    # Start on the topmost thumb after Home, then drag to the bottom of its
+    # track. Like wayland_click, every coordinate is window-relative/logical.
+    assert bounds.width > 0 and bounds.height > 16, "unallocated scrollbar"
+    start = [bounds.x + bounds.width / 2, bounds.y + 8]
+    end = [start[0], bounds.y + bounds.height - 1]
+    replies = [weston("move %f %f" % tuple(start))]
+    weston("button 272 1")
+    try:
+        replies.append(weston("move %f %f" % tuple(end)))
+    finally:
+        weston("button 272 0")
+    return dict(window_logical_start=start, window_logical_end=end, compositor_seat_replies=replies)
+
+
 def physical_keys(backend, names, run, weston, inputs):
     # Linux evdev codes go through the real Weston seat; X11 uses keysyms.
     keycodes = {"Tab": 15, "Return": 28, "space": 57, "Escape": 1, "ctrl": 29, "shift": 42,
                 "End": 107, "Left": 105, "Right": 106, "7": 8,
-                "s": 31, "l": 38, "r": 19, "u": 22, "x": 45, "1": 2, "f": 33, "4": 5, "0": 11, "8": 9}
+                "s": 31, "l": 38, "r": 19, "u": 22, "x": 45, "1": 2, "f": 33, "4": 5, "0": 11, "8": 9,
+                "Home": 102, "Up": 103, "Down": 108, "Page_Up": 104, "Page_Down": 109,
+                "BackSpace": 14, "Delete": 111, "a": 30, "b": 48, "c": 46, "d": 32,
+                "p": 25, "o": 24, "e": 18, "i": 23, "t": 20, "v": 47, "2": 3, "3": 4, "5": 6,
+                "6": 7, "9": 10}
     replies = []
     if backend == "wayland":
         for name in names: replies.append(weston("key %d 1" % keycodes[name]))
@@ -371,7 +390,7 @@ def close_pending_parent(backend, original_wid, pid, events, observe, run, westo
                                     "reopened background timer/Promise/stdout delivery")
 
 
-def launch(args):
+def launch(args, *, driver_path=None):
     destination = Path(args.output).resolve()
     assert destination.is_relative_to(ROOT / "work"), destination
     destination.mkdir(parents=True, exist_ok=True)
@@ -383,6 +402,8 @@ def launch(args):
     # Unix socket paths have a small fixed limit; use a short checkout-relative
     # path by changing cwd while keeping every artifact inside this checkout.
     selected = lifecycle.contract(args)
+    if getattr(args, "interaction", False):
+        selected = dict(mode="scene-interaction", deadlines_seconds=dict(action=12,ready=90,application=180,outer=255))
     environment = dict(lifecycle.run_environment(args, os.environ), XDG_RUNTIME_DIR=str(runtime), GTK_A11Y="atspi",
                        GTK_IM_MODULE="gtk-im-context-simple", GSK_RENDERER="cairo",
                        LC_ALL="C.UTF-8", NONA_GUI_FOLDER=str(destination), NONA_GUI_ACCEPTANCE="1")
@@ -402,6 +423,15 @@ def launch(args):
                                               ROOT / "site/samples/gui-assets/pixels.png", ROOT / "site/samples/gui-assets/Abel-Regular.ttf"]}
     if selected["mode"] == "forced-canonical":
         metadata["compiler"] = json.loads(Path(args.binary).with_name("compiler.json").read_text())
+    if getattr(args, "interaction", False):
+        assert not (args.lifecycle_diagnostic or args.service_diagnostic or args.allocation_negatives or args.expect_allocation_failure), "interaction has independent acceptance receipts"
+        metadata["compiler"] = json.loads(Path(args.binary).with_name("compiler.json").read_text())
+        metadata["binary_sha256"] = lifecycle.sha256(Path(args.binary))
+        image = metadata["compiler"]["images"]["interaction"]
+        assert image["sha256"] == metadata["binary_sha256"] and image["build"] == "production" and image["allocation_fault"] is None, "interaction must run the bound production image"
+        metadata["interaction_sources"] = {str(p.relative_to(ROOT)): lifecycle.sha256(p) for p in [
+            ROOT / "tests/fixtures/gui/interaction.mjs", ROOT / "tests/fixtures/gui/drive-interaction.py",
+            ROOT / "tests/fixtures/gui/interaction_receipts.py"]}
     if args.lifecycle_diagnostic:
         metadata["source_sha256"] = {str(p.resolve().relative_to(ROOT)): lifecycle.sha256(p) for p in [
             ROOT / "site/samples/gui.linux.mjs", Path(__file__), ROOT / "tests/fixtures/gui/desktop_lifecycle.py",
@@ -437,11 +467,14 @@ def launch(args):
             wait_display(readiness, environment, destination, display, display_number=display_number)
             def drive_once(binary, evidence, fault=None):
                 evidence.mkdir(parents=True, exist_ok=True)
-                driver = ["dbus-run-session", "--", "/usr/bin/python3", __file__, "drive",
+                selected_driver = str(Path(__file__).with_name("drive-interaction.py")) if getattr(args, "interaction", False) else driver_path or __file__
+                driver = ["dbus-run-session", "--", "/usr/bin/python3", selected_driver, "drive",
                           "--backend", args.backend, "--scale", str(args.scale), "--binary", str(binary),
                           "--output", str(evidence)]
+                if getattr(args, "selection", False): driver.append("--selection")
                 if fault: driver += ["--expect-allocation-failure", fault]
                 elif args.live_scale: driver.append("--live-scale")
+                if getattr(args, "scroll_acceptance", False): driver.append("--scroll-acceptance")
                 if getattr(args, "service_diagnostic", False): driver.append("--service-diagnostic")
                 if args.lifecycle_diagnostic:
                     driver += ["--lifecycle-diagnostic", "--canonical-output", args.canonical_output]
@@ -490,6 +523,16 @@ def launch(args):
                             if active_error is None: raise cleanup_error
                             active_error.desktop_cleanup_failed = True
             with (x11_window_manager(environment, destination) if args.backend == "x11" else contextlib.nullcontext()) as manager:
+                if getattr(args, "text_layout", False) and not args.expect_allocation_failure:
+                    # Run before the canonical row moves a live Weston output.
+                    # The same owned display/process-group cleanup covers it.
+                    text_output = destination / "text-layout"
+                    text_output.mkdir(exist_ok=True)
+                    with (text_output / "driver.stdout.txt").open("w") as text_out, (text_output / "driver.stderr.txt").open("w") as text_err:
+                        command = ["node", str(ROOT / "tests/fixtures/gui/text-layout-driver.mjs"),
+                                   str(Path(args.binary).with_name("text-layout").resolve()), str(text_output), args.backend, str(args.scale)]
+                        with owned(command, env=environment, stdout=text_out, stderr=text_err) as probe:
+                            assert probe.wait(timeout=100) == 0, "mapped text geometry failed; see artifacts"
                 drive_once(args.binary, destination, args.expect_allocation_failure)
     if args.allocation_negatives:
         # Production must pass completely, then release its display. In the
@@ -559,8 +602,8 @@ def drive(args):
         inputs.append({"focus": name, "role": role, "atspi_focused": True, "application_focus": True})
     def key(*names):
         physical_keys(args.backend, names, run, weston, inputs)
-    def click(name, role=None):
-        node = accessible(name, role)
+    def click(name, role=None, within=None):
+        node = accessible(name, role, within)
         receipt = component_receipt(node, pyatspi.WINDOW_COORDS, pid=app.pid)
         inputs.append({"atspi": receipt})
         bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], receipt["window_bounds"])))
@@ -585,6 +628,13 @@ def drive(args):
         dialog = accessible("Nona workspace", "dialog")
         assert accessible(name, "push button", within=(dialog, "Nona workspace", "dialog")).queryAction().doAction(0), name
         inputs.append({"accessibility_action": name})
+    def drag_scrollbar(node):
+        assert args.backend == "wayland", "popup drag requires the compositor seat"
+        receipt = component_receipt(node, pyatspi.WINDOW_COORDS, pid=app.pid)
+        bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], receipt["window_bounds"])))
+        validate_input(node)
+        inputs.append(dict(pointer="dropdown scrollbar", transport="weston-seat", atspi=receipt,
+                           **wayland_scrollbar_drag(bounds, weston)))
     def screenshot(name):
         surface = next(e for e in reversed(events()) if observed_surface(e, args.backend))
         picture = destination / (name + ".png")
@@ -645,6 +695,11 @@ def drive(args):
                 # Forced collections during synchronous module/scene setup can
                 # take tens of seconds before the first ready trace exists.
                 observe(lambda: seen("ready"), "application ready", seconds=60)
+                if getattr(args, "selection", False):
+                    from selection import exercise
+                    exercise(destination, app, events, observe, accessible, key, click, inputs, trace,
+                             drag_scrollbar=drag_scrollbar, backend=args.backend, scale=args.scale)
+                    return
                 lifecycle.require_ready_contract(events(), app.pid, selected)
                 if timing:
                     # Hard cumulative driver cap, independent of a busy JS
@@ -832,7 +887,11 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--module", default="work/gui-evidence/weston-input.so")
     parser.add_argument("--live-scale", action="store_true")
+    parser.add_argument("--interaction", action="store_true", help="Synthetic scene interaction/AT-SPI fixture")
     parser.add_argument("--allocation-negatives", action="store_true")
+    parser.add_argument("--text-layout", action="store_true")
+    parser.add_argument("--scroll-acceptance", action="store_true")
+    parser.add_argument("--selection", action="store_true")
     parser.add_argument("--service-diagnostic", action="store_true")
     parser.add_argument("--lifecycle-diagnostic", action="store_true")
     parser.add_argument("--canonical-output")
@@ -864,7 +923,11 @@ def main():
     completed = False
     launch_error = None
     try:
-        (launch if args.mode == "launch" else drive)(args)
+        if args.mode == "drive" and args.scroll_acceptance:
+            from scroll_desktop import drive as drive_scroll
+            drive_scroll(args)
+        else:
+            (launch if args.mode == "launch" else drive)(args)
         completed = True
     except BaseException as error:
         launch_error = repr(error)

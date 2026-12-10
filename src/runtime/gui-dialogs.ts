@@ -25,7 +25,6 @@ export const guiDialogCalls: [string, string, string][] = [
     ["libgio-2.0.so.0", "g_list_store_new", "p"],
     ["libgio-2.0.so.0", "g_list_store_append", "pp"],
     ["libglib-2.0.so.0", "g_memdup2", "pp"],
-    ["libglib-2.0.so.0", "g_utf8_validate", "ppp"],
     ["libgtk-4.so.1", "gtk_file_dialog_set_title", "pp"],
     ["libgtk-4.so.1", "gtk_file_dialog_set_initial_folder", "pp"],
     ["libgtk-4.so.1", "gtk_file_dialog_select_folder", "ppppp"],
@@ -42,7 +41,6 @@ export const guiDialogCalls: [string, string, string][] = [
     ["libgtk-4.so.1", "gtk_window_get_focus", "p"],
     ["libgtk-4.so.1", "gtk_window_set_focus", "pp"],
     ["libgtk-4.so.1", "gtk_widget_is_sensitive", "p"],
-    ["libgtk-4.so.1", "gtk_event_controller_legacy_new", ""],
     ["libgtk-4.so.1", "gtk_dialog_error_quark", ""],
     ["libglib-2.0.so.0", "g_error_free", "p"],
     ["libglib-2.0.so.0", "g_error_matches", "ppp"],
@@ -432,7 +430,7 @@ function folderChooser(b: RuntimeBuilder, file = false) {
         a.jmp(done);
         a.label(found);
         a.store(slot(64), "r10");
-        a.mov("rax", file ? 22 : 20);
+        a.mov("rax", file ? 28 : 20);
         a.store({ base: "rcx", disp: 24 }, "rax", 32);
         a.load("rax", f(Q.request));
         a.store({ base: "rcx", disp: 60 }, "rax", 32);
@@ -771,7 +769,7 @@ function confirmation(b: RuntimeBuilder) {
         a.label(found);
         a.store(slot(56), "r10");
         a.load("rcx", slot(48));
-        a.mov("rax", 21);
+        a.mov("rax", 27);
         a.store({ base: "rcx", disp: 24 }, "rax", 32);
         a.load("rax", f(Q.request));
         a.store({ base: "rcx", disp: 60 }, "rax", 32);
@@ -921,6 +919,18 @@ function confirmationFocus(b: RuntimeBuilder) {
         narrow(a);
         a.test("rax", "rax");
         a.jcc("e", fallback);
+        // Choice focus uses the same selection-preserving path as Element.focus.
+        a.load("r10", slot(64));
+        a.load("rax", f(C.kind));
+        const ordinaryFocus = a.unique("ordinaryFocus");
+        a.cmp("rax", 16);
+        a.jcc("b", ordinaryFocus);
+        a.cmp("rax", 17);
+        a.jcc("a", ordinaryFocus);
+        a.mov("rcx", "r10");
+        a.call("gui.selection.focus");
+        a.jmp(done);
+        a.label(ordinaryFocus);
         call(a, "gtk_widget_grab_focus", [slot(80)]);
         narrow(a);
         a.test("rax", "rax");

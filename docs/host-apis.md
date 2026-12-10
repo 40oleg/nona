@@ -11,9 +11,15 @@ examples target Ubuntu x64 / GTK 4.14.
 Ubuntu x64 programs can opt into `Window` and `Element` from `nona:gui` for a
 retained native GTK scene. See the [window/lifecycle reference](gui.md) and
 [element, layout, asset, drawing and native control reference](gui-elements.md).
-Buttons, native text entry, toggles, deferred input and asynchronous system
-folder selection require Ubuntu 24.04 x64/GTK 4.14. Complete desktop acceptance
+Buttons, native text/password entry, toggles, deferred input and asynchronous
+system folder selection require Ubuntu 24.04 x64/GTK 4.14. Multiline textviews support
+[UTF-16 selection snapshots and incremental append/trim](gui-elements.md#selection-and-incremental-output);
+[`Window.writeClipboardText`](gui-elements.md#clipboard-writing) writes Unicode
+using GDK-owned storage, with event-loop and lifetime requirements. Complete desktop acceptance
 receipts remain pending; unrelated ELF programs keep their dependency baseline.
+Password values use the documented application `text`/`input` API; GTK stores
+only masks in its accessible editable buffer. See the
+[password behavior and confidentiality boundary](gui.md#native-password-entry-693).
 The [service-console sample](../site/samples/gui.linux.mjs) covers service/log and
 settings screens, local assets, real child stdout, IM composition, folder
 selection/cancellation and disposal. See its [build and installation commands](gui.md#acceptance-application)
@@ -21,6 +27,14 @@ and [hosted receipt requirements](gui.md#validation-and-acceptance-receipts).
 `Window.inspectSurface()` copies actual mapped GDK backend, scale, dimensions and
 recent presentation timing for diagnostics; requested environment values are not
 substitutes for those observations.
+
+`measureText(text, options)` uses the same Pango font/layout contract as text
+elements and returns `{logical, ink, baseline, lineCount}` in logical pixels.
+It works before any window opens, with no GTK display initialization or scene
+commit. Options include wrapping to a width, ellipsis, `textAlign` and copied
+color spans with checked half-open UTF-16 ranges. See the
+[complete contract](gui-elements.md#text-measurement-and-layout) and
+[runnable text sample](../site/samples/gui-text.linux.mjs).
 
 Windows x64 programs can import `SettingsWindow` from `nona:win32/settings`
 for a modeless checkbox/seven-choice settings dialog. Windows belong to the
