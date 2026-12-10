@@ -182,6 +182,44 @@ test("GUI opening a shorter Unicode title clears the previous native title bytes
     assert.ok(title.subarray(3).every((value) => value === 0));
 });
 
+test("GUI metadata clears the native tail after a long chooser path", async () => {
+    const m = managed();
+    const w = new m.Window().open();
+    const longIcon = "é".repeat(255) + "z";
+    const initialFolder = "/" + "x".repeat(1200);
+
+    async function writeFolderPath() {
+        m.fail(-3);
+        await assert.rejects(w.chooseFolder({ initialFolder }), /\(-3\)/);
+    }
+
+    function assertTail(op: number, value: string) {
+        const packets = m.calls.filter((packet) => packet[0] === op);
+        const tail = new Uint8Array(
+            new Uint32Array(packets.at(-1)!).buffer,
+            640,
+            512,
+        );
+        assert.equal(tail[511], 0);
+        assert.equal(new TextDecoder().decode(tail).split("\0")[0], value);
+    }
+
+    for (const iconName of [null, "document-open", longIcon]) {
+        await writeFolderPath();
+        w.close();
+        w.setIconName(iconName).open();
+        assertTail(1, iconName ?? "");
+    }
+
+    for (const detail of ["", "Short detail", longIcon]) {
+        await writeFolderPath();
+        m.fail(-4);
+        await assert.rejects(w.confirm({ detail }), /\(-4\)/);
+        assertTail(19, detail);
+    }
+    w.dispose();
+});
+
 test("GUI metadata validates, commits successful updates and survives failed creation and reopen", () => {
     const m = managed();
     for (const options of [

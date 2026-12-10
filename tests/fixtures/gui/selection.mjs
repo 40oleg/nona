@@ -72,13 +72,15 @@ for (const [control, name] of [
                 selectedId: e.selectedId,
                 property: control.properties.selectedId,
             });
-            if (control === dropdown)
+            if (control === dropdown) {
                 list.update({
                     items: [
                         { id: "a", label: "Alpha" },
                         { id: "б", label: "Бета" },
                     ],
                 });
+                state("repository-branches");
+            }
         });
 }
 // Window capture stays installed while the popup owns input. This exercises
@@ -116,6 +118,7 @@ window.addShortcut(112, 4, () => {
     list.update({ items: initial });
     state("populate");
 });
+window.addShortcut(105, 4, () => state("popup-cancelled"));
 window.addShortcut(108, 4, () => {
     const items = [];
     for (let index = 0; index < 256; index++)

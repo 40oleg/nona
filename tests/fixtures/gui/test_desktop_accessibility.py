@@ -3320,7 +3320,8 @@ class WireDriver(unittest.TestCase):
         self.nodes["/frame"][0] = "Nona desktop acceptance"
         self.nodes["/box"][3].extend(["/repository", "/list"])
         self.nodes["/repository"] = ["Repository", 208, "/box", []]
-        self.nodes["/list"] = ["Branch", 207, "/box", ["/row"]]
+        self.nodes["/list"] = ["Branch", 207, "/box", ["/alpha", "/row"]]
+        self.nodes["/alpha"] = ["Alpha", 36, "/list", []]
         self.nodes["/row"] = ["Бета", 36, "/list", ["/label"]]
         self.nodes["/label"] = ["Бета", 106, "/row", []]
         self.states["/row"] = (1 << access._atspi.STATE_SELECTED) | (1 << access._atspi.STATE_FOCUSED)
@@ -3328,9 +3329,26 @@ class WireDriver(unittest.TestCase):
         events = [
             dict(seq=1, type="surface", session=1, surface="test", mapped=True, width=400, height=390),
             dict(seq=2, type="control-allocation", session=1, surface="test"),
-            *[dict(seq=3 + index, type="change", name=name, selectedId="б", property="б")
-              for index, name in enumerate(("Repository", "Branch"))],
         ]
+
+        def key(name):
+            if name == "Return":
+                events.extend([
+                    dict(seq=3, type="change", name="Repository", selectedId="б", property="б"),
+                    dict(seq=4, type="state", name="repository-branches", repository="б", branch=None),
+                ])
+
+        def click(name, role, within=None):
+            if name == "Бета":
+                self.assertEqual(role, "option pane")
+                self.assertEqual(within[1:], ("Branch", "list box"))
+                self.assertEqual(access.reference(within[0]), self.ref("/list"))
+                events.append(dict(seq=5, type="change", name="Branch", selectedId="б", property="б"))
+
+        def observe(check, description):
+            result = check()
+            self.assertTrue(result, description)
+            return result
 
         class SelectedSnapshotReached(Exception):
             pass
@@ -3346,10 +3364,9 @@ class WireDriver(unittest.TestCase):
               patch.object(selection, "component_receipt"),
               patch.object(selection, "validate_geometry"),
               self.assertRaises(SelectedSnapshotReached)):
-            selection.exercise(Path("."), SimpleNamespace(pid=42), lambda: events,
-                               lambda check, _description: check(),
+            selection.exercise(Path("."), SimpleNamespace(pid=42), lambda: events, observe,
                                lambda name, role=None, **options: self.lookup(name, role, **options),
-                               lambda *_: None, lambda *_, **__: None, [], None,
+                               key, click, [], None,
                                drag_scrollbar=None, backend="x11", scale=1)
 
     def test_wire_modal_scope_uses_the_current_owned_dialog_and_rejects_its_replacement(self):
