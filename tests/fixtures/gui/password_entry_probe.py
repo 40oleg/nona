@@ -241,7 +241,8 @@ def context_menu(app, observer, root, wid, name):
     click_entry(app, wid, name, 3)
     # GtkText's popup can be mapped while its internal editable delegate is
     # omitted from the public AT-SPI tree. Audit both observations independently.
-    native = wait(lambda: app.ask("menu", name), observation=name + " mapped GTK context menu")
+    native = wait(lambda: app.ask("menu", name)["menu"],
+                  observation=name + " mapped GTK context menu")
     observer.evidence.observe(name + ":native-context-menu", native)
     return native, menu_nodes(observer.tree(root))
 
@@ -252,7 +253,7 @@ def activate_context_item(app, observer, name, item, accessible):
     if len(matching) > 1:
         raise RuntimeError("ambiguous accessible context action")
     activated = (activate_menu(observer, matching[0]) if matching
-                 else app.ask("menu-activate", name, label=label))
+                 else app.ask("menu-activate", name, label=label)["activated"])
     observer.evidence.check(name + ":native-menu-action-matches-state",
                             bool(activated) == item["sensitive"])
     return activated
