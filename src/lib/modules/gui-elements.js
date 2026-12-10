@@ -124,24 +124,31 @@ const elementEvents = [
     "pointerenter",
     "pointerleave",
 ];
-const numeric = [
-    "x",
-    "y",
-    "width",
-    "height",
-    "minWidth",
-    "minHeight",
-    "maxWidth",
-    "maxHeight",
-    "gap",
-    "radius",
-    "borderWidth",
-    "fontSize",
-    "lineHeight",
-    "scrollX",
-    "scrollY",
-];
-const strings = ["text", "fontFamily", "font", "src"];
+const numeric = {
+    __proto__: null,
+    x: true,
+    y: true,
+    width: true,
+    height: true,
+    minWidth: true,
+    minHeight: true,
+    maxWidth: true,
+    maxHeight: true,
+    gap: true,
+    radius: true,
+    borderWidth: true,
+    fontSize: true,
+    lineHeight: true,
+    scrollX: true,
+    scrollY: true,
+};
+const strings = {
+    __proto__: null,
+    text: true,
+    fontFamily: true,
+    font: true,
+    src: true,
+};
 const emptyGuiArray = Object.freeze([]);
 // Copy validated immutable defaults in native object-spread code rather than
 // rebuilding this many-field literal at every element's forced-GC safepoints.
@@ -184,18 +191,30 @@ const defaultProperties = freezeProperties({
     pointerEvents: false,
     dragCapture: false,
 });
-function finite(value, min = 0, max = 1048576) {
+function finite(value, min = 0) {
     if (
         typeof value !== "number" ||
         !Number.isFinite(value) ||
         value < min ||
-        value > max
+        value > 1048576
     )
         throw new RangeError("GUI number outside supported range");
     return value;
 }
-function string(value, maxUnits = 65535) {
+function string(value) {
     if (
+        typeof value !== "string" ||
+        value.includes("\0") ||
+        value.length > 65535
+    )
+        throw new TypeError(
+            "Expected GUI string without NUL (max 65535 characters)",
+        );
+    return value;
+}
+export function unicodeText(value, maxUnits) {
+    if (maxUnits === undefined) string(value);
+    else if (
         typeof value !== "string" ||
         value.includes("\0") ||
         value.length > maxUnits
@@ -205,10 +224,6 @@ function string(value, maxUnits = 65535) {
                 maxUnits +
                 " UTF-16 units)",
         );
-    return value;
-}
-export function unicodeText(value, maxUnits = 65535) {
-    string(value, maxUnits);
     // Large UTF-16 inputs use the native UTF-8 encoder and decoder. A round
     // trip changes a lone surrogate but preserves literal U+FFFD and U+FEFF.
     if (value.length > 4096) {
@@ -238,7 +253,6 @@ function color(value) {
         value[0] !== "#"
     )
         throw new TypeError("GUI color must be #RRGGBB or #RRGGBBAA");
-    // The checked lengths contain complete two-digit color channels.
     for (let i = 1; i < value.length; i += 2)
         if (
             "0123456789abcdefABCDEF".indexOf(value[i]) < 0 ||
@@ -485,7 +499,7 @@ function properties(kind, input, previous, keys) {
     }
     for (const key of keys || Object.keys(input)) {
         const value = input[key];
-        if (numeric.includes(key)) {
+        if (numeric[key] === true) {
             if ((key === "fontSize" || key === "lineHeight") && kind !== "text")
                 throw new TypeError("Font properties require a text element");
             if (
@@ -498,7 +512,7 @@ function properties(kind, input, previous, keys) {
                     value,
                     key === "x" || key === "y" ? -1048576 : 0,
                 );
-        } else if (strings.includes(key)) {
+        } else if (strings[key] === true) {
             if (
                 (key === "text" && kind !== "text" && !controlRoles[kind]) ||
                 (key.startsWith("font") && kind !== "text")
@@ -553,22 +567,32 @@ function properties(kind, input, previous, keys) {
                     "Scene pointer properties require a boolean and a non-native element",
                 );
             out[key] = value;
-        } else if (["color", "background", "borderColor"].includes(key))
+        } else if (
+            key === "color" ||
+            key === "background" ||
+            key === "borderColor"
+        )
             out[key] = color(value);
         else if (key === "padding") {
-            const pad =
-                typeof value === "number"
-                    ? [value, value, value, value]
-                    : value;
-            if (!Array.isArray(pad) || pad.length !== 4)
+            if (typeof value === "number") {
+                const padding = finite(value);
+                out.padding = Object.freeze([
+                    padding,
+                    padding,
+                    padding,
+                    padding,
+                ]);
+                continue;
+            }
+            if (!Array.isArray(value) || value.length !== 4)
                 throw new TypeError(
                     "GUI padding is a number or [top,right,bottom,left]",
                 );
             out.padding = Object.freeze([
-                finite(pad[0]),
-                finite(pad[1]),
-                finite(pad[2]),
-                finite(pad[3]),
+                finite(value[0]),
+                finite(value[1]),
+                finite(value[2]),
+                finite(value[3]),
             ]);
         } else if (key === "align" || key === "justify") {
             if (
@@ -717,8 +741,8 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
     // Resolve listeners at delivery, after earlier callbacks may register them.
     // Unobserved records still own their fields and update native control state,
     // but need neither a public detail object nor a listener snapshot.
-    const listeners = s.listeners?.get(type);
-    if (!listeners || listeners.size === 0) return;
+    const registered = s.listeners?.get(type);
+    if (!registered || (!registered.first && !registered.many?.size)) return;
     const detail =
         event.code === 25
             ? freezeProperties({
@@ -752,15 +776,12 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
                       x: event.x,
                       y: event.y,
                   };
-    if (listeners.size === 1) {
-        // Returning after the captured listener excludes additions made by it.
-        // No user code runs between selecting it and the call.
-        for (const listener of listeners) {
-            listener.call(element, detail);
-            return;
-        }
+    if (registered.first) {
+        registered.first.call(element, detail);
+        return;
     }
     // Snapshot additions, but honor removal/disposal during delivery.
+    const listeners = registered.many;
     for (const listener of Array.from(listeners)) {
         if (s.disposed) break;
         if (!listeners.has(listener)) continue;
@@ -785,7 +806,7 @@ export function sceneInputBounds(result, clip, checkpoint) {
         checkpoint();
         for (let i = start; i < end; i++) {
             const frame = bounds[i];
-            viewportCount += frame.viewport ? 1 : 0;
+            if (frame.viewport) viewportCount++;
             if (!frame.control) {
                 const s = elementState.get(frame.element),
                     p = s.props;
@@ -993,7 +1014,10 @@ export class Element {
         });
         // The fresh empty tree is already valid. Avoid a redundant tree walk
         // for every leaf, while still rejecting malformed children arguments.
-        if (!Array.isArray(children) || children.length)
+        if (
+            children !== emptyGuiArray &&
+            (!Array.isArray(children) || children.length)
+        )
             this.setChildren(children);
     }
     get id() {
@@ -1135,22 +1159,31 @@ export class Element {
                 ? !s.props.scroll
                 : !elementEvents.includes(type) ||
                   (controlRoles[s.kind]
-                      ? [
-                            "pointermove",
-                            "pointerenter",
-                            "pointerleave",
-                        ].includes(type)
+                      ? type === "pointermove" ||
+                        type === "pointerenter" ||
+                        type === "pointerleave"
                       : !type.startsWith("pointer"))) ||
             typeof listener !== "function"
         )
             throw new TypeError("Expected a GUI element event and listener");
-        let listeners = (s.listeners ||= new Map()).get(type);
-        if (!listeners) {
-            listeners = new Set();
-            s.listeners.set(type, listeners);
+        let registered = (s.listeners ||= new Map()).get(type);
+        if (!registered) {
+            registered = { first: listener, many: null };
+            s.listeners.set(type, registered);
+        } else if (registered.many) {
+            registered.many.add(listener);
+        } else if (!registered.first) {
+            registered.first = listener;
+        } else if (registered.first !== listener) {
+            registered.many = new Set([registered.first, listener]);
+            registered.first = null;
         }
-        listeners.add(listener);
-        return () => listeners.delete(listener);
+        return () => {
+            if (registered.many) return registered.many.delete(listener);
+            if (registered.first !== listener) return false;
+            registered.first = null;
+            return true;
+        };
     }
     focus() {
         const s = state(this);
@@ -1164,7 +1197,12 @@ export class Element {
         if (!Array.isArray(children))
             throw new TypeError("Expected GUI children array");
         const next = children.slice();
-        if (!["row", "column", "stack"].includes(s.kind) && next.length)
+        if (
+            next.length &&
+            s.kind !== "row" &&
+            s.kind !== "column" &&
+            s.kind !== "stack"
+        )
             throw new TypeError("GUI leaf cannot have children");
         let features = 0;
         for (let i = 0; i < next.length; i++) {

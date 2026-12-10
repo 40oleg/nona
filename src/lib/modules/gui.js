@@ -38,8 +38,7 @@ delete globalThis.__nonaGui;
 let scratch = new Uint32Array(2048),
     scratchView = new DataView(scratch.buffer),
     titleBytes = new Uint8Array(scratch.buffer, 64, 512),
-    iconBytes = new Uint8Array(scratch.buffer, 640, 512);
-const filePacket = new Uint32Array(4096);
+    filePacket;
 const servicePacket = new Uint32Array(160);
 servicePacket[0] = 12;
 const encoder = new TextEncoder();
@@ -80,7 +79,6 @@ function reserveTextScratch() {
     scratch = packet;
     scratchView = view;
     titleBytes = title;
-    iconBytes = new Uint8Array(packet.buffer, 640, 512);
 }
 
 function prepareTextviewControl() {
@@ -103,7 +101,7 @@ function title(value) {
     return bytes;
 }
 function iconName(value) {
-    if (value === null) return new Uint8Array(0);
+    if (value === null) return null;
     if (
         typeof value !== "string" ||
         !value ||
@@ -118,6 +116,11 @@ function iconName(value) {
     if (bytes.length > 511)
         throw new RangeError("GUI icon name exceeds 511 UTF-8 bytes");
     return bytes;
+}
+function writeMetadataTail(bytes) {
+    const target = new Uint8Array(scratch.buffer, 640, 512);
+    target.set(bytes);
+    target[bytes.length] = 0;
 }
 // Fixed native slots: 128-byte name, counts, then eight 128-byte rules.
 function fileFilters(value) {
@@ -192,13 +195,19 @@ function command(op, session) {
     scratch[2] = session ? session.generation : 0;
     return scratch;
 }
-function call(packet = scratch) {
+function bridgeError(result) {
+    if (result === -1)
+        throw new Error("GTK initialization failed: no usable display");
+    throw new Error("GUI operation failed (" + result + ")");
+}
+function call() {
+    const result = native(scratch);
+    if (result < 0) bridgeError(result);
+    return result;
+}
+function callPacket(packet) {
     const result = native(packet);
-    if (result < 0) {
-        if (result === -1)
-            throw new Error("GTK initialization failed: no usable display");
-        throw new Error("GUI operation failed (" + result + ")");
-    }
+    if (result < 0) bridgeError(result);
     return result;
 }
 const poller = {
@@ -269,7 +278,7 @@ const poller = {
             // input captured while modal before delivery can clear ownership.
             if (
                 event &&
-                !(isInputEvent(event.code) && event.session.confirmation)
+                !(event.session?.confirmation && isInputEvent(event.code))
             )
                 batch.push(event);
             // Ordinary poll alone may release a terminal slot. Dispatch it
@@ -298,7 +307,7 @@ const poller = {
 };
 function captureEvent() {
     const code = scratch[6];
-    if (code === 20 || code === 27 || code === 28) {
+    if (code >= 20 && (code === 20 || code === 27 || code === 28)) {
         return {
             code,
             request: scratch[15],
@@ -376,7 +385,7 @@ function clearViewportChanges(elements) {
 function deliverEvent(event) {
     if (!event) return;
     const code = event.code;
-    if (code === 20 || code === 27 || code === 28) {
+    if (code >= 20 && (code === 20 || code === 27 || code === 28)) {
         const work = choosers.get(event.request);
         if (
             !work ||
@@ -409,7 +418,7 @@ function deliverEvent(event) {
         window = session.window;
     if (sessions[session.slot] !== session || window._session !== session)
         return;
-    if (isInputEvent(code) && session.confirmation) return;
+    if (session.confirmation && isInputEvent(code)) return;
     if (code === 21) {
         const element = event.element;
         if (
@@ -545,15 +554,10 @@ export class Window {
         );
         this._requestedWidth = this._width;
         this._requestedHeight = this._height;
-        this._minWidth = size(
-            options.minWidth === undefined ? 1 : options.minWidth,
-        );
-        this._minHeight = size(
-            options.minHeight === undefined ? 1 : options.minHeight,
-        );
-        this._iconName = iconName(
-            options.iconName === undefined ? null : options.iconName,
-        );
+        const { minWidth, minHeight, iconName: icon } = options;
+        this._minWidth = minWidth === undefined ? 1 : size(minWidth);
+        this._minHeight = minHeight === undefined ? 1 : size(minHeight);
+        this._iconName = icon == null ? null : iconName(icon);
         if (
             options.onEvent !== undefined &&
             typeof options.onEvent !== "function"
@@ -585,7 +589,7 @@ export class Window {
         return decoder.decode(this._title);
     }
     get iconName() {
-        return this._iconName.length ? decoder.decode(this._iconName) : null;
+        return this._iconName ? decoder.decode(this._iconName) : null;
     }
     get minWidth() {
         return this._minWidth;
@@ -611,7 +615,7 @@ export class Window {
         if (this._session) {
             command(18, this._session);
             titleBytes.fill(0);
-            titleBytes.set(bytes);
+            if (bytes) titleBytes.set(bytes);
             call();
         }
         this._iconName = bytes;
@@ -652,8 +656,8 @@ export class Window {
         scratch[11] = this._minHeight;
         titleBytes.fill(0);
         titleBytes.set(this._title);
-        iconBytes.fill(0);
-        iconBytes.set(this._iconName);
+        scratch[160] = 0;
+        if (this._iconName) writeMetadataTail(this._iconName);
         call();
         session.slot = scratch[1];
         session.generation = scratch[2];
@@ -825,7 +829,7 @@ export class Window {
         const raw = new Uint8Array(packet.buffer);
         raw.set(bytes, 64);
         raw[64 + bytes.length] = 0;
-        call(packet);
+        callPacket(packet);
         return this;
     }
     setRoot(element) {
@@ -1204,7 +1208,7 @@ export class Window {
                 continue;
             if (next) this._sceneProps.set(b.element, s.props);
             const listeners = s.listeners?.get("viewportchange");
-            if (listeners && listeners.size) {
+            if (listeners?.first || listeners?.many?.size) {
                 if (!viewportChanges) viewportChanges = new Map();
                 viewportChanges.set(b.element, {
                     code: 21,
@@ -1462,11 +1466,11 @@ export class Window {
                 const bytes = new Uint8Array(scratch.buffer, 640, 4096);
                 bytes.fill(0);
                 bytes.set(path);
-                const packet = file ? filePacket : scratch;
                 if (file) {
-                    filePacket.fill(0);
-                    filePacket.set(scratch.subarray(0, 1184));
-                    filePacket[10] = filters.length;
+                    const packet = (filePacket ||= new Uint32Array(4096));
+                    packet.fill(0);
+                    packet.set(scratch.subarray(0, 1184));
+                    packet[10] = filters.length;
                     for (let i = 0; i < filters.length; i++) {
                         const filter = filters[i],
                             offset = 4800 + i * 1168;
@@ -1483,8 +1487,8 @@ export class Window {
                                 128,
                             ).set(rules[j]);
                     }
-                }
-                call(packet);
+                    callPacket(packet);
+                } else call();
             } catch (error) {
                 choosers.delete(request);
                 if (session.confirmation === work) session.confirmation = null;
@@ -1563,8 +1567,7 @@ export class Window {
                 scratch[15] = request;
                 titleBytes.fill(0);
                 titleBytes.set(message);
-                iconBytes.fill(0);
-                iconBytes.set(detail);
+                writeMetadataTail(detail);
                 call();
             } catch (error) {
                 choosers.delete(request);
