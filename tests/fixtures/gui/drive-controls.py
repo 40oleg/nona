@@ -27,7 +27,8 @@ destination = Path(destination)
 destination.mkdir(parents=True, exist_ok=True)
 log_path = destination / "controls.stdout.txt"
 tree_path = destination / "controls.accessibility.json"
-environment = dict(os.environ, NONA_GUI_FOLDER=str(destination.resolve()), GTK_A11Y="atspi", GTK_IM_MODULE="gtk-im-context-simple")
+environment = dict(os.environ, NONA_GUI_FOLDER=str(destination.resolve()), GTK_A11Y="atspi",
+                   GTK_IM_MODULE="gtk-im-context-simple", NONA_GUI_CONTROLS_STARTUP_SNAPSHOT="1")
 input_receipt = {"requested_backend": environment.get("GDK_BACKEND"), "requested_scale": environment.get("GDK_SCALE"), "ime_module": environment["GTK_IM_MODULE"], "steps": [], "text_observations": []}
 accessibility_errors = []
 trace_path = destination / "controls.discovery.jsonl"

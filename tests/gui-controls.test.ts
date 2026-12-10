@@ -866,13 +866,14 @@ test("GUI initial allocation with unchanged dimensions delivers resize without r
     w.dispose();
 });
 
-test("GUI controls redraw leaves an I/O opportunity after a slow synchronous update", () => {
+test("GUI controls defer redraws until startup input and pace slow updates", () => {
     const source = readFileSync(
         "tests/fixtures/gui/controls.mjs",
         "utf8",
     ).replace(/^import .*;\r?\n/gm, "");
     let now = 0;
     const redraws: any[][] = [];
+    const entryInputs: ((event: { text: string }) => void)[] = [];
     const pending: { callback: () => void; when: number; repeat: number }[] =
         [];
     function schedule(callback: () => void, delay: number, repeat = 0) {
@@ -881,7 +882,14 @@ test("GUI controls redraw leaves an I/O opportunity after a slow synchronous upd
         return timer;
     }
     class Element {
-        on() {}
+        kind: string;
+        constructor(kind: string) {
+            this.kind = kind;
+        }
+        on(type: string, handler: (event: { text: string }) => void) {
+            if (this.kind === "entry" && type === "input")
+                entryInputs.push(handler);
+        }
         update() {
             now += 100;
         } // synchronous forced-GC work exceeds the 50 ms interval
@@ -899,7 +907,7 @@ test("GUI controls redraw leaves an I/O opportunity after a slow synchronous upd
         Element,
         Window,
         spawn: () => ({ stdout: { on() {} }, on() {} }),
-        process: { env: {} },
+        process: { env: { NONA_GUI_CONTROLS_STARTUP_SNAPSHOT: "1" } },
         performance: { now: () => now },
         console: {
             log(...args: any[]) {
@@ -915,10 +923,21 @@ test("GUI controls redraw leaves an I/O opportunity after a slow synchronous upd
     now = first.when;
     if (first.repeat) schedule(first.callback, first.repeat, first.repeat);
     first.callback();
-    assert.equal(now, 150);
+    assert.equal(
+        now,
+        50,
+        "the startup timer must leave the semantic tree intact",
+    );
+    assert.deepEqual(redraws, []);
+    for (const input of entryInputs) input({ text: "Unicode edit" });
+    pending.sort((a, b) => a.when - b.when);
+    const released = pending.shift()!;
+    now = released.when;
+    released.callback();
+    assert.equal(now, 200);
     assert.equal(
         Math.min(...pending.map((timer) => timer.when)),
-        200,
+        250,
         "the next redraw must be 50 ms after completion, leaving GTK time to dispatch AT-SPI",
     );
     for (let i = 0; i < 3; i++) {
@@ -929,7 +948,7 @@ test("GUI controls redraw leaves an I/O opportunity after a slow synchronous upd
     }
     assert.deepEqual(
         redraws.map((r) => r[1]),
-        [1, 2, 3, 4],
+        [2, 3, 4, 5],
         "IME discovery must observe real completions after the first three samples",
     );
 });
@@ -1973,7 +1992,8 @@ for (const [fixture, requestCode, resultCode, progressDelay] of [
         const m = managed(),
             stdin = new PassThrough(),
             timers = new Map<number, () => any>(),
-            events: any[] = [];
+            events: any[] = [],
+            initialFolder = "/tmp/nona file fixture";
         const { window, invoker } = runInNewContext(
             readFileSync(`tests/fixtures/gui/${fixture}.mjs`, "utf8").replace(
                 /^import .*;\r?\n/gm,
@@ -1983,7 +2003,10 @@ for (const [fixture, requestCode, resultCode, progressDelay] of [
                 Window: m.Window,
                 Element: m.Element,
                 process: {
-                    argv: ["nona", "fixture", "owner-close", "/tmp"],
+                    argv:
+                        fixture === "file-choice"
+                            ? ["nona", "owner-close", initialFolder]
+                            : ["nona", "owner-close"],
                     pid: 42,
                     stdin,
                 },
@@ -2000,11 +2023,20 @@ for (const [fixture, requestCode, resultCode, progressDelay] of [
             },
         );
         try {
+            assert.equal(events[0].scenario, "owner-close");
             m.events.push({ code: 4, id: invoker.id });
             m.drain();
-            const request = m.calls.find(
+            const requestPacket = m.calls.find(
                 (p: Uint32Array) => p[0] === requestCode,
-            )![15];
+            )!;
+            if (fixture === "file-choice")
+                assert.equal(
+                    new TextDecoder()
+                        .decode(new Uint8Array(requestPacket.buffer, 640, 4096))
+                        .split("\0", 1)[0],
+                    initialFolder,
+                );
+            const request = requestPacket[15];
             await timers.get(progressDelay)!();
             assert.ok(events.some((event) => event.type === "progress"));
             assert.ok(
