@@ -120,11 +120,16 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
                          "native selection " + name + " " + identity)
         assert result["property"] == identity
         receipts.append(result)
+        return result
+
+    def observed_state(name, before):
+        return observe(lambda: next((e for e in events() if e["seq"] > before and
+                                    e["type"] == "state" and e["name"] == name), None), name)
 
     def shortcut(letter, state):
         before = max(e["seq"] for e in events())
         key("ctrl", letter)
-        observe(lambda: any(e["seq"] > before and e["type"] == "state" and e["name"] == state for e in events()), state)
+        return observed_state(state, before)
 
     geometry("initial", 1)
     control("Repository", "combo box")
@@ -133,9 +138,16 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
     key("Home")
     key("Down")
     key("Return")
-    changed("Repository", "б", 0)
-    click("Бета", "option pane", within=(control("Branch", "list box"), "Branch", "list box"))
-    changed("Branch", "б", 0)
+    acceptance = changed("Repository", "б", 0)
+    # The change listener logs acceptance before replacing the Branch items.
+    # Бета retains its native row through replacement, so lookup alone can race it.
+    replacement = observed_state("repository-branches", acceptance["seq"])
+    branch = control("Branch", "list box")
+    observe(lambda: branch.childCount == 2, "Branch native replacement rows")
+    receipts.append(replacement)
+    before = max(e["seq"] for e in events())
+    click("Бета", "option pane", within=(branch, "Branch", "list box"))
+    changed("Branch", "б", before)
     row = selected("Branch", "Бета")
     snapshot("selected")
     before = max(e["seq"] for e in events())
@@ -155,19 +167,25 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
     shortcut("e", "empty")
     assert control("Branch", "list box").getState().contains(pyatspi.STATE_FOCUSED), "empty control lost focus"
     snapshot("empty-focus")
-    shortcut("p", "populate")
+    populated = shortcut("p", "populate")
     focused_option("Alpha")
     snapshot("populated")
     # Popup navigation is provisional: Escape preserves the accepted ID.
+    repository = control("Repository", "combo box")
     click("Repository", "combo box")
+    observe(lambda: repository.getState().contains(pyatspi.STATE_EXPANDED), "Repository popup opened")
     before = max(e["seq"] for e in events())
     key("Home")
     key("Down")
+    popup_row("Бета")
     key("Escape")
-    # Drain through a real key receipt before checking absence of semantic events.
-    key("Tab")
-    observe(lambda: any(e["seq"] > before and e["type"] == "keyup" for e in events()), "popup cancellation checkpoint")
-    assert not [e for e in changes() if e["seq"] > before], "popup cancellation changed selection"
+    observe(lambda: not repository.getState().contains(pyatspi.STATE_EXPANDED), "Repository popup dismissed")
+    # Drain through physical input that does not move focus into the Branch list.
+    checkpoint = shortcut("i", "popup-cancelled")
+    assert checkpoint["repository"] == populated["repository"], "popup cancellation changed Repository selectedId"
+    assert not [e for e in changes() if e["seq"] > before and e["name"] == "Repository"], \
+        "popup cancellation emitted a Repository change"
+    receipts.append(checkpoint)
     click("Repository", "combo box")
     key("Home")
     key("Down")
