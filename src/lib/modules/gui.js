@@ -118,6 +118,13 @@ function iconName(value) {
     return bytes;
 }
 function writeMetadataTail(bytes) {
+    // Native create and confirm check byte 1151 even for short fields.
+    // Prior text or path transfers may have populated this word.
+    scratch[287] = 0;
+    if (bytes === null) {
+        scratch[160] = 0;
+        return;
+    }
     const target = new Uint8Array(scratch.buffer, 640, 512);
     target.set(bytes);
     target[bytes.length] = 0;
@@ -656,8 +663,7 @@ export class Window {
         scratch[11] = this._minHeight;
         titleBytes.fill(0);
         titleBytes.set(this._title);
-        scratch[160] = 0;
-        if (this._iconName) writeMetadataTail(this._iconName);
+        writeMetadataTail(this._iconName);
         call();
         session.slot = scratch[1];
         session.generation = scratch[2];
