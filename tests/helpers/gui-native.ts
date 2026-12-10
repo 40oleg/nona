@@ -589,18 +589,22 @@ export function guiProbe(
                     bump(a, 20);
                     a.mov("rax", 0x4000);
                 } else if (name === "g_object_unref") {
-                    const peer = a.unique("accessibilityPeer");
+                    const done = a.unique("unrefDone");
                     a.cmp("rdi", guiProbeAccessibilityObject);
-                    a.jcc("e", peer);
+                    a.jcc("e", done);
                     bump(a, 21);
-                    a.label(peer);
+                    a.cmp("rdi", 0x4000); // probe-owned Pango object
+                    a.jcc("ne", done);
+                    bump(a, 28);
+                    a.label(done);
                 } else if (
                     ["pango_font_description_free", "FcConfigDestroy"].includes(
                         name,
                     )
-                )
+                ) {
                     bump(a, 21);
-                else a.mov("rax", 0);
+                    bump(a, 28);
+                } else a.mov("rax", 0);
             },
             40,
         );
