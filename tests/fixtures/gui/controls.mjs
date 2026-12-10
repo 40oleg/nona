@@ -61,7 +61,10 @@ function log(...args) {
 }
 stage("listeners-start");
 let registrations = 1;
-entry.on("input", (e) => log("input", e.text));
+entry.on("input", (e) => {
+    redrawEnabled = true;
+    log("input", e.text);
+});
 for (const control of [entry, run, toggle, choose, finish]) {
     for (const type of [
         "activate",
@@ -119,6 +122,12 @@ child.on("error", (e) => {
 // Schedule from completion: forced GC can make one redraw exceed 50 ms.
 // An always-overdue interval otherwise leaves no idle dispatch window for
 // GTK's accessibility bus. Keep real redraws during IM preedit in both modes.
+// The hosted driver reads the whole accessible tree before editing the
+// entry. Keep its scene stable until that first edit while background
+// timer, Promise and child-output progress continue.
+let redrawEnabled =
+    inheritedEnvironment.NONA_GUI_CONTROLS_STARTUP_SNAPSHOT !== "1";
+let redrawCount = 0;
 stage("background-timer-start");
 let timer = setTimeout(background, 50);
 stage("background-timer-end");
@@ -128,8 +137,8 @@ function background() {
         jobs++;
         if (ticks % 5 === 0) log("background", ticks, jobs, lines);
     });
-    if (!finished && !parentDisposed) {
-        if (ticks <= 3) log("redraw-start", ticks, Date.now());
+    if (redrawEnabled && !finished && !parentDisposed) {
+        if (++redrawCount <= 3) log("redraw-start", ticks, Date.now());
         const before = performance.now();
         label.update({ text: "Background " + ticks });
         // The driver observes every real completion during IM preedit. Keep
