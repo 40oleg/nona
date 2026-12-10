@@ -215,7 +215,7 @@ export function guiProbe(
     prependFunctionBuiltin(b, "gui", "guiNative", 1, "rt.globalObject");
     // Counts: creations, destructions, disconnects, iterations, sleep us,
     // clock us, initialization calls, signal connection attempts.
-    b.data("gui.test.stats", new Uint8Array(192), ".data");
+    b.data("gui.test.stats", new Uint8Array(200), ".data");
     b.data("gui.test.windows", new Uint8Array(1024), ".data");
     b.data("gui.test.fontOwners", new Uint8Array(65536), ".data");
     b.data("gui.test.textLayout", new Uint8Array(96), ".data");
@@ -569,18 +569,22 @@ export function guiProbe(
                     bump(a, 20);
                     a.mov("rax", 0x4000);
                 } else if (name === "g_object_unref") {
-                    const peer = a.unique("accessibilityPeer");
+                    const done = a.unique("unrefDone");
                     a.cmp("rdi", guiProbeAccessibilityObject);
-                    a.jcc("e", peer);
+                    a.jcc("e", done);
                     bump(a, 21);
-                    a.label(peer);
+                    a.cmp("rdi", 0x4000); // probe-owned Pango object
+                    a.jcc("ne", done);
+                    bump(a, 24);
+                    a.label(done);
                 } else if (
                     ["pango_font_description_free", "FcConfigDestroy"].includes(
                         name,
                     )
-                )
+                ) {
                     bump(a, 21);
-                else a.mov("rax", 0);
+                    bump(a, 24);
+                } else a.mov("rax", 0);
             },
             40,
         );

@@ -78,7 +78,10 @@ with output.open("w", encoding="utf-8") as log:
         assert "disabled activation" not in text(), text()
         assert text().count("activated ") == 4, text()
         assert "ancestor pointer" not in text(), text()
+        before = text().count("focus ")
         click("Name")
+        wait(lambda: text().count("focus ") > before and text().splitlines()[-1] == "focus edit",
+             "pointer focus on entry before Tab traversal")
         for value, expected in [("Tab", "button"), ("shift+Tab", "edit"), ("Tab", "button"), ("Tab", "toggle"), ("shift+Tab", "button")]:
             before = text().count("focus ")
             key(value)

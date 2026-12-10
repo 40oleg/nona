@@ -212,10 +212,11 @@ test("GUI PR filters end with the Markdown exclusion and retain regression and m
 test("hosted GUI installers share authenticated Ubuntu archive failover without reducing validation", () => {
     const installers = {
         "gui-bridge.yml": [
-            "libgtk-4-1 libpangoft2-1.0-0 xvfb xauth dbus-x11 python3-pyatspi python3-xlib at-spi2-core xdotool",
+            "libgtk-4-1 libpangoft2-1.0-0 fonts-noto-color-emoji xvfb xauth dbus-x11 python3-pyatspi python3-xlib at-spi2-core xdotool",
         ],
         "gui-desktop.yml": [
             "libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config",
+            "libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-dbus gir1.2-atspi-2.0 at-spi2-core xvfb xdotool dbus-x11",
             "libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-xlib xvfb xdotool openbox wmctrl dbus-x11",
             "libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config",
             "libgtk-4-1 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core imagemagick weston",
@@ -225,7 +226,7 @@ test("hosted GUI installers share authenticated Ubuntu archive failover without 
         const source = readFileSync(".github/workflows/" + file, "utf8");
         const commands = [
             ...source.matchAll(
-                /test '\$\{\{ runner.environment \}\}' = github-hosted\r?\n\s+sudo python3 tests\/fixtures\/gui\/install_ubuntu_deps.py (.*)/g,
+                /test '\$\{\{ runner.environment \}\}' = github-hosted\r?\n\s+sudo (?:\/usr\/bin\/)?python3 tests\/fixtures\/gui\/install_ubuntu_deps.py (.*)/g,
             ),
         ].map((match) => match[1]);
         assert.deepEqual(commands, packages, file);

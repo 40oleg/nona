@@ -41,6 +41,15 @@ export function guiAccessibilityProbe(source: string, stress: boolean) {
         a.store({ base: "rax" }, "rdx");
         a.label(done);
     });
+    replace("gtk_widget_set_opacity", (a) => {
+        // GTK 4.14 prunes PRESENTATION roots and the descendants behind them.
+        // A separate flag distinguishes this root from nested GROUP peers.
+        a.load("rax", { base: "rdi" });
+        a.cmp("rax", 27); // GTK_ACCESSIBLE_ROLE_GROUP
+        failIf(a, "ne");
+        a.mov("rax", 1);
+        a.store({ base: "rdi", disp: 56 }, "rax");
+    });
     replace("g_object_unref", (a) => {
         const done = a.unique("done");
         a.lea("r10", { rip: "gui.test.a11y.objects" });
@@ -48,8 +57,8 @@ export function guiAccessibilityProbe(source: string, stress: boolean) {
         a.sub("rax", "r10");
         a.cmp("rax", 4096 * 64);
         a.jcc("ae", done);
-        a.load("rax", { base: "rdi" });
-        a.cmp("rax", 43);
+        a.load("rax", { base: "rdi", disp: 56 });
+        a.cmp("rax", 1);
         a.jcc("ne", done);
         a.load("rax", m(1));
         a.add("rax", 1);
@@ -103,7 +112,7 @@ export function guiAccessibilityProbe(source: string, stress: boolean) {
         a.cmp("rsi", 0x6000);
         failIf(a, "ne");
         a.load("rax", { base: "rdi" });
-        for (const role of [18, 27, 43]) {
+        for (const role of [18, 27]) {
             a.cmp("rax", role);
             failIf(a, "e");
         }
