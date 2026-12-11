@@ -70,15 +70,17 @@ class SelectionGeometry(unittest.TestCase):
 
 
 class OverflowVisibility(unittest.TestCase):
-    def test_last_row_must_fit_inside_the_bounded_scrollbar_track(self):
-        scrollbar = dict(window_bounds=[300, 60, 14, 320])
+    def test_last_row_border_box_must_fit_inside_the_native_viewport(self):
+        viewport = dict(window_bounds=[20, 60, 280, 320])
         for bounds, visible in [([20, 60, 280, 24], True),
                                 ([20, 356, 280, 24], True),
                                 ([20, 59, 280, 24], False),
                                 ([20, 357, 280, 24], False),
+                                ([19, 356, 280, 24], False),
+                                ([21, 356, 280, 24], False),
                                 ([20, 6180, 280, 24], False)]:
             with self.subTest(bounds=bounds):
-                self.assertEqual(popup_row_visible(scrollbar, dict(window_bounds=bounds)), visible)
+                self.assertEqual(popup_row_visible(viewport, dict(window_bounds=bounds)), visible)
 
     def test_unbounded_or_unallocated_native_components_cannot_pass(self):
         for scrollbar, row in [([300, 60, 14, 321], [20, 60, 280, 24]),

@@ -1,6 +1,116 @@
 // Physical-input fixture: shortcuts request replacement; no test action calls
 // selection listeners or supplies a synthetic semantic selection event.
 import { Window, Element } from "nona:gui";
+import { define } from "nona:ffi";
+
+// Fixture-only geometry. GTK 4.14's AT-SPI GetExtents combines the
+// content origin with the border-box size, which offsets padded rows.
+const toplevels = define("libgtk-4.so.1", "gtk_window_get_toplevels", "ptr()");
+const count = define("libgio-2.0.so.0", "g_list_model_get_n_items", "u32(ptr)");
+const item = define("libgio-2.0.so.0", "g_list_model_get_item", "ptr(ptr,u32)");
+const unref = define("libgobject-2.0.so.0", "g_object_unref", "void(ptr)");
+const isA = define(
+    "libgobject-2.0.so.0",
+    "g_type_check_instance_is_a",
+    "i32(ptr,u64)",
+);
+const compare = define("libglib-2.0.so.0", "g_strcmp0", "i32(ptr,str)");
+const first = define("libgtk-4.so.1", "gtk_widget_get_first_child", "ptr(ptr)");
+const next = define("libgtk-4.so.1", "gtk_widget_get_next_sibling", "ptr(ptr)");
+const mapped = define("libgtk-4.so.1", "gtk_widget_get_mapped", "i32(ptr)");
+const menuType = define("libgtk-4.so.1", "gtk_menu_button_get_type", "u64()");
+const getPopup = define(
+    "libgtk-4.so.1",
+    "gtk_menu_button_get_popover",
+    "ptr(ptr)",
+);
+const getScroller = define(
+    "libgtk-4.so.1",
+    "gtk_popover_get_child",
+    "ptr(ptr)",
+);
+const getViewport = define(
+    "libgtk-4.so.1",
+    "gtk_scrolled_window_get_child",
+    "ptr(ptr)",
+);
+const getList = define("libgtk-4.so.1", "gtk_viewport_get_child", "ptr(ptr)");
+const getRow = define(
+    "libgtk-4.so.1",
+    "gtk_list_box_get_row_at_index",
+    "ptr(ptr,i32)",
+);
+const getLabel = define(
+    "libgtk-4.so.1",
+    "gtk_list_box_row_get_child",
+    "ptr(ptr)",
+);
+const getText = define("libgtk-4.so.1", "gtk_label_get_text", "ptr(ptr)");
+const bounds = define(
+    "libgtk-4.so.1",
+    "gtk_widget_compute_bounds",
+    "i32(ptr,ptr,buf)",
+);
+const viewportBounds = new Float32Array(4);
+const rowBounds = new Float32Array(4);
+let overflowActive = false,
+    lastOverflowGeometry = null;
+
+function findMenuButton(widget, type) {
+    if (!mapped(widget)) return 0;
+    if (isA(widget, type)) return widget;
+    for (let child = first(widget); child; child = next(child)) {
+        const menu = findMenuButton(child, type);
+        if (menu) return menu;
+    }
+    return 0;
+}
+
+function sameBounds(a, b) {
+    return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
+}
+
+function observeOverflowGeometry() {
+    const model = toplevels();
+    if (count(model) !== 1) return;
+    const root = item(model, 0);
+    if (!root) return;
+    try {
+        const menu = findMenuButton(root, menuType());
+        const popup = menu && getPopup(menu);
+        if (!popup || !mapped(popup)) return;
+        const scroller = getScroller(popup);
+        const viewport = scroller && getViewport(scroller);
+        if (!viewport || !mapped(viewport)) return;
+        const list = getList(viewport);
+        const row = list && getRow(list, 255);
+        if (!row || !mapped(row)) return;
+        if (
+            !bounds(viewport, root, viewportBounds) ||
+            !bounds(row, root, rowBounds)
+        )
+            return;
+        if (
+            lastOverflowGeometry &&
+            sameBounds(
+                viewportBounds,
+                lastOverflowGeometry.viewport.window_bounds,
+            ) &&
+            sameBounds(rowBounds, lastOverflowGeometry.row.window_bounds)
+        )
+            return;
+        const label = getLabel(row);
+        if (!label || compare(getText(label), "Ветка 255") !== 0) return;
+        lastOverflowGeometry = {
+            viewport: { window_bounds: Array.from(viewportBounds) },
+            row: { window_bounds: Array.from(rowBounds) },
+        };
+        log("overflow-geometry", lastOverflowGeometry);
+    } finally {
+        unref(root);
+    }
+}
+
 let seq = 0,
     session = 1,
     inspectedSession = 0;
@@ -113,6 +223,7 @@ window.addShortcut(101, 4, () => {
     state("empty");
 });
 window.addShortcut(112, 4, () => {
+    overflowActive = false;
     round = 0;
     dropdown.update({ items: initial });
     list.update({ items: initial });
@@ -120,11 +231,15 @@ window.addShortcut(112, 4, () => {
 });
 window.addShortcut(105, 4, () => state("popup-cancelled"));
 window.addShortcut(108, 4, () => {
+    state("overflow-start");
     const items = [];
     for (let index = 0; index < 256; index++)
         items.push({ id: "overflow-" + index, label: "Ветка " + index });
+    state("overflow-items-built");
     dropdown.update({ items, selectedId: null });
     state("overflow");
+    lastOverflowGeometry = null;
+    overflowActive = true;
 });
 window.addShortcut(111, 4, () => {
     window.close();
@@ -158,7 +273,9 @@ function hasAllocation(control) {
 // Observe the real surface after mapping/presentation, including after reopen.
 // Requested GDK_SCALE/GDK_BACKEND values alone are not acceptance evidence.
 const observations = setInterval(() => {
-    if (!window.isOpen || inspectedSession === session) return;
+    if (!window.isOpen) return;
+    if (overflowActive) observeOverflowGeometry();
+    if (inspectedSession === session) return;
     const surface = window.inspectSurface();
     if (
         !surface.mapped ||
@@ -181,9 +298,10 @@ const observations = setInterval(() => {
     });
     inspectedSession = session;
 }, 150);
+// Wayland exercises the maximum-size list twice, with a bounded wait per fill.
 const watchdog = setTimeout(() => {
     log("deadline");
     clearInterval(observations);
     window.dispose();
-}, 120000);
+}, 210000);
 log("ready");
