@@ -312,15 +312,44 @@ class Contract(unittest.TestCase):
         self.assertTrue(observer.evidence.failures)
         self.assertNotIn(SECRET, json.dumps(observer.evidence.rows))
 
-    def test_partial_tree_cannot_be_a_complete_observation(self):
+    def test_tree_queues_all_node_reads_before_waiting_and_checks_child_count(self):
         observer = self.observer()
         ref = (observer.owner, "/root")
-        def call(ref, interface, method, *args):
-            return {"GetAll": dict(Name="secret", ChildCount=1), "GetInterfaces": [],
-                    "GetRole": 0, "GetAttributes": {}, "GetRelationSet": [], "GetChildren": []}[method]
-        observer.call = call
+        responses = {"GetAll": dict(Name="secret", ChildCount=1), "GetInterfaces": [],
+                     "GetRole": 0, "GetAttributes": {}, "GetRelationSet": [], "GetChildren": []}
+        queued = []
+
+        def call_async(bus_name, object_path, interface, method, signature, args,
+                       reply_handler, error_handler, *, timeout):
+            self.assertEqual((bus_name, object_path), ref)
+            self.assertEqual(timeout, 1)
+            accessible = probe.PREFIX + "Accessible"
+            expected = (probe.PROPERTIES, "s", (accessible,)) if method == "GetAll" else (accessible, "", ())
+            self.assertEqual((interface, signature, args), expected)
+            queued.append(method)
+
+            def block():
+                self.assertEqual(queued, list(responses))
+                reply_handler(responses[method])
+
+            return SimpleNamespace(block=block)
+
+        observer.bus = SimpleNamespace(call_async=call_async)
         observer.tree(ref)
         self.assertIn("complete-child-count", observer.evidence.failures)
+
+    def test_regular_cut_waits_for_committed_managed_state(self):
+        rows = iter([{"value": "ordinary"}, {"value": "ordinary"}, {"value": ""}])
+        app = SimpleNamespace(ask=lambda *, name: next(rows))
+
+        def wait(predicate, *, observation):
+            self.assertEqual(observation, "regular-keyboard:cut:value")
+            self.assertIsNone(predicate())
+            self.assertIsNone(predicate())
+            return predicate()
+
+        with patch.object(probe, "wait", wait):
+            self.assertEqual(probe.wait_for_regular_cut(app, "regular-keyboard:cut:value"), {"value": ""})
 
     def test_native_menu_uses_sensitive_state_and_checks_activation(self):
         observer = self.observer()
