@@ -17,7 +17,11 @@ import { linkHost } from "./program.js";
 export function runGuiRenderWork(
     source: string,
     gcStress: boolean,
-    kind: "counts" | "shared" | "per-line" | "text-layout",
+    kind:
+        | "counts"
+        | "shared"
+        | "per-line"
+        | `text-layout-${"foreground" | "wide" | "narrow" | "padding"}`,
 ) {
     const directory = resolve(
         "work/gui-evidence/render-work-" + kind + "-gc-" + gcStress,
@@ -44,7 +48,7 @@ export function runGuiRenderWork(
         }),
     );
     const result = spawnSync(binary, [], {
-        timeout: 60000,
+        timeout: 60_000,
         encoding: "utf8",
         windowsHide: true,
     });
