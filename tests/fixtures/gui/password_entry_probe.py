@@ -508,7 +508,9 @@ def compatibility(app, observer, root, wid, evidence):
         app.ask("set", name, value="")
         app.ask("set", name, value=value)
         wait(lambda: any(member == "TextChanged" and str(args[0]) == "insert"
-                         for path, member, args in observer.events[before:]))
+                         and (not protected or path in observer.secret_refs)
+                         for path, member, args in observer.events[before:]),
+             observation=name + " accessible insertion")
         if not protected:
             for kind in ["insert", "delete"]:
                 evidence.check("regular-event-" + kind, any(
