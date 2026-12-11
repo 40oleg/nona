@@ -3368,7 +3368,7 @@ class WireDriver(unittest.TestCase):
             selection.exercise(Path("."), SimpleNamespace(pid=42), lambda: events, observe,
                                lambda name, role=None, **options: self.lookup(name, role, **options),
                                key, click, [], None,
-                               drag_scrollbar=None, backend="x11", scale=1)
+                               drag_scrollbar=None, backend="x11", scale=1, overflow_seconds=45)
 
     def test_wire_modal_scope_uses_the_current_owned_dialog_and_rejects_its_replacement(self):
         self.nodes["/root"][3].append("/dialog")

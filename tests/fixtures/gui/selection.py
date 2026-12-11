@@ -33,7 +33,8 @@ def popup_row_visible(viewport, row):
     return left <= x and x + row_width <= left + width and top <= y and y + row_height <= top + height
 
 
-def exercise(destination, app, events, observe, accessible, key, click, inputs, trace, *, drag_scrollbar, backend, scale):
+def exercise(destination, app, events, observe, accessible, key, click, inputs, trace, *,
+             drag_scrollbar, backend, scale, overflow_seconds):
     import pyatspi
     receipts, geometry_receipts = [], []
 
@@ -140,7 +141,7 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         started = shortcut("l", "overflow-start")
         # Only the maximum-size transaction receives a longer observation.
         # The real shortcut must still begin within the normal input budget.
-        return observed_state("overflow", started["seq"], seconds=45)
+        return observed_state("overflow", started["seq"], seconds=overflow_seconds)
 
     geometry("initial", 1)
     control("Repository", "combo box")
