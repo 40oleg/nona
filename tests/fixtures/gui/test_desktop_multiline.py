@@ -1,5 +1,7 @@
 """Display-free rejection tests for #692; these are not native acceptance."""
 import copy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -216,6 +218,39 @@ class MultilineReceipts(unittest.TestCase):
 
 
 class MultilineGeometry(unittest.TestCase):
+    def test_initial_snapshot_retries_only_a_disappearing_object(self):
+        missing = "org.freedesktop.DBus.Error.UnknownMethod: Object does not exist at path /child"
+        unsupported = "org.freedesktop.DBus.Error.UnknownMethod: No such interface on /child"
+        for failures, attempts in [([missing], 2), ([missing, missing], 2), ([unsupported], 1)]:
+            with self.subTest(failures=failures), TemporaryDirectory() as directory:
+                driver = Driver.__new__(Driver)
+                driver.destination = Path(directory)
+                driver.app = SimpleNamespace(pid=101)
+                driver.atspi = SimpleNamespace(WINDOW_COORDS=1)
+                driver.errors, driver.trace = [], None
+                frame = object()
+                results = iter(failures + [None])
+
+                def snapshot(path, root, coordinates, *, pid, errors, trace):
+                    self.assertIs(root, frame)
+                    self.assertEqual((coordinates, pid), (1, 101))
+                    failure = next(results)
+                    path.write_text(failure or "complete", encoding="utf-8")
+                    if failure:
+                        raise RuntimeError(failure) from RuntimeError(failure)
+
+                with patch("multiline_desktop.a11y.write_snapshot", side_effect=snapshot) as write:
+                    if failures == [missing]:
+                        driver.initial_snapshot(frame)
+                        self.assertEqual((driver.destination / "accessibility.json").read_text(encoding="utf-8"), "complete")
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, failures[-1]):
+                            driver.initial_snapshot(frame)
+                    self.assertEqual(write.call_count, attempts)
+                    previous = driver.destination / "accessibility-before-retry.json"
+                    self.assertEqual(previous.exists(), attempts == 2)
+                    if previous.exists(): self.assertEqual(previous.read_text(encoding="utf-8"), missing)
+
     def test_empty_programmatic_paste_physically_clears_witness_first(self):
         import json
         driver = Driver.__new__(Driver)

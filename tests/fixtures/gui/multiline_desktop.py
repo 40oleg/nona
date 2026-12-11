@@ -319,16 +319,31 @@ class Driver:
         target = max(e.get("ticks", 0) for e in self.events()) + ticks
         self.observe(lambda: any(e.get("ticks", 0) >= target for e in self.events()), "real sibling redraw")
 
+    def initial_snapshot(self, frame):
+        path = self.destination / "accessibility.json"
+        missing_object = "org.freedesktop.DBus.Error.UnknownMethod: Object does not exist at path"
+        with a11y.budget(8):
+            try:
+                a11y.write_snapshot(path, frame, self.atspi.WINDOW_COORDS,
+                                    pid=self.app.pid, errors=self.errors, trace=self.trace)
+            except RuntimeError as error:
+                if missing_object not in str(error.__cause__):
+                    raise
+                # GTK can unexport a child while the sample is redrawing.
+                # Keep the failed attempt and require a new complete live tree.
+                path.replace(self.destination / "accessibility-before-retry.json")
+                a11y.write_snapshot(path, frame, self.atspi.WINDOW_COORDS,
+                                    pid=self.app.pid, errors=self.errors, trace=self.trace)
+
     def exercise(self):
         self.observe(lambda: any(e["type"] == "ready" for e in self.events()), "production sample ready", 60)
+        lifecycle.require_ready_contract(self.events(), self.app.pid, lifecycle.contract(self.args))
         surface = self.observe(lambda: next((e for e in self.events() if e["type"] == "surface" and observed_surface(e, self.args.backend)), None), "mapped presented production surface")
         assert surface["scaleFactor"] == self.args.scale
         assert surface["backend"] == ("GdkX11Display" if self.args.backend == "x11" else "GdkWaylandDisplay")
         self.pointer("Question")
         self.capture("initial")
-        frame = self.node(TITLE, "frame")
-        a11y.write_snapshot(self.destination / "accessibility.json", frame, self.atspi.WINDOW_COORDS,
-                            pid=self.app.pid, errors=self.errors, trace=self.trace)
+        self.initial_snapshot(self.node(TITLE, "frame"))
         with self.case("paste-8000") as receipt:
             text = payload()
             assert utf16_length(text) == 8000
@@ -579,9 +594,12 @@ class Driver:
             self.state("Output", caret=0, selections=[])
         self.pointer("Question")
         with self.case("capacity") as receipt:
+            before = self.events()[-1]["seq"]
             self.pointer("Capacity", "push button")
-            receipt["boundary"] = self.event("capacity")
+            started = self.event("capacity-start", before)
+            receipt["boundary"] = self.event("capacity", started["seq"], seconds=45)
             assert receipt["boundary"]["rejected"] == 4 and receipt["boundary"]["unchanged"] is True
+            self.event("capacity-ready", receipt["boundary"]["seq"], seconds=45)
             self.expected["Question"] = self.expected["Output"] = "界" * 65535
             # Read the replacement's native caret before any pointer press can
             # reposition it. Capacity still owns keyboard focus on its button.
@@ -636,6 +654,7 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--module", default="work/gui-evidence/weston-input.so")
     args = parser.parse_args()
+    args.multiline = True
     args.lifecycle_diagnostic = args.service_diagnostic = args.live_scale = args.allocation_negatives = False
     args.expect_allocation_failure = args.canonical_output = None
     args.binary = str(Path(args.binary).resolve())
