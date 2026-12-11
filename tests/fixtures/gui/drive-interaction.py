@@ -136,7 +136,8 @@ def drive(args):
             def overflowing_peers(stage):
                 surface = next(e for e in reversed(events()) if e["type"] == "surface" and e.get("origin"))
                 for name, role, expected, text, selected in [
-                    ("Overflow group", "grouping", [400,160,10,10], None, None),
+                    # GTK's GROUP is published as the AT-SPI panel role.
+                    ("Overflow group", "panel", [400,160,10,10], None, None),
                     ("Group overflow", "label", [450,160,100,20], "Group overflow", None),
                     ("Overflow listbox", "list box", [380,190,10,10], None, None),
                     ("Option overflow", "option pane", [430,190,100,20], "Option overflow", True),
