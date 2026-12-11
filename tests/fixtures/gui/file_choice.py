@@ -14,9 +14,45 @@ import time
 from types import SimpleNamespace
 
 from desktop import owned, run, weston
-from window_metadata import await_value, main
+from window_metadata import await_value, main, named_weston
 from desktop_accessibility import desktop, find, focused, budget, x11_point, x11_click, validate_input
 from file_choice_receipts import SCENARIOS, validate
+
+
+def focus_x11_chooser(wid, pid, title):
+    def query(*args):
+        return run(["xdotool", *args], capture_output=True, text=True, timeout=2).stdout.strip()
+
+    def modal_focus():
+        try:
+            active = query("getactivewindow")
+            if active != wid:
+                return None
+            focus = query("getwindowfocus")
+        except subprocess.CalledProcessError:
+            return None  # Openbox has not assigned focus yet.
+        if active == focus == wid:
+            return dict(wm_active=int(active), focus=int(focus), raw_focus=int(query("getwindowfocus", "-f")))
+        return None
+
+    observed = await_value(modal_focus, "WM activation and focus of the chooser", 8)
+    assert query("getwindowpid", wid) == str(pid) and query("getwindowname", wid) == title, "X11 chooser identity changed"
+    # Openbox activation may focus GTK's WM_TAKE_FOCUS proxy. x11_click
+    # requires raw client focus, so set it only after observing modal focus.
+    if observed["raw_focus"] != int(wid):
+        run(["xdotool", "windowfocus", "--sync", wid], timeout=3)
+    return observed
+
+
+def find_chooser_filter(root, pid, scope):
+    # Hosted GTK exposes the selected Images label. The chooser template
+    # also declares Filter. Either name must identify a live scoped combo box.
+    for label in ("Images", "Filter"):
+        with budget(4):
+            node = find(root, label, "combo box", pid=pid, within=scope)
+        if node is not None:
+            return label, node
+    return None
 
 
 def drive(binary, destination, backend, scenario):
@@ -59,18 +95,22 @@ def drive(binary, destination, backend, scenario):
             else: weston("key %d 1" % codes[name]); weston("key %d 0" % codes[name])
     def click(name, role=None):
         node = await_value(lambda: lookup(name, role), "native " + name)
+        click_target(name, node)
+    def click_target(name, node):
         bounds = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
         x, y = bounds.x + bounds.width/2, bounds.y + bounds.height/2
         assert bounds.width > 0 and bounds.height > 0
-        receipt["inputs"].append(dict(click=name, bounds=[bounds.x,bounds.y,bounds.width,bounds.height]))
+        entry = dict(click=name, bounds=[bounds.x,bounds.y,bounds.width,bounds.height])
+        receipt["inputs"].append(entry)
         if backend == "x11":
             wid = await_value(lambda: xid(chooser), "chooser X11 client")
             frame_node = await_value(lambda: lookup(chooser,"dialog"), "owned chooser dialog")
+            entry["modal_focus"] = focus_x11_chooser(wid, app.pid, chooser)
             frame = frame_node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
             geometry = dict(line.split("=",1) for line in run(["xdotool","getwindowgeometry","--shell",wid],capture_output=True,text=True).stdout.splitlines())
             point = x11_point(bounds,frame,SimpleNamespace(width=int(geometry["WIDTH"]),height=int(geometry["HEIGHT"])))
             validate_input(frame_node,node)
-            x11_click(wid,point,geometry,run,pid=app.pid,title=chooser)
+            entry["pointer"] = x11_click(wid,point,geometry,run,pid=app.pid,title=chooser)
         else:
             validate_input(node)
             weston("move-title %f %f %s" % (x,y,chooser)); weston("button 272 1"); weston("button 272 0")
@@ -100,7 +140,7 @@ def drive(binary, destination, backend, scenario):
         try:
             await_value(lambda:seen("ready"),"production ELF",35)
             if backend == "x11": run(["xdotool","windowactivate","--sync",await_value(lambda:xid(title),"mapped owner")])
-            else: await_value(lambda:weston("focus-title "+title),"mapped owner")
+            else: await_value(lambda: named_weston("focus-title " + title),"mapped owner")
             for _ in range(4):
                 with budget(1): selected=focused(root,"Choose file","push button",pyatspi.STATE_FOCUSED,pid=app.pid)
                 if selected: break
@@ -118,9 +158,10 @@ def drive(binary, destination, backend, scenario):
             if scenario in ["matching","unicode","switch","mime"]:
                 observe_files(["match.png","猫 café.png"],["model.gguf","note.txt"])
             if scenario in ["switch","mime"]:
-                # GTK 4.14's drop-down has an explicit accessible label; its
-                # selected filter text is not the combo box's accessible name.
-                click("Filter", "combo box")
+                dialog = await_value(lambda: lookup(chooser, "dialog"), "owned chooser dialog")
+                scope = (dialog, chooser, "dialog")
+                label, node = await_value(lambda: find_chooser_filter(root, app.pid, scope), "native chooser filter")
+                click_target(label, node)
                 key("Home"); key("Down")
                 if scenario == "mime": key("Down")
                 key("Return")

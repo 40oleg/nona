@@ -1,4 +1,5 @@
 import { Window, Element } from "nona:gui";
+import { observeReadySurface } from "./fixture-surface.mjs";
 
 export function metadataFixture(name) {
     let seq = 0;
@@ -53,10 +54,12 @@ export function metadataFixture(name) {
             [first, second],
         ),
     ).open();
-    trace("ready", { fixture: name, surface: w.inspectSurface() });
     const deadline = setTimeout(() => {
         w.dispose();
         process.exitCode = 1;
         trace("deadline");
     }, 60000);
+    observeReadySurface(w, (surface) =>
+        trace("ready", { fixture: name, surface }),
+    );
 }

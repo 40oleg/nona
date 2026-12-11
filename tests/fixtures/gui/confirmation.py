@@ -11,7 +11,7 @@ import subprocess
 import time
 
 from desktop import owned, run, weston
-from window_metadata import await_value, main
+from window_metadata import await_value, main, named_weston
 from confirmation_receipts import SCENARIOS, validate
 from desktop_accessibility import desktop, find, focused, budget
 
@@ -61,7 +61,7 @@ def drive(binary, destination, backend, scenario):
             if backend == "x11":
                 wid = await_value(owner_xid, "owner mapped")
                 run(["xdotool", "windowactivate", "--sync", wid])
-            else: await_value(lambda: weston("focus-title " + title), "owner mapped")
+            else: await_value(lambda: named_weston("focus-title " + title), "owner mapped")
             # Find Confirm by real traversal, not programmatic focus.
             for _ in range(4):
                 if focus_name() == "Confirm": break
