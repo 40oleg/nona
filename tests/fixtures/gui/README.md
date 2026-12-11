@@ -520,7 +520,8 @@ job-private copy of that list. It preserves the original bytes, entries, metadat
 and priorities (cloud archive 1, archive 2, security 3), then appends the independent
 mirror once at a strictly lower priority (4 for that list). An existing unrestricted
 fallback at a lower priority is retained without duplication. Only the private
-source copy points to the staged list; other mirrorlist URIs are left alone. Ubuntu
+source copy points to the staged list. It omits the runner's Microsoft Noble
+product feed from GUI package setup. Other mirrorlist URIs are left alone. Ubuntu
 [lists this mirror](https://packages.ubuntu.com/da/noble/all/python3-xlib/download);
 APT's [native mirror transport](https://manpages.ubuntu.com/manpages/noble/man1/apt-transport-mirror.1.html)
 fails over per file, with one retry and 15-second HTTP/HTTPS timeouts. APT still
