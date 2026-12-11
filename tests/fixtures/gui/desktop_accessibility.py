@@ -1550,7 +1550,7 @@ def snapshot_calls(calls):
             batch.step(min(v[1] for v in batch.pending.values()))
 
 
-def write_snapshot(path, root, coordinates, *, pid, errors=None, trace=None, metadata=None):
+def write_snapshot(path, root, coordinates, *, pid, errors=None, trace=None, metadata=None, deadline_seconds=8):
     """Complete live evidence in one budget; never an action cache.
 
     Establish the owned window once, then check each current child/Parent edge,
@@ -1563,7 +1563,7 @@ def write_snapshot(path, root, coordinates, *, pid, errors=None, trace=None, met
     started = time.monotonic()
     records = []
     try:
-        with budget(8), recording_queries(observation):
+        with budget(deadline_seconds), recording_queries(observation):
             if not isinstance(root, WireNode):
                 raise RuntimeError("complete snapshot requires owned live wire references")
             if process_id(root) != pid:
