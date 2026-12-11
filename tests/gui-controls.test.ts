@@ -1992,13 +1992,21 @@ for (const [fixture, requestCode, resultCode, progressDelay] of [
         const m = managed(),
             stdin = new PassThrough(),
             timers = new Map<number, () => any>(),
+            intervals = new Map<number, () => void>(),
             events: any[] = [],
             initialFolder = "/tmp/nona file fixture";
+        const surfaceObserver = readFileSync(
+            "tests/fixtures/gui/fixture-surface.mjs",
+            "utf8",
+        ).replace(/^export /m, "");
         const { window, invoker } = runInNewContext(
-            readFileSync(`tests/fixtures/gui/${fixture}.mjs`, "utf8").replace(
-                /^import .*;\r?\n/gm,
-                "",
-            ) + "\n;({window, invoker});",
+            surfaceObserver +
+                "\n" +
+                readFileSync(
+                    `tests/fixtures/gui/${fixture}.mjs`,
+                    "utf8",
+                ).replace(/^import .*;\r?\n/gm, "") +
+                "\n;({window, invoker});",
             {
                 Window: m.Window,
                 Element: m.Element,
@@ -2009,21 +2017,42 @@ for (const [fixture, requestCode, resultCode, progressDelay] of [
                             : ["nona", "owner-close"],
                     pid: 42,
                     stdin,
+                    env: { GDK_SCALE: "2" },
                 },
-                // Only the /proc progress read and application timers are isolated.
                 readFile: async () => new Uint8Array([1]),
                 setTimeout(callback: () => any, delay: number) {
                     timers.set(delay, callback);
                     return delay;
                 },
                 clearTimeout: (delay: number) => timers.delete(delay),
+                setInterval(callback: () => void, delay: number) {
+                    intervals.set(delay, callback);
+                    return delay;
+                },
+                clearInterval: (delay: number) => intervals.delete(delay),
                 console: {
                     log: (line: string) => events.push(JSON.parse(line)),
                 },
             },
         );
         try {
+            let scaleFactor = 1;
+            // Supply compositor observations while exercising the real helper.
+            window.inspectSurface = () => ({
+                mapped: true,
+                width: 480,
+                height: 300,
+                scaleFactor,
+            });
+            const checkSurface = intervals.get(50)!;
+            checkSurface();
+            assert.equal(events.length, 0, "ignore the prior mapped scale");
+            scaleFactor = 2;
+            checkSurface();
+            assert.equal(events[0].type, "ready");
             assert.equal(events[0].scenario, "owner-close");
+            assert.equal(events[0].surface.scaleFactor, 2);
+            assert.equal(intervals.size, 0);
             m.events.push({ code: 4, id: invoker.id });
             m.drain();
             const requestPacket = m.calls.find(
