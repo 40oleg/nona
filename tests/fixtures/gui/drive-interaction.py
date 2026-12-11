@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pyatspi
 from desktop import run, weston, physical_keys, stop_group
-from desktop_accessibility import desktop, find, assert_text, write_snapshot, x11_point, x11_click, budget, wait as desktop_wait
+from desktop_accessibility import Trace, desktop, find, assert_text, write_snapshot, x11_point, x11_click, budget, wait as desktop_wait
 from desktop_receipts import observed_surface, live_scale_transition
 from interaction_receipts import captured_drag, cancelled
 
@@ -50,6 +50,7 @@ def pointer_x11(window, point, bounds, action, inputs, *, pid):
 def drive(args):
     output = Path(args.output).resolve()
     root = desktop(pyatspi)
+    trace = Trace(output / "interaction-accessibility.jsonl")
     inputs, observations, receipts = [], [], []
     with (output / "application.stdout.txt").open("w") as stdout, (output / "application.stderr.txt").open("w") as stderr:
         app = subprocess.Popen([str(Path(args.binary).resolve())], stdout=stdout, stderr=stderr, start_new_session=True)
@@ -69,10 +70,10 @@ def drive(args):
                 return next((e for e in reversed(events()) if e["type"] == kind and all(e.get(k) == v for k,v in fields.items())), None)
 
             def accessible(name, role=None):
-                return wait(lambda: find(root,name,role,pid=app.pid), "AT-SPI " + name)
+                return wait(lambda: find(root,name,role,pid=app.pid,trace=trace), "AT-SPI " + (name or role))
 
-            def absent(name):
-                return find(root,name,pid=app.pid) is None
+            def absent(name, role=None):
+                return find(root,name,role,pid=app.pid,trace=trace) is None
 
             wait(lambda: seen("ready"), "startup", 90)
             wait(lambda: any(observed_surface(e,args.backend) and e["scaleFactor"] == args.scale for e in events()), "mapped scale")
@@ -102,13 +103,14 @@ def drive(args):
                 pointer(point,"down"); pointer(point,"up")
 
             def snapshot(stage):
-                return write_snapshot(output/(stage+".json"),accessible("Nona scene interaction","frame"),pyatspi.WINDOW_COORDS,pid=app.pid)
+                return write_snapshot(output/(stage+".json"),accessible("Nona scene interaction","frame"),pyatspi.WINDOW_COORDS,pid=app.pid,trace=trace)
 
             def passive(name, role, text=None, selected=None):
                 node = accessible(name,role)
                 state = node.getState()
-                assert not state.contains(pyatspi.STATE_FOCUSABLE), name + " added a Tab stop"
-                if text is not None: assert_text(node,text,observations,name)
+                subject = name or role
+                assert not state.contains(pyatspi.STATE_FOCUSABLE), subject + " added a Tab stop"
+                if text is not None: assert_text(node,text,observations,subject)
                 if selected is not None:
                     assert state.contains(pyatspi.STATE_SELECTABLE), name
                     assert state.contains(pyatspi.STATE_SELECTED) == selected, name
@@ -145,14 +147,16 @@ def drive(args):
                     wait(matches, "overflowing AT-SPI GetExtents " + name)
                     passive(name,role,text,selected)
 
-            # The wire observer normalizes AT-SPI ROLE_STATUS_BAR to two words.
-            passive("Build status","status bar","Ready\nПривет 🐈")
+            # GTK 4.14 suppresses the accessible name of a status. Its
+            # status-bar role and Unicode Text still identify the content.
+            passive("","status bar","Ready\nПривет 🐈")
             passive("Pointer panel","label","Pointer panel")
             passive("Synthetic launcher","heading","Synthetic launcher")
             passive("Profile icon","image")
             passive("Local profile","option pane","Local profile",True)
             accessible("Profiles","list box")
             initial = snapshot("initial-accessibility")
+            assert sum(n["role"] == "status bar" for n in initial["tree"]) == 1, "duplicate status peer"
             # Exactly one semantic button, including its decorative image/label.
             accessible("Launch application","push button")
             assert len([n for n in initial["tree"] if n["name"] == "Launch application"]) == 1, "duplicate composite announcement"
@@ -202,25 +206,26 @@ def drive(args):
                 wait(lambda: any(observed_surface(e,"wayland") and e["seq"] > baseline["seq"] and e["scaleFactor"] == 2 for e in events()),"first scaled presentation")
                 key("ctrl","4")  # ordinary physical input requests another scene/frame
                 receipts.append(wait(lambda: live_scale_transition(events(),baseline,baseline["seq"]),"same-surface live scale 1 -> 2"))
-                passive("Build status","status bar","Ready\nПривет 🐈")
+                passive("","status bar","Ready\nПривет 🐈")
                 clipped_peers(30,"live scale clip")
                 overflowing_peers("live scale overflow")
                 drag()
 
             click("Launch application")
             wait(lambda: seen("activate",actions=1),"pointer activation")
-            passive("Build status","status bar","Launched\n第二行 🐈")
+            passive("","status bar","Launched\n第二行 🐈")
             clipped_peers(30,"updated scene clip")
             overflowing_peers("updated scene overflow")
             passive("Local profile inactive","option pane","Local profile",False)
             key("Return"); wait(lambda: seen("activate",actions=2) and seen("rollback"),"Return and native rollback")
-            passive("Build status","status bar","Launched\n第二行 🐈")
+            passive("","status bar","Launched\n第二行 🐈")
             rollback = snapshot("rollback-accessibility")
-            assert "Rejected status" not in [n["name"] for n in rollback["tree"]], "failed candidate leaked"
+            assert sum(n["role"] == "status bar" for n in rollback["tree"]) == 1, "failed status candidate leaked"
             key("space"); wait(lambda: seen("activate",actions=3),"Space activation")
-            wait(lambda: absent("Build status") and absent("Profiles") and absent("Local profile inactive"),"detached peers removed")
+            wait(lambda: absent("","status bar") and absent("Profiles") and absent("Local profile inactive"),"detached peers removed")
             detached = snapshot("detached-accessibility")
-            assert not {"Build status","Profiles","Local profile inactive"}.intersection(n["name"] for n in detached["tree"]), "detached peers remain in live tree"
+            assert not any(n["role"] == "status bar" or n["name"] in {"Profiles","Local profile inactive"}
+                           for n in detached["tree"]), "detached peers remain in live tree"
             click("Profile name")
             for keys,name in [(('Tab',),'button'),(('Tab',),'toggle'),(('shift','Tab'),'button'),(('shift','Tab'),'entry')]:
                 after = events()[-1]["seq"]; key(*keys)

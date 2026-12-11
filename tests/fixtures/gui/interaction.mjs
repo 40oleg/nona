@@ -16,7 +16,6 @@ const status = new Element("text", {
     height: 56,
     text: "Ready\nПривет 🐈",
     role: "status",
-    accessibleName: "Build status",
 });
 const option = new Element("text", {
     text: "Local profile",

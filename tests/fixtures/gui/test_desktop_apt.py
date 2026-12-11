@@ -142,6 +142,32 @@ class UbuntuSourcesTests(unittest.TestCase):
                         setup.install(["python3-xlib"], apt)
                     run.assert_not_called()
 
+    def test_gui_setup_excludes_only_the_unrelated_microsoft_noble_feed(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            apt = root / "apt"
+            runner_configuration(apt)
+            prod = "https://packages.microsoft.com/ubuntu/24.04/prod"
+            legacy = f"deb [signed-by=/microsoft.gpg] {prod} noble main\n"
+            parts = apt / "sources.list.d"
+            (parts / "microsoft-prod.list").write_text(legacy)
+            mixed = ("Types: deb\nURIs: https://vendor.example/\n"
+                     f" {prod}/\nSuites: noble\nComponents: main\n")
+            (parts / "mixed.sources").write_text(mixed)
+            deb822 = f"Types: deb\nURIs: {prod}\nSuites: noble\nComponents: main\n"
+            (parts / "microsoft-prod.sources").write_text(deb822)
+            dest = root / "private"
+            dest.mkdir()
+            setup.mirror_sources(apt, dest)
+            staged = dest / "sources.list.d"
+            self.assertNotIn(prod, (staged / "microsoft-prod.list").read_text())
+            self.assertNotIn(prod, (staged / "microsoft-prod.sources").read_text())
+            self.assertIn("URIs: https://vendor.example/\n", (staged / "mixed.sources").read_text())
+            self.assertNotIn(prod, (staged / "mixed.sources").read_text())
+            self.assertEqual((parts / "microsoft-prod.list").read_text(), legacy)
+            self.assertEqual((parts / "microsoft-prod.sources").read_text(), deb822)
+            self.assertEqual((parts / "mixed.sources").read_text(), mixed)
+
     def test_unrecognized_sources_do_not_silently_install_without_fallback(self):
         for source in ["deb https://vendor.example/ubuntu noble main\n",
                        "# deb http://archive.ubuntu.com/ubuntu noble main\n",

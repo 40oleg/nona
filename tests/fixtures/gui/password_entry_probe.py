@@ -103,24 +103,61 @@ class Observer:
         self.call(self.registry, PREFIX + "Registry", "RegisterEvent", "object:text-changed",
                   dbus.Array([], signature="s"), "")
 
-    def call(self, ref, interface, method, *args):
+    def call(self, ref, interface, method, *args, **handlers):
         remote = self.bus.get_object(str(ref[0]), str(ref[1]), introspect=False)
-        result = remote.get_dbus_method(method, interface)(*args, timeout=1)
-        return self.evidence.observe(interface + "." + method, result)
+        result = remote.get_dbus_method(method, interface)(*args, timeout=1, **handlers)
+        if not handlers:
+            return self.evidence.observe(interface + "." + method, result)
+
+    def refused(self, stage, error):
+        self.evidence.observe(stage + ":error", str(error))
+        self.evidence.denied(stage, error.get_dbus_name())
 
     def query(self, ref, interface, method, *args, text=False, character=False):
         stage = str(ref[1]) + ":" + method
         try:
             raw = self.call(ref, PREFIX + interface, method, *args)
         except dbus.DBusException as error:
-            self.evidence.observe(stage + ":error", str(error))
-            self.evidence.denied(stage, error.get_dbus_name())
+            self.refused(stage, error)
             return None
         if text:
             self.evidence.text(stage, raw[0] if isinstance(raw, tuple) else raw)
         if character:
             self.evidence.character(stage, raw)
         return raw
+
+    def boundaries(self, ref, offset, protected):
+        # Each snapshot is stable until every read completes. Queue one
+        # offset's read-only queries together so a GC-stress runner need not
+        # wait a full GUI dispatch cycle separately for each boundary.
+        queries = [(method, boundary) for method, count in [
+            ("GetStringAtOffset", 5), ("GetTextAtOffset", 7),
+            ("GetTextBeforeOffset", 7), ("GetTextAfterOffset", 7),
+        ] for boundary in range(count)]
+        responses = [None] * len(queries)
+        for index, (method, boundary) in enumerate(queries):
+            def reply(*raw, index=index):
+                responses[index] = (raw, None)
+
+            def failure(error, index=index):
+                responses[index] = (None, error)
+
+            try:
+                self.call(ref, PREFIX + "Text", method, offset, dbus.UInt32(boundary),
+                          reply_handler=reply, error_handler=failure)
+            except dbus.DBusException as error:
+                failure(error)
+
+        wait(lambda: all(response is not None for response in responses),
+             observation="AT-SPI boundary replies")
+        for (method, _), (raw, error) in zip(queries, responses):
+            stage = str(ref[1]) + ":" + method
+            if error is not None:
+                self.refused(stage, error)
+            else:
+                self.evidence.observe(PREFIX + "Text." + method, raw)
+                if protected:
+                    self.evidence.text(stage, raw[0] if raw else None)
 
     def event(self, *args, path, sender, member):
         if sender != self.owner:
@@ -198,9 +235,7 @@ class Observer:
                 char = self.query(ref, "Text", "GetCharacterAtOffset", offset, character=protected)
                 if node["name"] == "regular" and offset < len(expected):
                     self.evidence.control("regular-character", int(char) if char is not None else None, ord(expected[offset]))
-                for method in ["GetStringAtOffset", "GetTextAtOffset", "GetTextBeforeOffset", "GetTextAfterOffset"]:
-                    for boundary in range(5 if method == "GetStringAtOffset" else 7):
-                        self.query(ref, "Text", method, offset, dbus.UInt32(boundary), text=protected)
+                self.boundaries(ref, offset, protected)
             number = self.query(ref, "Text", "GetNSelections")
             if node["name"] == "regular" and selected == "regular":
                 self.evidence.check("regular-selection-present", number == 1)
@@ -261,7 +296,7 @@ def activate_context_item(app, observer, name, item, accessible):
     return activated
 
 
-def primary_unowned():
+def primary_owner():
     x11 = ctypes.CDLL("libX11.so.6")
     x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
     x11.XOpenDisplay.restype = ctypes.c_void_p
@@ -274,9 +309,13 @@ def primary_unowned():
         raise RuntimeError("cannot verify X11 PRIMARY owner")
     try:
         xa_primary = 1  # Predefined atom in X11/Xatom.h.
-        return x11.XGetSelectionOwner(display, xa_primary) == 0
+        return x11.XGetSelectionOwner(display, xa_primary)
     finally:
         x11.XCloseDisplay(display)
+
+
+def primary_unowned():
+    return primary_owner() == 0
 
 
 def read_clipboard(clipboard, evidence=None, stage="", *, allow_unowned_primary=False):
@@ -305,6 +344,50 @@ def read_clipboard(clipboard, evidence=None, stage="", *, allow_unowned_primary=
 
 def set_clipboard(clipboard, value):
     clipboard.set(GObject.Value(GObject.TYPE_STRING, value))
+
+
+def middle_paste(app, wid, primary, evidence, expected, *, protected):
+    stage = ("secret" if protected else "regular") + "-primary-middle-paste"
+    before = app.ask(name="sink")
+    evidence.control(stage + ":sink-empty-before-click", before["value"], "")
+    if protected:
+        # Moving focus to the sink can drop the selection. Observe live X11
+        # ownership and the actual transfer after focus, before sending XTest.
+        owner = primary_owner()
+        expected = read_clipboard(primary, evidence, stage + ":before", allow_unowned_primary=True)
+        evidence.observe(stage + ":before", expected)
+        evidence.check(stage + ":protected-source", expected == "peer-marker" or masked(expected))
+
+    click_entry(app, wid, "sink", 2)
+
+    def pasted():
+        row = app.ask(name="sink")
+        return row if row["value"] != "" else None
+
+    if not protected or expected:
+        row = wait(pasted, observation=stage)
+        if protected:
+            evidence.observe(stage, row["value"])
+            evidence.check(stage, row["value"] == "peer-marker" or masked(row["value"]))
+        else:
+            evidence.control(stage, row["value"], expected)
+        return
+
+    # An empty paste can certify protection only with a completed empty
+    # selection read on both sides of the click and unchanged X11 ownership.
+    after = read_clipboard(primary, evidence, stage + ":after", allow_unowned_primary=True)
+    evidence.control(stage + ":empty-source-after-click", after, "")
+    evidence.check(stage + ":stable-x11-owner", primary_owner() == owner)
+    row = app.ask(name="sink")
+    evidence.control(stage, row["value"], "")
+    evidence.check(stage + ":no-input-event", row["counters"]["changed"] == before["counters"]["changed"])
+
+    # Use the very same sink and XTest route with a nonempty peer selection.
+    focus(app, wid, "sink")
+    set_clipboard(primary, "peer-marker")
+    evidence.control(stage + ":peer-selection", read_clipboard(primary), "peer-marker")
+    click_entry(app, wid, "sink", 2)
+    evidence.control(stage + ":peer-paste", wait(pasted, observation=stage + " peer control")["value"], "peer-marker")
 
 
 def compatibility(app, observer, root, wid, evidence):
@@ -425,21 +508,16 @@ def compatibility(app, observer, root, wid, evidence):
             # asynchronously. While it still owns PRIMARY a read returns its
             # own marker, even though the native entry just selected the text.
             wait(lambda: not primary.is_local(), observation="regular PRIMARY ownership")
-        raw = read_clipboard(primary)
+        raw = read_clipboard(primary, evidence, name + "-primary-selection",
+                             allow_unowned_primary=protected)
         if protected:
+            evidence.observe("secret-primary-selection", raw)
             evidence.check("secret-primary-selection", raw == "peer-marker" or masked(raw))
         else:
             evidence.control("regular-primary-selection", raw, value)
         app.ask("set", "sink", value="")
         focus(app, wid, "sink")
-        subprocess.run(["xdotool", "click", "2"], check=True, timeout=3,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        wait(lambda: app.ask(name="sink")["value"] != "")
-        raw = app.ask(name="sink")["value"]
-        if protected:
-            evidence.check("secret-primary-middle-paste", raw == "peer-marker" or masked(raw))
-        else:
-            evidence.control("regular-primary-middle-paste", raw, value)
+        middle_paste(app, wid, primary, evidence, value, protected=protected)
         app.ask("set", "sink", value="")
         focus(app, wid, name)
 
@@ -555,7 +633,7 @@ def main():
         raise TimeoutError("password compatibility probe deadline")
     signal.signal(signal.SIGALRM, deadline)
     signal.signal(signal.SIGTERM, deadline)
-    signal.alarm(150)
+    signal.alarm(210)
     try:
         app = Application(evidence, sys.argv[2])
         ready = app.receive()
