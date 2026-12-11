@@ -56,6 +56,23 @@ export function guiScrollProbe(source: string, stress: boolean) {
         a.label(done);
     });
     replace("gtk_scrolled_window_get_type", (a) => a.mov("rax", 0x7100));
+    replace("gtk_text_view_get_type", (a) => a.mov("rax", 0x7200));
+    replace("gtk_scrolled_window_get_child", (a) => {
+        a.cmp("rdi", 0x4c02);
+        failIf(a, "ne");
+        a.load("rax", nativeScroll);
+        a.add("rax", 0x4c02); // GtkTextView for mode 1, GtkViewport for mode 2.
+    });
+    replace("g_type_check_instance_is_a", (a) => {
+        a.cmp("rsi", 0x7200);
+        failIf(a, "ne");
+        a.xor("rax", "rax");
+        a.cmp("rdi", 0x4c03);
+        const done = a.unique("done");
+        a.jcc("ne", done);
+        a.mov("rax", 1);
+        a.label(done);
+    });
     replace("gtk_widget_get_ancestor", (a) => {
         const done = a.unique("done");
         a.mov("rax", 0);
@@ -145,7 +162,15 @@ export function guiScrollProbe(source: string, stress: boolean) {
         a.mov("rax", 1);
         a.store(nativeScroll, "rax");
         a.mov("r10", 0);
+        const wheel = a.unique("wheel");
+        a.jmp(wheel);
         a.label(ordinary);
+        a.cmp("r10", 7);
+        a.jcc("ne", wheel);
+        a.mov("rax", 2);
+        a.store(nativeScroll, "rax");
+        a.mov("r10", 0);
+        a.label(wheel);
         for (const [kind, callback, x, y] of [
             [0, "wheel", 0, 1],
             [1, "dragBegin", 6, 7],

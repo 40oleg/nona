@@ -27,6 +27,7 @@ function managed(takeEvent = (_packet: Uint32Array) => 0) {
                 packet[1] = 0;
                 packet[2] = 1;
             }
+            if (packet[0] === 16) packet[14] = 0;
             if (packet[0] === 3 || packet[0] === 14) return takeEvent(packet);
             return 0;
         },
@@ -56,10 +57,10 @@ test("scroll geometry clamps both axes and publishes independent committed snaps
     const v = plain(root.viewport),
         snapshot = root.properties;
     assert.deepEqual(v, {
-        x: 315,
-        y: 515,
-        width: 190,
-        height: 92,
+        x: 309,
+        y: 512,
+        width: 200,
+        height: 100,
         scrollX: 315,
         scrollY: 515,
         viewportWidth: 190,
@@ -71,10 +72,10 @@ test("scroll geometry clamps both axes and publishes independent committed snaps
     });
     assert.equal(child.bounds.x, 6 + 5 - 315);
     root.viewport.x = 0;
-    assert.equal(root.viewport.x, 315);
+    assert.equal(root.viewport.x, 309);
     root.scrollTo(20.5, 30.25);
     assert.equal(root.properties.scrollX, 20.5);
-    assert.equal(root.viewport.y, 30.25);
+    assert.equal(root.viewport.y, 27.25);
     assert.equal(snapshot.scrollX, 315);
     m.fail();
     const before = plain(root.viewport),
@@ -144,6 +145,39 @@ test("viewport notifications are deferred, coalesced and rollback-safe", () => {
     root.scrollTo(0, 40);
     assert.equal(m.poller.poll(0), 0);
     window.dispose();
+});
+
+test("appending to a native textview preserves the sibling viewport's committed input geometry", () => {
+    const m = managed(),
+        child = new m.Element("text", { height: 500 }),
+        scroller = new m.Element("column", { scroll: true, height: 100 }, [
+            child,
+        ]),
+        log = new m.Element("textview", { height: 36 }),
+        root = new m.Element("column", {}, [scroller, log]),
+        w = new m.Window({ width: 200, height: 160 }).setRoot(root).open(),
+        notifications: number[] = [];
+    scroller.on("viewportchange", (event: any) =>
+        notifications.push(event.viewport.scrollY),
+    );
+    scroller.scrollTo(0, 20);
+    log.appendText("more");
+    assert.equal(m.poller.poll(0), 1);
+    m.poller.run(0);
+    assert.deepEqual(notifications, [20]);
+    scroller.focus();
+    m.deliverEvent({
+        session: w._session,
+        code: 15,
+        x: 20,
+        y: 30,
+        dx: 0,
+        dy: 48,
+        value: 1,
+    });
+    assert.equal(scroller.viewport.scrollY, 68);
+    assert.equal(log.properties.text, "more");
+    w.dispose();
 });
 
 test("viewport notifications interleave with continuously populated native scroll batches", () => {
@@ -420,13 +454,14 @@ console.log('drag',root.properties.scrollY);
 console.log('key-consumed',guiScrollInject(4));flush();console.log('home',root.properties.scrollY);
 root.scrollTo(0,100);guiScrollInject(5);console.log('control-key',guiScrollInject(4));flush();console.log('control-offset',root.properties.scrollY);
 console.log('native-scroll-consumed',guiScrollInject(6));flush();console.log('native-scroll-offset',root.properties.scrollY);
+console.log('ordinary-control-consumed',guiScrollInject(7));flush();console.log('ordinary-control-offset',root.properties.scrollY);
 window.dispose();`;
             const result = runGuiProbe(guiScrollProbe(source, stress));
             assert.equal(result.error, undefined);
             assert.equal(result.status, 0, result.stderr);
             assert.equal(
                 result.stdout,
-                "wheel 0.25 1.5\ndrag 500\nkey-consumed 1\nhome 0\ncontrol-key 0\ncontrol-offset 100\nnative-scroll-consumed 0\nnative-scroll-offset 100\n",
+                "wheel 0.25 1.5\ndrag 500\nkey-consumed 1\nhome 0\ncontrol-key 0\ncontrol-offset 100\nnative-scroll-consumed 0\nnative-scroll-offset 100\nordinary-control-consumed 1\nordinary-control-offset 101.5\n",
             );
         },
     );
