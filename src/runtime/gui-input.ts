@@ -1,5 +1,6 @@
 import {
     connectSelectionSignals,
+    emitPopupShortcuts,
     guiSelection,
     guiSelectionCalls,
     prepareSelectionControl,
@@ -20,10 +21,10 @@ import { guiScrolling } from "./gui-scroll.js";
 import { guiSecret, guiSecretCalls } from "./gui-secret.js";
 import { folderChooser, guiFolderCalls } from "./gui-folder.js";
 import { inspectControl } from "./gui-input-inspect.js";
-import { GuiControl, GuiEvent } from "./gui-input-records.js";
+import { GuiControl, GuiEvent, windowControl } from "./gui-input-records.js";
 
 export { GuiChooser } from "./gui-folder.js";
-export { GuiControl, GuiEvent } from "./gui-input-records.js";
+export { GuiControl, GuiEvent, windowControl } from "./gui-input-records.js";
 
 const C = GuiControl,
     E = GuiEvent;
@@ -38,16 +39,6 @@ const mem = (name: string, addend = 0) => ({
     addend,
 });
 const f = (offset: number) => ({ base: "r10" as const, disp: offset });
-// R10: window record (128 bytes) -> its synthetic control (C.size bytes).
-export function windowControl(a: Assembler) {
-    a.lea("r11", { rip: "gui.records" });
-    a.sub("r10", "r11");
-    a.shr("r10", 7);
-    a.mov("r11", C.size);
-    a.imul("r10", "r11");
-    a.lea("r11", mem("windows"));
-    a.add("r10", "r11");
-}
 const narrow = (a: Assembler) => {
     a.shl("rax", 32);
     a.shr("rax", 32);
@@ -749,29 +740,7 @@ export function connect(
 }
 
 function inputControls(b: RuntimeBuilder) {
-    b.fn("gui.input.connectPopupShortcuts", 72, (a) => {
-        // A modal GtkPopover grabs key propagation before it reaches the window.
-        // Use the owner's existing rules, event queue and key-release handling.
-        a.store(slot(48), "rcx");
-        a.load("rax", { base: "rcx", disp: C.owner });
-        a.store(slot(56), "rax");
-        call(a, "gtk_event_controller_key_new", []);
-        a.store(slot(64), "rax");
-        a.load("r10", slot(48));
-        a.store(f(C.popupKey), "rax");
-        for (const [signal, callback, field] of [
-            ["key-pressed", "shortcut", C.popupKeyPressed],
-            ["key-released", "shortcutRelease", C.popupKeyReleased],
-        ] as const) {
-            connect(a, 64, signal, callback, 56);
-            a.load("r10", slot(48));
-            a.store(f(field), "rax");
-        }
-        call(a, "gtk_event_controller_set_propagation_phase", [slot(64), 1]);
-        a.load("r10", slot(48));
-        a.load("rcx", f(C.popover));
-        call(a, "gtk_widget_add_controller", ["rcx", slot(64)]);
-    });
+    emitPopupShortcuts(b, connect);
     // RCX=window record, RDX=window slot. Fixed arrays outlive any synchronous
     // destruction callbacks; invalidation precedes disconnect and unparenting.
     b.fn("gui.input.initialize", 72, (a) => {

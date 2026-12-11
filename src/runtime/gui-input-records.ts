@@ -1,3 +1,5 @@
+import type { Assembler } from "../backend/machine/context.js";
+
 // All storage is native, process owned. No managed Value crosses a callback.
 export const GuiControl = {
     size: 320,
@@ -61,3 +63,14 @@ export const GuiEvent = {
     dx: 88,
     dy: 96,
 } as const;
+
+// R10: window record (128 bytes) -> its synthetic control (GuiControl.size bytes).
+export function windowControl(a: Assembler) {
+    a.lea("r11", { rip: "gui.records" });
+    a.sub("r10", "r11");
+    a.shr("r10", 7);
+    a.mov("r11", GuiControl.size);
+    a.imul("r10", "r11");
+    a.lea("r11", { rip: "gui.input.windows" });
+    a.add("r10", "r11");
+}
