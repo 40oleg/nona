@@ -1405,10 +1405,12 @@ native capture rules and returns a remover. Keyvals are GDK integers; modifiers
 use Shift=1, Control=4, Alt=8, Super=0x04000000, Hyper=0x08000000,
 Meta=0x10000000. Lock/button bits are ignored. The first matching rule consumes
 the key press before GTK target/default processing, queues `shortcut` to its
-callback and prevents that key from editing a control. Rules are restored on
-reopen. A removed rule's queued callback is ignored. This explicit native
-policy works even though its JS callback runs after dispatch. Input overflow
-can drop the queued callback after the key was consumed; see the
+callback and prevents that key from editing a control. An open dropdown popup
+uses the same window rules while it holds keyboard focus. GTK handles unmatched
+popup keys normally. Rules are restored on reopen. A removed rule's queued
+callback is ignored. The native capture rule applies before its JS callback
+runs. Input overflow can drop the queued callback after the key was consumed.
+See the
 [bounded event transport](gui.md#private-bridge-protocol-version-5).
 
 See [folder selection](gui.md#asynchronous-folder-selection) for asynchronous
