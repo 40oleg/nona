@@ -1625,12 +1625,19 @@ def write_snapshot(path, root, coordinates, *, pid, errors=None, trace=None, met
 
 def write_initial_snapshot(path, root, coordinates, *, pid, errors=None, trace=None):
     """Keep a vanished-object attempt and require a fresh complete startup tree."""
-    missing_object = "org.freedesktop.DBus.Error.UnknownMethod: Object does not exist at path"
+    unknown_method = "org.freedesktop.DBus.Error.UnknownMethod: "
     with budget(8):
         try:
             return write_snapshot(path, root, coordinates, pid=pid, errors=errors, trace=trace)
         except RuntimeError as error:
-            if missing_object not in str(error.__cause__):
+            _, _, detail = str(error.__cause__).partition(unknown_method)
+            # GDBus can report a removed child as a missing object or a
+            # missing Accessible interface while its object path is exported.
+            if not detail.startswith((
+                "Object does not exist at path ",
+                "No such interface “org.a11y.atspi.Accessible” on object at path ",
+                'No such interface "org.a11y.atspi.Accessible" on object at path ',
+            )):
                 raise
             path.replace(path.with_name(path.stem + "-before-retry" + path.suffix))
             return write_snapshot(path, root, coordinates, pid=pid, errors=errors, trace=trace)
