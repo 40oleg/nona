@@ -1,7 +1,5 @@
 // Private retained state: public snapshots cannot bypass validation/ownership.
 const elementState = new WeakMap();
-const textNative = __nonaGui;
-let textEncoder = null;
 // These bags are created here as ordinary own data properties. Publishing one
 // needs neither public descriptor objects nor the general proxy freeze walk.
 const freezeProperties =
@@ -320,59 +318,7 @@ export function textSpanBytes(p) {
     }
     return new Uint8Array(spans.buffer);
 }
-export function measureTextProperties(p, width) {
-    if (textEncoder === null) textEncoder = new TextEncoder();
-    const text = textEncoder.encode(p.text),
-        family = textEncoder.encode(p.fontFamily);
-    let font = p.font || "";
-    if (font && font[0] !== "/") {
-        const executable = process.execPath;
-        font = executable.slice(0, executable.lastIndexOf("/") + 1) + font;
-    }
-    const path = textEncoder.encode(font),
-        spans = textSpanBytes(p);
-    const spanAt =
-        (768 + text.length + 1 + family.length + 1 + path.length + 1 + 3) & ~3;
-    const packet = new Uint32Array((spanAt + spans.length) / 4);
-    if (packet.byteLength > 1048576)
-        throw new RangeError("GUI measurement exceeds 1 MiB");
-    packet[0] = 27;
-    packet[11] = packet.byteLength;
-    packet[160] = 6;
-    packet[161] = 768;
-    packet[190] = 769 + text.length;
-    packet[191] = font ? 770 + text.length + family.length : 0;
-    const raw = new Uint8Array(packet.buffer);
-    raw.set(text, 768);
-    raw.set(family, packet[190]);
-    if (font) raw.set(path, packet[191]);
-    raw.set(spans, spanAt);
-    new Float64Array(packet.buffer, 648, 14).set([
-        0,
-        0,
-        width === undefined ? -1 : width,
-        0,
-        p.fontSize,
-        p.lineHeight,
-        p.fontWeight,
-        0,
-        0,
-        0,
-        1,
-        textLayoutFlags(p),
-        spans.length ? spanAt : 0,
-        p.spans.length,
-    ]);
-    if (textNative(packet) < 0) throw new Error("GUI text measurement failed");
-    const out = new Float64Array(packet.buffer, 64, 10);
-    return {
-        logical: { x: out[0], y: out[1], width: out[2], height: out[3] },
-        ink: { x: out[4], y: out[5], width: out[6], height: out[7] },
-        baseline: out[8],
-        lineCount: out[9],
-    };
-}
-export function measureGuiText(text, options = {}) {
+export function measureGuiText(text, options, measure) {
     if (!options || typeof options !== "object" || Array.isArray(options))
         throw new TypeError("Expected GUI text options");
     for (const key of Object.keys(options))
@@ -400,7 +346,7 @@ export function measureGuiText(text, options = {}) {
         (p.wrap !== "none" || p.ellipsis !== "none" || p.textAlign !== "start")
     )
         throw new RangeError("GUI text layout requires a width");
-    return measureTextProperties(p, width);
+    return measure(p, width);
 }
 function drawing(value) {
     if (!Array.isArray(value) || value.length > 4096)

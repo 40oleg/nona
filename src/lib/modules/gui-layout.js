@@ -1,7 +1,6 @@
 import {
     state,
     scrollBars,
-    measureTextProperties,
     advancedTextLayout,
     selectionControlsLayout,
 } from "nona:internal/gui-elements";
@@ -9,6 +8,7 @@ import {
     serviceScene,
     sceneClip,
     sceneAssetBase,
+    measureTextProperties,
     writeSceneTextGeometry,
     copyScenePacket,
 } from "nona:internal/gui-scene";
