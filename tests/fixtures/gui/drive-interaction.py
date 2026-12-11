@@ -203,10 +203,21 @@ def drive(args):
                 point = [click_node.x+click_node.width/2,click_node.y+click_node.height/2]
                 after = events()[-1]["seq"]
                 pointer(point,"down")
-                wait(lambda: any(e["type"] == "pointerdown" and e["seq"] > after for e in events()),"capture before " + marker)
+                down = wait(lambda: next((e for e in events() if e["type"] == "pointerdown" and e["seq"] > after), None), "capture before " + marker)
+                # A remapped window can send a fresh hover when the pointer is
+                # still over the splitter. Move the held pointer beyond its
+                # vertical bounds first, and prove capture follows it there.
+                departure = [500, click_node.y + click_node.height + 32]
+                origin = next(e["origin"] for e in reversed(events()) if e["type"] == "surface")
+                logical = [departure[0]-origin["x"],departure[1]-origin["y"]]
+                pointer(departure)
+                wait(lambda: any(e["type"] == "pointermove" and e["seq"] > down["seq"] and
+                                 abs(e["x"]-logical[0]) <= 3 and abs(e["y"]-logical[1]) <= 3
+                                 for e in events()), "captured departure before " + marker)
                 key("ctrl",number); wait(lambda: seen(marker),marker)
                 wait(lambda: any(observed_surface(e,args.backend) and e["seq"] > seen(marker)["seq"] for e in events()), "mapped after " + marker)
-                pointer([500,210]); pointer([500,210],"up")
+                outside = [530, departure[1] + 20]
+                pointer(outside); pointer(outside,"up")
                 reset(seen(marker)["seq"], "cancellation fence")
                 receipts.append(cancelled(events(),after,marker))
                 drag()  # cancellation must allow a new physical acquisition
