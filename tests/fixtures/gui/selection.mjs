@@ -85,25 +85,27 @@ function observeOverflowGeometry() {
         const list = getList(viewport);
         const row = list && getRow(list, 255);
         if (!row || !mapped(row)) return;
+        // GTK bounds transforms stop at the popover's native surface.
+        // Compare both rectangles in the same popup-local coordinates.
         if (
-            !bounds(viewport, root, viewportBounds) ||
-            !bounds(row, root, rowBounds)
+            !bounds(viewport, popup, viewportBounds) ||
+            !bounds(row, popup, rowBounds)
         )
             return;
         if (
             lastOverflowGeometry &&
             sameBounds(
                 viewportBounds,
-                lastOverflowGeometry.viewport.window_bounds,
+                lastOverflowGeometry.viewport.popup_bounds,
             ) &&
-            sameBounds(rowBounds, lastOverflowGeometry.row.window_bounds)
+            sameBounds(rowBounds, lastOverflowGeometry.row.popup_bounds)
         )
             return;
         const label = getLabel(row);
         if (!label || compare(getText(label), "Ветка 255") !== 0) return;
         lastOverflowGeometry = {
-            viewport: { window_bounds: Array.from(viewportBounds) },
-            row: { window_bounds: Array.from(rowBounds) },
+            viewport: { popup_bounds: Array.from(viewportBounds) },
+            row: { popup_bounds: Array.from(rowBounds) },
         };
         log("overflow-geometry", lastOverflowGeometry);
     } finally {

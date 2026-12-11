@@ -71,7 +71,7 @@ class SelectionGeometry(unittest.TestCase):
 
 class OverflowVisibility(unittest.TestCase):
     def test_last_row_border_box_must_fit_inside_the_native_viewport(self):
-        viewport = dict(window_bounds=[20, 60, 280, 320])
+        viewport = dict(popup_bounds=[20, 60, 280, 320])
         for bounds, visible in [([20, 60, 280, 24], True),
                                 ([20, 356, 280, 24], True),
                                 ([20, 59, 280, 24], False),
@@ -80,15 +80,15 @@ class OverflowVisibility(unittest.TestCase):
                                 ([21, 356, 280, 24], False),
                                 ([20, 6180, 280, 24], False)]:
             with self.subTest(bounds=bounds):
-                self.assertEqual(popup_row_visible(viewport, dict(window_bounds=bounds)), visible)
+                self.assertEqual(popup_row_visible(viewport, dict(popup_bounds=bounds)), visible)
 
     def test_unbounded_or_unallocated_native_components_cannot_pass(self):
-        for scrollbar, row in [([300, 60, 14, 321], [20, 60, 280, 24]),
+        for viewport, row in [([300, 60, 14, 321], [20, 60, 280, 24]),
                                 ([300, 60, 0, 320], [20, 60, 280, 24]),
                                 ([300, 60, 14, 0], [20, 60, 280, 24]),
                                 ([300, 60, 14, 320], [20, 60, 280, 0])]:
-            with self.subTest(scrollbar=scrollbar, row=row), self.assertRaises(AssertionError):
-                popup_row_visible(dict(window_bounds=scrollbar), dict(window_bounds=row))
+            with self.subTest(viewport=viewport, row=row), self.assertRaises(AssertionError):
+                popup_row_visible(dict(popup_bounds=viewport), dict(popup_bounds=row))
 
     def test_pointer_drag_uses_logical_track_coordinates_and_releases_on_failure(self):
         for fail_motion in [False, True]:
