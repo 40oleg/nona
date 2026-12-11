@@ -26,7 +26,7 @@ class DisplayStartup(unittest.TestCase):
                 self.assertLessEqual(kwargs["timeout"], 8-self.now)
                 self.assertLessEqual(kwargs["timeout"], 5)
                 self.now += handshake_delay
-                if failed: raise subprocess.CalledProcessError(1, args)
+                if failed: raise subprocess.CalledProcessError(1, args, stderr=b"unable to open display :94")
                 return SimpleNamespace(stdout=b"genuine xdpyinfo reply")
             process = SimpleNamespace(poll=lambda: 1 if exited else None, returncode=1 if exited else None)
             with patch.object(desktop.time, "monotonic", lambda: self.now), \
@@ -36,6 +36,8 @@ class DisplayStartup(unittest.TestCase):
                                          display_number=number)
                 finally:
                     self.written = (destination / "display-ready.txt").exists()
+                    failure = destination / "display-ready-error.txt"
+                    self.failure = failure.read_text() if failure.exists() else ""
 
     def test_absent_server_does_not_enter_xlib_until_displayfd_then_checks_protocol(self):
         self.check()
@@ -53,6 +55,11 @@ class DisplayStartup(unittest.TestCase):
         for options in [dict(failed=True), dict(handshake_delay=8)]:
             with self.subTest(options=options), self.assertRaises(TimeoutError): self.check(**options)
             self.assertFalse(self.written)
+
+    def test_live_probe_failure_retains_the_protocol_error(self):
+        with self.assertRaises(TimeoutError): self.check(failed=True)
+        self.assertIn("exit 1", self.failure)
+        self.assertIn("unable to open display :94", self.failure)
 
     def test_owned_server_exit_before_readiness_is_reported(self):
         with self.assertRaisesRegex(AssertionError, "owned process exited"): self.check(exited=True)

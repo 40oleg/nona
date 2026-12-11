@@ -89,7 +89,12 @@ The native bridge owns a separate `GtkPasswordEntryBuffer` which is **never
 attached to a widget or accessible object**. It intercepts the editable
 delegate's insert/delete signals before GTK's default handler runs. Only masks
 enter the displayed buffer, including while accessibility text-change events
-are emitted. A nested mask write cannot reinsert masks into the private value.
+are emitted. GTK 4.14 also uses the editable layout for AT-SPI boundary
+queries. The bridge blocks the password delegate's IM preview handler so its
+layout and AT-SPI responses never include uncommitted IM text. Native IM
+composition, cancellation and commit still work. Password creation fails if
+the bridge cannot establish this protection. A nested mask write cannot
+reinsert masks into the private value.
 Native buffer limits bound paste without splitting UTF-8 characters. GTK's
 password buffer uses its secure-allocation implementation; this API makes no
 additional process-memory or paging guarantees.

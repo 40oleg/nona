@@ -163,6 +163,27 @@ class MultilineGeometry(unittest.TestCase):
         driver.redraw(ticks=2)
         self.assertEqual(seen, [17, 17, 18, 19])
 
+    def test_show_output_requires_a_fresh_completed_update_before_new_expected_text(self):
+        driver = Driver.__new__(Driver)
+        driver.expected = {"Output": "old output"}
+        driver.events = lambda: [{"seq": 21, "type": "show", "name": "Logs"}]
+        requests = []
+        driver.pointer = lambda name, role: requests.append((name, role))
+
+        def observe(kind, after, **detail):
+            requests.append((kind, after, detail))
+            self.assertEqual(driver.expected["Output"], "old output")
+            raise TimeoutError("no new show acknowledgement")
+
+        driver.event = observe
+        with self.assertRaises(TimeoutError):
+            driver.show_output("Logs", "new output")
+        self.assertEqual(driver.expected["Output"], "old output")
+        self.assertEqual(requests, [("Logs", "push button"), ("show", 21, {"name": "Logs", "seconds": 24})])
+        driver.event = lambda *args, **kwargs: {"seq": 23, "type": "show", "name": "Logs"}
+        driver.show_output("Logs", "new output")
+        self.assertEqual(driver.expected["Output"], "new output")
+
     def test_pointer_rechecks_geometry_after_transient_validation_timeout(self):
         driver = Driver.__new__(Driver)
         driver.app = SimpleNamespace(pid=101, poll=lambda: None)
