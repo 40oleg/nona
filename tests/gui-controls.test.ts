@@ -487,8 +487,8 @@ test(
     "GUI small controls managed boundaries have bounded compiled forced-GC work",
     { skip: !canRunGuiProbe },
     (t) => {
-        // Reuse the real small controls tree. No native driver, producer, assertion
-        // or acceptance clock is substituted in the independent hosted scenario.
+        // Count managed work on a fixed clock. Desktop acceptance separately
+        // exercises the live service cadence and real GTK input.
         const setup = readFileSync("tests/fixtures/gui/controls.mjs", "utf8")
             .replace(/^import .*;\r?\n/gm, "")
             .split('stage("listeners-start");')[0];
@@ -497,7 +497,7 @@ let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
 const stat=globalThis.guiControlStat;
 ${setup}
 for(let n;(n=loop.poll(0));)for(let i=0;i<n;i++)loop.run(i);
-function measure(name,fn){const before=stat(96),at=performance.now();fn();const elapsed=performance.now()-at,collections=stat(96)-before;console.log('controls-cost',name,collections,elapsed);}
+function measure(name,fn){const before=stat(96);fn();console.log('controls-cost',name,stat(96)-before);}
 measure('updates',()=>{for(let i=1;i<=4;i++)label.update({text:'Background '+i});});
 measure('services',()=>{for(let i=0;i<4;i++)loop.service();});
 measure('polls',()=>{for(let i=0;i<4;i++)loop.poll(0);});
@@ -513,11 +513,13 @@ measure('mixed',()=>{for(let i=0;i<4;i++){
 console.log('controls-deliveries',deliveries);
 console.log('controls-result',label.properties.text,Object.isFrozen(label.properties));
 window.dispose();`;
-        const result = runGuiProbe(guiControlProbe(source, true));
+        const result = runGuiProbe(
+            guiControlProbe(source, true, { fixedClock: true }),
+        );
         assert.equal(result.error, undefined, result.stdout);
         assert.equal(result.status, 0, result.stderr + result.stdout);
         const costs = [
-            ...result.stdout.matchAll(/^controls-cost (\S+) (\d+) (\S+)$/gm),
+            ...result.stdout.matchAll(/^controls-cost (\S+) (\d+)$/gm),
         ];
         t.diagnostic(costs.map((row) => row[0]).join("\n"));
         assert.deepEqual(
