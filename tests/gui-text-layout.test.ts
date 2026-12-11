@@ -415,16 +415,9 @@ const label=new Element('text',{...base,text:'Wi я é',width:'fill'});
 const root=new Element('column',{align:'stretch'},[label]);
 const w=new Window({width:64,height:64}).setRoot(root).open();
 const edge=globalThis.guiInkEdge, cap=globalThis.guiCapture;
-function hasColor(scale) {
- const left=edge(0),top=edge(1),right=edge(2),bottom=edge(3);
- for(let y=top;y<bottom;y++)for(let x=left;x<right;x++) {
-  const pixel=globalThis.guiPixel(y*64*scale+x);
-  const red=(pixel>>>16)&255,green=(pixel>>>8)&255,blue=pixel&255;
-  if(red!==green||green!==blue)return true;
- }
- return false;
-}
 function checkForegroundSpans() {
+ label.update({text:'Wi',color:'#000000ff',spans:[]});
+ cap(1);ok(edge(4)>0&&edge(5)===0,'monochrome foreground control');
  label.update({text:'Wi',spans:[{start:0,end:2,color:'#ff000080'}]});cap(1);
  ok(edge(4)>0&&edge(4)<=128,'span alpha');
  const stable=globalThis.guiFingerprint(),props=label.properties,bounds=JSON.stringify(label.bounds),packet=w._scenePacket;
@@ -444,7 +437,7 @@ function checkForegroundSpans() {
  for(const scale of [1,2]) {
   label.update({color:'#000000ff',spans:[]});
   cap(scale);const opaque=edge(4);
-  ok(hasColor(scale),'intrinsic-color emoji fixture at '+scale+'×');
+  ok(edge(5)===1,'intrinsic-color emoji fixture at '+scale+'×');
   label.update({color:'#00000080'});
   cap(scale);ok(opaque>128&&edge(4)>0&&edge(4)<=128,'partial base emoji opacity at '+scale+'×');
   label.update({color:'#00000000'});
