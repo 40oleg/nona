@@ -91,6 +91,19 @@ class CanonicalBudget(unittest.TestCase):
                     self.assertEqual(wait["deadline_monotonic_ms"]-wait["started_monotonic_ms"], self.expected_outer*1000)
                     self.assertEqual(self.cleaned, ["driver", "display"])
 
+    def test_multiline_budget_is_extended_only_for_verified_gc_stress(self):
+        (desktop.ROOT / "work").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=desktop.ROOT / "work") as directory:
+            root = Path(directory)
+            for gc, application, outer in [(False, 80, 180), (True, 300, 375)]:
+                with self.subTest(gc=gc):
+                    args = self.args(root, self.image(root, gc=gc), multiline=True)
+                    self.expected_outer = outer
+                    self.launch(args)
+                    metadata = json.loads(Path(args.output, "environment.json").read_text())
+                    self.assertEqual(metadata["deadlines_seconds"], dict(action=8, ready=60, application=application, outer=outer))
+                    self.assertEqual(lifecycle.FORCED_TOKEN in self.environments[0], gc)
+
     def test_service_diagnostic_owns_its_outer_cap_and_mode(self):
         (desktop.ROOT / "work").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=desktop.ROOT / "work") as directory:
