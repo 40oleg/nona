@@ -251,6 +251,70 @@ export function guiControlProbe(
             b.data(location.rip, new Uint8Array(16), ".data");
         replace("gtk_password_entry_new", (a) => a.lea("rax", password));
         replace("gtk_editable_get_delegate", (a) => a.lea("rax", delegate));
+        // Password creation now requires a GtkText key controller with a
+        // native IM context and one matching preedit handler.
+        const controllers = 0x7100,
+            keyController = 0x7200,
+            imContext = 0x7300,
+            keyType = 81,
+            imType = 82,
+            preeditSignal = 83;
+        replace("gtk_widget_observe_controllers", (a) => {
+            a.lea("rax", delegate);
+            a.cmp("rdi", "rax");
+            failIf(a, "ne");
+            a.mov("rax", controllers);
+        });
+        replace("g_list_model_get_item", (a) => {
+            a.cmp("rdi", controllers);
+            failIf(a, "ne");
+            a.cmp("rsi", 0);
+            failIf(a, "ne");
+            a.mov("rax", keyController);
+        });
+        replace("gtk_event_controller_key_get_type", (a) =>
+            a.mov("rax", keyType),
+        );
+        replace("g_type_check_instance_is_a", (a) => {
+            a.cmp("rdi", keyController);
+            failIf(a, "ne");
+            a.cmp("rsi", keyType);
+            failIf(a, "ne");
+            a.mov("rax", 1);
+        });
+        replace("gtk_event_controller_key_get_im_context", (a) => {
+            a.cmp("rdi", keyController);
+            failIf(a, "ne");
+            a.mov("rax", imContext);
+        });
+        replace("gtk_im_context_get_type", (a) => a.mov("rax", imType));
+        replace("g_signal_lookup", (a) => {
+            a.lea("rax", { rip: "gui.secret.preedit-changed" });
+            a.cmp("rdi", "rax");
+            failIf(a, "ne");
+            a.cmp("rsi", imType);
+            failIf(a, "ne");
+            a.mov("rax", preeditSignal);
+        });
+        const signalBlockFrame = 72;
+        replace(
+            "g_signal_handlers_block_matched",
+            (a) => {
+                a.cmp("rdi", imContext);
+                failIf(a, "ne");
+                a.cmp("rsi", 17); // G_SIGNAL_MATCH_ID | G_SIGNAL_MATCH_DATA
+                failIf(a, "ne");
+                a.cmp("rdx", preeditSignal);
+                failIf(a, "ne");
+                // The SysV ABI puts the seventh argument above the return address.
+                a.load("r10", slot(signalBlockFrame + 8));
+                a.lea("rax", delegate);
+                a.cmp("r10", "rax");
+                failIf(a, "ne");
+                a.mov("rax", 1);
+            },
+            signalBlockFrame,
+        );
         replace("gtk_text_view_new", (a) => a.lea("rax", textview));
         replace("gtk_scrolled_window_set_child", (a) => {
             a.lea("rax", textview);

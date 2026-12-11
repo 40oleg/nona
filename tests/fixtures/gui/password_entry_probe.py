@@ -150,14 +150,21 @@ class Observer:
 
         wait(lambda: all(response is not None for response in responses),
              observation="AT-SPI boundary replies")
-        for (method, _), (raw, error) in zip(queries, responses):
+        observed = {}
+        for (method, boundary), (raw, error) in zip(queries, responses):
             stage = str(ref[1]) + ":" + method
             if error is not None:
                 self.refused(stage, error)
+                continue
+            self.evidence.observe(PREFIX + "Text." + method, raw)
+            if protected:
+                self.evidence.text(stage, raw[0] if raw else None)
+            if len(raw) == 3 and isinstance(raw[0], str) and all(isinstance(pos, int) for pos in raw[1:]):
+                observed[method, boundary] = raw[0]
             else:
-                self.evidence.observe(PREFIX + "Text." + method, raw)
-                if protected:
-                    self.evidence.text(stage, raw[0] if raw else None)
+                self.evidence.check(stage + ":boundary-reply-shape", False)
+        self.evidence.check(str(ref[1]) + ":boundary-observed", bool(observed))
+        return observed
 
     def event(self, *args, path, sender, member):
         if sender != self.owner:
@@ -212,9 +219,10 @@ class Observer:
             for ref, node in found.items()]))
         return found
 
-    def text(self, tree, expected, selected=None):
+    def text(self, tree, expected, selected=None, *, composing=None):
         self.evidence.check("regular-text-interface-present", any(
             node["name"] == "regular" and PREFIX + "Text" in node["interfaces"] for node in tree.values()))
+        observed_protected_preedit = False
         for ref, node in tree.items():
             if PREFIX + "Text" not in node["interfaces"]:
                 continue
@@ -236,6 +244,17 @@ class Observer:
                 if node["name"] == "regular" and offset < len(expected):
                     self.evidence.control("regular-character", int(char) if char is not None else None, ord(expected[offset]))
                 self.boundaries(ref, offset, protected)
+            if protected and composing == "secret":
+                # GtkText's boundary layout can include preedit beyond the
+                # committed CharacterCount, even when that count is zero.
+                self.boundaries(ref, count, protected=True)
+                observed_protected_preedit = True
+            elif node["name"] == "regular" and composing == "regular":
+                responses = self.boundaries(ref, count, protected=False)
+                # ATSPI_TEXT_GRANULARITY_LINE reads GtkText's live layout. The
+                # simple IM hex sequence displays u416 before committing Ж.
+                self.evidence.control("regular-visible-preedit",
+                                      responses.get(("GetStringAtOffset", 3)), expected + "u416")
             number = self.query(ref, "Text", "GetNSelections")
             if node["name"] == "regular" and selected == "regular":
                 self.evidence.check("regular-selection-present", number == 1)
@@ -248,6 +267,8 @@ class Observer:
                 raw = self.query(ref, "Text", "GetText", int(start), int(end), text=protected)
                 if node["name"] == "regular" and selected == "regular":
                     self.evidence.control("regular-selected-text", raw, expected)
+        if composing == "secret":
+            self.evidence.check("protected-preedit-boundary-present", observed_protected_preedit)
 
     def close(self):
         try:
@@ -346,6 +367,28 @@ def set_clipboard(clipboard, value):
     clipboard.set(GObject.Value(GObject.TYPE_STRING, value))
 
 
+def seed_primary(primary):
+    set_clipboard(primary, "peer-marker")
+    owner = primary_owner()
+    if not primary.is_local() or not owner:
+        raise RuntimeError("could not establish observer's X11 PRIMARY ownership")
+    return owner
+
+
+def read_stable_primary(primary, evidence, stage, peer_owner, *, allow_unowned_primary=False):
+    def synced_owner():
+        owner = primary_owner()
+        # A zero XID is meaningful, so use a tuple to signal a completed poll.
+        return (owner,) if primary.is_local() == (owner == peer_owner) else None
+
+    owner, = wait(synced_owner, observation=stage + " X11 owner")
+    raw = read_clipboard(primary, evidence, stage, allow_unowned_primary=allow_unowned_primary)
+    evidence.observe(stage, raw)
+    evidence.check(stage + ":stable-x11-owner", synced_owner() == (owner,))
+    evidence.check(stage + ":marker-from-peer-owner", raw != "peer-marker" or owner == peer_owner)
+    return raw
+
+
 def middle_paste(app, wid, primary, evidence, expected, *, protected):
     stage = ("secret" if protected else "regular") + "-primary-middle-paste"
     before = app.ask(name="sink")
@@ -428,8 +471,17 @@ def compatibility(app, observer, root, wid, evidence):
                     member == "TextChanged" and str(args[0]) == kind and str(args[3]) == value
                     for path, member, args in observer.events[before:]))
 
-        def live(committed):
-            observer.text(observer.tree(root), "" if protected else committed)
+        def live(committed, *, composing=None):
+            observer.text(observer.tree(root), "" if protected else committed, composing=composing)
+
+        def seed_preedit_clipboards():
+            set_clipboard(clipboard, "peer-marker")
+            return seed_primary(primary)
+
+        def check_preedit_clipboards(stage, peer_owner):
+            evidence.control(stage + ":clipboard", read_clipboard(clipboard), "peer-marker")
+            raw = read_stable_primary(primary, evidence, stage + ":primary", peer_owner)
+            evidence.control(stage + ":primary", raw, "peer-marker")
 
         # Native paste, including Cyrillic, must reach only the application API.
         app.ask("set", name, value="")
@@ -459,14 +511,32 @@ def compatibility(app, observer, root, wid, evidence):
         wait(lambda: app.ask(name=name)["value"] == replaced)
         evidence.check(name + ":selection-replacement-input", app.ask(name=name)["lastInput"] == replaced)
         live(replaced)
+        if protected:
+            app.ask("set", name, value="")
+            peer_owner = seed_preedit_clipboards()
+            key("ctrl+shift+u", "4", "1", "6")
+            row = app.ask(name=name)
+            evidence.check("secret:empty-preedit-uncommitted", row["focused"] and row["value"] == "")
+            live("", composing=name)
+            check_preedit_clipboards("secret:empty-preedit", peer_owner)
+            key("Return")
+            wait(lambda: app.ask(name=name)["value"] == "Ж",
+                 observation="secret empty composition commit")
+            evidence.check("secret:empty-composition-commit", True)
+
         app.ask("set", name, value=value)
-        key("End", "ctrl+shift+u", "4", "1", "6")
+        key("End")
+        if protected:
+            peer_owner = seed_preedit_clipboards()
+        key("ctrl+shift+u", "4", "1", "6")
         # Exercise the production input API: preedit must not commit input.
         # The following Return must commit Ж, so ignored IM keys cannot pass.
         composing = app.ask(name=name)
         before_commit = composing["counters"]["changed"]
-        evidence.check(name + ":preedit-uncommitted", app.ask(name=name)["value"] == value)
-        live(value)
+        evidence.check(name + ":preedit-uncommitted", composing["focused"] and composing["value"] == value)
+        live(value, composing=name)
+        if protected:
+            check_preedit_clipboards("secret:preedit", peer_owner)
         key("Return")
         wait(lambda: app.ask(name=name)["value"] == value + "Ж")
         evidence.check(name + ":composition-event-application-api", app.ask(name=name)["lastInput"] == value + "Ж")
@@ -500,18 +570,17 @@ def compatibility(app, observer, root, wid, evidence):
         # Both peers start with a known unrelated value. Check PRIMARY directly
         # AND via middle-button paste into another native entry.
         app.ask("set", name, value=value)
-        set_clipboard(primary, "peer-marker")
+        peer_owner = seed_primary(primary)
         key("End", "ctrl+a")
-        app.ask(name=name)
+        evidence.check(name + "-primary-source-focused", app.ask(name=name)["focused"])
         if not protected:
-            # X11 delivers selection ownership to the separate GTK observer
-            # asynchronously. While it still owns PRIMARY a read returns its
-            # own marker, even though the native entry just selected the text.
-            wait(lambda: not primary.is_local(), observation="regular PRIMARY ownership")
-        raw = read_clipboard(primary, evidence, name + "-primary-selection",
-                             allow_unowned_primary=protected)
+            # Require the regular widget's native selection to take over from
+            # the observer before expecting plaintext from the regular control.
+            wait(lambda: primary_owner() != peer_owner and not primary.is_local(),
+                 observation="regular PRIMARY ownership")
+        raw = read_stable_primary(primary, evidence, name + "-primary-selection", peer_owner,
+                                  allow_unowned_primary=protected)
         if protected:
-            evidence.observe("secret-primary-selection", raw)
             evidence.check("secret-primary-selection", raw == "peer-marker" or masked(raw))
         else:
             evidence.control("regular-primary-selection", raw, value)
