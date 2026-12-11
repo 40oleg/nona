@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
+import { createHash } from "node:crypto";
 import {
     readFileSync,
     mkdirSync,
@@ -565,6 +566,22 @@ console.log('closed');
                 assert.ok(result.ok, JSON.stringify(result));
                 writeFileSync(binary, result.image);
                 chmodSync(binary, 0o755);
+                writeFileSync(
+                    join(directory, "compiler.json"),
+                    JSON.stringify({
+                        target: "linux-x64",
+                        gcStress: stress,
+                        images: {
+                            selection: {
+                                sha256: createHash("sha256")
+                                    .update(result.image)
+                                    .digest("hex"),
+                                build: "production",
+                                allocation_fault: null,
+                            },
+                        },
+                    }),
+                );
                 mkdirSync(evidence, { recursive: true });
                 writeFileSync(join(evidence, "fixture.mjs"), source);
                 writeFileSync(join(evidence, "image.bin"), result.image);
@@ -583,7 +600,7 @@ console.log('closed');
                         "--output",
                         evidence,
                     ],
-                    { encoding: "utf8", timeout: 180000 },
+                    { encoding: "utf8", timeout: stress ? 360000 : 180000 },
                 );
                 writeFileSync(
                     join(evidence, "driver.stdout.txt"),

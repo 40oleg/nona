@@ -439,7 +439,7 @@ def launch(args, *, driver_path=None):
                                     for p in [ROOT / "tests/fixtures/gui/desktop-layout.json",
                                               ROOT / "tests/fixtures/gui/layout.json", ROOT / "tests/fixtures/gui/pixels.json",
                                               ROOT / "site/samples/gui-assets/pixels.png", ROOT / "site/samples/gui-assets/Abel-Regular.ttf"]}
-    if selected["mode"] == "forced-canonical":
+    if selected["mode"] in ["forced-canonical", "forced-selection"]:
         metadata["compiler"] = json.loads(Path(args.binary).with_name("compiler.json").read_text())
     if getattr(args, "interaction", False):
         assert not (args.lifecycle_diagnostic or args.service_diagnostic or args.allocation_negatives or args.expect_allocation_failure), "interaction has independent acceptance receipts"
@@ -713,12 +713,13 @@ def drive(args):
                 # Forced collections during synchronous module/scene setup can
                 # take tens of seconds before the first ready trace exists.
                 observe(lambda: seen("ready"), "application ready", seconds=60)
+                lifecycle.require_ready_contract(events(), app.pid, selected)
                 if getattr(args, "selection", False):
                     from selection import exercise
                     exercise(destination, app, events, observe, accessible, key, click, inputs, trace,
-                             drag_scrollbar=drag_scrollbar, backend=args.backend, scale=args.scale)
+                             drag_scrollbar=drag_scrollbar, backend=args.backend, scale=args.scale,
+                             overflow_seconds=selected["deadlines_seconds"]["overflow"])
                     return
-                lifecycle.require_ready_contract(events(), app.pid, selected)
                 if timing:
                     # Hard cumulative driver cap, independent of a busy JS
                     # event loop's delivery of the real application watchdog.

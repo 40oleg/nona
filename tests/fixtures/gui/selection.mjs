@@ -301,9 +301,14 @@ const observations = setInterval(() => {
     inspectedSession = session;
 }, 150);
 // Wayland exercises the maximum-size list twice, with a bounded wait per fill.
+const forcedSelection = process.env.NONA_GUI_SELECTION_GC === "1";
+const watchdogMs = forcedSelection ? 300000 : 210000;
 const watchdog = setTimeout(() => {
     log("deadline");
     clearInterval(observations);
     window.dispose();
-}, 210000);
-log("ready");
+}, watchdogMs);
+log("ready", {
+    lifecycleMode: forcedSelection ? "forced-selection" : "selection",
+    lifecycleBudgetMs: watchdogMs,
+});
