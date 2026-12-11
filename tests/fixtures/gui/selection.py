@@ -25,9 +25,9 @@ def validate_geometry(surface, native, raw, frame, *, backend, scale, pid):
 
 
 def popup_row_visible(viewport, row):
-    """A row must fit in the bounded viewport, not merely have an AT-SPI node."""
-    left, top, width, height = viewport["window_bounds"]
-    x, y, row_width, row_height = row["window_bounds"]
+    """Require the row border box inside the viewport in popup-local coordinates."""
+    left, top, width, height = viewport["popup_bounds"]
+    x, y, row_width, row_height = row["popup_bounds"]
     assert width > 0 and 16 < height <= 320, "unbounded or unallocated popup viewport"
     assert row_width > 0 and row_height > 0, "unallocated popup row"
     return left <= x and x + row_width <= left + width and top <= y and y + row_height <= top + height
