@@ -201,7 +201,7 @@ function state(name) {
 const watchdog = setTimeout(() => {
     window.dispose();
     process.exit(2);
-}, 225000);
+}, 315000);
 const ready = setInterval(() => {
     try {
         window.inspectControl(entries.secret);

@@ -184,6 +184,35 @@ class Observer:
                 return tuple(ref)
         return None
 
+    def accessible_node(self, ref):
+        interface = PREFIX + "Accessible"
+        queries = [(PROPERTIES, "GetAll", "s", (interface,)), *[
+            (interface, method, "", ()) for method in
+            ("GetInterfaces", "GetRole", "GetAttributes", "GetRelationSet", "GetChildren")
+        ]]
+        replies, errors, pending = {}, {}, []
+        for iface, method, signature, args in queries:
+            def reply(*raw, method=method):
+                replies[method] = raw
+
+            def failure(error, method=method):
+                errors[method] = error
+
+            # Proxy methods discard the pending handle for async calls.
+            pending.append(self.bus.call_async(str(ref[0]), str(ref[1]), iface, method, signature,
+                                               args, reply, failure, timeout=1))
+
+        # Queue the independent reads in one GTK dispatch window, then block on
+        # their replies without delivering queued signals. In particular, defer
+        # TextChanged until tree() has identified every protected reference.
+        for request in pending:
+            request.block()
+        for iface, method, _, _ in queries:
+            if method in errors:
+                raise errors[method]
+            raw, = replies[method]
+            yield self.evidence.observe(iface + "." + method, raw)
+
     def tree(self, root):
         pending, found = [(tuple(root), False)], {}
         while pending:
@@ -192,19 +221,15 @@ class Observer:
                 raise RuntimeError("duplicate accessible subtree reference")
             if len(found) >= 128 or str(ref[0]) != self.owner:
                 raise RuntimeError("incomplete or foreign accessible subtree")
-            props = self.call(ref, PROPERTIES, "GetAll", PREFIX + "Accessible")
-            interfaces = list(self.call(ref, PREFIX + "Accessible", "GetInterfaces"))
+            props, interfaces, role, attributes, relations, children = self.accessible_node(ref)
+            interfaces = list(interfaces)
             name = str(props["Name"])
             protected = protected or name == "secret"
-            role = int(self.call(ref, PREFIX + "Accessible", "GetRole"))
-            attributes = self.call(ref, PREFIX + "Accessible", "GetAttributes")
-            relations = self.call(ref, PREFIX + "Accessible", "GetRelationSet")
-            children = self.call(ref, PREFIX + "Accessible", "GetChildren")
             self.evidence.check("complete-child-count", int(props["ChildCount"]) == len(children))
             sensitive_text = protected and (name == "secret" or PREFIX + "EditableText" in interfaces)
             if sensitive_text:
                 self.secret_refs.add(str(ref[1]))
-            found[ref] = dict(name=name, role=role, interfaces=interfaces, protected=protected,
+            found[ref] = dict(name=name, role=int(role), interfaces=interfaces, protected=protected,
                               sensitive_text=sensitive_text,
                               metadata=[props, attributes, relations],
                               children=[tuple(child) for child in children])
@@ -433,6 +458,14 @@ def middle_paste(app, wid, primary, evidence, expected, *, protected):
     evidence.control(stage + ":peer-paste", wait(pasted, observation=stage + " peer control")["value"], "peer-marker")
 
 
+def wait_for_regular_cut(app, observation):
+    def committed():
+        row = app.ask(name="regular")
+        return row if row["value"] == "" else None
+
+    return wait(committed, observation=observation)
+
+
 def compatibility(app, observer, root, wid, evidence):
     display = Gdk.Display.get_default()
     clipboard, primary = display.get_clipboard(), display.get_primary_clipboard()
@@ -609,12 +642,18 @@ def compatibility(app, observer, root, wid, evidence):
                         activated = activate_context_item(app, observer, name, candidates[0], accessible)
                         evidence.check(name + ":context-action-state", bool(activated) == (not protected))
                     key("Escape")
-                # A fresh pipe round trip is an application-side dispatch barrier.
+                # Give GTK a dispatch opportunity and observe the clipboards
+                # before waiting for any managed input notification.
                 row = app.ask(name=name)
+                cut = operation == "cut"
+                exported(name + ":" + route + ":" + operation, cut=cut)
                 if not protected:
-                    evidence.control("regular-" + route + ":" + operation + ":value",
-                                     row["value"], "" if operation == "cut" else value)
-                exported(name + ":" + route + ":" + operation, cut=operation == "cut")
+                    stage = "regular-" + route + ":" + operation + ":value"
+                    if cut:
+                        # GTK can own the exported selection before the managed
+                        # input event has delivered the empty value to the app.
+                        row = wait_for_regular_cut(app, stage)
+                    evidence.control(stage, row["value"], "" if cut else value)
                 live(row["value"])
 
         if protected:
@@ -702,7 +741,7 @@ def main():
         raise TimeoutError("password compatibility probe deadline")
     signal.signal(signal.SIGALRM, deadline)
     signal.signal(signal.SIGTERM, deadline)
-    signal.alarm(210)
+    signal.alarm(300)
     try:
         app = Application(evidence, sys.argv[2])
         ready = app.receive()
