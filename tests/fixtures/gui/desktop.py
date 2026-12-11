@@ -718,7 +718,8 @@ def drive(args):
                     from selection import exercise
                     exercise(destination, app, events, observe, accessible, key, click, inputs, trace,
                              drag_scrollbar=drag_scrollbar, backend=args.backend, scale=args.scale,
-                             overflow_seconds=selected["deadlines_seconds"]["overflow"])
+                             overflow_seconds=selected["deadlines_seconds"]["overflow"],
+                             overflow_snapshot_seconds=selected["deadlines_seconds"]["overflow_snapshot"])
                     return
                 if timing:
                     # Hard cumulative driver cap, independent of a busy JS

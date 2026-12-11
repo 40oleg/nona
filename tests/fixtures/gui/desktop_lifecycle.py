@@ -20,8 +20,10 @@ CANONICAL = dict(action=8, ready=60, application=180, outer=255)
 MULTILINE_CANONICAL = dict(action=8, ready=60, application=300, outer=375)
 SERVICE = dict(action=8, ready=60, application=240, outer=330)
 DIAGNOSTIC = dict(action=24, ready=60, application=240, outer=360)
-SELECTION = dict(action=8, ready=60, overflow=45, application=210, outer=180)
-FORCED_SELECTION = dict(action=8, ready=60, overflow=75, application=300, outer=360)
+SELECTION = dict(action=8, ready=60, overflow=45, overflow_snapshot=8, application=210, outer=180)
+# A complete 256-option popup publishes over 2,700 live AT-SPI replies.
+# The stress runner served 912 requests in the original eight seconds.
+FORCED_SELECTION = dict(action=8, ready=60, overflow=75, overflow_snapshot=40, application=300, outer=360)
 
 
 def forced_production(binary, *, image="desktop"):
