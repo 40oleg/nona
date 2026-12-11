@@ -1,5 +1,8 @@
 """Display-free checks of the password probe's fail-closed evidence handling."""
+import hashlib
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,6 +12,20 @@ import password_entry_probe as probe
 
 
 class Contract(unittest.TestCase):
+    def test_password_probe_uses_larger_budget_only_for_verified_stress(self):
+        with TemporaryDirectory() as directory:
+            binary = Path(directory) / "password-entry"
+            image = b"fixture"
+            binary.write_bytes(image)
+            compiler = binary.with_name("compiler.json")
+            for forced in (False, True):
+                compiler.write_text(json.dumps(dict(build="production", target="linux-x64",
+                                                    gcStress=forced, sha256=hashlib.sha256(image).hexdigest())))
+                self.assertEqual(probe.password_watchdog(binary), (420 if forced else 300, forced))
+            binary.write_bytes(b"replaced")
+            with self.assertRaisesRegex(RuntimeError, "verified"):
+                probe.password_watchdog(binary)
+
     def test_raw_text_and_character_exports_fail_before_redaction(self):
         evidence = Evidence()
         evidence.text("range", SECRET)
