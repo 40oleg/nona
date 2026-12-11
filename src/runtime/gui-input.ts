@@ -607,10 +607,11 @@ function inputCallbacks(b: RuntimeBuilder) {
             a.label(done);
         });
     }
-    b.fn("gui.input.shortcutCallback", 88, (a) => {
+    b.fn("gui.input.shortcutCallback", 104, (a) => {
         a.store(slot(48), "r8");
         a.store(slot(56), "rsi");
         a.store(slot(64), "rcx");
+        a.store(slot(88), "rdi");
         a.mov("rcx", "r8");
         a.call("gui.input.composing");
         const propagate = a.unique("propagate"),
@@ -670,6 +671,14 @@ function inputCallbacks(b: RuntimeBuilder) {
         a.sub("rax", 1);
         a.store(slot(80), "rax");
         a.jcc("ne", loop);
+        // Unmatched keys on a modal popover belong to GTK's popup navigation.
+        // Only the window controller can fall back to scene scrolling.
+        a.load("r10", slot(48));
+        windowControl(a);
+        a.load("rax", f(C.key));
+        a.load("r11", slot(88));
+        a.cmp("rax", "r11");
+        a.jcc("ne", propagate);
         a.load("rcx", slot(48));
         a.load("rdx", slot(56));
         a.load("r8", slot(64));
@@ -740,6 +749,29 @@ export function connect(
 }
 
 function inputControls(b: RuntimeBuilder) {
+    b.fn("gui.input.connectPopupShortcuts", 72, (a) => {
+        // A modal GtkPopover grabs key propagation before it reaches the window.
+        // Use the owner's existing rules, event queue and key-release handling.
+        a.store(slot(48), "rcx");
+        a.load("rax", { base: "rcx", disp: C.owner });
+        a.store(slot(56), "rax");
+        call(a, "gtk_event_controller_key_new", []);
+        a.store(slot(64), "rax");
+        a.load("r10", slot(48));
+        a.store(f(C.popupKey), "rax");
+        for (const [signal, callback, field] of [
+            ["key-pressed", "shortcut", C.popupKeyPressed],
+            ["key-released", "shortcutRelease", C.popupKeyReleased],
+        ] as const) {
+            connect(a, 64, signal, callback, 56);
+            a.load("r10", slot(48));
+            a.store(f(field), "rax");
+        }
+        call(a, "gtk_event_controller_set_propagation_phase", [slot(64), 1]);
+        a.load("r10", slot(48));
+        a.load("rcx", f(C.popover));
+        call(a, "gtk_widget_add_controller", ["rcx", slot(64)]);
+    });
     // RCX=window record, RDX=window slot. Fixed arrays outlive any synchronous
     // destruction callbacks; invalidation precedes disconnect and unparenting.
     b.fn("gui.input.initialize", 72, (a) => {

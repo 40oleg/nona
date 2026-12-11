@@ -180,22 +180,25 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
     popup_row("Бета")
     key("Escape")
     observe(lambda: not repository.getState().contains(pyatspi.STATE_EXPANDED), "Repository popup dismissed")
-    # Drain through physical input that does not move focus into the Branch list.
+    # Reopen through the physical click so the next key has a live popup
+    # target after the keyboard grab changes hands.
+    click("Repository", "combo box")
+    key("Home")
+    key("Down")
+    popup_identity = popup_row("Бета")
     checkpoint = shortcut("i", "popup-cancelled")
     assert checkpoint["repository"] == populated["repository"], "popup cancellation changed Repository selectedId"
     assert not [e for e in changes() if e["seq"] > before and e["name"] == "Repository"], \
         "popup cancellation emitted a Repository change"
     receipts.append(checkpoint)
-    click("Repository", "combo box")
-    key("Home")
-    key("Down")
-    popup_identity = popup_row("Бета")
     before = max(e["seq"] for e in events())
-    shortcut("r", "reorder")
+    reorder = shortcut("r", "reorder")
     assert popup_row("Бета renamed") == popup_identity, "open dropdown replaced a surviving row"
     snapshot("open-popup-reorder")
     key("Return")
-    changed("Repository", "б", before)
+    accepted = changed("Repository", "б", before)
+    assert [e for e in events() if before < e["seq"] < accepted["seq"] and
+            e["type"] == "state" and e["name"] == "reorder"] == [reorder], "duplicate popup shortcut dispatch"
     snapshot("popup-accepted")
     click("Repository", "combo box")
     key("Home")
