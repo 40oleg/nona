@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import desktop_lifecycle as lifecycle
 from service_trace import capture as service_capture
 from desktop_receipts import observed_surface, reopened_progress, validate, validate_control_allocations, validate_allocation_negative, live_scale_transition
-from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics, budget, check_deadline, remaining_ms
+from desktop_accessibility import desktop, write_initial_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics, budget, check_deadline, remaining_ms
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -699,8 +699,8 @@ def drive(args):
                     assert converted[name] == fixture["device"][str(args.scale)][name], "measured scale conversion"
                 (destination / "layout.json").write_text(json.dumps({"observed": first, "device": converted}, indent=2))
                 frame = accessible("Nona desktop acceptance", "frame")
-                write_snapshot(destination / "accessibility.json", frame, pyatspi.WINDOW_COORDS,
-                               pid=app.pid, errors=accessibility_errors, trace=trace)
+                write_initial_snapshot(destination / "accessibility.json", frame, pyatspi.WINDOW_COORDS,
+                                       pid=app.pid, errors=accessibility_errors, trace=trace)
                 native = observe(lambda: next((e for e in events() if e["type"] == "control-allocation"), None),
                                  "native control border and viewport queries")
                 (destination / "control-native.json").write_text(json.dumps(native, indent=2))
