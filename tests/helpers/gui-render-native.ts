@@ -358,8 +358,9 @@ export function guiRenderProgram(
         a.store({ base: "rcx" }, "rax");
         a.storesd({ base: "rcx", disp: 8 }, "xmm0");
     });
-    // Tight nontransparent device-pixel edges, independent of Pango's metrics.
-    // Four native scans avoid allocation/forced-GC work per captured pixel.
+    // Tight nontransparent device-pixel edges, maximum alpha and presence of
+    // a chromatic pixel, independent of Pango. Scan inside the native fixture
+    // so each query incurs a single managed call under forced GC.
     prependFunctionBuiltin(
         b,
         "gui.inkEdge",
@@ -372,7 +373,7 @@ export function guiRenderProgram(
         a.movsd("xmm0", { base: "r8", disp: 8 });
         a.cvttsd2si("rax", "xmm0");
         a.store(slot(40), "rax");
-        a.cmp("rax", 4);
+        a.cmp("rax", 5);
         failIf(a, "a");
         a.load("r10", memory(8));
         a.test("r10", "r10");
@@ -405,10 +406,13 @@ export function guiRenderProgram(
         a.store(slot(56), "rdx");
         a.load("rcx", slot(40));
         const alpha = a.unique("alpha"),
+            chromatic = a.unique("chromatic"),
             candidate = a.unique("candidate"),
             keep = a.unique("keep");
         a.cmp("rcx", 4);
         a.jcc("e", alpha);
+        a.cmp("rcx", 5);
+        a.jcc("e", chromatic);
         a.mov("rax", "r8");
         a.and("rcx", 1);
         a.test("rcx", "rcx");
@@ -431,6 +435,17 @@ export function guiRenderProgram(
         a.cmp("rax", "rdx");
         a.jcc("ae", keep);
         a.store(slot(64), "rax");
+        a.jmp(keep);
+        a.label(chromatic);
+        a.load("rax", { base: "r10" }, 32);
+        a.mov("rdx", "rax");
+        a.shr("rdx", 8);
+        a.xor("rax", "rdx");
+        // The low two bytes are B^G and G^R in a Cairo ARGB32 pixel.
+        a.and("rax", 0xffff);
+        a.jcc("e", skip);
+        a.mov("rax", 1);
+        a.jmp(done);
         a.label(keep);
         a.label(skip);
         a.add("r10", 4);

@@ -858,12 +858,32 @@ export function connectSelectionSignals(a: Assembler, control: number) {
             ]);
             load(a, control);
             a.store(f(C.closedSignal), "rax");
+            a.load("rcx", slot(control));
+            a.call("gui.input.connectPopupShortcuts");
         }
         a.label(skip);
     }
 }
 
 export function releaseSelectionControl(a: Assembler, control: number) {
+    load(a, control);
+    a.load("rax", f(C.kind));
+    a.cmp("rax", 16);
+    const noPopup = a.unique("noPopupShortcuts");
+    a.jcc("ne", noPopup);
+    // An in-flight GTK event can retain the controller past widget retirement.
+    // Disconnect its window callbacks before the owning slot can be reused.
+    for (const id of [C.popupKeyPressed, C.popupKeyReleased]) {
+        load(a, control);
+        a.load("rdx", f(id));
+        const skip = a.unique("skipPopupShortcutDisconnect");
+        a.test("rdx", "rdx");
+        a.jcc("e", skip);
+        a.load("rcx", f(C.popupKey));
+        call(a, "g_signal_handler_disconnect", ["rcx", "rdx"]);
+        a.label(skip);
+    }
+    a.label(noPopup);
     for (const [source, id] of [
         [C.selectionList, C.selectionSignal],
         [C.popover, C.closedSignal],

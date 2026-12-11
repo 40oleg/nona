@@ -17,8 +17,8 @@ export const GuiControl = {
     attached: 104,
     layout: 112,
     content: 120, // owned off-tree button candidate; zero outside transactions
-    // Per-kind storage. Password and textview records share these bytes.
-    // Guard reads and cleanup with kind before accessing either layout.
+    // Per-kind storage shared by password, textview and dropdown. Guard reads
+    // and cleanup with kind before accessing any of these layouts.
     secret: 192,
     delegate: 200,
     secretMirror: 208,
@@ -33,6 +33,9 @@ export const GuiControl = {
     preeditSignal: 232,
     bufferSignal: 240,
     viewport: 248,
+    popupKey: 192,
+    popupKeyPressed: 200,
+    popupKeyReleased: 208,
     selection: 256,
     pendingSelection: 264,
     selected: 272,
