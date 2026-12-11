@@ -175,7 +175,7 @@ jobs:
             - name: Check fail-closed evidence handling without a display
               run: /usr/bin/python3 -B -m unittest discover -s tests/fixtures/gui -p test_password_contract.py -v
             - name: Verify the protected GTK contract with synthetic values
-              timeout-minutes: 4
+              timeout-minutes: 6
               env:
                   RUNNER_ENVIRONMENT: ${{ runner.environment }}
                   GDK_BACKEND: x11
