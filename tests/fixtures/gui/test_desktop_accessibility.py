@@ -3345,7 +3345,8 @@ class WireDriver(unittest.TestCase):
                 self.assertEqual(access.reference(within[0]), self.ref("/list"))
                 events.append(dict(seq=5, type="change", name="Branch", selectedId="б", property="б"))
 
-        def observe(check, description):
+        def observe(check, description, seconds=8):
+            self.assertEqual(seconds, 8)
             result = check()
             self.assertTrue(result, description)
             return result
