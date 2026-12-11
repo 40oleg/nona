@@ -9,6 +9,7 @@ import { GuiControl as C, GuiEvent as E } from "./gui-input-records.js";
 const header = 16,
     stride = 64,
     payload = header + 256 * stride;
+const popupHeightLimit = 320;
 const f = (n: number) => ({ base: "r10" as const, disp: n });
 const signal = (name: string) => ({ rip: "gui.selection." + name });
 const load = (a: Assembler, local: number) => a.load("r10", slot(local));
@@ -19,7 +20,9 @@ export const guiSelectionCalls: [string, string, string][] = [
         ["gtk_menu_button_set_label", "pp"],
         ["gtk_menu_button_popdown", "p"],
         ["gtk_popover_new", ""],
+        ["gtk_popover_get_child", "p"],
         ["gtk_popover_set_child", "pp"],
+        ["gtk_widget_measure", "ppppppp"],
         ["gtk_scrolled_window_set_max_content_height", "pp"],
         ["gtk_scrolled_window_set_propagate_natural_height", "pp"],
         ["gtk_scrolled_window_set_propagate_natural_width", "pp"],
@@ -92,7 +95,10 @@ function creation(b: RuntimeBuilder) {
         // reachable through GTK's viewport adjustment and a visible scrollbar.
         // NEVER horizontally, AUTOMATIC vertically; dimensions are logical px.
         call(a, "gtk_scrolled_window_set_policy", [slot(80), 2, 1]);
-        call(a, "gtk_scrolled_window_set_max_content_height", [slot(80), 320]);
+        call(a, "gtk_scrolled_window_set_max_content_height", [
+            slot(80),
+            popupHeightLimit,
+        ]);
         call(a, "gtk_scrolled_window_set_propagate_natural_height", [
             slot(80),
             1,
@@ -799,6 +805,30 @@ function reconciliation(b: RuntimeBuilder) {
         a.call("gui.selection.applySelected");
         a.load("rcx", slot(48));
         a.call("gui.selection.caption");
+        // GTK adds a non-overlay scrollbar to its horizontal requisition
+        // only with GTK_POLICY_ALWAYS. Reserve that width when the committed
+        // rows need a scrollbar at the popup's height cap.
+        load(a, 48);
+        a.load("rax", f(C.kind));
+        const noPopup = a.unique("noPopup");
+        a.cmp("rax", 16);
+        a.jcc("ne", noPopup);
+        a.load("rcx", f(C.popover));
+        call(a, "gtk_popover_get_child", ["rcx"]);
+        a.test("rax", "rax");
+        a.jcc("e", noPopup);
+        a.store(slot(128), "rax");
+        a.lea("r11", slot(136));
+        call(a, "gtk_widget_measure", [slot(80), 1, -1, 0, "r11", 0, 0]);
+        a.load("rax", slot(136), 32);
+        a.mov("r8", 1); // AUTOMATIC
+        a.cmp("rax", popupHeightLimit);
+        const policyReady = a.unique("policyReady");
+        a.jcc("be", policyReady);
+        a.mov("r8", 0); // ALWAYS
+        a.label(policyReady);
+        call(a, "gtk_scrolled_window_set_policy", [slot(128), 2, "r8"]);
+        a.label(noPopup);
         a.load("rcx", slot(72));
         a.call("gui.selection.release");
         a.label(done);
