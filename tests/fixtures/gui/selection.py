@@ -214,6 +214,9 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
     shortcut("e", "empty")
     snapshot("open-popup-empty")
     key("Escape")
+    repository = control("Repository", "combo box")
+    observe(lambda: not repository.getState().contains(pyatspi.STATE_EXPANDED), "empty Repository popup dismissed")
+    click("Other", "text")
     shortcut("p", "populate")
     if backend == "wayland":
         # The compositor seat can address a popup outside the toplevel's bounds.

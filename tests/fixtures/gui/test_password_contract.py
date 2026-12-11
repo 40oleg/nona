@@ -187,6 +187,81 @@ class Contract(unittest.TestCase):
         self.assertIn("/secret:GetStringAtOffset:masked-or-empty", observer.evidence.failures)
         self.assertIn("/secret:GetTextAfterOffset:explicit-refusal", observer.evidence.failures)
 
+    def test_preedit_reads_committed_boundary_for_empty_secret_and_observes_regular_preview(self):
+        observer = self.observer()
+        ref = (observer.owner, "/entry")
+        boundary_offsets = []
+        expected = ""
+        visible_preview = True
+
+        def call(_, interface, method, *args, **handlers):
+            if method == "GetAll":
+                return {"CharacterCount": len(expected)}
+            if method == "GetText":
+                return expected
+            if method == "GetCharacterAtOffset":
+                return ord(expected[args[0]])
+            if method == "GetNSelections":
+                return 0
+            offset, boundary = args
+            boundary_offsets.append(offset)
+            if method == "GetStringAtOffset" and boundary == 3:
+                preview = expected + ("u416" if visible_preview else "")
+                handlers["reply_handler"](preview, 0, len(preview))
+            else:
+                handlers["reply_handler"]("", 0, 0)
+
+        observer.call = call
+        interfaces = [probe.PREFIX + "Text"]
+        with patch.object(probe, "dbus", SimpleNamespace(DBusException=RuntimeError, UInt32=int), create=True), \
+             patch.object(probe, "wait", lambda check, **_: check()):
+            observer.text({ref: dict(name="secret", protected=True, interfaces=interfaces)}, "", composing="secret")
+            self.assertEqual(boundary_offsets, [0] * 26)
+            self.assertIn("/entry:GetStringAtOffset:masked-or-empty", observer.evidence.failures)
+
+            expected = "control"
+            tree = {ref: dict(name="regular", protected=False, interfaces=interfaces)}
+            observer.evidence = Evidence()
+            observer.text(tree, expected, composing="regular")
+            self.assertFalse(observer.evidence.failures)
+            self.assertEqual(boundary_offsets[-26:], [len(expected)] * 26)
+
+            visible_preview = False
+            observer.text(tree, expected, composing="regular")
+            self.assertIn("regular-visible-preedit:positive-control", observer.evidence.failures)
+
+    def test_all_boundary_refusals_do_not_certify_an_observation(self):
+        observer = self.observer()
+
+        class Unsupported(Exception):
+            def get_dbus_name(self):
+                return "org.freedesktop.DBus.Error.NotSupported"
+
+        def call(*_args, **handlers):
+            handlers["error_handler"](Unsupported())
+
+        observer.call = call
+        with patch.object(probe, "dbus", SimpleNamespace(DBusException=Unsupported, UInt32=int), create=True), \
+             patch.object(probe, "wait", lambda check, **_: check()):
+            observer.boundaries((observer.owner, "/entry"), 0, True)
+        self.assertEqual(observer.evidence.failures, ["/entry:boundary-observed"])
+
+    def test_focused_primary_read_rejects_stale_marker_and_changing_x11_owner(self):
+        for owners, local, raw, failed in [
+                ([20, 20, 20], [True, False, False], "••", None),
+                ([20, 20, 20], [True, False, False], "peer-marker", "marker-from-peer-owner"),
+                ([20, 10], [False, True], "••", "stable-x11-owner"),
+        ]:
+            with self.subTest(failed=failed):
+                evidence = Evidence()
+                clipboard = SimpleNamespace(is_local=lambda: next(locality))
+                locality = iter(local)
+                with patch.object(probe, "primary_owner", side_effect=owners), \
+                     patch.object(probe, "read_clipboard", return_value=raw), \
+                     patch.object(probe, "wait", lambda poll, **_: poll() or poll()):
+                    probe.read_stable_primary(clipboard, evidence, "focused-primary", 10)
+                self.assertEqual(evidence.failures, [] if failed is None else ["focused-primary:" + failed])
+
     def test_empty_primary_paste_needs_stable_owner_and_same_sink_positive_control(self):
         for owners, positive_value, good in [
                 ([0, 0], "peer-marker", True),
