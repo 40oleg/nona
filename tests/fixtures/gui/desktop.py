@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import desktop_lifecycle as lifecycle
 from service_trace import capture as service_capture
 from desktop_receipts import observed_surface, reopened_progress, validate, validate_control_allocations, validate_allocation_negative, live_scale_transition
-from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics, budget, check_deadline, remaining_ms
+from desktop_accessibility import desktop, write_initial_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics, budget, check_deadline, remaining_ms
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -339,7 +339,7 @@ def x11_parent(pid, run):
     return wid
 
 
-def close_pending_parent(backend, original_wid, pid, events, observe, run, weston, inputs, action):
+def close_pending_parent(backend, original_wid, pid, events, observe, run, weston, inputs, action, *, reopen_seconds=8):
     def pending():
         before = events()
         opened = next(e for e in before if e["type"] == "chooser-open" and e["request"] == 3)
@@ -389,7 +389,7 @@ def close_pending_parent(backend, original_wid, pid, events, observe, run, westo
     assert closed["session"] == opened["session"] and closed["pid"] == pid, "closed another parent session"
     receipt["close_seq"] = closed["seq"]
     reopened = observe(lambda: next((e for e in events() if e["type"] == "reopen" and e["seq"] > closed["seq"]), None),
-                       "window reopen after chooser close")
+                       "window reopen after chooser close", seconds=reopen_seconds)
     assert reopened["session"] == closed["session"] + 1 and reopened["pid"] == pid, "parent did not enter a new session"
     surface = observe(lambda: next((e for e in events() if observed_surface(e, backend)
                       and e["seq"] > reopened["seq"] and e["pid"] == pid and e["session"] == reopened["session"]
@@ -416,12 +416,17 @@ def launch(args, *, driver_path=None):
     # path by changing cwd while keeping every artifact inside this checkout.
     selected = lifecycle.contract(args)
     if getattr(args, "interaction", False):
-        selected = dict(mode="scene-interaction", deadlines_seconds=dict(action=12,ready=90,application=180,outer=255))
+        force_scene = lifecycle.forced_production(args.binary, image="interaction")
+        scene_seconds = 360 if force_scene else 180
+        selected = dict(mode="scene-interaction", deadlines_seconds=dict(action=12, ready=90,
+                        application=scene_seconds, outer=scene_seconds+75))
     environment = dict(lifecycle.run_environment(args, os.environ), XDG_RUNTIME_DIR=str(runtime), GTK_A11Y="atspi",
                        GTK_IM_MODULE="gtk-im-context-simple", GSK_RENDERER="cairo",
                        LC_ALL="C.UTF-8", NONA_GUI_FOLDER=str(destination), NONA_GUI_ACCEPTANCE="1")
     for key in ["DISPLAY", "WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE"]:
         environment.pop(key, None)
+    if getattr(args, "interaction", False):
+        environment["NONA_GUI_SCENE_DEADLINE_MS"] = str(scene_seconds*1000)
     environment["GDK_BACKEND"] = args.backend
     metadata = {**selected, "requested_backend": args.backend, "requested_scale": args.scale, "requested_live_scale": args.live_scale,
                 "source": run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
@@ -732,8 +737,8 @@ def drive(args):
                     assert converted[name] == fixture["device"][str(args.scale)][name], "measured scale conversion"
                 (destination / "layout.json").write_text(json.dumps({"observed": first, "device": converted}, indent=2))
                 frame = accessible("Nona desktop acceptance", "frame")
-                write_snapshot(destination / "accessibility.json", frame, pyatspi.WINDOW_COORDS,
-                               pid=app.pid, errors=accessibility_errors, trace=trace)
+                write_initial_snapshot(destination / "accessibility.json", frame, pyatspi.WINDOW_COORDS,
+                                       pid=app.pid, errors=accessibility_errors, trace=trace)
                 native = observe(lambda: next((e for e in events() if e["type"] == "control-allocation"), None),
                                  "native control border and viewport queries")
                 (destination / "control-native.json").write_text(json.dumps(native, indent=2))
@@ -833,7 +838,10 @@ def drive(args):
                         action("Select" if request == 1 else "Cancel")
                     elif request == 3:
                         validate_input(accessible("Nona workspace", "dialog"))
-                        close_pending_parent(args.backend, original_wid, app.pid, events, observe, run, weston, inputs, action)
+                        # Reconstructing the full window can take longer under forced GC.
+                        reopen_seconds = 16 if selected["mode"] == "forced-canonical" else 8
+                        close_pending_parent(args.backend, original_wid, app.pid, events, observe,
+                                             run, weston, inputs, action, reopen_seconds=reopen_seconds)
                         screenshot("reopened")
                     # Request four disposes its parent with chooser/stdout/timer work pending.
                     observe(lambda: seen("chooser-result", request=request), "chooser result " + str(request))

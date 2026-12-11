@@ -248,9 +248,11 @@ button.on("activate", () => {
     emit("activate", { actions });
 });
 function reset() {
+    emit("reset-start");
     dragging = false;
-    splitter.update({ x: 220, width: 16 });
-    root.setChildren(children);
+    const { x, width } = splitter.properties;
+    if (x !== 220 || width !== 16) splitter.update({ x: 220, width: 16 });
+    if (!root.children.includes(splitter)) root.setChildren(children);
     emit("reset");
 }
 // Physical shortcuts cancel capture, then the driver moves outside and releases.
@@ -288,10 +290,11 @@ function stop() {
     emit("disposed", { actions });
 }
 finish.on("activate", stop);
+const deadlineMs = Number(process.env.NONA_GUI_SCENE_DEADLINE_MS || "180000");
 const deadline = setTimeout(() => {
     emit("timeout");
     stop();
-}, 180000);
+}, deadlineMs);
 let origin = null,
     inspectedSession = 0,
     inspectedScale = 0;
@@ -310,4 +313,4 @@ const sampling = setInterval(() => {
     emit("surface", { ...surface, origin });
 }, 100);
 window.setRoot(root).open();
-emit("ready");
+emit("ready", { deadlineMs });

@@ -320,20 +320,9 @@ class Driver:
         self.observe(lambda: any(e.get("ticks", 0) >= target for e in self.events()), "real sibling redraw")
 
     def initial_snapshot(self, frame):
-        path = self.destination / "accessibility.json"
-        missing_object = "org.freedesktop.DBus.Error.UnknownMethod: Object does not exist at path"
-        with a11y.budget(8):
-            try:
-                a11y.write_snapshot(path, frame, self.atspi.WINDOW_COORDS,
-                                    pid=self.app.pid, errors=self.errors, trace=self.trace)
-            except RuntimeError as error:
-                if missing_object not in str(error.__cause__):
-                    raise
-                # GTK can unexport a child while the sample is redrawing.
-                # Keep the failed attempt and require a new complete live tree.
-                path.replace(self.destination / "accessibility-before-retry.json")
-                a11y.write_snapshot(path, frame, self.atspi.WINDOW_COORDS,
-                                    pid=self.app.pid, errors=self.errors, trace=self.trace)
+        a11y.write_initial_snapshot(self.destination / "accessibility.json", frame,
+                                    self.atspi.WINDOW_COORDS, pid=self.app.pid,
+                                    errors=self.errors, trace=self.trace)
 
     def exercise(self):
         self.observe(lambda: any(e["type"] == "ready" for e in self.events()), "production sample ready", 60)
