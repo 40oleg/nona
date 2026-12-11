@@ -2234,6 +2234,29 @@ class WireDriver(unittest.TestCase):
         self.assertEqual(sum(path == "/box" and method == "GetRole" for path, _, method, _ in self.calls), 1)
         self.assertIsNotNone(frame.identity)
 
+    def test_large_complete_snapshot_honors_explicit_and_inherited_deadlines(self):
+        self.delay = 0
+        frame = self.lookup("Owned frame", "frame")
+        assert frame is not None
+        for offset in range(548):
+            path = "/row" + str(offset)
+            self.nodes[path] = [path, 105, "/box", []]
+            self.nodes["/box"][3].append(path)
+            self.exported.add(path)
+        # At 280 ms per batch, 552 nodes need more than the ordinary bound.
+        self.bus.latency = lambda path, method: 0.28
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tree.json"
+            with self.assertRaisesRegex(RuntimeError, "snapshot deadline exhausted"):
+                access.write_snapshot(path, frame, 1, pid=42)
+            self.assertFalse(json.loads(path.read_text())["complete"])
+            with access.budget(8), self.assertRaisesRegex(RuntimeError, "snapshot deadline exhausted"):
+                access.write_snapshot(path, frame, 1, pid=42, deadline_seconds=40)
+            result = access.write_snapshot(path, frame, 1, pid=42, deadline_seconds=40)
+            self.assertTrue(result["complete"])
+            self.assertEqual(len(result["tree"]), 552)
+            self.assertLess(result["elapsed_ms"], 40_000)
+
     def captured_tree(self, fixture="snapshot-tree.json"):
         """Full, unpruned production trees and their original WINDOW bounds."""
         tree = json.loads(Path(__file__).with_name(fixture).read_text(encoding="utf-8"))
@@ -3368,7 +3391,7 @@ class WireDriver(unittest.TestCase):
             selection.exercise(Path("."), SimpleNamespace(pid=42), lambda: events, observe,
                                lambda name, role=None, **options: self.lookup(name, role, **options),
                                key, click, [], None,
-                               drag_scrollbar=None, backend="x11", scale=1, overflow_seconds=45)
+                               drag_scrollbar=None, backend="x11", scale=1, overflow_seconds=45, overflow_snapshot_seconds=8)
 
     def test_wire_modal_scope_uses_the_current_owned_dialog_and_rejects_its_replacement(self):
         self.nodes["/root"][3].append("/dialog")

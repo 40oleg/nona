@@ -5,7 +5,7 @@ Snapshots retain live roles, references and Parent edges; separate option
 receipts record the observed selected and focused states.
 """
 import json
-from desktop_accessibility import reference, write_snapshot, validate_input, budget, component_receipt
+from desktop_accessibility import reference, write_snapshot, validate_input, component_receipt
 from desktop_receipts import observed_surface, validate_control_allocations
 
 
@@ -34,15 +34,14 @@ def popup_row_visible(viewport, row):
 
 
 def exercise(destination, app, events, observe, accessible, key, click, inputs, trace, *,
-             drag_scrollbar, backend, scale, overflow_seconds):
+             drag_scrollbar, backend, scale, overflow_seconds, overflow_snapshot_seconds):
     import pyatspi
     receipts, geometry_receipts = [], []
 
-    def snapshot(stage):
+    def snapshot(stage, *, seconds=8):
         frame = accessible("Nona desktop acceptance", "frame")
-        with budget(8):
-            result = write_snapshot(destination / ("selection-" + stage + ".json"), frame,
-                                    pyatspi.WINDOW_COORDS, pid=app.pid, trace=trace)
+        result = write_snapshot(destination / ("selection-" + stage + ".json"), frame,
+                                pyatspi.WINDOW_COORDS, pid=app.pid, trace=trace, deadline_seconds=seconds)
         return result["tree"][0]
 
     def control(name, role):
@@ -249,7 +248,7 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
     popup_row("Ветка 255")
     overflow_row("overflow-keyboard", True, before)
     assert not [e for e in changes() if e["seq"] > before["seq"]], "overflow navigation accepted a choice"
-    snapshot("overflow-keyboard")
+    snapshot("overflow-keyboard", seconds=overflow_snapshot_seconds)
     key("Return")
     changed("Repository", "overflow-255", before["seq"])
     if backend == "wayland":
@@ -263,7 +262,7 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         drag_scrollbar(scrollbar)
         overflow_row("overflow-pointer", True, before)
         assert not [e for e in changes() if e["seq"] > before["seq"]], "scrollbar drag accepted a choice"
-        snapshot("overflow-pointer")
+        snapshot("overflow-pointer", seconds=overflow_snapshot_seconds)
         click("Ветка 255", within=(popup(), "", "list box"))
         changed("Repository", "overflow-255", before["seq"])
     shortcut("p", "populate")

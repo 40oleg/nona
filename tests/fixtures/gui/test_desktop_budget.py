@@ -119,6 +119,7 @@ class CanonicalBudget(unittest.TestCase):
                 metadata = json.loads(Path(args.output, "environment.json").read_text())
                 self.assertEqual(metadata["mode"], "forced-selection" if forced else "selection")
                 self.assertEqual(metadata["deadlines_seconds"], dict(action=8, ready=60, overflow=75 if forced else 45,
+                                 overflow_snapshot=40 if forced else 8,
                                  application=300 if forced else 210, outer=self.expected_outer))
                 self.assertEqual(self.environments[0].get("NONA_GUI_SELECTION_GC"), "1" if forced else None)
                 self.assertNotIn(lifecycle.FORCED_TOKEN, self.environments[0])
