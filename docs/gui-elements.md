@@ -49,8 +49,8 @@ window.dispose();
 ## Trees and transactions
 
 `new Element(kind, properties = {}, children = [])` supports `row`, `column`,
-`stack`, `text`, `image`, `drawing`, `button`, `entry`, `toggle` and `textview`. Only the
-three containers accept children.
+`stack`, `text`, `image`, `drawing`, `button`, `entry`, `password`, `toggle` and
+`textview`. Only the three containers accept children.
 `id` is a process-unique monotonically increasing safe integer, never reused,
 and remains readable after disposal. `kind`, `properties`, `children`, `bounds`
 and `disposed` are readable. Properties, padding and copied drawing commands
@@ -681,10 +681,14 @@ const removeShortcut = window.addShortcut(115, 4, () =>
 );
 ```
 
-GTK `GtkButton`, `GtkEntry`, `GtkCheckButton` and `GtkTextView` own control painting, native
-editing, selection, clipboard, focus and IME preedit/commit. Nona does not
+GTK `GtkButton`, `GtkEntry`, `GtkPasswordEntry`, `GtkCheckButton` and
+`GtkTextView` own control painting, native editing, selection, clipboard, focus
+and IME preedit/commit. Nona does not
 reimplement text entry from raw key events. Entries hold at most 1024 Unicode
-characters. Default control extent is 120 by 36 logical pixels (entry width
+characters. Password controls use a separate private buffer and expose only
+masks to GTK's displayed editable; see the
+[password input and confidentiality contract](gui.md#native-password-entry-693).
+Default control extent is 120 by 36 logical pixels (entry/password width
 240), constrained by the available width; explicit sizing uses the retained
 layout. Native GTK minimums can exceed the content allocation and are clipped
 by the control viewport. Controls form an overlay above the Cairo scene, in
@@ -696,8 +700,9 @@ elements. Rounded ancestor clipping of native controls is rectangular for now.
 
 Control properties add `text`, `enabled` (default true), `accessibleName` and,
 for toggles, `checked` (default false). `role` may assert the kind's native role:
-`button`, `textbox`, `checkbox`, respectively; incompatible roles reject before
-native work. Accessible names default to `text`; use an explicit label for an
+`button`, `textbox`, `password`, `checkbox` for buttons, entries, passwords and
+toggles; incompatible roles reject before
+native work. Password accessible names default to empty. Other accessible names default to `text`; use an explicit label for an
 entry so its accessible name does not change with typed content. Names are
 published via GTK's accessible label property. GTK supplies the actual role,
 checked/disabled/focus state and text interfaces to the native accessibility

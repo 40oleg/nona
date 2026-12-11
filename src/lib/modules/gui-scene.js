@@ -535,7 +535,9 @@ export function reflowScenePacket(result, retained, previous, session) {
                       ? 11
                       : s.kind === "toggle"
                         ? 12
-                        : 13;
+                        : s.kind === "textview"
+                          ? 13
+                          : 14;
         if (
             !prior ||
             previous[word] !== op ||
@@ -545,8 +547,13 @@ export function reflowScenePacket(result, retained, previous, session) {
             return null;
         let textEncoding = null;
         for (let j = 0; j < 2; j++) {
-            const value = j ? p.accessibleName || p.text : p.text,
-                before = j ? prior.accessibleName || prior.text : prior.text;
+            const value = j
+                    ? p.accessibleName || (s.kind === "password" ? "" : p.text)
+                    : p.text,
+                before = j
+                    ? prior.accessibleName ||
+                      (s.kind === "password" ? "" : prior.text)
+                    : prior.text;
             if (value === before) continue;
             const field = word + (j ? 30 : 1);
             let offset = 0;

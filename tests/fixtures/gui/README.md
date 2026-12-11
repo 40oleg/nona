@@ -25,6 +25,24 @@ Every hosted row also records `capabilities.json`: on GTK 4.14, a real negative
 fails. It never sends the unhandled `GetOffsetAtPoint` request. This capability
 check does not skip any physical acceptance scenario.
 
+`password_entry_probe.py` is an independent hosted-only AT-SPI/XTest observer for
+the compiled [`password-entry.mjs`](password-entry.mjs) Nona application,
+[#693](https://github.com/40oleg/nona/issues/693). `build-password.mjs` uses the
+production compiler in both GC modes; no Python GTK subject substitutes for it.
+The `password-contract` job in `gui-desktop.yml` owns its private Xvfb/D-Bus
+session and uploads package versions and redacted confidentiality/input results.
+It uses only fixed synthetic values; no real credential input is accepted.
+Any exposure or incomplete input/lifecycle observation fails the job. A
+private native buffer keeps plaintext out of the widget's accessible editable;
+the observer checks masks before redaction and uses ordinary-entry positive
+controls. Test-only FFI getters read the live native protection flags. See the
+[contract and evidence limits](../../../docs/gui.md#native-password-entry-693).
+The small evidence-handler regressions can run without GTK or a display:
+
+```sh
+python3 -B -m unittest discover -s tests/fixtures/gui -p test_password_contract.py -v
+```
+
 The small controls driver uses its complete independently live 29-node snapshot
 to prove startup control presence and retain only reference/ancestry hints.
 Normal observations and input still perform fresh native validation; known
@@ -285,9 +303,10 @@ no acceptance authority. Its RPCs can perturb scheduling and consume application
 lifetime; canonical runs issue none of these additional text queries.
 `gui-input-trace.ts` adds native scalar snapshots to the existing private recorder:
 control widget/owner/id/epoch/generation/revision/muted state, owner generation/
-closing state, reserve result/count, FIFO head identity/code/revision/text pointer,
-and successful taken packet identity/code/revision/UTF-8 byte count. Empty takes
-never report stale packets. Managed accept/deliver entry/exit phases identify
+closing state, reserve result/count, FIFO head identity/code/revision,
+successful taken packet identity/code/revision and setter widget identity.
+It records no text bytes, text pointers, text lengths or printable key payloads.
+Empty takes never report stale packets. Managed accept/deliver entry/exit phases identify
 progress beyond the actual rejection guards; existing GUI/GLib/timer/child/
 background phases delimit intervening work, including forced-GC cost. No managed
 observer runs inside a native callback. Pointer values are diagnostic identities,
@@ -501,7 +520,8 @@ job-private copy of that list. It preserves the original bytes, entries, metadat
 and priorities (cloud archive 1, archive 2, security 3), then appends the independent
 mirror once at a strictly lower priority (4 for that list). An existing unrestricted
 fallback at a lower priority is retained without duplication. Only the private
-source copy points to the staged list; other mirrorlist URIs are left alone. Ubuntu
+source copy points to the staged list. It omits the runner's Microsoft Noble
+product feed from GUI package setup. Other mirrorlist URIs are left alone. Ubuntu
 [lists this mirror](https://packages.ubuntu.com/da/noble/all/python3-xlib/download);
 APT's [native mirror transport](https://manpages.ubuntu.com/manpages/noble/man1/apt-transport-mirror.1.html)
 fails over per file, with one retry and 15-second HTTP/HTTPS timeouts. APT still

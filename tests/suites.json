@@ -16,6 +16,8 @@
                 "gui-input-trace",
                 "gui-multiline-acceptance",
                 "gui-packet",
+                "gui-password",
+                "gui-password-native",
                 "gui-poll-bookkeeping",
                 "gui-service-cost",
                 "gui-service-trace",

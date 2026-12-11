@@ -149,6 +149,10 @@ The runnable [multiline/output example](site/samples/gui-multiline.linux.mjs)
 shows Ctrl+Enter submission, selectable logs/SQL/diffs/cells, batched append,
 head trimming, explicit follow-to-end and a Unicode clipboard button. See its
 [build command and hosted acceptance protocol](docs/gui.md#multiline-desktop-acceptance-692).
+
+Native `password` entries expose committed values through the application
+`text`/`input` API while GTK accessibility and clipboard queries see only masks
+or empty text ([password reference](docs/gui.md#native-password-entry-693)).
 `Window.inspectControl` reads actual GTK control borders and clipping viewports
 independently of retained layout.
 The baseline is Ubuntu 24.04 x64 with GTK 4.14; GUI libraries are opt-in.

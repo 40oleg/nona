@@ -91,9 +91,9 @@ class Driver:
     def observe(self, call, description, seconds=8):
         return a11y.wait(call, description=description, seconds=seconds, process=self.app, errors=self.errors)
 
-    def event(self, kind, after=0, **values):
+    def event(self, kind, after=0, *, seconds=8, **values):
         return self.observe(lambda: next((e for e in self.events() if e["seq"] > after and e["type"] == kind
-            and all(e.get(k) == v for k, v in values.items())), None), kind + " " + str(values)[:100])
+            and all(e.get(k) == v for k, v in values.items())), None), kind + " " + str(values)[:100], seconds=seconds)
 
     def node(self, name, role="text"):
         pid = self.peer.pid if name in [PEER_TITLE, "Clipboard peer"] else self.app.pid
@@ -316,16 +316,31 @@ class Driver:
         target = max(e.get("ticks", 0) for e in self.events()) + ticks
         self.observe(lambda: any(e.get("ticks", 0) >= target for e in self.events()), "real sibling redraw")
 
+    def initial_snapshot(self, frame):
+        path = self.destination / "accessibility.json"
+        missing_object = "org.freedesktop.DBus.Error.UnknownMethod: Object does not exist at path"
+        with a11y.budget(8):
+            try:
+                a11y.write_snapshot(path, frame, self.atspi.WINDOW_COORDS,
+                                    pid=self.app.pid, errors=self.errors, trace=self.trace)
+            except RuntimeError as error:
+                if missing_object not in str(error.__cause__):
+                    raise
+                # GTK can unexport a child while the sample is redrawing.
+                # Keep the failed attempt and require a new complete live tree.
+                path.replace(self.destination / "accessibility-before-retry.json")
+                a11y.write_snapshot(path, frame, self.atspi.WINDOW_COORDS,
+                                    pid=self.app.pid, errors=self.errors, trace=self.trace)
+
     def exercise(self):
         self.observe(lambda: any(e["type"] == "ready" for e in self.events()), "production sample ready", 60)
+        lifecycle.require_ready_contract(self.events(), self.app.pid, lifecycle.contract(self.args))
         surface = self.observe(lambda: next((e for e in self.events() if e["type"] == "surface" and observed_surface(e, self.args.backend)), None), "mapped presented production surface")
         assert surface["scaleFactor"] == self.args.scale
         assert surface["backend"] == ("GdkX11Display" if self.args.backend == "x11" else "GdkWaylandDisplay")
         self.pointer("Question")
         self.capture("initial")
-        frame = self.node(TITLE, "frame")
-        a11y.write_snapshot(self.destination / "accessibility.json", frame, self.atspi.WINDOW_COORDS,
-                            pid=self.app.pid, errors=self.errors, trace=self.trace)
+        self.initial_snapshot(self.node(TITLE, "frame"))
         with self.case("paste-8000") as receipt:
             text = payload()
             assert utf16_length(text) == 8000
@@ -450,6 +465,14 @@ class Driver:
                     external=self.cases["clipboard"]["external"], clipboard=URL,
                     submissions=[e for e in self.events() if e["type"] == "submit"])
 
+    def show_output(self, name, value):
+        after = self.events()[-1]["seq"]
+        self.pointer(name, "push button")
+        # Under forced GC a preview change can finish after an ordinary input
+        # deadline. Wait for that exact update before probing the new buffer.
+        self.event("show", after, seconds=24, name=name)
+        self.expected["Output"] = value
+
     def output_cases(self):
         values = {"Logs": logs(), "SQL": "id\tname\tvalue\n1\tПривет 🐈\tNULL\n2\t東京\t3.14159\n",
                   "Diff": "--- before.js\n+++ after.js\n@@ -1 +1 @@\n-old('Ж');\n+new('🐈');\n",
@@ -460,8 +483,7 @@ class Driver:
             self.key("x"); self.paste("must not insert\n🐈")
             self.state("Output")
         for name, value in values.items():
-            self.pointer(name, "push button"); self.event("show", name=name)
-            self.expected["Output"] = value
+            self.show_output(name, value)
             self.pointer("Output")
             with self.case("copy-" + name.lower(), "Output") as receipt:
                 self.key("ctrl", "a"); state = self.state("Output", selections=[[0, len(value)]])
@@ -470,7 +492,7 @@ class Driver:
                 selection = self.event("selection", after_seq, action="inspect")["selection"]
                 assert selection["text"] == value and selection["end"] == utf16_length(value)
                 receipt.update(selection=selection, external=self.copy_to_peer(value), native=state)
-        self.pointer("Logs", "push button"); self.expected["Output"] = logs()
+        self.show_output("Logs", values["Logs"])
         self.pointer("Output"); self.key("ctrl", "Home")
         for _ in range(40): self.key("Down")
         self.key("Home"); self.key("shift", "Down"); self.key("shift", "Down")
@@ -484,7 +506,8 @@ class Driver:
                 before = self.state("Output")
                 after_seq = self.events()[-1]["seq"]
                 self.key("ctrl", shortcut)
-                event = self.event("selection", after_seq, action={"b": "batch", "t": "trim", "f": "follow"}[shortcut])
+                event = self.event("selection", after_seq, seconds=24,
+                                   action={"b": "batch", "t": "trim", "f": "follow"}[shortcut])
                 trim = len(logs(0, 10)) if shortcut == "t" else 0
                 self.expected["Output"] = self.expected["Output"][trim:] + (logs(120, 4) if shortcut == "b" else logs(124, 4) if shortcut == "t" else "END 🐈\n")
                 state = self.state("Output", caret=max(0, before["caret"]-trim),
@@ -514,9 +537,12 @@ class Driver:
             self.state("Output", caret=0, selections=[])
         self.pointer("Question")
         with self.case("capacity") as receipt:
+            before = self.events()[-1]["seq"]
             self.pointer("Capacity", "push button")
-            receipt["boundary"] = self.event("capacity")
+            started = self.event("capacity-start", before)
+            receipt["boundary"] = self.event("capacity", started["seq"], seconds=45)
             assert receipt["boundary"]["rejected"] == 4 and receipt["boundary"]["unchanged"] is True
+            self.event("capacity-ready", receipt["boundary"]["seq"], seconds=45)
             self.expected["Question"] = self.expected["Output"] = "界" * 65535
             # Read the replacement's native caret before any pointer press can
             # reposition it. Capacity still owns keyboard focus on its button.
@@ -571,6 +597,7 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--module", default="work/gui-evidence/weston-input.so")
     args = parser.parse_args()
+    args.multiline = True
     args.lifecycle_diagnostic = args.service_diagnostic = args.live_scale = args.allocation_negatives = False
     args.expect_allocation_failure = args.canonical_output = None
     args.binary = str(Path(args.binary).resolve())

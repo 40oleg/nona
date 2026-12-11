@@ -19,6 +19,16 @@
   wrapping, scrolling and lossless Unicode input. Preserve
   single-line entry behavior and provide composition-aware Ctrl+Enter submission
   ([#692](https://github.com/40oleg/nona/issues/692), step 1).
+- Add native `Element("password")` with a private password buffer, mask-only GTK
+  editable text, protected accessibility, native paste/IM/focus/activation and
+  the documented application `text`/`input` API. The hosted Ubuntu 24.04 tests
+  exercise compiled Nona applications in both GC modes for confidentiality,
+  input, updates, clearing, disposal and ordinary-entry regression
+  ([#693](https://github.com/40oleg/nona/issues/693)).
+- Remove setter text bytes, entry text lengths and printable key payloads from
+  fixture-only native input/service diagnostics, retaining identity and queue
+  state for both ordinary and password controls
+  ([#693](https://github.com/40oleg/nona/issues/693)).
 
 ## v0.37.0 — 2026-12-03
 

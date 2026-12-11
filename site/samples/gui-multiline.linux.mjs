@@ -84,12 +84,19 @@ function inspect(action) {
     });
 }
 function show(name) {
-    output.update({ text: records[name] });
+    const text = records[name];
+    trace("show-start", { name });
+    // Keep the current selection and viewport when the requested preview is
+    // already showing. The full log is copied separately from the data model.
+    if (output.properties.text !== text) output.update({ text });
     trace("show", { name });
 }
 function batch() {
+    trace("batch-start");
     output.appendText(logLines(120, 2));
+    trace("batch-first-append");
     output.appendText(logLines(122, 2));
+    trace("batch-second-append");
     inspect("batch");
 }
 function trim() {
@@ -103,7 +110,9 @@ function follow() {
     inspect("follow");
 }
 function capacity() {
-    output.update({ text: "界".repeat(65535) });
+    trace("capacity-start");
+    const text = "界".repeat(65535);
+    output.update({ text });
     let rejected = 0;
     const before = output.properties;
     for (const action of [
@@ -123,7 +132,8 @@ function capacity() {
         unchanged: output.properties === before,
         length: output.properties.text.length,
     });
-    question.update({ text: "界".repeat(65535) });
+    question.update({ text });
+    trace("capacity-ready");
 }
 function submit() {
     submissions++;
@@ -195,15 +205,17 @@ const timer = setInterval(() => {
     });
     if (acceptance) trace("surface", window.inspectSurface());
 }, 500);
+const forced = process.env.NONA_GUI_CANONICAL_GC === "linux-x64-forced";
+const lifecycleBudgetMs = forced ? 300000 : 80000;
 const watchdog = acceptance
-    ? setTimeout(
-          () => {
-              trace("deadline");
-              clearInterval(timer);
-              window.dispose();
-              process.exitCode = 91;
-          },
-          process.env.NONA_GUI_CANONICAL_GC ? 180000 : 80000,
-      )
+    ? setTimeout(() => {
+          trace("deadline");
+          clearInterval(timer);
+          window.dispose();
+          process.exitCode = 91;
+      }, lifecycleBudgetMs)
     : undefined;
-trace("ready");
+trace("ready", {
+    lifecycleMode: forced ? "forced-canonical" : "ordinary",
+    lifecycleBudgetMs,
+});

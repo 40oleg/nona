@@ -284,7 +284,8 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         );
     }
     assert.ok(names.test("input diagnostic retains queued identity"));
-    assert.ok(names.test("input setter diagnostic reads only the first byte"));
+    assert.ok(names.test("input setter diagnostic records widget identity"));
+    assert.ok(names.test("input diagnostic records stay identical"));
     assert.ok(
         names.test(
             "GUI stdout retains the latest 28 logical lines independently of pipe segmentation",

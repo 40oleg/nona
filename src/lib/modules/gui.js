@@ -572,7 +572,9 @@ export class Window {
                           ? 1
                           : s.kind === "toggle"
                             ? 2
-                            : prepareTextviewControl();
+                            : s.kind === "password"
+                              ? 4
+                              : prepareTextviewControl();
                 if (
                     attached.size >= 128 ||
                     s.id > 2147483647 ||
@@ -640,7 +642,8 @@ export class Window {
                         10 + kind,
                         args,
                         p.text,
-                        p.accessibleName || p.text,
+                        p.accessibleName ||
+                            (s.kind === "password" ? "" : p.text),
                         "",
                     );
                 else
@@ -648,7 +651,9 @@ export class Window {
                         op: 10 + kind,
                         args,
                         text: p.text,
-                        family: p.accessibleName || p.text,
+                        family:
+                            p.accessibleName ||
+                            (s.kind === "password" ? "" : p.text),
                         font: "",
                     });
             }

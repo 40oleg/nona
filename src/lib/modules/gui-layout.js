@@ -35,13 +35,18 @@ function extent(s, axis, available) {
         s.kind === "button" ||
         s.kind === "entry" ||
         s.kind === "toggle" ||
-        s.kind === "textview"
+        s.kind === "textview" ||
+        s.kind === "password"
     )
         value =
             axis === 0
                 ? Math.min(
                       available,
-                      s.kind === "entry" || s.kind === "textview" ? 240 : 120,
+                      s.kind === "entry" ||
+                          s.kind === "textview" ||
+                          s.kind === "password"
+                          ? 240
+                          : 120,
                   )
                 : s.kind === "textview"
                   ? 120
@@ -107,7 +112,8 @@ function measureRule(s, children, axis, lines) {
         s.kind === "button" ||
         s.kind === "entry" ||
         s.kind === "toggle" ||
-        s.kind === "textview"
+        s.kind === "textview" ||
+        s.kind === "password"
     ) {
         if (axis === 1)
             return clamp(
@@ -116,7 +122,9 @@ function measureRule(s, children, axis, lines) {
                 max,
             );
         return controlMeasureRule(
-            s.kind === "entry" || s.kind === "textview" ? 240 : 120,
+            s.kind === "entry" || s.kind === "textview" || s.kind === "password"
+                ? 240
+                : 120,
             before + after,
             min,
             max,
@@ -488,7 +496,8 @@ function plannedScene(root, width, height, retained, previous) {
             kind === "button" ||
             kind === "entry" ||
             kind === "toggle" ||
-            kind === "textview"
+            kind === "textview" ||
+            kind === "password"
         ) {
             frame.control = s;
             frame.clip = clip;
@@ -914,7 +923,8 @@ export function scene(
             kind === "button" ||
             kind === "entry" ||
             kind === "toggle" ||
-            kind === "textview"
+            kind === "textview" ||
+            kind === "password"
         ) {
             frame.control = s;
             frame.clip = clip;

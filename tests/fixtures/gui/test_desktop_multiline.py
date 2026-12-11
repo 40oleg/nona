@@ -1,5 +1,7 @@
 """Display-free rejection tests for #692; these are not native acceptance."""
 import copy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -147,6 +149,39 @@ class MultilineReceipts(unittest.TestCase):
 
 
 class MultilineGeometry(unittest.TestCase):
+    def test_initial_snapshot_retries_only_a_disappearing_object(self):
+        missing = "org.freedesktop.DBus.Error.UnknownMethod: Object does not exist at path /child"
+        unsupported = "org.freedesktop.DBus.Error.UnknownMethod: No such interface on /child"
+        for failures, attempts in [([missing], 2), ([missing, missing], 2), ([unsupported], 1)]:
+            with self.subTest(failures=failures), TemporaryDirectory() as directory:
+                driver = Driver.__new__(Driver)
+                driver.destination = Path(directory)
+                driver.app = SimpleNamespace(pid=101)
+                driver.atspi = SimpleNamespace(WINDOW_COORDS=1)
+                driver.errors, driver.trace = [], None
+                frame = object()
+                results = iter(failures + [None])
+
+                def snapshot(path, root, coordinates, *, pid, errors, trace):
+                    self.assertIs(root, frame)
+                    self.assertEqual((coordinates, pid), (1, 101))
+                    failure = next(results)
+                    path.write_text(failure or "complete", encoding="utf-8")
+                    if failure:
+                        raise RuntimeError(failure) from RuntimeError(failure)
+
+                with patch("multiline_desktop.a11y.write_snapshot", side_effect=snapshot) as write:
+                    if failures == [missing]:
+                        driver.initial_snapshot(frame)
+                        self.assertEqual((driver.destination / "accessibility.json").read_text(encoding="utf-8"), "complete")
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, failures[-1]):
+                            driver.initial_snapshot(frame)
+                    self.assertEqual(write.call_count, attempts)
+                    previous = driver.destination / "accessibility-before-retry.json"
+                    self.assertEqual(previous.exists(), attempts == 2)
+                    if previous.exists(): self.assertEqual(previous.read_text(encoding="utf-8"), missing)
+
     def test_viewport_settling_includes_a_full_redraw_interval(self):
         driver = Driver.__new__(Driver)
         driver.errors = []
@@ -162,6 +197,27 @@ class MultilineGeometry(unittest.TestCase):
         driver.events = events
         driver.redraw(ticks=2)
         self.assertEqual(seen, [17, 17, 18, 19])
+
+    def test_show_output_requires_a_fresh_completed_update_before_new_expected_text(self):
+        driver = Driver.__new__(Driver)
+        driver.expected = {"Output": "old output"}
+        driver.events = lambda: [{"seq": 21, "type": "show", "name": "Logs"}]
+        requests = []
+        driver.pointer = lambda name, role: requests.append((name, role))
+
+        def observe(kind, after, **detail):
+            requests.append((kind, after, detail))
+            self.assertEqual(driver.expected["Output"], "old output")
+            raise TimeoutError("no new show acknowledgement")
+
+        driver.event = observe
+        with self.assertRaises(TimeoutError):
+            driver.show_output("Logs", "new output")
+        self.assertEqual(driver.expected["Output"], "old output")
+        self.assertEqual(requests, [("Logs", "push button"), ("show", 21, {"name": "Logs", "seconds": 24})])
+        driver.event = lambda *args, **kwargs: {"seq": 23, "type": "show", "name": "Logs"}
+        driver.show_output("Logs", "new output")
+        self.assertEqual(driver.expected["Output"], "new output")
 
     def test_pointer_rechecks_geometry_after_transient_validation_timeout(self):
         driver = Driver.__new__(Driver)

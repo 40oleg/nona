@@ -45,6 +45,110 @@ The compiler includes the GUI provider for explicit imports or literal
 alone excludes this provider so console programs do not acquire GTK dependencies.
 A computed lookup can use the GUI module after an explicit request links it.
 
+## Native password entry (#693)
+
+`new Element("password", properties)` creates a protected native
+`GtkPasswordEntry` with masked display, password input purpose and AT-SPI
+`PASSWORD_TEXT` semantics. It uses the same layout, focus, enabled state and
+deferred input/activation API as an ordinary entry:
+
+```js
+const password = new Element("password", {
+    accessibleName: "Database password",
+    text: "", // application-supplied initial value
+});
+password.on("input", (event) => {
+    usePassword(event.text); // committed application input
+});
+// password.properties.text reads the last application-delivered value.
+password.update({ text: "" }); // clear; no application input event
+password.dispose();
+```
+
+The documented application input boundary is `properties.text` and the `text`
+field of an `input` event. The application can initialize/update the value
+through `text`. Values are strings without NUL, limited to 1,024 Unicode
+characters, like an ordinary entry. Paste, Cyrillic, native input-method
+composition/commit/cancellation, selection, deletion, Tab/Shift+Tab focus and
+Enter activation use GTK. Selection positions and the visible mask count are
+in Unicode characters; the value and its length are not concealed from the
+application. Programmatic updates use the existing revision checks to reject
+older queued input. Disposal disconnects the native edit handlers, clears and
+releases the private buffer, and invalidates delivery to the disposed element.
+
+The native bridge owns a separate `GtkPasswordEntryBuffer` which is **never
+attached to a widget or accessible object**. It intercepts the editable
+delegate's insert/delete signals before GTK's default handler runs. Only masks
+enter the displayed buffer, including while accessibility text-change events
+are emitted. GTK 4.14 also uses the editable layout for AT-SPI boundary
+queries. The bridge blocks the password delegate's IM preview handler so its
+layout and AT-SPI responses never include uncommitted IM text. Native IM
+composition, cancellation and commit still work. Password creation fails if
+the bridge cannot establish this protection. A nested mask write cannot
+reinsert masks into the private value.
+Native buffer limits bound paste without splitting UTF-8 characters. GTK's
+password buffer uses its secure-allocation implementation; this API makes no
+additional process-memory or paging guarantees.
+
+This separation addresses the GTK 4.14 source findings recorded during #693:
+[AT-SPI text queries](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspitext.c)
+and [accessible clipboard commands](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspieditabletext.c)
+can read the widget's actual editable text. In this control that text contains
+only masks. Keyboard/context-menu copy and cut remain subject to GTK's native
+password restrictions; AT-SPI copy/cut and selection queries may export masks
+or empty text, and a cut may delete the selected value. They cannot export its
+plaintext. Pasting reads a clipboard value explicitly supplied by another
+application. The peek icon and native reveal action are disabled, visibility
+is reasserted if changed, and undo is disabled. Native input purpose and
+accessibility remain enabled. Ordinary entries keep their plaintext behavior.
+
+An omitted `accessibleName` stays empty for a password control; it never falls
+back to its value, including on incremental scene updates. Applications must
+not copy a value into an accessible name, ordinary label, drawing, log or
+diagnostic. Values are available to application code and may remain in
+application-owned strings, previously read snapshots and managed memory.
+This is not protection against application code, process memory inspection,
+a compromised display session, screen/input capture, or the originating
+clipboard owner. It does not promise secure erasure of managed strings.
+
+The hosted `password-contract` job in
+[GUI desktop acceptance](../.github/workflows/gui-desktop.yml) builds the
+[actual Nona application](../tests/fixtures/gui/password-entry.mjs) with both
+compiler GC modes. No Python GTK application stands in for the control.
+The private stdin/stdout pipe carries only application API requests/replies;
+the independent [AT-SPI/XTest observer](../tests/fixtures/gui/password_entry_probe.py)
+checks native paste, IM commit/cancellation, focus/activation, updates, clearing,
+disposal and ordinary-entry regression. Test-only FFI getters inspect the live
+native widget's visibility, peek, purpose and undo properties without adding a
+production test hook. The complete accessible subtree, text queries, single
+characters, selections, raw text-change signals, clipboard/cut routes, PRIMARY
+and middle-button paste are checked before redaction. Ordinary entries provide
+positive controls for readable text, text-change events and clipboard export.
+
+The job retains the production ELF hash, GC mode, tested revision and exact
+Ubuntu/GTK/GLib/AT-SPI package versions. It runs on an isolated Ubuntu 24.04 X11
+display at 1×; the existing desktop matrix covers the ordinary GUI's other
+backends/scales. Password-specific Wayland/scale receipts are not claimed.
+Missing observations, timeouts, errors and plaintext exposure fail the job;
+there is no expected-leak exception. New hosted receipts must pass before
+claiming native desktop acceptance for this control. Local Windows validation
+can compile the ELF and check the emitted native callback logic, but cannot
+certify the installed GTK package's behavior.
+
+Debug stdout/stderr is captured privately, checked against dummy values and
+redacted before artifact emission. The
+[display-free evidence regressions](../tests/fixtures/gui/test_password_contract.py)
+check that plaintext fragments, individual characters, codepoints and observer
+errors cannot be scrubbed into a passing result. The fixture-only native input
+diagnostic records identity, ownership, generations, revisions, event codes and
+queue state. It reads no setter text and records no entry text, lengths or
+printable keyvals, for either entry kind. The
+[diagnostic emitter regressions](../tests/gui-input-trace.test.ts) and
+[linked diagnostic regressions](../tests/gui-service-trace.test.ts) enforce
+that restricted schema. The [managed API tests](../tests/gui-password.test.ts)
+and [native callback tests](../tests/gui-password-native.test.ts) cover the
+label boundary, Unicode edits, limits, recursive masks, clearing and cleanup.
+
 ## Window API
 
 ```js
@@ -228,7 +332,7 @@ decoration extents; retained `Element.bounds` uses content coordinates. Device
 fixture conversion multiplies logical bounds by the measured integer scale.
 
 `window.inspectControl(element)` requires an open window and an attached native
-button, entry or toggle. It returns copied `id`, `epoch`, `border`, `viewport`
+button, entry, textview, password or toggle. It returns copied `id`, `epoch`, `border`, `viewport`
 and `contentOrigin` fields. Both rectangles have `{x, y, width, height}` in the
 real `GtkWindow`'s logical coordinate system. Native command 13 validates the
 window slot/session and element ID/epoch, requires mapped widgets in that root,
@@ -347,15 +451,20 @@ Integers and floats are little-endian, matching the supported x64 backend;
 the JS encoder bulk-copies numeric arguments into the aligned record area.
 UTF-8 NUL-terminated strings follow all records; zero offset means empty.
 Opcodes are save, restore, rounded clip, rounded fill, rounded stroke, text,
-PNG, line, circle (1..9), button, entry, checkbox (10..12), textview (13). Control scalar slots
-are ID, element generation, x/y/width/height, checked, enabled, state revision,
+PNG, line, circle (1..9), button, entry, checkbox (10..12), textview (13) and
+password (14). Control scalar slots are ID, element generation,
+x/y/width/height, checked, enabled, state revision,
 clip x/y/width/height. Scalar 13 contains textview flags (bit 0 editable, bit 1
 wrap); other controls write zero. Strings are text and accessible label; font is unused.
 The full writer, retained subtree writer and geometry reflow all serialize the
 same opcode/flags. Native validation checks textview flags and the 65,535-unit
-text limit before staging. Opcode 13 is a scene record, independent of bridge
-operation 13 (control inspection). This extends private version 4 within the
-same compiled image; packets are not a cross-version public interface.
+text limit before staging. The bridge uses a separate operation numbering for
+control inspection and event polling. These private records belong to the same
+compiled image.
+The native password setter borrows text only for its private buffer. The
+displayed GTK editable receives masks and the accessible label defaults to
+empty. Password and textview control records share per-kind storage, and their
+signal handlers and cleanup select that storage by record kind.
 Native validation bounds counts/offsets, requires
 terminated strings, finite scalar slots within 2^30 and a balanced save stack
 of at most 65 before allocating graphics resources. Native records hold only

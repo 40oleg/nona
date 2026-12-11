@@ -119,7 +119,10 @@ def run(args, **kwargs):
 
 
 def wait_display(readiness, environment, destination, process, *, display_number=None):
+    last_error = None
+
     def ready():
+        nonlocal last_error
         # Avoid starting Xlib's connection/fallback path before Xvfb listens.
         # This owned server's standard notification is followed by a live check.
         if display_number is not None and display_number.read_bytes() != b"94\n":
@@ -131,11 +134,21 @@ def wait_display(readiness, environment, destination, process, *, display_number
             check_deadline()
             (destination / "display-ready.txt").write_bytes(result.stdout)
             return True
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            return False
+        except subprocess.CalledProcessError as error:
+            last_error = f"{readiness[0]} exit {error.returncode}", error.stderr
+        except subprocess.TimeoutExpired as error:
+            last_error = f"{readiness[0]} timed out after {error.timeout:.2f}s", error.stderr
+        return False
     with budget(8) as until:
-        wait(ready, description=environment["GDK_BACKEND"] + " display readiness",
-             seconds=max(0, until-time.monotonic()), process=process)
+        try:
+            wait(ready, description=environment["GDK_BACKEND"] + " display readiness",
+                 seconds=max(0, until-time.monotonic()), process=process)
+        except TimeoutError:
+            if last_error:
+                summary, stderr = last_error
+                (destination / "display-ready-error.txt").write_bytes(
+                    summary.encode() + b"\n" + (stderr or b"")[-4096:])
+            raise
 
 
 @contextlib.contextmanager
