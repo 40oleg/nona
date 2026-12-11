@@ -10,9 +10,7 @@ import {
 } from "./array-buffer-layout.js";
 import type { Assembler } from "../backend/machine/context.js";
 
-// Private, bounded packet writers. Validation precedes borrowing fixed storage;
-// these leaves never allocate, call JS/native services, or retain an address.
-export function guiPacketKernels(b: RuntimeBuilder): void {
+export function guiTextSeparatorKernel(b: RuntimeBuilder): void {
     // Validated GUI text is at most 65,535 UTF-16 code units. Scan without
     // allocating or invoking the regular expression engine on paint edits.
     emitNativeFunction(b, "gui.hasPangoSeparators", "hasPangoSeparators", 1);
@@ -51,6 +49,12 @@ export function guiPacketKernels(b: RuntimeBuilder): void {
         a.mov("rax", 2);
         a.store({ base: "rcx" }, "rax");
     });
+}
+
+// Private, bounded packet writers. Validation precedes borrowing fixed storage;
+// these leaves never allocate, call JS/native services, or retain an address.
+export function guiPacketKernels(b: RuntimeBuilder): void {
+    guiTextSeparatorKernel(b);
     const number = (
         a: Assembler,
         index: number,

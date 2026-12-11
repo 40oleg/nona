@@ -1,12 +1,9 @@
-import {
-    state,
-    scrollBars,
-    measureTextProperties,
-} from "nona:internal/gui-elements";
+import { state, scrollBars } from "nona:internal/gui-elements";
 import {
     serviceScene,
     sceneClip,
     sceneAssetBase,
+    measureTextProperties,
     writeSceneTextGeometry,
     copyScenePacket,
 } from "nona:internal/gui-scene";
