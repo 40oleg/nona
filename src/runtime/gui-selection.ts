@@ -1,4 +1,5 @@
 import { RuntimeBuilder, slot } from "./abi.js";
+import type { connect as connectInputSignal } from "./gui-input.js";
 import type { Assembler } from "../backend/machine/context.js";
 import { renderCall as call } from "./gui-render-api.js";
 import { GuiControl as C, GuiEvent as E } from "./gui-input-records.js";
@@ -46,6 +47,35 @@ export const guiSelectionCalls: [string, string, string][] = [
     ["libgobject-2.0.so.0", "g_object_ref", "p"],
     ["libglib-2.0.so.0", "g_strcmp0", "pp"],
 ];
+
+export function emitPopupShortcuts(
+    b: RuntimeBuilder,
+    connect: typeof connectInputSignal,
+) {
+    b.fn("gui.input.connectPopupShortcuts", 72, (a) => {
+        // A modal GtkPopover grabs key propagation before it reaches the window.
+        // Use the owner's existing rules, event queue and key-release handling.
+        a.store(slot(48), "rcx");
+        a.load("rax", { base: "rcx", disp: C.owner });
+        a.store(slot(56), "rax");
+        call(a, "gtk_event_controller_key_new", []);
+        a.store(slot(64), "rax");
+        a.load("r10", slot(48));
+        a.store(f(C.popupKey), "rax");
+        for (const [signal, callback, field] of [
+            ["key-pressed", "shortcut", C.popupKeyPressed],
+            ["key-released", "shortcutRelease", C.popupKeyReleased],
+        ] as const) {
+            connect(a, 64, signal, callback, 56);
+            a.load("r10", slot(48));
+            a.store(f(field), "rax");
+        }
+        call(a, "gtk_event_controller_set_propagation_phase", [slot(64), 1]);
+        a.load("r10", slot(48));
+        a.load("rcx", f(C.popover));
+        call(a, "gtk_widget_add_controller", ["rcx", slot(64)]);
+    });
+}
 
 export function guiSelection(b: RuntimeBuilder) {
     for (const name of [
