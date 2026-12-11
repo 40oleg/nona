@@ -1629,6 +1629,19 @@ def write_snapshot(path, root, coordinates, *, pid, errors=None, trace=None, met
     return observation
 
 
+def write_initial_snapshot(path, root, coordinates, *, pid, errors=None, trace=None):
+    """Keep a vanished-object attempt and require a fresh complete startup tree."""
+    missing_object = "org.freedesktop.DBus.Error.UnknownMethod: Object does not exist at path"
+    with budget(8):
+        try:
+            return write_snapshot(path, root, coordinates, pid=pid, errors=errors, trace=trace)
+        except RuntimeError as error:
+            if missing_object not in str(error.__cause__):
+                raise
+            path.replace(path.with_name(path.stem + "-before-retry" + path.suffix))
+            return write_snapshot(path, root, coordinates, pid=pid, errors=errors, trace=trace)
+
+
 def validate_input(*nodes):
     """Recheck retained coordinate subjects immediately before physical input."""
     with budget(8):

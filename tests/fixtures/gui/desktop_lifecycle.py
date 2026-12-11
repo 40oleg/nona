@@ -21,15 +21,15 @@ SERVICE = dict(action=8, ready=60, application=240, outer=330)
 DIAGNOSTIC = dict(action=24, ready=60, application=240, outer=360)
 
 
-def forced_production(binary):
+def forced_production(binary, *, image="desktop"):
     # Bind the flags to the actual canonical desktop bytes, never its directory
     # name, a matrix/environment hint, or a neighbouring instrumented image.
     try:
         binary = Path(binary)
         compiler = json.loads(binary.with_name("compiler.json").read_text())
-        return (binary.name == "desktop" and compiler["target"] == "linux-x64"
+        return (binary.name == image and compiler["target"] == "linux-x64"
                 and compiler["gcStress"] is True
-                and production_image(compiler["images"]["desktop"], sha256(binary)))
+                and production_image(compiler["images"][image], sha256(binary)))
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
