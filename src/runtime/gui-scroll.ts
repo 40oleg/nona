@@ -146,8 +146,8 @@ export function guiScrolling(
             a.addsd("xmm0", slot(80 + axis * 8));
             a.storesd(slot(64 + axis * 8), "xmm0");
         }
-        // Leave wheel input over a native textview's inner GtkScrolledWindow
-        // to GTK, even when a retained scroll container is also attached.
+        // All native controls have a clipping scroller. Only the inner
+        // scroller with a GtkTextView child owns native wheel input.
         a.load("r10", slot(48));
         call(a, "gtk_widget_pick", [
             { base: "r10" },
@@ -161,6 +161,14 @@ export function guiScrolling(
         a.store(slot(120), "rax");
         call(a, "gtk_scrolled_window_get_type", []);
         call(a, "gtk_widget_get_ancestor", [slot(120), "rax"]);
+        a.test("rax", "rax");
+        a.jcc("e", canvas);
+        call(a, "gtk_scrolled_window_get_child", ["rax"]);
+        a.test("rax", "rax");
+        a.jcc("e", canvas);
+        a.store(slot(120), "rax");
+        call(a, "gtk_text_view_get_type", []);
+        call(a, "g_type_check_instance_is_a", [slot(120), "rax"]);
         a.test("rax", "rax");
         a.jcc("ne", no);
         a.label(canvas);

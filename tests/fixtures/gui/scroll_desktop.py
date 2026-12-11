@@ -71,10 +71,23 @@ def drive(args):
                 else: run(["xdotool", "key", name])
                 inputs.append({"key": name})
 
-            def action(name):
-                node = observe(lambda: find(root, name, "push button", pid=app.pid), name)
-                b = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+            def move_to_button(name):
+                def button_bounds():
+                    node = find(root, name, "push button", pid=app.pid)
+                    if not node: return None
+                    b = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+                    if b.width <= 0 or b.height <= 0: return None
+                    if name == "Append native text":
+                        table, canvas = ready["table"], ready["canvas"]
+                        top = canvas["y"] + table["y"]
+                        if not top <= b.y + b.height / 2 < top + table["height"]:
+                            return None
+                    return b
+                b = observe(button_bounds, name + " visible bounds")
                 move(b.x + b.width / 2, b.y + b.height / 2)
+
+            def action(name):
+                move_to_button(name)
                 button(True); button(False)
 
             def canvas_point(name, x, y):
@@ -93,11 +106,19 @@ def drive(args):
                 observe(lambda: any(e["type"] == "reset" for e in events()[previous:]), "reset acknowledgement")
 
             with budget(60):
+                move_to_button("Append native text")
+                if args.backend == "wayland": weston("axis 0 12 0")
+                else: run(["xdotool", "click", "5"])
+                inputs.append({"wheel": "vertical over native button"})
+                observe(lambda: current("table")["scrollY"] > 0, "wheel over native button")
+                reset()
+                action("Append native text")
+                observe(lambda: any(e["type"] == "native-appended" for e in events()), "native append acknowledgement")
                 canvas_point("table", 40, 40)
                 if args.backend == "wayland": weston("axis 0 12 0")
                 else: run(["xdotool", "click", "5"])
                 inputs.append({"wheel": "vertical"})
-                observe(lambda: current("table")["scrollY"] > 0, "vertical wheel")
+                observe(lambda: current("table")["scrollY"] > 0, "vertical wheel after native append")
                 # Weston 13 sends axis_discrete. GTK 4.14 maps a negative
                 # horizontal detent to GDK_SCROLL_RIGHT for this protocol.
                 if args.backend == "wayland": weston("axis 1 -12 0")

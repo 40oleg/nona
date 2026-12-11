@@ -18,8 +18,9 @@ system folder selection require Ubuntu 24.04 x64/GTK 4.14. Multiline textviews s
 using GDK-owned storage up to 1,048,576 UTF-16 units (3,145,728 UTF-8 payload
 bytes), independently of textview/scene limits. Invalid Unicode, NUL, type or
 capacity is rejected atomically. External paste requires a servicing window and
-event loop; the provider can outlive its writer window. Complete desktop acceptance
-receipts remain pending; unrelated ELF programs keep their dependency baseline.
+event loop; the provider can outlive its writer window. The
+[hosted desktop checks](../.github/workflows/gui-desktop.yml) exercise X11 and
+Wayland. Unrelated ELF programs keep their dependency baseline.
 Password values use the documented application `text`/`input` API; GTK stores
 only masks in its accessible editable buffer. See the
 [password behavior and confidentiality boundary](gui.md#native-password-entry-693).

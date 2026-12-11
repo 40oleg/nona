@@ -813,9 +813,8 @@ export class Window {
         s.propsFrozen = false;
         s.revision = revision;
         invalidateLayout(s);
-        // Retired packets contain the older text/revision. A later sibling paint
-        // must rebuild its candidate rather than replaying those stale controls.
-        this._scene = null;
+        // The displayed geometry still owns input. Its packet contains the old
+        // text/revision, so a later render must rebuild from current controls.
         this._scenePacket = null;
         this._spareScene = null;
         this._sceneProps = null;
@@ -857,6 +856,7 @@ export class Window {
         if (!this._session) return;
         // Empty windows need no drawing widget until their first root.
         if (!this._root && !this._hasScene) return;
+        geometryOnly = geometryOnly && this._scenePacket !== null;
         serviceScene();
         let result =
             !fresh &&
@@ -879,7 +879,7 @@ export class Window {
                 fresh
                     ? null
                     : createSceneWriter(
-                          this._scene,
+                          this._scenePacket ? this._scene : null,
                           this._scenePacket,
                           this._sceneWidth,
                           this._sceneHeight,
@@ -1082,7 +1082,7 @@ export class Window {
         // It contains only previously committed work, never hidden pre-rendering.
         // Rotate the override map on full success: retained edits may mutate
         // only the new current map, never a source archived for future reuse.
-        if (!geometryOnly && this._scene)
+        if (!geometryOnly && this._scenePacket)
             this._spareScene = {
                 retained: this._scene,
                 previous: this._scenePacket,
@@ -1118,7 +1118,7 @@ export class Window {
         }
         const props = state(element).props,
             candidate =
-                this._scene &&
+                this._scenePacket &&
                 textScenePacket(this._scene, this._scenePacket, element, props);
         if (!candidate) {
             invalidateLayout(state(element));
@@ -1159,7 +1159,7 @@ export class Window {
         if (!this._session) return;
         const props = state(element).props,
             candidate =
-                this._scene &&
+                this._scenePacket &&
                 this._sceneWidth === this._width &&
                 this._sceneHeight === this._height &&
                 this._sceneScaleFactor === this._scaleFactor &&

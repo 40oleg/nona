@@ -67,9 +67,11 @@ offsets until their next successful layout. Negative/non-finite offsets reject.
 `element.viewport` is null before layout and otherwise returns a copy of the
 last committed geometry: `scrollX`, `scrollY`, `viewportWidth`, `viewportHeight`,
 `contentWidth`, `contentHeight`, `maxScrollX`, `maxScrollY`, and the visible
-content rectangle `x`, `y`, `width`, `height`. That rectangle also accounts for
-ancestor/window clipping; its coordinates are relative to the padded content
-origin before scroll subtraction. Detached elements retain their last snapshot.
+rectangle `x`, `y`, `width`, `height`. The visible rectangle follows the
+container's border clip and ancestor/window clipping, including any visible
+padding. Its coordinates are relative to the padded content origin before
+scroll subtraction, so `x` and `y` can be negative. Detached elements retain
+their last snapshot.
 Removing `scroll` clears it on the next successful layout.
 
 `element.on("viewportchange", listener)` observes committed offset, extent or
