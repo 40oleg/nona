@@ -151,7 +151,7 @@ jobs:
     password-contract:
         needs: metadata
         runs-on: ubuntu-24.04
-        timeout-minutes: 25
+        timeout-minutes: ${{ matrix.gc == 'on' && 32 || 25 }}
         strategy:
             fail-fast: false
             max-parallel: 1
@@ -175,7 +175,7 @@ jobs:
             - name: Check fail-closed evidence handling without a display
               run: /usr/bin/python3 -B -m unittest discover -s tests/fixtures/gui -p test_password_contract.py -v
             - name: Verify the protected GTK contract with synthetic values
-              timeout-minutes: 6
+              timeout-minutes: ${{ matrix.gc == 'on' && 8 || 6 }}
               env:
                   RUNNER_ENVIRONMENT: ${{ runner.environment }}
                   GDK_BACKEND: x11

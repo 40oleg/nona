@@ -44,6 +44,19 @@ export function sceneClip(clip, x, y, width, height) {
         height: Math.max(0, Math.min(clip.y + clip.height, y + height) - top),
     };
 }
+export function clipScrollViewport(frame, padding, clip, viewport) {
+    viewport.x =
+        viewport.scrollX +
+        Math.min(frame.width, Math.max(0, clip.x - frame.x)) -
+        padding[3];
+    viewport.y =
+        viewport.scrollY +
+        Math.min(frame.height, Math.max(0, clip.y - frame.y)) -
+        padding[0];
+    viewport.width = clip.width;
+    viewport.height = clip.height;
+    return viewport;
+}
 // Accessibility is a submission-only trailer. Retained draw packets keep their
 // original offsets and command counts, including all optimized reuse paths.
 // The trailer belongs to an immutable draw packet. Text-only candidates reuse
@@ -1032,25 +1045,10 @@ export function scrollScenePacket(result, previous, element, props) {
                           old.height,
                       )
                     : record.inheritedClip;
-        if (old.viewport) {
-            const v = old.viewport,
-                cx = x + p.padding[3],
-                cy = y + p.padding[0],
-                visible = sceneClip(
-                    record.inheritedClip,
-                    cx,
-                    cy,
-                    v.viewportWidth,
-                    v.viewportHeight,
-                );
-            frame.viewport = {
-                ...v,
-                x: Math.min(v.viewportWidth, Math.max(0, visible.x - cx)),
-                y: Math.min(v.viewportHeight, Math.max(0, visible.y - cy)),
-                width: visible.width,
-                height: visible.height,
-            };
-        }
+        if (old.viewport)
+            frame.viewport = clipScrollViewport(frame, p.padding, clip, {
+                ...old.viewport,
+            });
         for (let i = record.first; i < record.after; i++) {
             serviceScene();
             const at = 640 + i * 128,
