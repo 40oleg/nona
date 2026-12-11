@@ -402,19 +402,27 @@ w.dispose();
     },
 );
 
-function geometrySource() {
-    return `${guiWrapper}
+const textLayoutParts = ["foreground", "wide", "narrow", "padding"] as const;
+
+function geometrySource(part: (typeof textLayoutParts)[number]) {
+    const setup = `${guiWrapper}
 const ok=(value,name)=>{if(!value)throw new Error(name);};
 const base={fontFamily:'sans',fontSize:10,lineHeight:20};
+`;
+    const window = `
+const label=new Element('text',{...base,text:'Wi я é',width:'fill',color:'#000000ff'});
+const root=new Element('column',{align:'stretch'},[label]);
+const w=new Window({width:64,height:64}).setRoot(root).open();
+const edge=globalThis.guiInkEdge, cap=globalThis.guiCapture;
+`;
+    const measurements = `
 ok(measureText('WWW',base).logical.width>measureText('iii',base).logical.width,'proportional');
 for(const text of ['', '\\n', 'я\\n', 'Привет 🦊 é']) {
  const p=measureText(text,base);ok(p.lineCount===text.split('\\n').length,'explicit lines');
  ok(p.logical.height===p.lineCount*20,'line height');
 }
-const label=new Element('text',{...base,text:'Wi я é',width:'fill'});
-const root=new Element('column',{align:'stretch'},[label]);
-const w=new Window({width:64,height:64}).setRoot(root).open();
-const edge=globalThis.guiInkEdge, cap=globalThis.guiCapture;
+`;
+    const foreground = `
 function checkForegroundSpans() {
  label.update({text:'Wi',color:'#000000ff',spans:[]});
  cap(1);ok(edge(4)>0&&edge(5)===0,'monochrome foreground control');
@@ -453,9 +461,14 @@ function checkForegroundSpans() {
  cap(2);ok(edge(4)>0&&edge(2)===latinRight,'opaque span on transparent base');
  label.update({color:'#000000ff',spans:[]});
 }
-let foregroundFailure;
-try{checkForegroundSpans();console.log('foreground spans passed');}
-catch(error){foregroundFailure=error;console.log('foreground spans failed',error.message);}
+checkForegroundSpans();
+`;
+    const narrowResize = `
+// Recreate the state left by the 56-pixel sweep before reflowing to 32.
+label.update({text:'A very long Привет 🦊 é',wrap:'none',ellipsis:'end',textAlign:'start',spans:[]});
+w._width=32;w._render(true);
+`;
+    const geometry = `
 function compare(text,options,lines) {
  label.update({text,wrap:'none',ellipsis:'none',textAlign:'start',spans:[],...options});
  const p=measureText(text,{...base,width:label.bounds.width,...options});
@@ -476,10 +489,10 @@ function compare(text,options,lines) {
   }
  }
 }
-for(const width of [56,32]) {
  // Exercise planned resize reflow synchronously; the separate mapped fixture
  // requires native allocation/presentation and actual resize observations.
- w._width=width;w._render(true);
+ w._width=56;w._render(true);
+ ${part === "narrow" ? narrowResize : ""}
  for(const options of [{wrap:'none',textAlign:'start'},{wrap:'word-char',textAlign:'center'},{wrap:'char',textAlign:'end'},{wrap:'word',textAlign:'start'},{wrap:'none',ellipsis:'end',textAlign:'start'}]) {
   compare('Wi я é',options);
  }
@@ -501,8 +514,9 @@ for(const width of [56,32]) {
  compare('Wi\\u2028\\u2028я',{},3);
  compare('A🦊é',{textAlign:'start'});
  for(const ellipsis of ['start','middle','end'])compare('A very long Привет 🦊 é',{ellipsis});
-}
-if(foregroundFailure)throw foregroundFailure;
+`;
+    const padding = `
+w._width=32;w._render(true);
 const zero=measureText('Wi\\nя',{...base,width:0,wrap:'char'});ok(zero.lineCount===2&&zero.logical.width===0&&zero.ink.width===0,'zero width');
 // A nonempty border clip must not let glyphs leak into the padding when
 // padding consumes the content width. A positive-width control catches
@@ -516,40 +530,48 @@ for(const width of [42,40,32,42]) {
   }
  }
 }
-w.dispose();cap(0);console.log('text geometry passed');
+`;
+    const exercise =
+        part === "foreground"
+            ? foreground
+            : part === "padding"
+              ? padding
+              : geometry;
+    return `${setup}${part === "foreground" ? measurements : ""}${window}${exercise}
+w.dispose();cap(0);console.log('text layout ${part} passed');
 `;
 }
 
 test("GUI text measurement and layout fixture compiles through the production Linux path", () => {
     // Also catches private ABI/register construction on hosts without GTK.
     for (const stress of [false, true])
-        assert.ok(
-            guiRenderProgram(geometrySource(), stress).fragments.length > 0,
-        );
+        for (const part of textLayoutParts)
+            assert.ok(
+                guiRenderProgram(geometrySource(part), stress).fragments
+                    .length > 0,
+            );
 });
 
 for (const gcStress of [false, true])
-    test(
-        `GUI real measured text matches captured glyphs at scales 1/2 after resize (GC stress ${gcStress})`,
-        {
-            skip:
-                process.platform !== "linux" ||
-                process.arch !== "x64" ||
-                process.env.NONA_GTK_GUI_TESTS !== "1",
-        },
-        () => {
-            const run = runGuiRenderWork(
-                geometrySource(),
-                gcStress,
-                "text-layout",
-                // The forced-GC geometry sweep can take over a minute on Linux CI.
-                gcStress ? 90_000 : 60_000,
-            );
-            assert.equal(run.error, undefined);
-            assert.equal(run.status, 0, run.stderr + run.stdout);
-            assert.equal(
-                run.stdout,
-                "foreground spans passed\ntext geometry passed\n",
-            );
-        },
-    );
+    for (const part of textLayoutParts)
+        test(
+            `GUI real measured text and captured glyphs (${part}, GC stress ${gcStress})`,
+            {
+                skip:
+                    process.platform !== "linux" ||
+                    process.arch !== "x64" ||
+                    process.env.NONA_GTK_GUI_TESTS !== "1",
+            },
+            () => {
+                // Each phase has its own bounded process and evidence directory.
+                // Both raster scales are checked in each native image.
+                const run = runGuiRenderWork(
+                    geometrySource(part),
+                    gcStress,
+                    `text-layout-${part}`,
+                );
+                assert.equal(run.error, undefined, run.stderr + run.stdout);
+                assert.equal(run.status, 0, run.stderr + run.stdout);
+                assert.equal(run.stdout, `text layout ${part} passed\n`);
+            },
+        );
