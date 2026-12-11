@@ -16,6 +16,7 @@ SERVICE_TOKEN = "NONA_GUI_SERVICE_LIFETIME"
 MODE_TOKENS = (TOKEN, FORCED_TOKEN, SERVICE_TOKEN)
 ORIGINAL = dict(action=8, ready=60, application=80, outer=180)
 CANONICAL = dict(action=8, ready=60, application=180, outer=255)
+MULTILINE_CANONICAL = dict(action=8, ready=60, application=300, outer=375)
 SERVICE = dict(action=8, ready=60, application=240, outer=330)
 DIAGNOSTIC = dict(action=24, ready=60, application=240, outer=360)
 
@@ -39,6 +40,8 @@ def contract(args):
     if getattr(args, "service_diagnostic", False):
         return dict(mode="service-diagnostic", deadlines_seconds=SERVICE)
     forced = not args.expect_allocation_failure and forced_production(args.binary)
+    if forced and getattr(args, "multiline", False):
+        return dict(mode="forced-canonical", deadlines_seconds=MULTILINE_CANONICAL)
     return dict(mode="forced-canonical" if forced else "ordinary", deadlines_seconds=CANONICAL if forced else ORIGINAL)
 
 

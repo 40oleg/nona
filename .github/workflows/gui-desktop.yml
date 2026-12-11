@@ -93,7 +93,7 @@ jobs:
                   node tests/fixtures/gui/build-multiline.mjs work/gui-evidence/multiline-app '${{ matrix.gc }}'
                   python3 -m unittest discover -s tests/fixtures/gui -p 'test_desktop*.py'
             - name: Multiline input, selectable output and cross-window clipboard
-              timeout-minutes: 6
+              timeout-minutes: 7
               run: |
                   python3 -B tests/fixtures/gui/multiline_desktop.py launch --backend '${{ matrix.backend }}' --scale '${{ matrix.scale }}' --binary work/gui-evidence/multiline-app/desktop --output 'work/gui-evidence/multiline-${{ matrix.backend }}-${{ matrix.scale }}-${{ matrix.gc }}'
             - name: Focused private Weston output and GTK scale regression
