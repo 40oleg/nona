@@ -150,9 +150,17 @@ class MultilineReceipts(unittest.TestCase):
 
 class MultilineGeometry(unittest.TestCase):
     def test_initial_snapshot_retries_only_a_disappearing_object(self):
-        missing = "org.freedesktop.DBus.Error.UnknownMethod: Object does not exist at path /child"
-        unsupported = "org.freedesktop.DBus.Error.UnknownMethod: No such interface on /child"
-        for failures, attempts in [([missing], 2), ([missing, missing], 2), ([unsupported], 1)]:
+        unknown_method = "org.freedesktop.DBus.Error.UnknownMethod: "
+        missing = unknown_method + "Object does not exist at path /child"
+        unexported = unknown_method + "No such interface “org.a11y.atspi.Accessible” on object at path /child"
+        unsupported = unknown_method + "No such interface “org.a11y.atspi.Text” on object at path /child"
+        cases = [
+            ([missing], True, 2),
+            ([unexported], True, 2),
+            ([missing, unexported], False, 2),
+            ([unsupported], False, 1),
+        ]
+        for failures, recovered, attempts in cases:
             with self.subTest(failures=failures), TemporaryDirectory() as directory:
                 driver = Driver.__new__(Driver)
                 driver.destination = Path(directory)
@@ -171,7 +179,7 @@ class MultilineGeometry(unittest.TestCase):
                         raise RuntimeError(failure) from RuntimeError(failure)
 
                 with patch("multiline_desktop.a11y.write_snapshot", side_effect=snapshot) as write:
-                    if failures == [missing]:
+                    if recovered:
                         driver.initial_snapshot(frame)
                         self.assertEqual((driver.destination / "accessibility.json").read_text(encoding="utf-8"), "complete")
                     else:
@@ -180,7 +188,7 @@ class MultilineGeometry(unittest.TestCase):
                     self.assertEqual(write.call_count, attempts)
                     previous = driver.destination / "accessibility-before-retry.json"
                     self.assertEqual(previous.exists(), attempts == 2)
-                    if previous.exists(): self.assertEqual(previous.read_text(encoding="utf-8"), missing)
+                    if previous.exists(): self.assertEqual(previous.read_text(encoding="utf-8"), failures[0])
 
     def test_viewport_settling_includes_a_full_redraw_interval(self):
         driver = Driver.__new__(Driver)
