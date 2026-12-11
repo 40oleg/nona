@@ -126,8 +126,11 @@ class Contract(unittest.TestCase):
         observer = self.observer()
         ref = (observer.owner, "/secret")
         queried = []
-        def call(ref, interface, method, *args):
+        def call(ref, interface, method, *args, **handlers):
             queried.append((method, args))
+            if handlers:
+                handlers["reply_handler"]("••", 0, 2)
+                return None
             if method == "GetAll": return dict(CharacterCount=2)
             if method == "GetCharacterAtOffset": return ord(SECRET[args[0]])
             if method == "GetNSelections": return 1
@@ -135,13 +138,93 @@ class Contract(unittest.TestCase):
             if method == "GetText": return "••"
             return ("••", 0, 2)
         observer.call = call
-        with patch.object(probe, "dbus", SimpleNamespace(DBusException=RuntimeError, UInt32=int), create=True):
+        with patch.object(probe, "dbus", SimpleNamespace(DBusException=RuntimeError, UInt32=int), create=True), \
+             patch.object(probe, "wait", lambda predicate, **_: predicate()):
             observer.text({ref: dict(name="secret", protected=True,
                                     interfaces=[probe.PREFIX + "Text"])}, "")
         self.assertIn("/secret:GetCharacterAtOffset:masked-or-zero", observer.evidence.failures)
         self.assertEqual([args for method, args in queried if method == "GetCharacterAtOffset"], [(0,), (1,)])
         self.assertIn(("GetSelection", (0,)), queried)
         self.assertIn(("GetText", (0, -1)), queried)
+
+    def test_boundary_batch_checks_all_raw_results_even_when_replies_arrive_out_of_order(self):
+        observer = self.observer()
+        pending = []
+
+        class NoReply(Exception):
+            def get_dbus_name(self):
+                return "org.freedesktop.DBus.Error.NoReply"
+
+        def call(_, interface, method, *args, **handlers):
+            if method == "GetAll":
+                return {"CharacterCount": 1}
+            if method == "GetText":
+                return "•"
+            if method == "GetCharacterAtOffset":
+                return ord("•")
+            if method == "GetNSelections":
+                return 0
+            self.assertEqual(interface, probe.PREFIX + "Text")
+            self.assertEqual(args[0], 0)
+            pending.append((method, args[1], handlers))
+
+        def wait(predicate, **_):
+            self.assertEqual(len(pending), 26)
+            for method, boundary, handlers in reversed(pending):
+                if method == "GetTextAfterOffset" and boundary == 6:
+                    handlers["error_handler"](NoReply())
+                else:
+                    text = SECRET[0] if method == "GetStringAtOffset" and boundary == 0 else "•"
+                    handlers["reply_handler"](text, 0, 1)
+            self.assertTrue(predicate())
+
+        observer.call = call
+        ref = (observer.owner, "/secret")
+        interfaces = [probe.PREFIX + "Text"]
+        with patch.object(probe, "dbus", SimpleNamespace(DBusException=NoReply, UInt32=int), create=True), \
+             patch.object(probe, "wait", wait):
+            observer.text({ref: dict(name="secret", protected=True, interfaces=interfaces)}, "")
+        self.assertIn("/secret:GetStringAtOffset:masked-or-empty", observer.evidence.failures)
+        self.assertIn("/secret:GetTextAfterOffset:explicit-refusal", observer.evidence.failures)
+
+    def test_empty_primary_paste_needs_stable_owner_and_same_sink_positive_control(self):
+        for owners, positive_value, good in [
+                ([0, 0], "peer-marker", True),
+                ([123, 123], "peer-marker", True),
+                ([0, 123], "peer-marker", False),
+                ([0, 0], "", False),
+        ]:
+            with self.subTest(owners=owners, good=good):
+                evidence = Evidence()
+                state = {"value": "", "counters": {"changed": 0}}
+                app = SimpleNamespace(ask=lambda **_: state.copy())
+                clipboard_values = iter(["", "", "peer-marker"])
+                click_count = 0
+
+                def click(*args):
+                    nonlocal click_count
+                    self.assertEqual(args[2:], ("sink", 2))
+                    click_count += 1
+                    if click_count > 1:
+                        state["value"] = positive_value
+
+                def wait(predicate, **_):
+                    result = predicate()
+                    if not result:
+                        raise TimeoutError("test wait")
+                    return result
+
+                with patch.object(probe, "primary_owner", side_effect=owners, create=True), \
+                     patch.object(probe, "read_clipboard", side_effect=lambda *_, **__: next(clipboard_values)), \
+                     patch.object(probe, "click_entry", click), patch.object(probe, "focus"), \
+                     patch.object(probe, "set_clipboard"), patch.object(probe, "wait", wait):
+                    if not positive_value:
+                        with self.assertRaises(TimeoutError):
+                            probe.middle_paste(app, 99, object(), evidence, "", protected=True)
+                    else:
+                        probe.middle_paste(app, 99, object(), evidence, "", protected=True)
+                        self.assertEqual(not evidence.failures, good)
+                        self.assertEqual(click_count, 2)
 
     def test_native_query_timeout_fails_instead_of_becoming_a_refusal(self):
         class BusError(Exception):
