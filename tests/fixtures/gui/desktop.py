@@ -324,7 +324,7 @@ def x11_parent(pid, run):
     return wid
 
 
-def close_pending_parent(backend, original_wid, pid, events, observe, run, weston, inputs, action):
+def close_pending_parent(backend, original_wid, pid, events, observe, run, weston, inputs, action, *, reopen_seconds=8):
     def pending():
         before = events()
         opened = next(e for e in before if e["type"] == "chooser-open" and e["request"] == 3)
@@ -374,7 +374,7 @@ def close_pending_parent(backend, original_wid, pid, events, observe, run, westo
     assert closed["session"] == opened["session"] and closed["pid"] == pid, "closed another parent session"
     receipt["close_seq"] = closed["seq"]
     reopened = observe(lambda: next((e for e in events() if e["type"] == "reopen" and e["seq"] > closed["seq"]), None),
-                       "window reopen after chooser close")
+                       "window reopen after chooser close", seconds=reopen_seconds)
     assert reopened["session"] == closed["session"] + 1 and reopened["pid"] == pid, "parent did not enter a new session"
     surface = observe(lambda: next((e for e in events() if observed_surface(e, backend)
                       and e["seq"] > reopened["seq"] and e["pid"] == pid and e["session"] == reopened["session"]
@@ -783,7 +783,10 @@ def drive(args):
                         action("Select" if request == 1 else "Cancel")
                     elif request == 3:
                         validate_input(accessible("Nona workspace", "dialog"))
-                        close_pending_parent(args.backend, original_wid, app.pid, events, observe, run, weston, inputs, action)
+                        # Reconstructing the full window can take longer under forced GC.
+                        reopen_seconds = 16 if selected["mode"] == "forced-canonical" else 8
+                        close_pending_parent(args.backend, original_wid, app.pid, events, observe,
+                                             run, weston, inputs, action, reopen_seconds=reopen_seconds)
                         screenshot("reopened")
                     # Request four disposes its parent with chooser/stdout/timer work pending.
                     observe(lambda: seen("chooser-result", request=request), "chooser result " + str(request))
