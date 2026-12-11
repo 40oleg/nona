@@ -21,6 +21,7 @@ export function guiControlProbe(
         fixedClock?: boolean;
         selection?: boolean;
         selectionFailRowAt?: number;
+        popupHeights?: number[];
         inputText?: string;
         copyBytes?: number;
         copySlots?: number;
@@ -47,7 +48,7 @@ export function guiControlProbe(
         });
     }
     const m = (offset: number) => ({ rip: "gui.test.input", addend: offset });
-    b.data("gui.test.input", new Uint8Array(192), ".data");
+    b.data("gui.test.input", new Uint8Array(200), ".data");
     b.data("gui.test.objects", new Uint8Array(65536), ".data");
     b.data(
         "gui.test.text",
@@ -462,6 +463,46 @@ export function guiControlProbe(
             rip: "gui.test.selectionState",
             addend: n,
         });
+        const heights = options.popupHeights;
+        if (heights) {
+            const scroller = { rip: "gui.test.popupScroller" };
+            const ordinal = { rip: "gui.test.popupMeasureOrdinal" };
+            b.data("gui.test.popupScroller", new Uint8Array(8), ".data");
+            b.data("gui.test.popupMeasureOrdinal", new Uint8Array(8), ".data");
+            b.data(
+                "gui.test.popupHeights",
+                new Uint8Array(new Uint32Array(heights).buffer),
+            );
+            replace("gtk_popover_set_child", (a) => a.store(scroller, "rsi"));
+            replace("gtk_popover_get_child", (a) => a.load("rax", scroller));
+            replace("gtk_widget_measure", (a) => {
+                a.cmp("rsi", 1);
+                failIf(a, "ne");
+                a.cmp("rdx", -1);
+                failIf(a, "ne");
+                a.load("rax", ordinal);
+                a.cmp("rax", heights.length);
+                failIf(a, "ae");
+                a.lea("r10", { rip: "gui.test.popupHeights" });
+                a.mov("r11", "rax");
+                a.shl("r11", 2);
+                a.add("r10", "r11");
+                a.load("r11", { base: "r10" }, 32);
+                a.store({ base: "r8" }, "r11", 32);
+                a.add("rax", 1);
+                a.store(ordinal, "rax");
+            });
+            replace("gtk_scrolled_window_set_policy", (a) => {
+                a.load("rax", scroller);
+                const done = a.unique("notPopup");
+                a.cmp("rdi", "rax");
+                a.jcc("ne", done);
+                a.cmp("rsi", 2);
+                failIf(a, "ne");
+                a.store(m(192), "rdx");
+                a.label(done);
+            });
+        }
         replace("g_try_malloc0", (a) => {
             a.load("rax", sm(16));
             a.add("rax", 1);

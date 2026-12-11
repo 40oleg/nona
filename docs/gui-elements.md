@@ -985,8 +985,10 @@ The visible list supports pointer selection and GTK keyboard navigation. Tab and
 Shift+Tab traverse controls. The dropdown uses a native GTK menu button with a
 combobox accessible role and a native popover/listbox with option rows. The
 popup uses a scrolling viewport bounded to 320 logical pixels in height, with
-a vertical scrollbar when needed; keyboard focus scrolls rows into view. Enter or
-Space opens it; arrows move provisional focus/selection inside the popup. Enter,
+a vertical scrollbar when needed. When the option list exceeds that height,
+the popup includes the scrollbar width in its size request. Keyboard focus
+scrolls rows into view. Enter or Space opens it, and arrows move provisional
+focus and selection inside the popup. Enter,
 Space or a pointer activation accepts the choice and closes it. Escape or
 outside dismissal cancels provisional navigation and restores the accepted
 selection. Replacing options keeps an open popup and surviving native rows;

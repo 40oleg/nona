@@ -360,6 +360,43 @@ test("GUI dependent repository/branch replacement preserves only surviving ident
     w.dispose();
 });
 
+test(
+    "GUI dropdown reserves native scrollbar width only when committed rows exceed the height cap",
+    { skip: !canRunGuiProbe },
+    () => {
+        const result = runGuiProbe(
+            guiControlProbe(
+                guiWrapper +
+                    `
+const first={id:'a',label:'A'}, second={id:'b',label:'B'};
+const dropdown=new Element('dropdown',{items:[first]});
+const window=new Window().setRoot(dropdown).open();
+const policy=()=>globalThis.guiControlStat(192);
+if(policy()!==1)throw new Error('fitting popup lost the automatic scrollbar');
+dropdown.update({items:[first,second]});
+if(policy()!==0)throw new Error('overflowing popup did not reserve scrollbar width');
+let rejected=false;
+try {dropdown.update({items:[first,second,{id:'c',label:'C'}]});}
+catch(error){rejected=true;}
+if(!rejected||dropdown.properties.items.length!==2||policy()!==0)throw new Error('failed candidate changed the scrollbar policy');
+dropdown.update({items:[first]});
+if(policy()!==1)throw new Error('shrinking popup kept an always-visible scrollbar');
+window.dispose();
+console.log('popup scrollbar policy');
+`,
+                false,
+                {
+                    selection: true,
+                    selectionFailRowAt: 3,
+                    popupHeights: [320, 321, 320],
+                },
+            ),
+        );
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(result.stdout, "popup scrollbar policy\n");
+    },
+);
+
 for (const stress of [false, true]) {
     test(
         `GUI native selection replacement rollback preserves rows and queued events (GC stress ${stress})`,
