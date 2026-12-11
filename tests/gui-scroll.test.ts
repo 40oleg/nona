@@ -310,6 +310,28 @@ test("nested viewports expose ancestor clipping in local content coordinates", (
     window.dispose();
 });
 
+test("retained scroll reports the same padded text viewport as full layout", () => {
+    const m = managed(),
+        leaf = new m.Element("text", {
+            width: 500,
+            height: 600,
+            padding: [10, 8, 10, 8],
+            scroll: true,
+        }),
+        root = new m.Element("column", { scroll: true }, [leaf]),
+        w = new m.Window({ width: 200, height: 100 }).setRoot(root).open();
+    root.scrollTo(0, 20);
+    assert.equal(w._scenePacket[12], 1, "use the retained scroll packet");
+    const retained = plain(leaf.viewport);
+    w._render(false, true);
+    assert.deepEqual(retained, plain(leaf.viewport));
+    assert.equal(retained.x, -8);
+    assert.equal(retained.y, 10);
+    assert.equal(retained.width, 200);
+    assert.equal(retained.height, 100);
+    w.dispose();
+});
+
 test("wheel and surface deltas select the innermost movable owner and Shift scrolls horizontally", () => {
     const m = managed(),
         content = new m.Element("text", { width: 800, height: 900 }),

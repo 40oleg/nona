@@ -2,6 +2,7 @@ import { state, scrollBars } from "nona:internal/gui-elements";
 import {
     serviceScene,
     sceneClip,
+    clipScrollViewport,
     sceneAssetBase,
     writeSceneTextGeometry,
     copyScenePacket,
@@ -40,11 +41,7 @@ export function scrollGeometry(frame, props, children, xs, ys) {
             frame.width,
             frame.height,
         );
-    return {
-        x: scrollX + clamp(clip.x - frame.x, 0, frame.width) - padding[3],
-        y: scrollY + clamp(clip.y - frame.y, 0, frame.height) - padding[0],
-        width: clip.width,
-        height: clip.height,
+    return clipScrollViewport(frame, padding, clip, {
         scrollX,
         scrollY,
         viewportWidth: width,
@@ -53,7 +50,7 @@ export function scrollGeometry(frame, props, children, xs, ys) {
         contentHeight,
         maxScrollX,
         maxScrollY,
-    };
+    });
 }
 function extent(s, axis, available) {
     const plan = s.layout;
