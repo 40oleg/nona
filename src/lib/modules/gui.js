@@ -27,10 +27,11 @@ import {
     editAccessibleScenePacket,
     serviceScene,
     sceneClip,
+    measureTextProperties,
 } from "nona:internal/gui-scene";
 export { Element };
 export function measureText(text, options = {}) {
-    return measureGuiText(text, options);
+    return measureGuiText(text, options, measureTextProperties);
 }
 // Private, synchronous buffer borrowing. No managed pointers escape to GTK.
 const native = __nonaGui;
