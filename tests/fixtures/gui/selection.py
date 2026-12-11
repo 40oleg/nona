@@ -131,6 +131,12 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         return observe(lambda: next((e for e in events() if e["seq"] > before and
                                     e["type"] == "state" and e["name"] == name), None), name, seconds=seconds)
 
+    def repository_branches_after(acceptance):
+        # The change receipt precedes the listener's sibling-list transaction.
+        replacement = observed_state("repository-branches", acceptance["seq"])
+        assert replacement["repository"] == acceptance["selectedId"], "unrelated branch transaction"
+        return replacement
+
     def shortcut(letter, state):
         before = max(e["seq"] for e in events())
         key("ctrl", letter)
@@ -152,7 +158,7 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
     acceptance = changed("Repository", "б", 0)
     # The change listener logs acceptance before replacing the Branch items.
     # Бета retains its native row through replacement, so lookup alone can race it.
-    replacement = observed_state("repository-branches", acceptance["seq"])
+    replacement = repository_branches_after(acceptance)
     branch = control("Branch", "list box")
     observe(lambda: branch.childCount == 2, "Branch native replacement rows")
     receipts.append(replacement)
@@ -250,7 +256,7 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
     assert not [e for e in changes() if e["seq"] > before["seq"]], "overflow navigation accepted a choice"
     snapshot("overflow-keyboard", seconds=overflow_snapshot_seconds)
     key("Return")
-    changed("Repository", "overflow-255", before["seq"])
+    repository_branches_after(changed("Repository", "overflow-255", before["seq"]))
     if backend == "wayland":
         # Independently start at the top and use physical pointer input only
         # to scroll to and accept the final option, at both compositor scales.
@@ -264,7 +270,7 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         assert not [e for e in changes() if e["seq"] > before["seq"]], "scrollbar drag accepted a choice"
         snapshot("overflow-pointer", seconds=overflow_snapshot_seconds)
         click("Ветка 255", within=(popup(), "", "list box"))
-        changed("Repository", "overflow-255", before["seq"])
+        repository_branches_after(changed("Repository", "overflow-255", before["seq"]))
     shortcut("p", "populate")
     # Tab reaches another control. Replacement must not steal its live focus.
     click("Other", "text")
