@@ -21,6 +21,7 @@ const button = (text) =>
         height: 36,
     });
 const append = button("Append to end"),
+    appendNative = button("Append native text"),
     shrink = button("Shrink log"),
     reset = button("Reset scroll"),
     quit = button("Quit scroll");
@@ -28,6 +29,13 @@ const input = new Element("entry", {
     text: "Edit me",
     accessibleName: "Scroll focus entry",
     width: 170,
+    height: 36,
+});
+const nativeLog = new Element("textview", {
+    text: "Native log",
+    editable: false,
+    accessibleName: "Native scroll sample log",
+    width: 240,
     height: 36,
 });
 const tableText = label(
@@ -41,7 +49,7 @@ const tableText = label(
 const table = new Element(
     "column",
     { width: "fill", height: 160, scroll: true, background: "#eef4ff" },
-    [tableText],
+    [appendNative, tableText],
 );
 let lines = Array.from({ length: 32 }, (_, i) => "Log line " + i);
 const logText = label(lines.join("\n"), { width: 900 });
@@ -52,7 +60,7 @@ const log = new Element(
 );
 const root = new Element("column", { padding: 16, gap: 12, width: "fill" }, [
     new Element("row", { gap: 8, height: 36 }, [append, shrink, reset, quit]),
-    input,
+    new Element("row", { gap: 8, height: 36 }, [input, nativeLog]),
     table,
     log,
 ]);
@@ -79,6 +87,10 @@ append.on("activate", () => {
     logText.update({ text: lines.join("\n") });
     log.scrollToEnd();
     trace("appended", { lines: lines.length, viewport: log.viewport });
+});
+appendNative.on("activate", () => {
+    nativeLog.appendText("\nNative log entry");
+    trace("native-appended");
 });
 shrink.on("activate", () => {
     lines = ["Short log"];

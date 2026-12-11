@@ -15,8 +15,9 @@ Buttons, native text/password entry, toggles, deferred input and asynchronous
 system folder selection require Ubuntu 24.04 x64/GTK 4.14. Multiline textviews support
 [UTF-16 selection snapshots and incremental append/trim](gui-elements.md#selection-and-incremental-output);
 [`Window.writeClipboardText`](gui-elements.md#clipboard-writing) writes Unicode
-using GDK-owned storage, with event-loop and lifetime requirements. Complete desktop acceptance
-receipts remain pending; unrelated ELF programs keep their dependency baseline.
+using GDK-owned storage, with event-loop and lifetime requirements. The
+[hosted desktop checks](../.github/workflows/gui-desktop.yml) exercise X11 and
+Wayland. Unrelated ELF programs keep their dependency baseline.
 Password values use the documented application `text`/`input` API; GTK stores
 only masks in its accessible editable buffer. See the
 [password behavior and confidentiality boundary](gui.md#native-password-entry-693).

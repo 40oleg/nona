@@ -74,9 +74,10 @@ password.update({ text: "" }); // clear; no application input event
 password.dispose();
 ```
 
-The documented application input boundary is `properties.text` and the `text`
-field of an `input` event. The application can initialize/update the value
-through `text`. Values are strings without NUL, limited to 1,024 Unicode
+The application reads the committed password value through `properties.text`
+and the `text` field of an `input` event. It can initialize or update the value
+through `text`. Application keyboard listeners receive key metadata for input
+handling. Values are strings without NUL, limited to 1,024 Unicode
 characters, like an ordinary entry. Paste, Cyrillic, native input-method
 composition/commit/cancellation, selection, deletion, Tab/Shift+Tab focus and
 Enter activation use GTK. Selection positions and the visible mask count are

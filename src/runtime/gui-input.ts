@@ -85,6 +85,7 @@ export const guiInputCalls: [string, string, string][] = [
         ["gtk_editable_set_text", "pp"],
         ["gtk_editable_get_text", "p"],
         ["gtk_text_view_new", ""],
+        ["gtk_text_view_get_type", ""],
         ["gtk_text_view_get_buffer", "p"],
         ["gtk_text_view_set_editable", "pp"],
         ["gtk_text_view_set_wrap_mode", "pp"],

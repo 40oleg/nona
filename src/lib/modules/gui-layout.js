@@ -7,6 +7,7 @@ import {
 import {
     serviceScene,
     sceneClip,
+    clipScrollViewport,
     sceneAssetBase,
     measureTextProperties,
     writeSceneTextGeometry,
@@ -19,7 +20,7 @@ const emptyLayoutValues = [];
 const layoutRectangles = [[], [4], [5], [4, 5], [3], [4, 3], [5, 3], [4, 5, 3]];
 // Scroll extents are the allocated direct children's right/bottom edges in
 // padded content coordinates. Paint overflow (glyphs/drawing commands) does not
-// affect layout. Negative origins remain clipped at the content origin.
+// affect layout. Painting and hit testing keep their border-box clip.
 export function scrollGeometry(frame, props, children, xs, ys) {
     const padding = props.padding,
         width = Math.max(0, frame.width - padding[1] - padding[3]),
@@ -39,14 +40,14 @@ export function scrollGeometry(frame, props, children, xs, ys) {
         maxScrollY = Math.min(1048576, contentHeight - height),
         scrollX = clamp(props.scrollX, 0, maxScrollX),
         scrollY = clamp(props.scrollY, 0, maxScrollY),
-        cx = frame.x + padding[3],
-        cy = frame.y + padding[0],
-        clip = sceneClip(frame.inheritedClip, cx, cy, width, height);
-    return {
-        x: scrollX + Math.min(width, Math.max(0, clip.x - cx)),
-        y: scrollY + Math.min(height, Math.max(0, clip.y - cy)),
-        width: clip.width,
-        height: clip.height,
+        clip = sceneClip(
+            frame.inheritedClip,
+            frame.x,
+            frame.y,
+            frame.width,
+            frame.height,
+        );
+    return clipScrollViewport(frame, padding, clip, {
         scrollX,
         scrollY,
         viewportWidth: width,
@@ -55,7 +56,7 @@ export function scrollGeometry(frame, props, children, xs, ys) {
         contentHeight,
         maxScrollX,
         maxScrollY,
-    };
+    });
 }
 function extent(s, axis, available, availableWidth) {
     if (s.layoutFeatures & advancedTextLayout && axis === 1)
