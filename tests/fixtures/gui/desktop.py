@@ -401,12 +401,17 @@ def launch(args, *, driver_path=None):
     # path by changing cwd while keeping every artifact inside this checkout.
     selected = lifecycle.contract(args)
     if getattr(args, "interaction", False):
-        selected = dict(mode="scene-interaction", deadlines_seconds=dict(action=12,ready=90,application=180,outer=255))
+        force_scene = lifecycle.forced_production(args.binary, image="interaction")
+        scene_seconds = 360 if force_scene else 180
+        selected = dict(mode="scene-interaction", deadlines_seconds=dict(action=12, ready=90,
+                        application=scene_seconds, outer=scene_seconds+75))
     environment = dict(lifecycle.run_environment(args, os.environ), XDG_RUNTIME_DIR=str(runtime), GTK_A11Y="atspi",
                        GTK_IM_MODULE="gtk-im-context-simple", GSK_RENDERER="cairo",
                        LC_ALL="C.UTF-8", NONA_GUI_FOLDER=str(destination), NONA_GUI_ACCEPTANCE="1")
     for key in ["DISPLAY", "WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE"]:
         environment.pop(key, None)
+    if getattr(args, "interaction", False):
+        environment["NONA_GUI_SCENE_DEADLINE_MS"] = str(scene_seconds*1000)
     environment["GDK_BACKEND"] = args.backend
     metadata = {**selected, "requested_backend": args.backend, "requested_scale": args.scale, "requested_live_scale": args.live_scale,
                 "source": run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),

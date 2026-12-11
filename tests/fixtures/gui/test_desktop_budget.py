@@ -236,11 +236,13 @@ class CanonicalBudget(unittest.TestCase):
                 root = Path(directory)
                 binary = self.image(root,gc=gc,name="interaction")
                 args = self.args(root,binary,interaction=True)
-                self.expected_outer = 255
+                self.expected_outer = 435 if gc else 255
                 self.launch(args)
                 self.assertEqual(Path(self.commands[0][3]).name,"drive-interaction.py")
                 metadata = json.loads(Path(args.output,"environment.json").read_text())
                 self.assertEqual(metadata["mode"],"scene-interaction")
+                self.assertEqual(metadata["deadlines_seconds"]["application"], 360 if gc else 180)
+                self.assertEqual(self.environments[0]["NONA_GUI_SCENE_DEADLINE_MS"], "360000" if gc else "180000")
                 self.assertEqual(metadata["compiler"]["gcStress"],gc)
                 self.assertEqual(metadata["binary_sha256"],lifecycle.sha256(binary))
                 self.assertEqual(len(metadata["interaction_sources"]),3)

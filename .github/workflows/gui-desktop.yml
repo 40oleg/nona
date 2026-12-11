@@ -55,8 +55,7 @@ jobs:
     desktop:
         needs: metadata
         runs-on: ubuntu-24.04
-        # 35m cold provisioning + 20m canonical + 8m conditional diagnostic;
-        # retain 17m for checkout, npm/build/fixture checks and both uploads.
+        # The canonical, scene and diagnostic steps have their own deadlines.
         timeout-minutes: 80
         strategy:
             fail-fast: false
@@ -100,7 +99,7 @@ jobs:
               if: matrix.backend == 'wayland' && matrix.scale == 1
               run: NONA_WESTON_SCALE_TEST=1 python3 -m unittest discover -s tests/fixtures/gui -p test_desktop_scale_native.py
             - name: Scene capture, composite traversal and AT-SPI publication
-              timeout-minutes: 6
+              timeout-minutes: 8
               shell: bash
               run: |
                   live=()

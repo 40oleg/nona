@@ -75,7 +75,8 @@ def drive(args):
             def absent(name, role=None):
                 return find(root,name,role,pid=app.pid,trace=trace) is None
 
-            wait(lambda: seen("ready"), "startup", 90)
+            ready = wait(lambda: seen("ready"), "startup", 90)
+            assert ready["pid"] == app.pid and ready["deadlineMs"] == args.deadline_ms, "scene application deadline mismatch"
             wait(lambda: any(observed_surface(e,args.backend) and e["scaleFactor"] == args.scale for e in events()), "mapped scale")
 
             def wid():
@@ -84,6 +85,15 @@ def drive(args):
             def key(*names):
                 if args.backend == "x11": run(["xdotool","windowfocus","--sync",wid()])
                 physical_keys(args.backend,names,run,weston,inputs)
+
+            def reset(after, description):
+                def after_event(kind, seq):
+                    event = seen(kind)
+                    return event if event is not None and event["seq"] > seq else None
+                key("ctrl", "4")
+                started = wait(lambda: after_event("reset-start", after), description + " start")
+                wait(lambda: after_event("reset", started["seq"]), description,
+                     seconds=30 if args.deadline_ms == 360000 else 12)
 
             def pointer(point, action="move"):
                 frame = accessible("Nona scene interaction", "frame")
@@ -184,7 +194,7 @@ def drive(args):
                 after_up = events()[-1]["seq"]
                 pointer([50,210])
                 # A delivered shortcut fences the preceding physical move.
-                key("ctrl","4"); wait(lambda: seen("reset") and seen("reset")["seq"] > after_up,"reset fence")
+                reset(after_up, "reset fence")
                 assert not any(e["type"] == "pointermove" and e["seq"] > after_up for e in events()), "capture survived mouse-up"
 
             drag()
@@ -197,7 +207,7 @@ def drive(args):
                 key("ctrl",number); wait(lambda: seen(marker),marker)
                 wait(lambda: any(observed_surface(e,args.backend) and e["seq"] > seen(marker)["seq"] for e in events()), "mapped after " + marker)
                 pointer([500,210]); pointer([500,210],"up")
-                key("ctrl","4"); wait(lambda: seen("reset")["seq"] > seen(marker)["seq"],"cancellation fence")
+                reset(seen(marker)["seq"], "cancellation fence")
                 receipts.append(cancelled(events(),after,marker))
                 drag()  # cancellation must allow a new physical acquisition
 
@@ -257,8 +267,10 @@ if __name__ == "__main__":
     parser.add_argument("--live-scale",action="store_true")
     args = parser.parse_args()
     assert os.environ.get("NONA_GUI_ACCEPTANCE") == "1", "requires desktop.py owned display"
+    args.deadline_ms = int(os.environ["NONA_GUI_SCENE_DEADLINE_MS"])
+    assert args.deadline_ms in (180000, 360000), "unrecognized scene deadline"
     def timeout(*_): raise TimeoutError("interaction driver deadline")
     signal.signal(signal.SIGTERM,timeout)
     signal.signal(signal.SIGALRM,timeout)
-    signal.alarm(240)
+    signal.alarm(args.deadline_ms//1000 + 60)
     drive(args)

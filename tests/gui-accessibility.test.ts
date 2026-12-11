@@ -87,8 +87,16 @@ test("scene accessibility rejects unsupported role/state combinations before nat
 });
 
 test("desktop accessibility fixture commits overflowing containers and clipped text", () => {
+    const deadlines: number[] = [];
     const m = managed({
-        setTimeout: () => 0,
+        process: {
+            execPath: "/opt/launcher/demo",
+            env: { NONA_GUI_SCENE_DEADLINE_MS: "360000" },
+        },
+        setTimeout: (_callback: () => void, delay: number) => {
+            deadlines.push(delay);
+            return 0;
+        },
         setInterval: () => 0,
         clearTimeout() {},
         clearInterval() {},
@@ -98,6 +106,12 @@ test("desktop accessibility fixture commits overflowing containers and clipped t
         "utf8",
     ).replace(/^import .*;\r?\n/gm, "");
     const { window, clipped } = m.evaluate(fixture + "\n({window,clipped});");
+    assert.deepEqual(deadlines, [360000]);
+    const callsBeforeReset = m.calls();
+    m.evaluate("reset();");
+    assert.equal(m.calls(), callsBeforeReset);
+    m.evaluate("splitter.update({ x: 500 }); reset();");
+    assert.equal(m.calls(), callsBeforeReset + 2);
     const snapshot = peers(m.packet());
     const overflow = snapshot.filter((p) => /overflow/i.test(p.name));
     assert.deepEqual(
