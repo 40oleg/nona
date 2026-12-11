@@ -6,7 +6,7 @@ import type { RuntimeBuilder } from "../src/runtime/abi.js";
 
 // Execute the production emitted callback instructions with scalar GTK API
 // doubles. This tests the buffer boundary; hosted tests own actual GTK/AT-SPI.
-function machine() {
+function machine(nativePreeditHandler = true) {
     const memory = new DataView(new ArrayBuffer(2 ** 21));
     const raw = new Uint8Array(memory.buffer);
     const functions = new Map<string, any[][]>();
@@ -58,7 +58,13 @@ function machine() {
     const control = 4096,
         widget = 8192,
         delegate = 8200,
-        buffer = 12288;
+        buffer = 12288,
+        controllers = 10240,
+        unrelatedController = 10248,
+        keyController = 10256,
+        imContext = 10264;
+    const controllerRefs = new Set<number>();
+    let preeditBlocked = false;
     put(control + C.widget, widget);
     const registers: Record<string, bigint> = { rsp: 2n ** 20n };
     let equal = false,
@@ -143,7 +149,10 @@ function machine() {
                 case "label":
                     break;
                 case "call": {
-                    assert.ok(x.startsWith("gui.abi."));
+                    if (!x.startsWith("gui.abi.")) {
+                        invoke(x, { rcx: registers.rcx! });
+                        break;
+                    }
                     const saved = { ...registers };
                     const args = ["rcx", "rdx", "r8", "r9"].map(
                         (r) => registers[r] || 0n,
@@ -151,6 +160,7 @@ function machine() {
                     args.push(
                         get(Number(registers.rsp) + 32),
                         get(Number(registers.rsp) + 40),
+                        get(Number(registers.rsp) + 48),
                     );
                     const result = external(x.slice(8), args);
                     Object.assign(registers, saved);
@@ -216,6 +226,42 @@ function machine() {
                 return;
             case "gtk_editable_get_delegate":
                 return delegate;
+            case "gtk_widget_observe_controllers":
+                assert.equal(p, BigInt(delegate));
+                controllerRefs.add(controllers);
+                return controllers;
+            case "g_list_model_get_item": {
+                assert.equal(p, BigInt(controllers));
+                const item = [unrelatedController, keyController][Number(q)];
+                if (item) controllerRefs.add(item);
+                return item;
+            }
+            case "gtk_event_controller_key_get_type":
+                return 91;
+            case "g_type_check_instance_is_a":
+                assert.equal(q, 91n);
+                return Number(p === BigInt(keyController));
+            case "gtk_event_controller_key_get_im_context":
+                assert.equal(p, BigInt(keyController));
+                return imContext;
+            case "gtk_im_context_get_type":
+                return 92;
+            case "g_signal_lookup":
+                assert.equal(read(p), "preedit-changed");
+                assert.equal(q, 92n);
+                return 93;
+            case "g_signal_handlers_block_matched":
+                assert.deepEqual(a, [
+                    BigInt(imContext),
+                    17n,
+                    93n,
+                    0n,
+                    0n,
+                    0n,
+                    BigInt(delegate),
+                ]);
+                preeditBlocked = nativePreeditHandler;
+                return Number(preeditBlocked);
             case "gtk_text_set_max_length":
                 assert.equal(q, 1024n);
                 return;
@@ -301,6 +347,13 @@ function machine() {
                 visible = !!q;
                 return;
             case "g_object_unref":
+                if (p !== BigInt(buffer)) {
+                    assert.ok(
+                        controllerRefs.delete(Number(p)),
+                        "unbalanced controller reference",
+                    );
+                    return;
+                }
                 assert.equal(p, BigInt(buffer));
                 assert.equal(privateText, "");
                 refs--;
@@ -309,8 +362,11 @@ function machine() {
                 assert.fail("unexpected GTK boundary " + name);
         }
     }
-    assert.equal(invoke("gui.secret.initialize", { rcx: control }), 1n);
+    const initialized = invoke("gui.secret.initialize", { rcx: control });
     return {
+        initialized,
+        preeditBlocked,
+        controllerRefs,
         insert,
         remove,
         exports,
@@ -356,6 +412,7 @@ function machine() {
 
 test("native password setters and edit callbacks store only masks in GTK, with Unicode character positions", () => {
     const m = machine();
+    assert.equal(m.initialized, 1n);
     assert.equal(m.undo, false);
     m.set("Dummy-Ж🐈é");
     assert.equal(m.privateText, "Dummy-Ж🐈é");
@@ -392,4 +449,14 @@ test("native password limit, recursive masks, clearing and disposal do not retai
     assert.equal(m.handlers, 0);
     assert.equal(m.refs, 0);
     assert.equal(m.privatePointer, 0n);
+});
+
+test("native password blocks editable layout preedit and fails closed without its GTK handler", () => {
+    const m = machine();
+    assert.equal(m.initialized, 1n);
+    assert.equal(m.preeditBlocked, true);
+    assert.equal(m.controllerRefs.size, 0);
+    const missing = machine(false);
+    assert.equal(missing.initialized, 0n);
+    assert.equal(missing.controllerRefs.size, 0);
 });

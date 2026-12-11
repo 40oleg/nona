@@ -21,11 +21,19 @@ export const guiSecretCalls: [string, string, string][] = [
         ["gtk_text_set_max_length", "pp"],
         ["gtk_text_set_visibility", "pp"],
         ["gtk_widget_action_set_enabled", "ppp"],
+        ["gtk_widget_observe_controllers", "p"],
+        ["gtk_event_controller_key_get_type", ""],
+        ["gtk_event_controller_key_get_im_context", "p"],
+        ["gtk_im_context_get_type", ""],
     ].map(
         ([name, sig]) =>
             ["libgtk-4.so.1", name!, sig!] as [string, string, string],
     ),
     ["libglib-2.0.so.0", "g_utf8_strlen", "pp"],
+    ["libgio-2.0.so.0", "g_list_model_get_item", "pp"],
+    ["libgobject-2.0.so.0", "g_type_check_instance_is_a", "pp"],
+    ["libgobject-2.0.so.0", "g_signal_lookup", "pp"],
+    ["libgobject-2.0.so.0", "g_signal_handlers_block_matched", "ppppppp"],
 ];
 const field = (base: "r10" | "rcx", disp: number) => ({ base, disp });
 const data = (name: string) => ({ rip: "gui.secret." + name });
@@ -40,8 +48,74 @@ export function guiSecret(b: RuntimeBuilder, C: typeof GuiControl): void {
         "delete-text",
         "notify::visibility",
         "misc.toggle-visibility",
+        "preedit-changed",
     ])
         b.data("gui.secret." + name, new TextEncoder().encode(name + "\0"));
+
+    // GTK 4.14 lays out the IM's raw preedit alongside the display masks.
+    // AT-SPI boundary methods read that same layout. Block GtkText's preview
+    // handler on this IM context, so native selection deletion and commit
+    // remain connected without putting uncommitted text in the widget.
+    b.fn("gui.secret.protectPreedit", 120, (a) => {
+        const scan = a.unique("scan"),
+            next = a.unique("next"),
+            releaseItem = a.unique("releaseItem"),
+            releaseModel = a.unique("releaseModel"),
+            done = a.unique("done");
+        // RCX=GtkText. The model and Controller items are owned, the IM context
+        // is borrowed for the lifetime of the key controller.
+        a.store(slot(56), "rcx");
+        call(a, "gtk_widget_observe_controllers", ["rcx"]);
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        a.store(slot(64), "rax");
+        a.mov("rax", 0);
+        a.store(slot(80), "rax");
+        a.store(slot(96), "rax");
+        call(a, "gtk_event_controller_key_get_type", []);
+        a.store(slot(88), "rax");
+        a.label(scan);
+        call(a, "g_list_model_get_item", [slot(64), slot(80)]);
+        a.test("rax", "rax");
+        a.jcc("e", releaseModel);
+        a.store(slot(72), "rax");
+        call(a, "g_type_check_instance_is_a", ["rax", slot(88)]);
+        a.test("rax", "rax");
+        a.jcc("e", next);
+        call(a, "gtk_event_controller_key_get_im_context", [slot(72)]);
+        a.test("rax", "rax");
+        a.jcc("e", next);
+        a.store(slot(104), "rax");
+        call(a, "gtk_im_context_get_type", []);
+        a.lea("rcx", data("preedit-changed"));
+        call(a, "g_signal_lookup", ["rcx", "rax"]);
+        a.test("rax", "rax");
+        a.jcc("e", releaseItem);
+        // G_SIGNAL_MATCH_ID | G_SIGNAL_MATCH_DATA. Only GtkText's own callback.
+        call(a, "g_signal_handlers_block_matched", [
+            slot(104),
+            17,
+            "rax",
+            0,
+            0,
+            0,
+            slot(56),
+        ]);
+        a.store(slot(96), "rax");
+        a.label(releaseItem);
+        call(a, "g_object_unref", [slot(72)]);
+        a.jmp(releaseModel);
+        a.label(next);
+        call(a, "g_object_unref", [slot(72)]);
+        a.load("rax", slot(80));
+        a.add("rax", 1);
+        a.store(slot(80), "rax");
+        a.jmp(scan);
+        a.label(releaseModel);
+        call(a, "g_object_unref", [slot(64)]);
+        a.load("rax", slot(96));
+        a.label(done);
+    });
 
     // RCX=control. The widget is owned already; rollback uses dispose below.
     b.fn("gui.secret.initialize", 88, (a) => {
@@ -66,6 +140,10 @@ export function guiSecret(b: RuntimeBuilder, C: typeof GuiControl): void {
         a.store(field("r10", C.delegate), "rax");
         a.test("rax", "rax");
         a.jcc("e", failed);
+        a.load("rcx", slot(56));
+        a.call("gui.secret.protectPreedit");
+        a.cmp("rax", 1);
+        a.jcc("ne", failed);
         call(a, "gtk_text_set_max_length", [slot(56), 1024]);
         call(a, "gtk_editable_set_enable_undo", [slot(56), 0]);
         a.lea("rdx", data("misc.toggle-visibility"));

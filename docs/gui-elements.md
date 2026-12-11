@@ -1440,9 +1440,9 @@ receipts; Unicode transport probes alone do not establish them.
 Committed passive text is exposed through GTK's AT-SPI Text interface, including
 Unicode, combining characters and embedded newlines. Its default role is `label`
 and its name defaults to the full text. `accessibleName` overrides the name
-without replacing accessible text. An image remains decorative unless it has
-`role: "img"` and an accessible name. Supported passive metadata is deliberately
-limited to these combinations:
+without replacing accessible text for roles that support naming. An image
+remains decorative unless it has `role: "img"` and an accessible name. Supported
+passive metadata is deliberately limited to these combinations:
 
 | Element kind                | Supported explicit roles               | `selected`                         |
 | --------------------------- | -------------------------------------- | ---------------------------------- |
@@ -1458,14 +1458,14 @@ exposes selected. An `option` must be a direct scene child of a `listbox`.
 Names on non-text passive elements require an explicit supported role. Unknown
 roles, invalid types and unsupported role/state combinations throw during managed
 validation; invalid option ancestry rejects publication before submitting the
-candidate to GTK. GTK 4.14 maps `group` to AT-SPI `grouping`, `status` to `statusbar`
-and `option` to `option pane`; these are the role names reported through AT-SPI.
+candidate to GTK. GTK 4.14 maps `group` to AT-SPI `grouping`, `status` to `STATUS_BAR`
+and `option` to `option pane`. GTK 4.14 gives a status peer an empty accessible name
+even when `accessibleName` is set. Its current text remains available through AT-SPI Text.
 
 ```js
 const status = new Element("text", {
     text: "Ready\nNo work pending",
     role: "status",
-    accessibleName: "Build status",
     height: 56,
 });
 const profile = new Element("text", {

@@ -1,4 +1,5 @@
 import { Window, Element } from "nona:gui";
+import { observeReadySurface } from "./fixture-surface.mjs";
 import { readFile } from "node:fs/promises";
 
 const scenario = process.argv[1] || "matching";
@@ -114,9 +115,9 @@ if (scenario === "owner-close") {
     });
     process.stdin.resume();
 }
-trace("ready", { scenario, surface: window.inspectSurface() });
 const deadline = setTimeout(() => {
     trace("deadline");
     window.dispose();
     process.exitCode = 1;
 }, 45000);
+observeReadySurface(window, (surface) => trace("ready", { scenario, surface }));

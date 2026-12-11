@@ -15,6 +15,7 @@ ARCHIVE = re.compile(
 FALLBACK = "https://ftp.osuosl.org/pub/ubuntu/"
 RUNNER_URI = "mirror+file:/etc/apt/apt-mirrors.txt"
 SOURCE_URI = re.compile(ARCHIVE.pattern + "|" + r"(?<!\S)" + re.escape(RUNNER_URI) + r"(?=\s|$)")
+MICROSOFT_NOBLE = re.compile(r"https?://packages\.microsoft\.com/ubuntu/24\.04/prod/?")
 # APT's unsigned long mirror priority on the supported 64-bit Ubuntu runner.
 MAX_PRIORITY = 2**64 - 1
 
@@ -79,12 +80,22 @@ def mirror_sources(apt, destination):
                 block = match.group(0)
                 if re.search(r"^Enabled:[ \t]*no[ \t]*\r?$", block, re.M | re.I):
                     return block
-                return re.sub(r"^URIs:[^\r\n]*(?:\r?\n[ \t]+[^\r\n]+)*",
-                              lambda field: SOURCE_URI.sub(replace, field.group(0)), block, flags=re.M | re.I)
+                field = re.search(r"^(URIs:)([^\r\n]*(?:\r?\n[ \t]+[^\r\n]+)*)",
+                                  block, flags=re.M | re.I)
+                if not field:
+                    return block
+                uris = field.group(2).split()
+                kept = [uri for uri in uris if not MICROSOFT_NOBLE.fullmatch(uri)]
+                if not kept and uris:
+                    return ""
+                value = field.group(2) if kept == uris else " " + " ".join(kept)
+                return block[:field.start(2)] + SOURCE_URI.sub(replace, value) + block[field.end(2):]
             return re.sub(r"(?:[^\r\n]+\r?\n?)+", stanza, text)
-        # Match only the URI of active legacy source lines, not comments/options.
-        return re.sub(r"^(\s*deb(?:-src)?[ \t]+(?:\[[^\]\r\n]*\][ \t]+)?)(\S+)",
-                      lambda line: line.group(1) + SOURCE_URI.sub(replace, line.group(2)), text, flags=re.M)
+        # The hosted GUI packages are Ubuntu packages. Keep the runner's
+        # Microsoft product feed outside this private transaction.
+        return re.sub(r"^([ \t]*deb(?:-src)?[ \t]+(?:\[[^\]\r\n]*\][ \t]+)?)(\S+)([^\r\n]*)",
+                      lambda line: "" if MICROSOFT_NOBLE.fullmatch(line.group(2)) else
+                      line.group(1) + SOURCE_URI.sub(replace, line.group(2)) + line.group(3), text, flags=re.M)
 
     main = apt / "sources.list"
     sources = ([main] if main.exists() else []) + sorted(

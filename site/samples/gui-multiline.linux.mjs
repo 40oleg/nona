@@ -104,8 +104,11 @@ function show(name) {
     trace("show", { name });
 }
 function batch() {
+    trace("batch-start");
     output.appendText(logLines(120, 2));
+    trace("batch-first-append");
     output.appendText(logLines(122, 2));
+    trace("batch-second-append");
     inspect("batch");
 }
 function trim() {

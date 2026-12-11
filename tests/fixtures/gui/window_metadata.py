@@ -59,6 +59,15 @@ def await_value(check, description, seconds=15):
     raise AssertionError("timed out: " + description)
 
 
+def named_weston(command):
+    try:
+        return weston(command)
+    except AssertionError as error:
+        if str(error) != "error missing named surface":
+            raise
+        return None  # A mapped view with this title has not reached Weston yet.
+
+
 def drive(binary, destination, backend, name):
     title = "Nona metadata " + name
     events_path = destination / (name + ".jsonl")
@@ -83,13 +92,10 @@ def drive(binary, destination, backend, name):
         return result.stdout.splitlines()[0] if result.returncode == 0 else None
     def focus(caption, pid):
         if backend == "wayland":
-            await_value(lambda: named("focus-title " + caption), "mapped " + caption)
+            await_value(lambda: named_weston("focus-title " + caption), "mapped " + caption)
         else:
             wid = await_value(lambda: xid(caption, pid), "mapped " + caption)
             run(["xdotool", "windowactivate", "--sync", wid])
-    def named(command):
-        try: return weston(command)
-        except AssertionError: return None  # title/map propagation is asynchronous
     def tab_to(control):
         for _ in range(4):
             after = sequence(); key("Tab")
@@ -128,7 +134,7 @@ def drive(binary, destination, backend, name):
             receipt["native_size"] = [int(geometry["WIDTH"]), int(geometry["HEIGHT"])]
             run(["wmctrl", "-ic", hex(int(wid))])
         else:
-            geometry = await_value(lambda: named("geometry-title Nona metadata changed"), "changed compositor title")
+            geometry = await_value(lambda: named_weston("geometry-title Nona metadata changed"), "changed compositor title")
             receipt["observed_title"] = "Nona metadata changed"
             receipt["native_size"] = json.loads(geometry[3:])["geometry"][2:]
             weston("close-title Nona metadata changed")
@@ -164,7 +170,11 @@ def main(driver=drive, fixtures=("focus", "activation")):
         else:
             env["WAYLAND_DISPLAY"] = "nona-metadata"
             env["NONA_WESTON_INPUT"] = str(runtime / "input.sock")
-            display = stack.enter_context(owned(["weston", "--backend=headless-backend.so", "--use-pixman", "--no-config", "--socket=nona-metadata", "--width="+str(1280*args.scale), "--height="+str(960*args.scale), "--idle-time=0", "--modules=" + str(ROOT / "work/gui-evidence/weston-input.so"), "--log=" + str(destination / "weston.log")], env=env, stdout=output, stderr=errors))
+            command = ["weston", "--backend=headless-backend.so", "--use-pixman", "--no-config",
+                       "--socket=nona-metadata", "--width=1280", "--height=960", "--scale=" + str(args.scale),
+                       "--idle-time=0", "--modules=" + str(ROOT / "work/gui-evidence/weston-input.so"),
+                       "--log=" + str(destination / "weston.log")]
+            display = stack.enter_context(owned(command, env=env, stdout=output, stderr=errors))
             wait_display(["wayland-info"], env, destination, display)
         os.environ.clear(); os.environ.update(env)
         for name in fixtures: driver((args.binaries / name).resolve(), destination, args.backend, name)
