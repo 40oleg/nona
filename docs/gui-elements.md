@@ -762,6 +762,107 @@ remain on the main runtime thread and perform no managed allocation. Future
 helpers retaining Values across allocation must use the documented
 [runtime rooting rules](runtime-memory.md).
 
+## Scene pointer routing and capture
+
+Non-native elements (`row`, `column`, `stack`, `text`, `image`, `drawing`) accept
+`pointerEvents` and `dragCapture`, both boolean and false by default.
+`dragCapture: true` requires `pointerEvents: true`; disabling eligibility must
+also disable capture in the same patch. These properties reject on native
+controls, which keep their existing GTK input behavior. Listener registration
+does not change eligibility and may precede attachment or enabling input.
+
+```js
+const splitter = new Element("drawing", {
+    width: 8,
+    height: "fill",
+    pointerEvents: true,
+    dragCapture: true,
+});
+let startX = 0;
+splitter.on("pointerdown", (event) => {
+    startX = event.x;
+});
+splitter.on("pointermove", (event) => {
+    if (event.modifiers & 256) console.log("drag delta", event.x - startX);
+});
+splitter.on("pointerup", (event) => console.log("released", event.x));
+```
+
+Scene subscriptions support `pointerdown`, `pointerup`, `pointermove`,
+`pointerenter` and `pointerleave`. Each detail owns `{ type, target, x, y,
+button, modifiers }`; the listener receiver is `target`. Scene `x`/`y` are
+window-content logical coordinates, shared with retained `bounds`, after
+ancestor scroll offsets. They are not element-local or device pixels and are
+not multiplied by the scale factor. Coordinates may be fractional or outside
+the window during a captured drag; transport rounds them to float32, as for
+native control pointer records. `button` is the GDK button number on press/up
+(1 primary, 2 middle, 3 secondary), otherwise zero. `modifiers` is the native
+GDK modifier mask at that input: Shift 1, Control 4, Alt 8, button 1 held 256,
+with other GDK bits preserved. Press/release masks describe the state reported
+by GDK, rather than a JavaScript-maintained pressed-button state.
+
+Layout supplies rectangular border-box hit regions intersected with the window
+and every ancestor clip/scroll viewport. Empty regions cannot be hit. Radius,
+transparent paint, drawing paths and image alpha do not alter hit testing.
+The last eligible element in scene paint order wins, including an eligible
+descendant over its ancestor; ineligible elements do not intercept input.
+Native-control clipping viewports take precedence over every scene element,
+including an eligible ancestor of a native control and disabled controls.
+Events target one element with no bubbling to ancestors.
+
+On uncaptured input, a target change queues old `pointerleave`, then new
+`pointerenter`, then the press, release or motion record. A native surface
+enter/leave updates these boundaries without an extra motion record. On press,
+the target's declarative `dragCapture` policy takes effect **during native
+dispatch**, before queueing the press or running any JavaScript. Subsequent
+motion, additional button presses and releases target that attachment across
+element bounds, clipped areas and native-control regions. Hover stays on the
+captured attachment until the initiating button is released. Release queues
+`pointerup`, clears capture, then queues leave/enter for the actual hit target.
+Releasing a different button does not end the initiating drag. There is one
+mouse-pointer capture per window; windows keep independent routing state.
+This is pointer dragging, not native file drag-and-drop or multi-touch support.
+
+Capture and hover clear synchronously on a broken GDK grab, `Window.hide()`,
+native unmap, close request, close or disposal. A successful detach, subtree
+disposal or eligibility removal retires the corresponding routing identity;
+turning off `dragCapture` clears that element's capture. Cancellation does not
+synthesize `pointerup` or promise a final boundary event. An application must
+not rely on receiving a release after cancellation. Queue overflow also clears
+capture before returning from native dispatch, even when the release record
+cannot fit. Existing `{ type: "overflow", dropped }` window notifications report
+lost input. Capturing again requires another press.
+
+The native renderer copies validated hit records into bounded native storage,
+stages them beside the candidate recording and controls, and publishes all
+three in the same successful synchronous scene transaction. At most 4096 scene
+regions and 128 native-overlay regions are retained per window; scene hit
+records share the existing 16384-command/8 MiB packet limits. Allocation,
+recording, asset or control-preparation failure preserves the old paint, hit
+table, attachments and capture. Detach/re-attach increments the attachment
+generation; window reopen increments the session generation. Deferred records
+are revalidated at delivery, so an earlier listener can detach/dispose/reopen
+without later stale records reaching a replacement attachment. Property-only
+commits keep a surviving attachment's capture, even when its geometry moves.
+
+JavaScript listeners run later through the bounded input FIFO; return values
+cannot change targeting, capture, GTK propagation or default actions. The
+window-level [GTK capture-phase controller](https://docs.gtk.org/gtk4/input-handling.html#event-propagation)
+consumes routed scene input, including captured input above native controls;
+uncaptured native-control input propagates normally. Existing native controls
+retain control-local pointer coordinates and keyboard/IME behavior. Scene
+pointer eligibility supplies no focus, Tab traversal, activation semantics or
+accessibility peer; those are subsequent parts of #695.
+
+Retained text-only paint updates preserve the committed hit table. Pointer
+scenes use full layout for geometry/scroll changes so clipping and hit regions
+cannot lag behind paint. This does not change the optimized reflow/scroll paths
+for scenes without pointer regions. [Pointer tests](../tests/gui-pointer.test.ts)
+exercise the managed contract and production native routing/queue/callback
+machine code in both compiler GC modes with GTK service doubles. These CPU
+probes are not real desktop, compositor or AT-SPI acceptance; the desktop and
+accessibility validation belongs to the later #695 steps.
+
 ## Native controls and input
 
 ```js
@@ -806,8 +907,91 @@ native work. Password accessible names default to empty. Other accessible names 
 entry so its accessible name does not change with typed content. Names are
 published via GTK's accessible label property. GTK supplies the actual role,
 checked/disabled/focus state and text interfaces to the native accessibility
-tree. The hosted input probe queries AT-SPI rather than inferring a tree from
-the JavaScript properties.
+tree. A disabled control and its clipping wrapper stay out of keyboard focus
+traversal. The hosted input probe queries AT-SPI and exercises native Tab
+navigation.
+
+### Image-and-label buttons
+
+`button` also accepts an optional `src` image path. Set `src: null` to return
+to a text-only button; empty paths, NUL and non-string values other than null
+are rejected. Relative paths resolve beside `process.execPath`, independently
+of the working directory, just like scene image assets. Use packaged PNG files
+for portable results; the GTK texture loader may support additional formats.
+Construction of an unopened tree does not read the file.
+
+The managed layout reserves 146×36 logical pixels by default for a button with
+an image (120×36 for text-only buttons). The image occupies 20 logical pixels
+with a six-pixel gap before the label. Numeric/fill sizes, available width,
+constraints and padding still apply; long labels should use an explicit width.
+GTK scales the image and content with the window's device scale.
+
+There is exactly one native `GtkButton`, with a passive horizontal image/label
+box as its child. The box, image and label are not independently focusable and
+have no scene IDs, listeners or attachment generations. GTK supplies ordinary
+Tab/Shift+Tab traversal, visible focus, pressed feedback and disabled behavior.
+An image does not add a tab stop. The effective accessible name is always
+`accessibleName || text`; the filename never becomes the name. Give an image-only
+button a nonempty `accessibleName`. On every content replacement Nona explicitly
+sets GTK's accessible label, including when it becomes empty, as required by
+[GTK's child-content contract](https://docs.gtk.org/gtk4/method.Button.set_child.html).
+The native button retains its identity and focus across successful content edits.
+
+The native transaction decodes the image and builds independently owned child
+content before publication. Asset/decoding/widget-construction or recording
+failure releases candidate resources and keeps the committed child, name, state,
+packet and bounds. A failure later in a multi-button candidate also releases
+earlier staged children. Full scene reconciliation rechecks the image file;
+text-only scene repaint paths retain the committed GTK child. Replacing content,
+removing `src`, detaching, closing or disposing releases the old child and its
+texture. Closed windows rebuild content on reopening.
+
+Buttons remain leaf elements: **all** scene children are rejected, including
+passive text/images, containers and other interactive controls. Describe the
+button with properties rather than nesting elements. An interactive scene
+ancestor does not receive a second activation or pointer notification for a
+native button hit. Native controls take precedence over scene hit regions even
+when disabled, so a disabled button cannot activate an interactive ancestor.
+
+Captured pointer notifications (`pointerdown`, then `pointerup` on release)
+precede the button's semantic `activate` in GTK signal order. Nona does not
+synthesize activation from these notifications: GTK's `clicked` signal is the
+single semantic source. Return and KP_Enter first queue `keydown`, request GTK
+activation once and consume the native press. Space propagates to GTK, which
+provides its usual pressed feedback and release activation. `keyup` is queued
+at native capture; GTK may defer `clicked`, so do not assume activation has
+already arrived in a keyup listener. Events are delivered later in FIFO signal
+order, directly to the button, with no bubbling to scene ancestors. Window
+shortcuts still run before target handling and may consume a matching key.
+
+The runnable [image-and-label sample](../site/samples/gui-composite.linux.mjs)
+uses an explicit accessible name and updates passive status text on activation:
+
+```sh
+mkdir -p work/gui-composite/gui-assets
+node dist/cli.js build site/samples/gui-composite.linux.mjs --target linux-x64 -o work/gui-composite/demo
+cp site/samples/gui-assets/pixels.png work/gui-composite/gui-assets/
+./work/gui-composite/demo
+```
+
+The [composite tests](../tests/gui-composite.test.ts) run managed packet checks
+and native CPU probes in both GC modes, including actual GTK argument decoding,
+single activation routing, resource ownership and fault rollback. CPU probes
+replace GTK and do not establish physical keyboard or focus behavior. The
+opt-in [desktop fixture](../tests/fixtures/gui/composite.mjs) and
+[driver](../tests/fixtures/gui/drive-composite.py) check physical pointer,
+Return/KP_Enter/Space activation, mixed entry/button/toggle Tab/Shift+Tab traversal,
+disabled controls, content/name changes and missing-asset rollback through GTK
+and AT-SPI. Run only on a disposable Ubuntu desktop with the
+[desktop dependencies](gui.md#validation-and-acceptance-receipts):
+
+```sh
+xvfb-run -a dbus-run-session -- env NONA_GUI_COMPOSITE_DESKTOP=1 GTK_A11Y=atspi GDK_SCALE=1 node --test --test-concurrency=1 --test-name-pattern='physical GTK composite' dist/tests/gui-composite.test.js
+```
+
+Repeat with `GDK_SCALE=2`. Each invocation selects both compiler GC modes;
+hosted validation supplies real desktop evidence. General passive scene
+accessibility and live scale-change acceptance belong to the following step.
 
 ### Multiline textview
 
@@ -978,7 +1162,8 @@ so replacing an entire tree at the public limit does not exhaust staging.
 
 `element.on(type, listener)` returns an idempotent unsubscribe function. Events
 are `activate`, `input`, `change`, `focus`, `blur`, `keydown`, `keyup`,
-`pointerdown`, `pointerup`. Only native controls accept these subscriptions.
+`pointerdown`, `pointerup`. Native controls accept these subscriptions; scene
+pointer subscriptions follow the [scene pointer contract](#scene-pointer-routing-and-capture).
 The receiver and `event.target` are the element. `input` supplies `text`,
 `change` supplies `checked`, key events supply a GDK `keyval` and `modifiers`,
 pointer events supply `button`, control-local logical `x`/`y` and `modifiers`.
@@ -1046,3 +1231,132 @@ See [folder selection](gui.md#asynchronous-folder-selection) for asynchronous
 chooser ownership and cancellation during parent close/disposal. Actual IME
 composition and backend-specific desktop evidence remain required acceptance
 receipts; Unicode transport probes alone do not establish them.
+
+## Scene accessibility
+
+Committed passive text is exposed through GTK's AT-SPI Text interface, including
+Unicode, combining characters and embedded newlines. Its default role is `label`
+and its name defaults to the full text. `accessibleName` overrides the name
+without replacing accessible text for roles that support naming. An image
+remains decorative unless it has `role: "img"` and an accessible name. Supported
+passive metadata is deliberately limited to these combinations:
+
+| Element kind                | Supported explicit roles               | `selected`                         |
+| --------------------------- | -------------------------------------- | ---------------------------------- |
+| `text`                      | `label`, `heading`, `status`, `option` | Boolean only with `option`         |
+| `image`                     | `img`                                  | Unsupported                        |
+| `row`, `column`, `stack`    | `group`, `listbox`                     | Unsupported                        |
+| `drawing`                   | None                                   | Unsupported                        |
+| `button`, `entry`, `toggle` | Their existing native roles            | Unsupported; toggle uses `checked` |
+
+The empty role resets passive metadata to its default. `selected: null` means
+unspecified; `false` explicitly exposes selectable but unselected, and `true`
+exposes selected. An `option` must be a direct scene child of a `listbox`.
+Names on non-text passive elements require an explicit supported role. Unknown
+roles, invalid types and unsupported role/state combinations throw during managed
+validation; invalid option ancestry rejects publication before submitting the
+candidate to GTK. GTK 4.14 maps `group` to AT-SPI `grouping`, `status` to `STATUS_BAR`
+and `option` to `option pane`. GTK 4.14 gives a status peer an empty accessible name
+even when `accessibleName` is set. Its current text remains available through AT-SPI Text.
+
+```js
+const status = new Element("text", {
+    text: "Ready\nNo work pending",
+    role: "status",
+    height: 56,
+});
+const profile = new Element("text", {
+    text: "Local profile",
+    role: "option",
+    selected: true,
+});
+const profiles = new Element(
+    "column",
+    {
+        role: "listbox",
+        accessibleName: "Profiles",
+    },
+    [profile],
+);
+// After a successful application selection:
+profile.update({ selected: false });
+status.update({ text: "Finished\nNo work pending" });
+```
+
+These roles describe passive content. They add no keyboard handlers, selection
+actions or Tab stops. Applications implement selection policy using their
+controls/shortcuts; use native buttons for keyboard-activatable cards and
+image-and-label navigation. A `status` role exposes current information; automatic
+screen-reader speech and live-region announcement timing are outside this API.
+
+The managed encoder derives accessibility from candidate bounds and private
+validated properties for every publication path: full scenes, retained subtrees,
+geometry/scale reflow, text-only edits and scroll-only edits. Text reuses the
+packet's UTF-8 encoding, restoring line separators for AT-SPI. The native
+`gui-accessibility.ts` module validates a bounded trailer and stages an off-tree
+GTK peer subtree. GTK copies text/names synchronously. Recording, controls,
+pointer regions and peers publish during one synchronous native transaction
+without dispatching GTK or JS between preparation and commit. A failed candidate
+discards its peers and leaves all committed state intact.
+
+Scroll-only publication keeps the complete peer tree, including unchanged
+siblings and role-bearing ancestors. Its translated bounds become the retained
+geometry for subsequent text-only updates; a rejected scroll leaves both the
+previous peer tree and retained geometry intact.
+If retained string reservations leave insufficient room for accessibility, full,
+text-only and scroll-only updates retry fresh construction before rejecting a
+scene that exceeds the complete submission limit.
+
+There are at most 4096 passive peers per window plus one presentation container;
+the complete submitted packet remains bounded by 8 MiB. Peers follow logical
+clipped bounds; a fully clipped leaf is omitted. Partially clipped text exposes
+its complete text. Text-only GTK label peers use an empty `GtkBinLayout` to
+replace intrinsic text measurement: their minimum and natural content sizes are
+zero, allowing `GtkFixed` to allocate the requested clipped bounds even for
+one-pixel multiline text. A GTK size request alone is only a minimum, and
+ellipsizing cannot constrain intrinsic height. Passive group/listbox peers use
+`GtkCustomLayout` with zero minimum/natural content measurement and allocate
+each child at its copied parent-relative position and committed size request.
+Overflowing descendants therefore cannot enlarge a container's allocation,
+including nested containers. Passive containers allow GTK overflow because
+managed bounds already include inherited clipping; children remain exposed
+outside an unclipped container. These layouts are confined to invisible
+passive peers; native controls keep GTK's ordinary measurement.
+Detach, root replacement and disposal remove the corresponding
+peers; closing a window releases its subtree and reopening builds fresh peers.
+AT-SPI object paths are snapshot identities and may change on successful updates;
+clients must rediscover current objects. Passive role containers organize passive
+peers; native controls retain their authoritative GTK overlay objects.
+
+Peers cannot target pointer input, paint content or take focus: their presentation
+container has zero opacity and every peer is non-focusable/non-targetable. Cairo
+remains the visual source. Native controls receive no duplicate scene peers;
+GTK's single composite button remains the semantic image-and-label control.
+Its explicit `accessibleName` remains authoritative when an image is removed
+and GTK replaces the composite child with a plain visual label.
+The existing native overlay precedence, nested scene hit testing and FIFO event
+ordering therefore continue to apply. Scene press/motion/release notifications
+do not add bubbling or synchronous JS propagation decisions.
+
+The scene builder reuses bounded scratch storage for accessible geometry.
+Each native submission owns the copied trailer, so another layout or a failed
+recording cannot overwrite a committed accessibility snapshot.
+
+[Accessibility tests](../tests/gui-accessibility.test.ts) check managed validation,
+candidate rollback, Unicode, retained/scroll geometry and native construction
+failure in both GC modes. The synthetic
+[desktop fixture](../tests/fixtures/gui/interaction.mjs) and
+[physical driver](../tests/fixtures/gui/drive-interaction.py) require actual AT-SPI
+text, roles, names, selected-state changes and removal, physical splitter
+press/motion/release and capture cancellation on hide, detach and close, plus
+pointer/Enter/Space activation and mixed native Tab traversal. Real
+`Component.GetExtents` must match the clipped logical allocation for 1×1
+multiline text and both edges of partially scrolled multiline labels, including
+a one-pixel remaining slice, while `Text.GetText` still returns their full text.
+Scrolling fully out of view must remove the peer. The fixture also covers
+10×10 groups and nested listboxes with overflowing 100×20 children: real
+container and child extents must each match their own committed bounds before
+and after a scene update and live scaling. Hosted rows cover
+X11/Wayland, scales 1/2 and GC off/on; Wayland scale-1 rows also require another
+presented frame on the same surface after a live transition to scale 2. See the
+[evidence contract](gui.md#scene-interaction-and-accessibility-receipts).

@@ -165,6 +165,7 @@ const window = new Window({
 window.open(); // creates and presents; returns this
 window.resize(800, 600); // requests a logical size, compositor decides final size
 // window.show();    // present an already open window
+// window.hide();    // unmap without closing; cancels scene pointer capture
 // window.close();   // silently destroy this session; may reopen
 // window.dispose(); // silently close and permanently reject open/updates
 ```
@@ -174,7 +175,10 @@ integers 1..16384, in GTK logical pixels. Defaults are Nona / 640 / 480.
 `onEvent` is an optional function. Invalid options throw before native work.
 `isOpen` reflects the managed session. Up to 32 simultaneous windows are
 supported, each independently owned. Opening an open/disposed instance throws.
-`show()` and `resize()` require an open instance. `close()` and `dispose()`
+`show()`, `hide()` and `resize()` require an open instance. Hiding keeps the
+session, tree and event-loop reference; `isOpen` stays true. `show()` presents
+the same session again. Hiding/unmap synchronously clears pointer capture and
+hover without synthesizing a release. `close()` and `dispose()`
 are idempotent. A failed creation disconnects handlers and destroys the
 partial window before releasing its slot; another open may be attempted.
 
@@ -215,6 +219,13 @@ IDs are stable; elements belong to their first window until disposal, including
 while detached. Closing retains the tree; window disposal releases all owned
 elements. See [native controls and input](gui-elements.md#native-controls-and-input)
 for editing, focus, accessibility and native propagation policies.
+Scene elements can opt into [pointer routing and drag capture](gui-elements.md#scene-pointer-routing-and-capture)
+with `pointerEvents: true` and `dragCapture: true`. Routing/capture decisions
+run synchronously during native dispatch, before deferred JavaScript listeners.
+Native composite buttons provide image-and-label activation and ordinary GTK
+focus traversal. Passive text and supported scene roles, names and selection
+metadata are exposed through AT-SPI; see the
+[scene accessibility contract](gui-elements.md#scene-accessibility).
 
 The [retained API reference](gui-elements.md) specifies typed properties,
 layout and clipping rules, scale conversion, drawing commands, native storage,
@@ -448,7 +459,7 @@ typed-array view and borrow its actual byte offset. Geometry remains Linux x64
 only; other targets retain the GUI import rejection.
 
 Scene words 10/11 are record count and exact packet byte length (max 8 MiB).
-Scene word 13 is the managed count of committed scroll viewports (0..4096).
+Scene word 15 is the managed count of committed scroll viewports (0..4096).
 Native validation checks its bound before graphics work; successful scene
 replacement publishes it to the window's synthetic input record and makes the
 canvas focusable while nonzero. Recording-only edits preserve this count and
@@ -460,11 +471,14 @@ Integers and floats are little-endian, matching the supported x64 backend;
 the JS encoder bulk-copies numeric arguments into the aligned record area.
 UTF-8 NUL-terminated strings follow all records; zero offset means empty.
 Opcodes are save, restore, rounded clip, rounded fill, rounded stroke, text,
-PNG, line, circle (1..9), button, entry, checkbox (10..12), textview (13) and
-password (14). Control scalar slots are ID, element generation,
+PNG, line, circle (1..9), button, entry, checkbox (10..12), textview (13),
+password (14), and pointer region (15). Control scalar slots are ID, element generation,
 x/y/width/height, checked, enabled, state revision,
 clip x/y/width/height. Scalar 13 contains textview flags (bit 0 editable, bit 1
-wrap); other controls write zero. Strings are text and accessible label; font is unused.
+wrap); other controls write zero. Strings are text and accessible label. A
+button with an image stores its resolved asset path in the font offset.
+Pointer-region records carry ID, generation, clipped x/y/width/height,
+and a boolean for drag capture.
 The full writer, retained subtree writer and geometry reflow all serialize the
 same opcode/flags. Native validation checks textview flags and the 65,535-unit
 text limit before staging. The bridge uses a separate operation numbering for
@@ -478,6 +492,19 @@ Native validation bounds counts/offsets, requires
 terminated strings, finite scalar slots within 2^30 and a balanced save stack
 of at most 65 before allocating graphics resources. Native records hold only
 GTK/Cairo handles; no managed pointers survive the synchronous call.
+
+Scene header words 13/14 optionally describe an accessibility trailer: a byte
+offset and count (at most 4096). Zero count requires zero offset. The table
+follows the complete retained draw packet and contains 64-byte little-endian
+records: u32 GTK role, u32 parent (zero for root, otherwise a preceding peer's
+one-based index), u32 text/name offsets at 8/12, i32 selected at 16 (-1, 0, 1),
+reserved bytes through 31, then f64 relative x/y/width/height at 32/40/48/56.
+Terminated UTF-8 strings follow the table. Role/state/parent combinations,
+finite geometry and string bounds are checked again before any peer creation.
+This submission-only trailer never changes retained drawing indices or string
+offsets. Header word 12's repaint-only mode retains native controls while still
+reconciling the accessibility candidate. GTK owns all peer strings after the
+synchronous call; no borrowed packet address is retained.
 
 Each native slot contains a GTK pointer, signal ID, generation, pending close
 bit, observed dimensions/scale and coalesced dirty bits. There is no unbounded
@@ -565,7 +592,9 @@ error status in word 12, UTF-8 byte count in word 14 and local path at byte 64.
 Control events use words 10/11 for ID/generation, 12/13 for value/modifiers,
 9 for revision and 14 for UTF-8 length; pointer x/y are float32 at bytes 28/32.
 Codes 4..11 are activate/input/change/focus/blur/keydown/keyup/pointerdown;
-12 is a consumed shortcut, 13 pointerup, 14 overflow. Shortcut command 10
+12 is a consumed shortcut, 13 pointerup, 14 overflow. Codes 22, 23 and 24
+are pointermove, pointerenter and pointerleave. Bridge command 19 hides
+the native window while preserving its session. Shortcut command 10
 holds count in word 10 and up to 32 `(id,keyval,modifiers)` triples at byte 64.
 
 Scrolling uses the same bounded FIFO and window generation checks: code 15 is
@@ -3384,6 +3413,53 @@ The hosted native receipts confirmed all four acceptance criteria for #664.
 
 The hosted Nona-owned service-console example passed the P1 input, folder
 selection and cancellation, background progress and disposal checks.
+
+### Scene interaction and accessibility receipts
+
+Issue #695 adds an independent synthetic splitter/composite/status campaign to
+each existing desktop matrix row. `tests/fixtures/gui/interaction.mjs` runs as a
+production ELF, compiled separately with GC stress off/on. The private desktop
+launcher invokes `drive-interaction.py` with the same XTest/Weston-seat transport
+and coordinate conversion used by the existing drivers. Physical press, motion
+outside the original splitter, release, hide/detach/close cancellation and
+reacquisition are required. Native pointer, Enter, Space and Tab/Shift+Tab input
+must produce exactly one activation or the expected native focus transition.
+
+Live AT-SPI observations require full Unicode/multiline text, role/name, selected
+and unselected states, no passive focus stops, one composite announcement and
+removal after detach/disposal. Live `Component.GetExtents` queries must also
+match 1×1 text allocations and the top/bottom clipped bounds of multiline labels
+after scrolling, including a one-pixel remaining slice. Receipts retain raw
+window extents, the content origin, logical expected/actual bounds and scale;
+clipping must preserve full Unicode text and remove fully clipped peers.
+The same queries must match the independent 10×10 bounds of a group and nested
+listbox with overflowing 100×20 children, including the listbox's negative
+parent-relative position. Check both containers and children after scene
+replacement and the live scale transition too.
+A deliberately failing composite image candidate
+must retain the previous text/tree. All X11/Wayland × scale 1/2 × GC off/on rows
+are required; both Wayland scale-1 rows also require a scale callback and another
+completed, presented frame on the same surface after moving to scale 2, followed
+by another physical drag, clipped-bounds check and text query.
+
+The `interaction-<backend>-<scale>-<gc>` evidence directories retain
+`environment.json` (revision, compiler GC mode, production image hash and fixture
+hashes), raw application/driver logs, `input.json`, `interaction.json`,
+`accessibility.json`, initial/updated tree snapshots and `PASS.json`/`FAIL.txt`.
+A successful receipt proves only the recorded revision/image. Before the PR's
+CI-triggering push, apply `full-ci` and `gc-stress`; after the hosted campaigns,
+retain links to successful runs and their tested commit. Full check/compare and
+physical desktops stay hosted; local checks use focused serial tests. Adding a
+workflow or compiling a Linux ELF on another OS does not establish desktop
+acceptance.
+
+The interaction driver uses the shared bounded accessibility wait to dispatch
+AT-SPI registration, cache and removal signals while observing physical input.
+Offline driver regressions cover that dispatch as well as capture cancellation
+and reject missing motion, missing release and foreign-process drag receipts.
+X11 held-button actions share the existing verified root-coordinate transport:
+stationary targets skip motion, and live pointer-path checks precede each button
+press or release. They never wait for a stationary `xdotool mousemove --sync`.
 
 ## Multiline desktop acceptance (#692)
 

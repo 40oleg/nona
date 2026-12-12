@@ -141,6 +141,14 @@ keeps a background timer running, discards cancelled drafts and reopens safely.
 Ubuntu x64 also has an experimental [native GTK GUI](docs/gui.md) with retained
 rows, columns and stacks, styled text/PNG images, clipping, scrolling and custom
 drawing, native buttons/text entry/toggles and asynchronous folder selection.
+Scene elements support opt-in pointer events and drag capture; `Window.hide()`
+unmaps a window while retaining its session.
+Buttons can combine an image and text in one native focusable control with an
+explicit accessible name ([example](site/samples/gui-composite.linux.mjs)).
+Committed passive text and supported scene roles, names and option selection
+are exposed through AT-SPI without adding focus stops; see the
+[accessibility contract](docs/gui-elements.md#scene-accessibility).
+
 The multiline [`textview`](docs/gui-elements.md#multiline-textview) supports
 editable or selectable read-only text up to 65,535 UTF-16 units, selection
 snapshots, incremental append/trim and Unicode clipboard writing; its hosted

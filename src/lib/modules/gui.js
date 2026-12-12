@@ -9,6 +9,7 @@ import {
     scrollBars,
     unicodeText,
     publishBounds,
+    sceneInputBounds,
 } from "nona:internal/gui-elements";
 import { scene } from "nona:internal/gui-layout";
 import {
@@ -18,7 +19,10 @@ import {
     reflowScenePacket,
     textScenePacket,
     scrollScenePacket,
+    accessibleScenePacket,
+    editAccessibleScenePacket,
     serviceScene,
+    sceneClip,
 } from "nona:internal/gui-scene";
 export { Element };
 // Private, synchronous buffer borrowing. No managed pointers escape to GTK.
@@ -44,8 +48,14 @@ const inputTypes = [
 const choosers = new Map();
 let viewportChanges = null;
 let nextChooser = 1;
-const sessions = [];
-for (let i = 0; i < 32; i++) sessions[i] = null;
+// Match the 32 native window slots. A dense literal creates all slots at once.
+// prettier-ignore
+const sessions = [
+    null, null, null, null, null, null, null, null,
+    null, null, null, null, null, null, null, null,
+    null, null, null, null, null, null, null, null,
+    null, null, null, null, null, null, null, null,
+];
 let registered = false,
     ready = null,
     readyIndex = 0,
@@ -202,6 +212,18 @@ function captureEvent() {
     if (!session || session.generation !== scratch[2]) return null;
     // Own only the fields consumed by this event kind. Native text is copied
     // before the next take; every record still gets a fresh owned object.
+    if (code === 7 || code === 8)
+        return {
+            session,
+            code,
+            id: scratch[10],
+            epoch: scratch[11],
+            value: 0,
+            modifiers: 0,
+            text: "",
+            x: 0,
+            y: 0,
+        };
     if (code === 1) return { session, code };
     if (code === 2)
         return { session, code, width: scratch[7], height: scratch[8] };
@@ -234,8 +256,14 @@ function captureEvent() {
                   )
                 : "",
         // reserve() zeros coordinates; only pointer callbacks write them.
-        x: code === 11 || code === 13 ? scratchView.getFloat32(28, true) : 0,
-        y: code === 11 || code === 13 ? scratchView.getFloat32(32, true) : 0,
+        x:
+            code === 11 || code === 13 || (code >= 22 && code <= 24)
+                ? scratchView.getFloat32(28, true)
+                : 0,
+        y:
+            code === 11 || code === 13 || (code >= 22 && code <= 24)
+                ? scratchView.getFloat32(32, true)
+                : 0,
     };
 }
 function clearViewportChanges(elements) {
@@ -315,10 +343,18 @@ function deliverEvent(event) {
         deliverElementEvent(element, inputTypes[code - 4], event, s);
         return;
     }
-    if (code === 13) {
+    if (code === 13 || (code >= 22 && code <= 24)) {
         const target = window._attached.get(event.id);
         if (target && target.epoch === event.epoch && !target.element.disposed)
-            deliverElementEvent(target.element, "pointerup", event);
+            deliverElementEvent(
+                target.element,
+                code === 13
+                    ? "pointerup"
+                    : ["pointermove", "pointerenter", "pointerleave"][
+                          code - 22
+                      ],
+                event,
+            );
         return;
     }
     if (code === 14) {
@@ -637,11 +673,7 @@ export class Window {
                             : s.kind === "password"
                               ? 4
                               : prepareTextviewControl();
-                if (
-                    attached.size >= 128 ||
-                    s.id > 2147483647 ||
-                    s.revision > 2147483647
-                )
+                if (i >= 128 || s.id > 2147483647 || s.revision > 2147483647)
                     throw new RangeError("GUI control capacity exceeded");
                 const old = this._attached.get(s.id),
                     epoch = old ? old.epoch : s.epoch + 1;
@@ -706,7 +738,7 @@ export class Window {
                         p.text,
                         p.accessibleName ||
                             (s.kind === "password" ? "" : p.text),
-                        "",
+                        s.kind === "button" ? p.src || "" : "",
                     );
                 else
                     result.controls.push({
@@ -716,9 +748,42 @@ export class Window {
                         family:
                             p.accessibleName ||
                             (s.kind === "password" ? "" : p.text),
-                        font: "",
+                        font: s.kind === "button" ? p.src || "" : "",
                     });
             }
+        const { pointers, accessibleBounds, viewportCount } = sceneInputBounds(
+            result,
+            sceneClip,
+            serviceScene,
+        );
+        const pointerCount = pointers ? pointers.length : 0;
+        result.pointers = pointerCount ? [] : null;
+        for (let i = 0; i < pointerCount; i++) {
+            const region = pointers[i],
+                s = region.state,
+                old = this._attached.get(s.id),
+                epoch = old ? old.epoch : s.epoch + 1;
+            if (s.id > 2147483647 || epoch > 2147483647)
+                throw new RangeError("GUI pointer generations exhausted");
+            attached.set(s.id, {
+                element: region.element,
+                epoch,
+                props: s.props,
+            });
+            const c = region.clip;
+            result.pointers.push({
+                op: 15,
+                args: [
+                    s.id,
+                    epoch,
+                    c.x,
+                    c.y,
+                    c.width,
+                    c.height,
+                    s.props.dragCapture ? 1 : 0,
+                ],
+            });
+        }
         let candidate =
             result.packet &&
             reflowScenePacket(
@@ -733,15 +798,34 @@ export class Window {
         }
         if (!candidate) candidate = scenePacket(result, this._session);
         const packet = candidate.packet;
-        packet[13] = result.bounds.reduce(
-            (n, b) => n + (b.viewport ? 1 : 0),
-            0,
-        );
+        packet[15] = viewportCount;
         serviceScene();
-        const status = native(packet);
+        let submission;
+        try {
+            submission = accessibleScenePacket(
+                packet,
+                accessibleBounds,
+                candidate.scene.textRecords,
+                candidate.scene.structure,
+            );
+        } catch (error) {
+            if (
+                fresh ||
+                !sceneWriterOverflow(error) ||
+                (!result.packet && !result.writer)
+            )
+                throw error;
+            this._render(false, true);
+            return;
+        }
+        const status = native(submission);
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         const viewports = publishBounds(result);
+        for (let i = 0; i < pointerCount; i++) {
+            const region = pointers[i];
+            region.state.epoch = attached.get(region.state.id).epoch;
+        }
         if (!prepared)
             for (let i = 0; i < result.controlBounds.length; i++) {
                 const s = result.controlBounds[i].control;
@@ -798,7 +882,22 @@ export class Window {
             return;
         }
         serviceScene();
-        const status = native(candidate.packet);
+        let status;
+        try {
+            status = native(
+                editAccessibleScenePacket(
+                    candidate,
+                    this._scenePacket,
+                    element,
+                    props,
+                ),
+            );
+        } catch (error) {
+            if (!sceneWriterOverflow(error)) throw error;
+            invalidateLayout(state(element));
+            this._render(false, true);
+            return;
+        }
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         this._scene = candidate.scene;
@@ -828,7 +927,21 @@ export class Window {
             return;
         }
         serviceScene();
-        const status = native(candidate.packet);
+        let submission;
+        try {
+            submission = accessibleScenePacket(
+                candidate.packet,
+                candidate.scene.bounds,
+                candidate.scene.textRecords,
+                candidate.scene.structure,
+            );
+        } catch (error) {
+            if (!sceneWriterOverflow(error)) throw error;
+            invalidateLayout(state(element));
+            this._render(false, true);
+            return;
+        }
+        const status = native(submission);
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
         const viewports = publishBounds(candidate);
@@ -853,8 +966,8 @@ export class Window {
             )
                 continue;
             if (next) this._sceneProps.set(b.element, s.props);
-            const listeners = s.listeners.get("viewportchange");
-            if (listeners && listeners.size) {
+            const listeners = s.listeners?.get("viewportchange");
+            if (listeners?.first || listeners?.many?.size) {
                 if (!viewportChanges) viewportChanges = new Map();
                 viewportChanges.set(b.element, {
                     code: 21,
@@ -1142,6 +1255,13 @@ export class Window {
         this._requireOpen();
         command(4, this._session);
         call();
+        return this;
+    }
+    hide() {
+        this._requireOpen();
+        command(19, this._session);
+        call();
+        this._scrollDrag = null;
         return this;
     }
     resize(width, height) {

@@ -83,7 +83,7 @@ export function guiScrolling(
     });
     b.fn("gui.scroll.scene", 56, (a) => {
         a.store(slot(48), "rcx");
-        a.load("rax", { base: "rdx", disp: 52 }, 32);
+        a.load("rax", { base: "rdx", disp: 60 }, 32);
         a.mov("r10", "rcx");
         windowControl(a);
         a.load("r11", { base: "r10", disp: C.revision });

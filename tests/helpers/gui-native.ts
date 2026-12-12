@@ -35,6 +35,7 @@ import type { Target } from "../../src/target.js";
 export const canRunGuiProbe =
     (process.platform === "win32" || process.platform === "linux") &&
     process.arch === "x64";
+export const guiProbeAccessibilityObject = 0x9000;
 // Stable hosted-shape input for stubbed CPU packet comparisons. Relative assets
 // in the physical application still resolve beside its executable.
 export const guiProbeFont =
@@ -203,7 +204,7 @@ export function guiProbe(
     prependFunctionBuiltin(b, "gui", "guiNative", 1, "rt.globalObject");
     // Counts: creations, destructions, disconnects, iterations, sleep us,
     // clock us, initialization calls, signal connection attempts.
-    b.data("gui.test.stats", new Uint8Array(192), ".data");
+    b.data("gui.test.stats", new Uint8Array(200), ".data");
     b.data("gui.test.windows", new Uint8Array(1024), ".data");
     b.data("gui.test.fontOwners", new Uint8Array(65536), ".data");
     const stat = (index: number) => ({
@@ -532,15 +533,23 @@ export function guiProbe(
                 ) {
                     bump(a, 20);
                     a.mov("rax", 0x4000);
-                } else if (
-                    [
-                        "pango_font_description_free",
-                        "g_object_unref",
-                        "FcConfigDestroy",
-                    ].includes(name)
-                )
+                } else if (name === "g_object_unref") {
+                    const done = a.unique("unrefDone");
+                    a.cmp("rdi", guiProbeAccessibilityObject);
+                    a.jcc("e", done);
                     bump(a, 21);
-                else a.mov("rax", 0);
+                    a.cmp("rdi", 0x4000); // probe-owned Pango object
+                    a.jcc("ne", done);
+                    bump(a, 24);
+                    a.label(done);
+                } else if (
+                    ["pango_font_description_free", "FcConfigDestroy"].includes(
+                        name,
+                    )
+                ) {
+                    bump(a, 21);
+                    bump(a, 24);
+                } else a.mov("rax", 0);
             },
             40,
         );
@@ -548,12 +557,13 @@ export function guiProbe(
         stub(
             name,
             (a) => {
-                a.mov(
-                    "rax",
-                    name.endsWith("_new") || name === "g_object_ref_sink"
-                        ? 0x6000
-                        : 0,
-                );
+                if (name === "g_object_new") {
+                    a.mov("rax", guiProbeAccessibilityObject);
+                } else if (name === "g_object_ref_sink") {
+                    a.mov("rax", "rdi");
+                } else {
+                    a.mov("rax", name.endsWith("_new") ? 0x6000 : 0);
+                }
             },
             40,
         );

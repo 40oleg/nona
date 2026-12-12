@@ -24,7 +24,8 @@ import {
 function ordinaryReplay(wrapper: string) {
     const rows: string[] = [],
         submitted: { packet: Uint32Array; bytes: Buffer }[] = [];
-    const transactions: string[] = [];
+    const transactions: string[] = [],
+        accessibility: string[][][] = [];
     const replay = firstSettingsReplay(wrapper);
     const context = {
         Buffer,
@@ -51,15 +52,38 @@ function ordinaryReplay(wrapper: string) {
             const header = Buffer.from(
                 new Uint8Array(p.buffer, p.byteOffset, 640),
             );
-            // Owned string reservations may differ in the fresh interpreter.
-            // Keep every other header byte, including the transaction mode.
-            if (p[0] === 6) header.writeUInt32LE(0, 44);
-            transactions.push(header.toString("hex"));
-            if (p[0] === 6)
+            if (p[0] === 6) {
+                // String reservations change the packet size and the location
+                // of the trailer, but must preserve the peers and their text.
+                header.writeUInt32LE(0, 44);
+                header.writeUInt32LE(0, 52);
+                const bytes = Buffer.from(new Uint8Array(p.buffer));
+                const start = p[13]!,
+                    count = p[14]!,
+                    end = start + count * 64;
+                assert.ok(count ? start >= 640 && end <= bytes.length : !start);
+                const stringBytes = (offset: number) => {
+                    assert.ok(offset >= end && offset < bytes.length);
+                    const terminator = bytes.indexOf(0, offset);
+                    assert.ok(terminator >= offset);
+                    return bytes.toString("hex", offset, terminator);
+                };
+                accessibility.push(
+                    Array.from({ length: count }, (_, i) => {
+                        const at = start + i * 64;
+                        const peer = Buffer.from(bytes.subarray(at, at + 64));
+                        const text = stringBytes(peer.readUInt32LE(8)),
+                            name = stringBytes(peer.readUInt32LE(12));
+                        peer.fill(0, 8, 16);
+                        return [peer.toString("hex"), text, name];
+                    }),
+                );
                 submitted.push({
                     packet: p,
-                    bytes: Buffer.from(new Uint8Array(p.buffer)),
+                    bytes,
                 });
+            }
+            transactions.push(header.toString("hex"));
             return 0;
         },
     };
@@ -67,6 +91,7 @@ function ordinaryReplay(wrapper: string) {
     return {
         ...replay,
         transactions,
+        accessibility,
         rows: rows.filter((s) => /^(receipt|result)/.test(s)),
     };
 }
@@ -82,12 +107,21 @@ test("GUI exact 674-line first Settings and complete return cycle match independ
         fresh=true;
         const clear=e=>{state(e).layout=null;for(const c of state(e).children)clear(c);};
         if(this._root)clear(this._root);`,
-        ),
+        ) +
+            `
+editAccessibleScenePacket = ({packet, scene}) =>
+    accessibleScenePacket(packet, scene.bounds, scene.textRecords, scene.structure);
+`,
     );
     assert.deepEqual(
         current.transactions,
         reference.transactions,
         "native command order, count and transaction headers",
+    );
+    assert.deepEqual(
+        current.accessibility,
+        reference.accessibility,
+        "accessible peers, geometry and UTF-8 strings",
     );
     assert.equal(current.rows.length, reference.rows.length);
     for (let i = 0; i < current.rows.length; i++) {
@@ -113,8 +147,8 @@ test("GUI exact 674-line first Settings and complete return cycle match independ
     );
     // The complete numeric record bytes preserve -0, unused operands and exact
     // UTF-8 payloads; only owned string addresses are normalized per record.
-    // Check the four scrollbar records and the corrected translated bounds,
-    // then compare unchanged paint and strings against the historical digest.
+    // Verify the four new scrollbar records and translated bounds, then
+    // compare the remaining receipt to the original paint and UTF-8 digest.
     const retainedScroll = new Set([146, 148, 149, 150, 152, 153, 154]);
     const legacyRows = current.rows.map((row) => {
         const receipt = /^(receipt (\S+)) (\S+) (\S+) (.*)$/.exec(row);

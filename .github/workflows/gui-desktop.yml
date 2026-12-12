@@ -40,9 +40,9 @@ jobs:
               with:
                   script: |
                       const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: context.issue.number});
-                      const issue664 = /(?:^|\/)issue-664(?:-|$)/.test(pr.head.ref) || /(?:closes|fixes|resolves|part of)\s+(?:40oleg\/nona)?#664\b/i.test(pr.body || '');
-                      if (!issue664) return core.info('Reusable GUI regression: issue #664 metadata requirements do not apply to this PR.');
-                      const {data: issue} = await github.rest.issues.get({...context.repo, issue_number: 664});
+                      const issueNumber = [695, 664].find(n => new RegExp(`(?:^|/)issue-${n}(?:-|$)`).test(pr.head.ref) || new RegExp(`(?:closes|fixes|resolves|part of)\\s+(?:40oleg/nona)?#${n}\\b`, 'i').test(pr.body || ''));
+                      if (!issueNumber) return core.info('Reusable GUI regression: scoped metadata requirements do not apply to this PR.');
+                      const {data: issue} = await github.rest.issues.get({...context.repo, issue_number: issueNumber});
                       const labels = pr.labels.map(x => x.name);
                       for (const required of ['enhancement', 'complex', 'full-ci', 'gc-stress']) {
                         if (!labels.includes(required)) core.setFailed(`Missing PR label: ${required}`);
@@ -55,8 +55,7 @@ jobs:
     desktop:
         needs: metadata
         runs-on: ubuntu-24.04
-        # 35m cold provisioning + 20m canonical + 8m conditional diagnostic;
-        # retain 17m for checkout, npm/build/fixture checks and both uploads.
+        # The canonical, scene and diagnostic steps have their own deadlines.
         timeout-minutes: 80
         strategy:
             fail-fast: false
@@ -79,6 +78,12 @@ jobs:
                   sudo python3 tests/fixtures/gui/install_ubuntu_deps.py libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config
             - run: npm ci
             - run: npm run build
+            - name: Composite button physical input and mixed focus traversal
+              if: matrix.backend == 'x11'
+              run: |
+                  stress=false
+                  if test '${{ matrix.gc }}' = on; then stress=true; fi
+                  xvfb-run -a dbus-run-session -- env NONA_GUI_COMPOSITE_DESKTOP=1 GTK_A11Y=atspi GDK_SCALE='${{ matrix.scale }}' node --test --test-concurrency=1 --test-name-pattern="physical GTK composite.*gcStress=$stress" dist/tests/gui-composite.test.js
             - name: Build compositor-seat driver and application
               run: |
                   mkdir -p work/gui-evidence
@@ -93,6 +98,13 @@ jobs:
             - name: Focused private Weston output and GTK scale regression
               if: matrix.backend == 'wayland' && matrix.scale == 1
               run: NONA_WESTON_SCALE_TEST=1 python3 -m unittest discover -s tests/fixtures/gui -p test_desktop_scale_native.py
+            - name: Scene capture, composite traversal and AT-SPI publication
+              timeout-minutes: 8
+              shell: bash
+              run: |
+                  live=()
+                  if test '${{ matrix.backend }}-${{ matrix.scale }}' = wayland-1; then live=(--live-scale); fi
+                  python3 tests/fixtures/gui/desktop.py launch --interaction --backend '${{ matrix.backend }}' --scale '${{ matrix.scale }}' --binary work/gui-evidence/app/interaction --output 'work/gui-evidence/interaction-${{ matrix.backend }}-${{ matrix.scale }}-${{ matrix.gc }}' "${live[@]}"
             - name: Isolated native window, input, chooser, progress and lifecycle receipts
               id: canonical
               timeout-minutes: 20

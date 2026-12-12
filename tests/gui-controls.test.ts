@@ -479,8 +479,8 @@ test(
     "GUI small controls managed boundaries have bounded compiled forced-GC work",
     { skip: !canRunGuiProbe },
     (t) => {
-        // Reuse the real small controls tree. No native driver, producer, assertion
-        // or acceptance clock is substituted in the independent hosted scenario.
+        // Count managed work on a fixed clock. Desktop acceptance separately
+        // exercises the live service cadence and real GTK input.
         const setup = readFileSync("tests/fixtures/gui/controls.mjs", "utf8")
             .replace(/^import .*;\r?\n/gm, "")
             .split('stage("listeners-start");')[0];
@@ -489,7 +489,7 @@ let loop;globalThis.__nonaIoLoop=p=>{loop=p;};
 const stat=globalThis.guiControlStat;
 ${setup}
 for(let n;(n=loop.poll(0));)for(let i=0;i<n;i++)loop.run(i);
-function measure(name,fn){const before=stat(96),at=performance.now();fn();const elapsed=performance.now()-at,collections=stat(96)-before;console.log('controls-cost',name,collections,elapsed);}
+function measure(name,fn){const before=stat(96);fn();console.log('controls-cost',name,stat(96)-before);}
 measure('updates',()=>{for(let i=1;i<=4;i++)label.update({text:'Background '+i});});
 measure('services',()=>{for(let i=0;i<4;i++)loop.service();});
 measure('polls',()=>{for(let i=0;i<4;i++)loop.poll(0);});
@@ -505,11 +505,13 @@ measure('mixed',()=>{for(let i=0;i<4;i++){
 console.log('controls-deliveries',deliveries);
 console.log('controls-result',label.properties.text,Object.isFrozen(label.properties));
 window.dispose();`;
-        const result = runGuiProbe(guiControlProbe(source, true));
+        const result = runGuiProbe(
+            guiControlProbe(source, true, { fixedClock: true }),
+        );
         assert.equal(result.error, undefined, result.stdout);
         assert.equal(result.status, 0, result.stderr + result.stdout);
         const costs = [
-            ...result.stdout.matchAll(/^controls-cost (\S+) (\d+) (\S+)$/gm),
+            ...result.stdout.matchAll(/^controls-cost (\S+) (\d+)$/gm),
         ];
         t.diagnostic(costs.map((row) => row[0]).join("\n"));
         assert.deepEqual(
@@ -858,13 +860,14 @@ test("GUI initial allocation with unchanged dimensions delivers resize without r
     w.dispose();
 });
 
-test("GUI controls redraw leaves an I/O opportunity after a slow synchronous update", () => {
+test("GUI controls defer redraws until startup input and pace slow updates", () => {
     const source = readFileSync(
         "tests/fixtures/gui/controls.mjs",
         "utf8",
     ).replace(/^import .*;\r?\n/gm, "");
     let now = 0;
     const redraws: any[][] = [];
+    const entryInputs: ((event: { text: string }) => void)[] = [];
     const pending: { callback: () => void; when: number; repeat: number }[] =
         [];
     function schedule(callback: () => void, delay: number, repeat = 0) {
@@ -873,7 +876,14 @@ test("GUI controls redraw leaves an I/O opportunity after a slow synchronous upd
         return timer;
     }
     class Element {
-        on() {}
+        kind: string;
+        constructor(kind: string) {
+            this.kind = kind;
+        }
+        on(type: string, handler: (event: { text: string }) => void) {
+            if (this.kind === "entry" && type === "input")
+                entryInputs.push(handler);
+        }
         update() {
             now += 100;
         } // synchronous forced-GC work exceeds the 50 ms interval
@@ -891,7 +901,7 @@ test("GUI controls redraw leaves an I/O opportunity after a slow synchronous upd
         Element,
         Window,
         spawn: () => ({ stdout: { on() {} }, on() {} }),
-        process: { env: {} },
+        process: { env: { NONA_GUI_CONTROLS_STARTUP_SNAPSHOT: "1" } },
         performance: { now: () => now },
         console: {
             log(...args: any[]) {
@@ -907,10 +917,21 @@ test("GUI controls redraw leaves an I/O opportunity after a slow synchronous upd
     now = first.when;
     if (first.repeat) schedule(first.callback, first.repeat, first.repeat);
     first.callback();
-    assert.equal(now, 150);
+    assert.equal(
+        now,
+        50,
+        "the startup timer must leave the semantic tree intact",
+    );
+    assert.deepEqual(redraws, []);
+    for (const input of entryInputs) input({ text: "Unicode edit" });
+    pending.sort((a, b) => a.when - b.when);
+    const released = pending.shift()!;
+    now = released.when;
+    released.callback();
+    assert.equal(now, 200);
     assert.equal(
         Math.min(...pending.map((timer) => timer.when)),
-        200,
+        250,
         "the next redraw must be 50 ms after completion, leaving GTK time to dispatch AT-SPI",
     );
     for (let i = 0; i < 3; i++) {
@@ -921,7 +942,7 @@ test("GUI controls redraw leaves an I/O opportunity after a slow synchronous upd
     }
     assert.deepEqual(
         redraws.map((r) => r[1]),
-        [1, 2, 3, 4],
+        [2, 3, 4, 5],
         "IME discovery must observe real completions after the first three samples",
     );
 });

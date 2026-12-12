@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import desktop_lifecycle as lifecycle
 from service_trace import capture as service_capture
 from desktop_receipts import observed_surface, reopened_progress, validate, validate_control_allocations, validate_allocation_negative, live_scale_transition
-from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics, budget, check_deadline, remaining_ms
+from desktop_accessibility import desktop, write_initial_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics, budget, check_deadline, remaining_ms
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -400,11 +400,18 @@ def launch(args, *, driver_path=None):
     # Unix socket paths have a small fixed limit; use a short checkout-relative
     # path by changing cwd while keeping every artifact inside this checkout.
     selected = lifecycle.contract(args)
+    if getattr(args, "interaction", False):
+        force_scene = lifecycle.forced_production(args.binary, image="interaction")
+        scene_seconds = 360 if force_scene else 180
+        selected = dict(mode="scene-interaction", deadlines_seconds=dict(action=12, ready=90,
+                        application=scene_seconds, outer=scene_seconds+75))
     environment = dict(lifecycle.run_environment(args, os.environ), XDG_RUNTIME_DIR=str(runtime), GTK_A11Y="atspi",
                        GTK_IM_MODULE="gtk-im-context-simple", GSK_RENDERER="cairo",
                        LC_ALL="C.UTF-8", NONA_GUI_FOLDER=str(destination), NONA_GUI_ACCEPTANCE="1")
     for key in ["DISPLAY", "WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE"]:
         environment.pop(key, None)
+    if getattr(args, "interaction", False):
+        environment["NONA_GUI_SCENE_DEADLINE_MS"] = str(scene_seconds*1000)
     environment["GDK_BACKEND"] = args.backend
     metadata = {**selected, "requested_backend": args.backend, "requested_scale": args.scale, "requested_live_scale": args.live_scale,
                 "source": run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
@@ -419,6 +426,15 @@ def launch(args, *, driver_path=None):
                                               ROOT / "site/samples/gui-assets/pixels.png", ROOT / "site/samples/gui-assets/Abel-Regular.ttf"]}
     if selected["mode"] == "forced-canonical":
         metadata["compiler"] = json.loads(Path(args.binary).with_name("compiler.json").read_text())
+    if getattr(args, "interaction", False):
+        assert not (args.lifecycle_diagnostic or args.service_diagnostic or args.allocation_negatives or args.expect_allocation_failure), "interaction has independent acceptance receipts"
+        metadata["compiler"] = json.loads(Path(args.binary).with_name("compiler.json").read_text())
+        metadata["binary_sha256"] = lifecycle.sha256(Path(args.binary))
+        image = metadata["compiler"]["images"]["interaction"]
+        assert image["sha256"] == metadata["binary_sha256"] and image["build"] == "production" and image["allocation_fault"] is None, "interaction must run the bound production image"
+        metadata["interaction_sources"] = {str(p.relative_to(ROOT)): lifecycle.sha256(p) for p in [
+            ROOT / "tests/fixtures/gui/interaction.mjs", ROOT / "tests/fixtures/gui/drive-interaction.py",
+            ROOT / "tests/fixtures/gui/interaction_receipts.py"]}
     if args.lifecycle_diagnostic:
         metadata["source_sha256"] = {str(p.resolve().relative_to(ROOT)): lifecycle.sha256(p) for p in [
             ROOT / "site/samples/gui.linux.mjs", Path(__file__), ROOT / "tests/fixtures/gui/desktop_lifecycle.py",
@@ -454,7 +470,8 @@ def launch(args, *, driver_path=None):
             wait_display(readiness, environment, destination, display, display_number=display_number)
             def drive_once(binary, evidence, fault=None):
                 evidence.mkdir(parents=True, exist_ok=True)
-                driver = ["dbus-run-session", "--", "/usr/bin/python3", driver_path or __file__, "drive",
+                selected_driver = str(Path(__file__).with_name("drive-interaction.py")) if getattr(args, "interaction", False) else driver_path or __file__
+                driver = ["dbus-run-session", "--", "/usr/bin/python3", selected_driver, "drive",
                           "--backend", args.backend, "--scale", str(args.scale), "--binary", str(binary),
                           "--output", str(evidence)]
                 if fault: driver += ["--expect-allocation-failure", fault]
@@ -682,8 +699,8 @@ def drive(args):
                     assert converted[name] == fixture["device"][str(args.scale)][name], "measured scale conversion"
                 (destination / "layout.json").write_text(json.dumps({"observed": first, "device": converted}, indent=2))
                 frame = accessible("Nona desktop acceptance", "frame")
-                write_snapshot(destination / "accessibility.json", frame, pyatspi.WINDOW_COORDS,
-                               pid=app.pid, errors=accessibility_errors, trace=trace)
+                write_initial_snapshot(destination / "accessibility.json", frame, pyatspi.WINDOW_COORDS,
+                                       pid=app.pid, errors=accessibility_errors, trace=trace)
                 native = observe(lambda: next((e for e in events() if e["type"] == "control-allocation"), None),
                                  "native control border and viewport queries")
                 (destination / "control-native.json").write_text(json.dumps(native, indent=2))
@@ -853,6 +870,7 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--module", default="work/gui-evidence/weston-input.so")
     parser.add_argument("--live-scale", action="store_true")
+    parser.add_argument("--interaction", action="store_true", help="Synthetic scene interaction/AT-SPI fixture")
     parser.add_argument("--allocation-negatives", action="store_true")
     parser.add_argument("--scroll-acceptance", action="store_true")
     parser.add_argument("--service-diagnostic", action="store_true")

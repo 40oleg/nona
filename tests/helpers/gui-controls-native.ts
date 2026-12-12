@@ -6,7 +6,7 @@ import {
     guiControlSlots,
 } from "../../src/runtime/gui-input.js";
 import { prependFunctionBuiltin } from "../../src/runtime/function-builtin.js";
-import { guiProbe } from "./gui-native.js";
+import { guiProbe, guiProbeAccessibilityObject } from "./gui-native.js";
 import type { Assembler } from "../../src/backend/machine/context.js";
 
 export function guiControlProbe(
@@ -222,8 +222,8 @@ export function guiControlProbe(
         bump(a, 168);
         a.label(done);
     });
-    // Count actual synchronous GTK reconciliation calls, independently of JS
-    // packet flags. This storage belongs only to the CPU test executable.
+    // Count actual synchronous reconciliation of interactive controls.
+    // Passive accessibility peers have their own native transaction probe.
     for (const name of [
         "gtk_button_set_label",
         "gtk_check_button_set_label",
@@ -233,7 +233,13 @@ export function guiControlProbe(
         "gtk_fixed_move",
         "gtk_widget_set_visible",
     ])
-        replace(name, (a) => bump(a, 104));
+        replace(name, (a) => {
+            const peer = a.unique("accessibilityPeer");
+            a.cmp("rdi", guiProbeAccessibilityObject);
+            a.jcc("e", peer);
+            bump(a, 104);
+            a.label(peer);
+        });
     if (options.verifyTextPlacement) {
         // Give the actual native children and the password's private delegate
         // distinct identities. GtkFixed may move only widgets it put itself.
@@ -389,6 +395,9 @@ export function guiControlProbe(
             "gtk_accessible_update_property",
         ])
             replace(name, (a) => {
+                const peer = a.unique("accessibilityPeer");
+                a.cmp("rdi", guiProbeAccessibilityObject);
+                a.jcc("e", peer);
                 // Compare actual SysV GTK arguments byte-for-byte, including
                 // the terminator. A managed property/packet check misses a
                 // decoder that points zero offsets at the scene header.
@@ -430,6 +439,7 @@ export function guiControlProbe(
                 a.jcc("ne", loop);
                 a.sub("r10", "r11");
                 a.store(m(88), "r10");
+                a.label(peer);
             });
     }
     replace("gtk_check_button_get_active", (a) => a.mov("rax", 1));
@@ -667,9 +677,19 @@ export function guiControlProbe(
         a.mov("rax", 1);
         a.store({ base: "rcx", disp: 8 }, "rax");
     });
-    prependFunctionBuiltin(b, "gui.emit", "guiEmit", 2, "rt.globalObject");
+    prependFunctionBuiltin(b, "gui.emit", "guiEmit", 3, "rt.globalObject");
     b.fn("gui.emit.code", 104, (a) => {
         a.store(slot(48), "rcx");
+        // Optional third argument selects the real GDK keyval. In particular,
+        // Space/Tab must propagate; only Return/KP_Enter are consumed by Nona.
+        a.mov("rax", 65293);
+        const defaultKey = a.unique("defaultKey");
+        a.cmp("rdx", 3);
+        a.jcc("b", defaultKey);
+        a.movsd("xmm0", { base: "r8", disp: 40 });
+        a.cvttsd2si("rax", "xmm0");
+        a.label(defaultKey);
+        a.store(slot(80), "rax");
         // Optional window slot lets probes verify independent synthetic records.
         a.mov("rax", 0);
         const firstWindow = a.unique("firstWindow");
@@ -755,7 +775,7 @@ export function guiControlProbe(
         a.cmp("rax", 8);
         a.jcc("ae", pointer);
         a.label(key);
-        a.mov("rsi", 65293);
+        a.load("rsi", slot(80));
         a.mov("rdx", 36);
         a.mov("rcx", 0);
         a.load("r8", slot(64));
@@ -764,7 +784,18 @@ export function guiControlProbe(
         a.cmp("rax", 11);
         a.jcc("e", releaseKey);
         a.call("gui.input.key-pressedCallback");
-        a.cmp("rax", 1);
+        a.load("r10", slot(80));
+        a.mov("r11", 0);
+        const consumed = a.unique("consumed"),
+            checkKey = a.unique("checkKey");
+        a.cmp("r10", 65293);
+        a.jcc("e", consumed);
+        a.cmp("r10", 65421);
+        a.jcc("ne", checkKey);
+        a.label(consumed);
+        a.mov("r11", 1);
+        a.label(checkKey);
+        a.cmp("rax", "r11");
         failIf(a, "ne");
         a.jmp(done);
         a.label(releaseKey);

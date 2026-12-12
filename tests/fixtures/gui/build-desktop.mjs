@@ -31,6 +31,7 @@ for (const [source, name] of [
     ["site/samples/gui.linux.mjs", "desktop"],
     ["site/samples/gui-scroll.linux.mjs", "scroll"],
     ["tests/fixtures/gui/no-display.mjs", "no-display"],
+    ["tests/fixtures/gui/interaction.mjs", "interaction"],
 ]) {
     const result = compile(readFileSync(source, "utf8"), {
         fileName: resolve(source),

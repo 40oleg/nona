@@ -119,8 +119,12 @@ window.dispose();`;
 
 test("GUI desktop packet fixture retains real initial and 28-line scene contents", () => {
     assert.deepEqual(
-        desktopPackets.map((p) => p.byteLength),
+        desktopPackets.map((p) => p[13]),
         [9596, 13644],
+    );
+    assert.deepEqual(
+        desktopPackets.map((p) => p.byteLength),
+        [9956, 14472],
     );
     assert.deepEqual(
         desktopPackets.map((p) => p[10]),

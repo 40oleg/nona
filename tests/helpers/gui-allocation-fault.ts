@@ -49,7 +49,6 @@ export function guiAllocationFault(gcStress: boolean, fault: AllocationFault) {
         const b = new RuntimeBuilder();
         b.bundle = program;
         guiSystemCall(b, "libgtk-4.so.1", "gtk_button_get_label", "p");
-        guiSystemCall(b, "libgtk-4.so.1", "gtk_widget_get_size_request", "ppp");
         b.data(
             "gui.test.allocationOne",
             new Uint8Array(new Float64Array([1]).buffer),
