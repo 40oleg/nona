@@ -157,7 +157,9 @@ class MultilineGeometry(unittest.TestCase):
         cases = [
             ([missing], True, 2),
             ([unexported], True, 2),
-            ([missing, unexported], False, 2),
+            ([missing, unexported], True, 3),
+            ([missing, unexported, missing, unexported], False, 4),
+            ([missing, unsupported], False, 2),
             ([unsupported], False, 1),
         ]
         for failures, recovered, attempts in cases:
@@ -187,8 +189,11 @@ class MultilineGeometry(unittest.TestCase):
                             driver.initial_snapshot(frame)
                     self.assertEqual(write.call_count, attempts)
                     previous = driver.destination / "accessibility-before-retry.json"
-                    self.assertEqual(previous.exists(), attempts == 2)
-                    if previous.exists(): self.assertEqual(previous.read_text(encoding="utf-8"), failures[0])
+                    self.assertEqual(previous.exists(), attempts >= 2)
+                    for attempt in range(1, attempts):
+                        suffix = "" if attempt == 1 else "-" + str(attempt)
+                        receipt = driver.destination / ("accessibility-before-retry" + suffix + ".json")
+                        self.assertEqual(receipt.read_text(encoding="utf-8"), failures[attempt-1])
 
     def test_viewport_settling_includes_a_full_redraw_interval(self):
         driver = Driver.__new__(Driver)
