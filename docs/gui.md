@@ -7,6 +7,15 @@ asynchronous folder selection. A Nona-owned service-console example and hosted
 desktop acceptance workflow are included. All eight native desktop scenarios
 and the separate instrumented replay passed before #664 was closed.
 
+`measureText(text, options = {})` measures Pango logical/ink bounds, first
+baseline and visual line count without opening a window. Text elements share
+its fonts, wrapping, ellipsis, text alignment and Unicode color spans; see the
+[text layout contract](gui-elements.md#text-measurement-and-layout). The
+[multilingual sample](../site/samples/gui-text.linux.mjs) demonstrates measured
+labels, wrapped values and highlights. Build it with
+`node dist/cli.js build site/samples/gui-text.linux.mjs --target linux-x64 -o work/gui-text`.
+New #696 geometry receipts are separate from the earlier #664 acceptance.
+
 ## Platform and dependencies
 
 The hosted window bridge and desktop acceptance passed on Ubuntu 24.04 LTS
@@ -402,7 +411,10 @@ Bytes 64..575 hold a NUL-terminated UTF-8 title (512 bytes). Operations are
 7 focus control, 8 choose folder, 9 cancel request, 10 replace shortcuts,
 11 inspect the mapped native surface, 12 service the native context only,
 13 inspect a control's native window allocation, 14 take an already-buffered event,
-15 inspect the same allocation plus semantic canvas coordinates.
+15 inspect the same allocation plus semantic canvas coordinates, 16 snapshot
+multiline text and selection, 17 append and trim multiline text, 18 write to
+the system clipboard, 19 hide the window, and 20 measure text without a window.
+The measurement command uses word 0. Folder completion uses event word 6.
 Operation 12 never takes a queued event, samples/removes a window, requests
 sleep or invokes a managed callback. Its caller must retain the ordinary
 poll/take/run path for event delivery and resource cleanup.

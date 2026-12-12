@@ -17,7 +17,11 @@ import { linkHost } from "./program.js";
 export function runGuiRenderWork(
     source: string,
     gcStress: boolean,
-    kind: "counts" | "shared" | "per-line",
+    kind:
+        | "counts"
+        | "shared"
+        | "per-line"
+        | `text-layout-${"foreground" | "wide" | "narrow" | "padding"}`,
 ) {
     const directory = resolve(
         "work/gui-evidence/render-work-" + kind + "-gc-" + gcStress,
@@ -44,7 +48,7 @@ export function runGuiRenderWork(
         }),
     );
     const result = spawnSync(binary, [], {
-        timeout: 60000,
+        timeout: 60_000,
         encoding: "utf8",
         windowsHide: true,
     });
@@ -353,6 +357,117 @@ export function guiRenderProgram(
         a.sub("r11", 1);
         a.jcc("ne", loop);
         a.cvtsi2sd("xmm0", "rax");
+        a.mov("rax", 3);
+        a.store({ base: "rcx" }, "rax");
+        a.storesd({ base: "rcx", disp: 8 }, "xmm0");
+    });
+    // Tight nontransparent device-pixel edges, maximum alpha and presence of
+    // a chromatic pixel, independent of Pango. Scan inside the native fixture
+    // so each query incurs a single managed call under forced GC.
+    prependFunctionBuiltin(
+        b,
+        "gui.inkEdge",
+        "guiInkEdge",
+        1,
+        "rt.globalObject",
+    );
+    b.fn("gui.inkEdge.code", 88, (a) => {
+        a.store(slot(32), "rcx");
+        a.movsd("xmm0", { base: "r8", disp: 8 });
+        a.cvttsd2si("rax", "xmm0");
+        a.store(slot(40), "rax");
+        a.cmp("rax", 5);
+        failIf(a, "a");
+        a.load("r10", memory(8));
+        a.test("r10", "r10");
+        failIf(a, "e");
+        a.load("r11", memory(16));
+        a.shl("r11", 6);
+        a.store(slot(48), "r11");
+        a.mov("rdx", 0);
+        a.store(slot(56), "rdx");
+        const maximum = a.unique("maximum"),
+            initialized = a.unique("initialized");
+        a.cmp("rax", 2);
+        a.jcc("ae", maximum);
+        a.mov("rdx", "r11");
+        a.label(maximum);
+        a.store(slot(64), "rdx");
+        a.mov("r8", 0);
+        a.mov("r9", 0);
+        a.label(initialized);
+        const loop = a.unique("pixel"),
+            skip = a.unique("skip"),
+            nextRow = a.unique("nextRow"),
+            done = a.unique("done");
+        a.label(loop);
+        a.load("rax", { base: "r10" }, 32);
+        a.shr("rax", 24);
+        a.test("rax", "rax");
+        a.jcc("e", skip);
+        a.mov("rdx", 1);
+        a.store(slot(56), "rdx");
+        a.load("rcx", slot(40));
+        const alpha = a.unique("alpha"),
+            chromatic = a.unique("chromatic"),
+            candidate = a.unique("candidate"),
+            keep = a.unique("keep");
+        a.cmp("rcx", 4);
+        a.jcc("e", alpha);
+        a.cmp("rcx", 5);
+        a.jcc("e", chromatic);
+        a.mov("rax", "r8");
+        a.and("rcx", 1);
+        a.test("rcx", "rcx");
+        a.jcc("e", candidate);
+        a.mov("rax", "r9");
+        a.label(candidate);
+        a.load("rcx", slot(40));
+        a.cmp("rcx", 2);
+        const minimum = a.unique("minimum");
+        a.jcc("b", minimum);
+        a.add("rax", 1);
+        a.label(alpha);
+        a.load("rdx", slot(64));
+        a.cmp("rax", "rdx");
+        a.jcc("be", keep);
+        a.store(slot(64), "rax");
+        a.jmp(keep);
+        a.label(minimum);
+        a.load("rdx", slot(64));
+        a.cmp("rax", "rdx");
+        a.jcc("ae", keep);
+        a.store(slot(64), "rax");
+        a.jmp(keep);
+        a.label(chromatic);
+        a.load("rax", { base: "r10" }, 32);
+        a.mov("rdx", "rax");
+        a.shr("rdx", 8);
+        a.xor("rax", "rdx");
+        // The low two bytes are B^G and G^R in a Cairo ARGB32 pixel.
+        a.and("rax", 0xffff);
+        a.jcc("e", skip);
+        a.mov("rax", 1);
+        a.jmp(done);
+        a.label(keep);
+        a.label(skip);
+        a.add("r10", 4);
+        a.add("r8", 1);
+        a.cmp("r8", "r11");
+        a.jcc("e", nextRow);
+        a.jmp(loop);
+        a.label(nextRow);
+        a.mov("r8", 0);
+        a.add("r9", 1);
+        a.cmp("r9", "r11");
+        a.jcc("b", loop);
+        a.load("rax", slot(56));
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        a.load("rax", slot(64));
+        a.label(done);
+        a.cvtsi2sd("xmm0", "rax");
+        a.load("rcx", slot(32));
         a.mov("rax", 3);
         a.store({ base: "rcx" }, "rax");
         a.storesd({ base: "rcx", disp: 8 }, "xmm0");

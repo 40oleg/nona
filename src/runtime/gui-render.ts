@@ -1,6 +1,7 @@
 import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler, Mem } from "../backend/machine/context.js";
 import { guiPacketKernels } from "./gui-packet.js";
+import { guiTextLayout } from "./gui-text-layout.js";
 import {
     registerGuiRenderCalls,
     renderCall as call,
@@ -114,6 +115,7 @@ export function guiRendering(b: RuntimeBuilder): void {
     });
 
     textRenderer(b);
+    guiTextLayout(b);
     imageRenderer(b);
 
     b.fn("gui.drawCommand", 120, (a) => {
@@ -362,17 +364,17 @@ function textRenderer(b: RuntimeBuilder) {
         a.jmp(loop);
         a.label(done);
     });
-    b.fn("gui.drawText", 184, (a) => {
-        a.store(cr, "rcx");
+    // Shared font/layout construction. The caller owns the returned layout;
+    // descriptions are released here, including partial failures.
+    b.fn("gui.textCreate", 184, (a) => {
         a.store(record, "rdx");
         a.store(slot(80), "r8");
         a.store(slot(144), "r9");
-        // Layout, description and result are line-local. The map, config and
-        // context belong to the candidate recording, never GTK or managed GC.
         a.mov("rax", 0);
-        for (const offset of [112, 120, 128]) a.store(slot(offset), "rax");
+        for (const offset of [112, 120]) a.store(slot(offset), "rax");
         const fail = a.unique("fail"),
-            cleanup = a.unique("cleanup");
+            cleanup = a.unique("cleanup"),
+            done = a.unique("done");
         stringPointer(a, 124, "rdx");
         a.load("rcx", slot(144));
         a.call("gui.textFont");
@@ -404,14 +406,79 @@ function textRenderer(b: RuntimeBuilder) {
         call(a, "pango_layout_set_font_description", [slot(112), slot(120)]);
         stringPointer(a, 4, "rdx");
         call(a, "pango_layout_set_text", [slot(112), "rdx", -1]);
+        a.jmp(cleanup);
+        a.label(fail);
+        a.load("rcx", slot(112));
+        a.test("rcx", "rcx");
+        const noLayout = a.unique("noLayout");
+        a.jcc("e", noLayout);
+        call(a, "g_object_unref", ["rcx"]);
+        a.label(noLayout);
+        a.mov("rax", 0);
+        a.store(slot(112), "rax");
+        a.label(cleanup);
+        a.load("rcx", slot(120));
+        a.test("rcx", "rcx");
+        a.jcc("e", done);
+        call(a, "pango_font_description_free", ["rcx"]);
+        a.label(done);
+        a.load("rax", slot(112));
+    });
+    b.fn("gui.drawText", 184, (a) => {
+        a.store(cr, "rcx");
+        a.store(record, "rdx");
+        a.store(slot(80), "r8");
+        a.store(slot(144), "r9");
+        const plain = a.unique("plain"),
+            finished = a.unique("finished");
+        a.load("rax", { base: "rdx", disp: 96 });
+        a.test("rax", "rax");
+        a.jcc("e", plain);
+        a.mov("rax", 0);
+        a.store(slot(32), "rax");
+        a.call("gui.layoutText");
+        a.jmp(finished);
+        a.label(plain);
+        // Layout, description and result are line-local. The map, config and
+        // context belong to the candidate recording, never GTK or managed GC.
+        a.mov("rax", 0);
+        for (const offset of [112, 120, 128]) a.store(slot(offset), "rax");
+        const fail = a.unique("fail"),
+            cleanup = a.unique("cleanup");
+        a.call("gui.textCreate");
+        a.store(slot(112), "rax");
+        a.test("rax", "rax");
+        a.jcc("e", fail);
+        reload(a);
+        // Match shared layout: padding can consume all content width even
+        // while the border-box clip still leaves room for visible glyphs.
+        a.movsd("xmm0", command(2));
+        a.ucomisd("xmm0", constant(0));
+        a.jcc("e", cleanup);
+        const ungrouped = a.unique("ungrouped");
+        a.movsd("xmm0", command(10));
+        a.ucomisd("xmm0", constant(0));
+        a.jcc("be", cleanup);
+        a.ucomisd("xmm0", constant(7));
+        a.jcc("ae", ungrouped);
+        call(a, "cairo_push_group", [cr]);
+        a.label(ungrouped);
         reload(a);
         call(a, "cairo_move_to", [cr, d(command(0)), d(command(1))]);
         reload(a);
         call(a, "cairo_set_source_rgba", [
             cr,
-            ...[7, 8, 9, 10].map((i) => d(command(i))),
+            ...[7, 8, 9].map((i) => d(command(i))),
+            d(constant(7)),
         ]);
         call(a, "pango_cairo_show_layout", [cr, slot(112)]);
+        reload(a);
+        a.movsd("xmm0", command(10));
+        a.ucomisd("xmm0", constant(7));
+        a.jcc("ae", cleanup);
+        call(a, "cairo_pop_group_to_source", [cr]);
+        reload(a);
+        call(a, "cairo_paint_with_alpha", [cr, d(command(10))]);
         a.jmp(cleanup);
         a.label(fail);
         a.mov("rax", -6);
@@ -429,6 +496,7 @@ function textRenderer(b: RuntimeBuilder) {
             a.label(skip);
         }
         a.load("rax", slot(128));
+        a.label(finished);
     });
 }
 
@@ -593,6 +661,19 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.jcc("e", validated);
         a.load("r10", slot(112));
         a.load("rax", { base: "r10" }, 32);
+        const notText = a.unique("notText");
+        a.cmp("rax", 6);
+        a.jcc("ne", notText);
+        a.mov("rcx", "r10");
+        a.load("rdx", slot(72));
+        a.load("r8", slot(80));
+        a.load("r9", slot(136));
+        a.call("gui.checkText");
+        a.test("rax", "rax");
+        a.jcc("ne", invalid);
+        a.load("r10", slot(112));
+        a.load("rax", { base: "r10" }, 32);
+        a.label(notText);
         a.cmp("rax", 1);
         a.jcc("b", invalid);
         a.cmp("rax", 15);

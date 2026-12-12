@@ -6,6 +6,7 @@ import {
     acceptControlState,
     invalidateLayout,
     deliverElementEvent,
+    measureGuiText,
     scrollBars,
     unicodeText,
     publishBounds,
@@ -23,8 +24,12 @@ import {
     editAccessibleScenePacket,
     serviceScene,
     sceneClip,
+    measureTextProperties,
 } from "nona:internal/gui-scene";
 export { Element };
+export function measureText(text, options = {}) {
+    return measureGuiText(text, options, measureTextProperties);
+}
 // Private, synchronous buffer borrowing. No managed pointers escape to GTK.
 const native = __nonaGui;
 delete globalThis.__nonaGui;
@@ -212,22 +217,22 @@ function captureEvent() {
     if (!session || session.generation !== scratch[2]) return null;
     // Own only the fields consumed by this event kind. Native text is copied
     // before the next take; every record still gets a fresh owned object.
-    if (code === 7 || code === 8)
+    if (code === 1) return { session, code };
+    if (code === 2)
+        return { session, code, width: scratch[7], height: scratch[8] };
+    if (code === 3) return { session, code, scaleFactor: scratch[9] };
+    if (code === 4 || (code >= 7 && code <= 10))
         return {
             session,
             code,
             id: scratch[10],
             epoch: scratch[11],
-            value: 0,
-            modifiers: 0,
+            value: scratch[12],
+            modifiers: scratch[13],
             text: "",
             x: 0,
             y: 0,
         };
-    if (code === 1) return { session, code };
-    if (code === 2)
-        return { session, code, width: scratch[7], height: scratch[8] };
-    if (code === 3) return { session, code, scaleFactor: scratch[9] };
     if (code === 12 || code === 14)
         return { session, code, value: scratch[12] };
     if (code >= 15 && code <= 19)
@@ -856,7 +861,10 @@ export class Window {
         this._publishViewports(viewports);
     }
     _renderText(element) {
-        if (!this._session) return;
+        if (!this._session) {
+            invalidateLayout(state(element));
+            return;
+        }
         // A resize observation updates dimensions before recording can fail.
         // Retry layout rather than reusing geometry from the older viewport.
         if (

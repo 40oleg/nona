@@ -525,6 +525,16 @@ def launch(args, *, driver_path=None):
                             if active_error is None: raise cleanup_error
                             active_error.desktop_cleanup_failed = True
             with (x11_window_manager(environment, destination) if args.backend == "x11" else contextlib.nullcontext()) as manager:
+                if getattr(args, "text_layout", False) and not args.expect_allocation_failure:
+                    # Run before the canonical row moves a live Weston output.
+                    # The same owned display/process-group cleanup covers it.
+                    text_output = destination / "text-layout"
+                    text_output.mkdir(exist_ok=True)
+                    with (text_output / "driver.stdout.txt").open("w") as text_out, (text_output / "driver.stderr.txt").open("w") as text_err:
+                        command = ["node", str(ROOT / "tests/fixtures/gui/text-layout-driver.mjs"),
+                                   str(Path(args.binary).with_name("text-layout").resolve()), str(text_output), args.backend, str(args.scale)]
+                        with owned(command, env=environment, stdout=text_out, stderr=text_err) as probe:
+                            assert probe.wait(timeout=100) == 0, "mapped text geometry failed; see artifacts"
                 drive_once(args.binary, destination, args.expect_allocation_failure)
     if args.allocation_negatives:
         # Production must pass completely, then release its display. In the
@@ -872,6 +882,7 @@ def main():
     parser.add_argument("--live-scale", action="store_true")
     parser.add_argument("--interaction", action="store_true", help="Synthetic scene interaction/AT-SPI fixture")
     parser.add_argument("--allocation-negatives", action="store_true")
+    parser.add_argument("--text-layout", action="store_true")
     parser.add_argument("--scroll-acceptance", action="store_true")
     parser.add_argument("--service-diagnostic", action="store_true")
     parser.add_argument("--lifecycle-diagnostic", action="store_true")

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add window-independent Pango text measurement, width wrapping, ellipsis,
+  text alignment and copied Unicode color spans to `nona:gui`. Share font
+  construction and transactional rendering, remeasure auto-height at resolved
+  widths and invalidate retained LF-based shortcuts for these options and
+  CR/CRLF/Unicode separators, keeping default and styled geometry consistent. Add
+  multilingual samples and focused native/hosted geometry checks
+  ([#696](https://github.com/40oleg/nona/issues/696)).
 - Expose committed passive `nona:gui` text, supported scene roles/names and
   option selection through AT-SPI, with transactional peer replacement,
   clipped allocations independent of intrinsic label size or overflowing

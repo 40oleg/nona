@@ -355,6 +355,18 @@ test(
             ) +
             "console.log('mark',globalThis.guiMarkStat(0),globalThis.guiMarkStat(1),globalThis.guiMarkStat(2),globalThis.guiMarkStat(3));";
         const program = guiControlProbe(source, false, { fixedClock: true });
+        // Node's Buffer prelude retains a Blob URL prefix. Its random hex
+        // suffix can place that one string in different allocator size classes
+        // in the two child processes even when the collectors mark the same graph.
+        const seed = program.fragments.find(
+            (fragment) => fragment.name === "rt.Math.random.state",
+        );
+        assert.ok(seed, "the Buffer prelude initializes Math.random");
+        const seedBytes = seed.bytes.slice();
+        seedBytes[0] = 3;
+        program.fragments = program.fragments.map((fragment) =>
+            fragment === seed ? { ...fragment, bytes: seedBytes } : fragment,
+        );
         const b = new RuntimeBuilder();
         b.bundle = program;
         b.data("gui.mark.lookups", new Uint8Array(8), ".data");

@@ -10,9 +10,51 @@ import {
 } from "./array-buffer-layout.js";
 import type { Assembler } from "../backend/machine/context.js";
 
+export function guiTextSeparatorKernel(b: RuntimeBuilder): void {
+    // Validated GUI text is at most 65,535 UTF-16 code units. Scan without
+    // allocating or invoking the regular expression engine on paint edits.
+    emitNativeFunction(b, "gui.hasPangoSeparators", "hasPangoSeparators", 1);
+    b.fn("gui.hasPangoSeparators.code", 8, (a) => {
+        a.cmp("rdx", 1);
+        failIf(a, "b", "rt.throwTypeError");
+        a.load("rax", { base: "r8" });
+        a.cmp("rax", 4);
+        failIf(a, "ne", "rt.throwTypeError");
+        a.load("r10", { base: "r8", disp: 8 });
+        a.load("r11", { base: "r10" });
+        a.add("r10", 8);
+        const loop = a.unique("scan"),
+            present = a.unique("present"),
+            absent = a.unique("absent"),
+            done = a.unique("done");
+        a.test("r11", "r11");
+        a.jcc("e", absent);
+        a.label(loop);
+        a.load("rax", { base: "r10" }, 16);
+        a.cmp("rax", 13);
+        a.jcc("e", present);
+        a.and("rax", -2);
+        a.cmp("rax", 0x2028);
+        a.jcc("e", present);
+        a.add("r10", 2);
+        a.sub("r11", 1);
+        a.jcc("ne", loop);
+        a.label(absent);
+        a.mov("rax", 0);
+        a.jmp(done);
+        a.label(present);
+        a.mov("rax", 1);
+        a.label(done);
+        a.store({ base: "rcx", disp: 8 }, "rax");
+        a.mov("rax", 2);
+        a.store({ base: "rcx" }, "rax");
+    });
+}
+
 // Private, bounded packet writers. Validation precedes borrowing fixed storage;
 // these leaves never allocate, call JS/native services, or retain an address.
 export function guiPacketKernels(b: RuntimeBuilder): void {
+    guiTextSeparatorKernel(b);
     const number = (
         a: Assembler,
         index: number,

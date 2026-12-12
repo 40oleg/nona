@@ -13,7 +13,7 @@ function managed() {
             readFileSync("src/lib/modules/" + name + ".js", "utf8")
                 .replace(/^import [\s\S]*?;\r?\n/gm, "")
                 .replace(/^export \{ Element \};\r?\n/gm, "")
-                .replace(/export (class|function) /g, "$1 "),
+                .replace(/export (class|const|function) /g, "$1 "),
         )
         .join("\n");
     const calls: Uint32Array[] = [];
