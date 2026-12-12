@@ -18,28 +18,8 @@ concurrency:
     group: ${{ github.workflow }}-${{ github.repository }}-${{ github.head_ref || github.sha }}
     cancel-in-progress: true
 jobs:
-    route:
-        # Full CI stays on GitHub-hosted runners for every event, including
-        # main and manual runs. The owner's PC is reserved for small targeted
-        # checks (scripts/pick-runner.mjs, docs/ci-runners.md).
-        runs-on: ubuntu-latest
-        permissions:
-            contents: read
-            actions: read
-        outputs:
-            windows: ${{ steps.pick.outputs.runner }}
-        steps:
-            - uses: actions/checkout@v4
-              with:
-                  sparse-checkout: scripts/pick-runner.mjs
-                  sparse-checkout-cone-mode: false
-            - id: pick
-              run: node scripts/pick-runner.mjs
-              env:
-                  GITHUB_TOKEN: ${{ github.token }}
-                  RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
-                  TRUSTED: "false"
     changes:
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
         # Whether this run needs the Test262 directory jobs (#371,
         # scripts/ci-changes.mjs): always on main and manual runs; on a pull
         # request when it changes src/, the Test262 runner, package files or
@@ -77,8 +57,7 @@ jobs:
         # (scripts/run-shard.mjs, #370). program-corpus* runs in the program
         # corpus workflow, on Windows too.
         name: windows (${{ matrix.shard }}/4)
-        needs: route
-        runs-on: ${{ fromJSON(needs.route.outputs.windows) }}
+        runs-on: windows-latest
         strategy:
             fail-fast: false
             matrix:
@@ -211,8 +190,7 @@ jobs:
                   if-no-files-found: error
     windows-compare:
         # Oracle comparison and the Test262 smoke manifest on Windows.
-        needs: route
-        runs-on: ${{ fromJSON(needs.route.outputs.windows) }}
+        runs-on: windows-latest
         steps:
             - uses: actions/checkout@v4
             - uses: actions/setup-node@v4
@@ -347,7 +325,10 @@ jobs:
         # Same job names and report artifacts as the former per-directory jobs.
         name: windows-${{ matrix.group }}-test262
         needs: changes
-        if: needs.changes.outputs.test262 == 'true'
+        if: >-
+            !cancelled() && (github.event_name != 'pull_request' ||
+            contains(github.event.pull_request.labels.*.name, 'full-ci') ||
+            needs.changes.outputs.test262 == 'true')
         runs-on: windows-latest
         strategy:
             fail-fast: false
