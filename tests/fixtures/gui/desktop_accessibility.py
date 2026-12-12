@@ -1626,24 +1626,30 @@ def write_snapshot(path, root, coordinates, *, pid, errors=None, trace=None, met
 def write_initial_snapshot(path, root, coordinates, *, pid, errors=None, trace=None):
     """Keep vanished-object attempts and require a fresh complete startup tree."""
     unknown_method = "org.freedesktop.DBus.Error.UnknownMethod: "
-    max_attempts = 4
+    retry_delay = 0.1
+    max_attempts = 16
     with budget(8):
         for attempt in range(1, max_attempts + 1):
             try:
                 return write_snapshot(path, root, coordinates, pid=pid, errors=errors, trace=trace)
             except RuntimeError as error:
                 _, _, detail = str(error.__cause__).partition(unknown_method)
-                # GTK can unexport a child during either the Accessible
-                # or Properties part of the same live startup snapshot.
                 detail = detail.replace("“", '"').replace("”", '"')
                 vanished = detail.startswith((
                     "Object does not exist at path ",
                     'No such interface "org.a11y.atspi.Accessible" on object at path ',
                 ))
-                gtk_properties = detail.startswith(
-                    'No such interface "org.freedesktop.DBus.Properties" on object at path /org/gtk/application/'
-                ) and "/a11y/" in detail
-                if attempt == max_attempts or not (vanished or gtk_properties):
+                gtk_child = " on object at path /org/gtk/application/" in detail and "/a11y/" in detail
+                unexported = gtk_child and detail.startswith((
+                    'No such interface "org.a11y.atspi.Component" on object at path ',
+                    'No such interface "org.freedesktop.DBus.Properties" on object at path ',
+                ))
+                if not (vanished or unexported) or attempt == max_attempts or remaining_ms() <= retry_delay*1000:
+                    raise
+                # Allow GTK to finish publishing the replacement tree before
+                # reissuing the batch of live Component/Accessible queries.
+                time.sleep(retry_delay)
+                if remaining_ms() <= 0:
                     raise
                 suffix = "" if attempt == 1 else "-" + str(attempt)
                 path.replace(path.with_name(path.stem + "-before-retry" + suffix + path.suffix))
