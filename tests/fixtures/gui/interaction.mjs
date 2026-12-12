@@ -271,6 +271,7 @@ window.addShortcut(0x32, 4, () => {
     emit("detached");
 });
 window.addShortcut(0x33, 4, () => {
+    emit("reopen-start");
     window.close();
     dragging = false;
     window.open();
