@@ -428,13 +428,40 @@ class MultilineGeometry(unittest.TestCase):
         commands = []
 
         def write(command):
-            commands.append(command)
-            events.append(next(responses))
+            import json
+            message = json.loads(command)
+            commands.append(message)
+            events.append({**next(responses), "request": message["request"]})
 
         driver.peer = SimpleNamespace(pid=102, stdin=SimpleNamespace(write=write, flush=lambda: None))
         with patch("multiline_desktop.json_lines", return_value=events):
             driver.wait_for_peer_offer("Ж🐈")
-        self.assertEqual(commands, ['{"readOffer": true, "request": 1}\n'] * 3)
+        self.assertEqual(commands, [dict(readOffer=True, request=i, timeout_ms=3000) for i in range(1, 4)])
+
+    def test_clipboard_retry_does_not_accept_a_reply_for_an_earlier_attempt(self):
+        import json
+        driver = Driver.__new__(Driver)
+        driver.app = SimpleNamespace(poll=lambda: None)
+        driver.peer_path, driver.errors = None, []
+        events, commands = [], []
+
+        def write(command):
+            request = json.loads(command)["request"]
+            commands.append(request)
+            if len(commands) == 1:
+                events.append(dict(type="offer", pid=102, request=request, local=False,
+                                   present=False, error="cancelled"))
+            else:
+                events.append(dict(type="offer", pid=102, request=commands[0], local=False,
+                                   present=True, text="界" * 65536))
+                events.append(dict(type="offer", pid=102, request=request, local=False,
+                                   present=True, text="界" * 65536))
+
+        driver.peer = SimpleNamespace(pid=102, stdin=SimpleNamespace(write=write, flush=lambda: None))
+        with patch("multiline_desktop.json_lines", return_value=events):
+            result = driver.wait_for_peer_offer("界" * 65536)
+        self.assertEqual(commands, [1, 2])
+        self.assertIs(result, events[-1])
 
     def test_empty_offer_requires_present_text_and_a_fresh_correlated_request(self):
         driver = Driver.__new__(Driver)
@@ -449,13 +476,15 @@ class MultilineGeometry(unittest.TestCase):
         ])
         commands = []
         def write(command):
-            commands.append(command)
-            events.append(next(responses))
+            import json
+            message = json.loads(command)
+            commands.append(message)
+            events.append({**next(responses), "request": message["request"]})
         driver.peer = SimpleNamespace(pid=102, stdin=SimpleNamespace(write=write, flush=lambda: None))
         with patch("multiline_desktop.json_lines", return_value=events):
             result = driver.wait_for_peer_offer("")
         self.assertIs(result, events[-1])
-        self.assertEqual(commands, ['{"readOffer": true, "request": 8}\n'] * 3)
+        self.assertEqual(commands, [dict(readOffer=True, request=i, timeout_ms=3000) for i in range(8, 11)])
 
     def test_wayland_peer_claims_clipboard_with_fresh_input_before_returning_focus(self):
         driver = Driver.__new__(Driver)

@@ -234,29 +234,33 @@ class Driver:
         self.state("Clipboard peer")
 
     def wait_for_peer_offer(self, value):
-        # Weston ownership and Gtk focus can both precede GDK consuming the
-        # receiving client's new data offer. Leave the physical paste intact.
+        # Match a fresh request from the receiving GTK process. A stalled
+        # asynchronous transfer must finish or cancel before a new attempt.
+        large = len(value.encode("utf-8")) > 65535
+        timeout_ms = 15000 if large else 3000
         seen = len(json_lines(self.peer_path))
-        pending = False
-        self.offer_request = getattr(self, "offer_request", 0) + 1
-        request = self.offer_request
+        pending, retry_at = None, 0
+        self.offer_request = getattr(self, "offer_request", 0)
 
         def received():
-            nonlocal seen, pending
+            nonlocal seen, pending, retry_at
             events = json_lines(self.peer_path)
             for event in events[seen:]:
-                if event["type"] == "offer" and event["pid"] == self.peer.pid and event.get("request") == request:
-                    pending = False
+                if (pending is not None and event["type"] == "offer"
+                        and event["pid"] == self.peer.pid and event.get("request") == pending):
+                    pending = None
                     if event.get("local") is False and event.get("present") is True and event.get("text") == value:
                         return event
+                    retry_at = time.monotonic() + 0.15
             seen = len(events)
-            if not pending:
-                self.peer.stdin.write(json.dumps(dict(readOffer=True, request=request)) + '\n')
+            if pending is None and time.monotonic() >= retry_at:
+                self.offer_request += 1
+                pending = self.offer_request
+                self.peer.stdin.write(json.dumps(dict(readOffer=True, request=pending, timeout_ms=timeout_ms)) + '\n')
                 self.peer.stdin.flush()
-                pending = True
             return False
 
-        return self.observe(received, "matching remote offer in GTK clipboard peer")
+        return self.observe(received, "matching remote offer in GTK clipboard peer", seconds=40 if large else 8)
 
     def copy_to_peer(self, value):
         before = self.wayland_clipboard_owner() if self.args.backend == "wayland" else None
