@@ -1,0 +1,76 @@
+name: PR validation
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, edited, labeled]
+        paths-ignore: ["**/*.md"]
+permissions:
+    contents: read
+    actions: read
+    pull-requests: read
+    issues: read
+concurrency:
+    # An unrelated edit or label must never supersede a running validation.
+    group: pr-validation-${{ (github.event.action != 'edited' || github.event.changes.base) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci' || github.event.label.name == 'gc-stress') && github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: true
+jobs:
+    quick:
+        if: (github.event.action != 'edited' || github.event.changes.base) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci' || github.event.label.name == 'gc-stress')
+        runs-on: ubuntu-24.04
+        timeout-minutes: 35
+        outputs:
+            routes: ${{ steps.select.outputs.routes }}
+            base: ${{ github.event.pull_request.base.sha }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - id: select
+              run: node scripts/ci-pr.mjs
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  PR_NUMBER: ${{ github.event.pull_request.number }}
+            - run: npm ci
+            - run: npm run format:check
+            - run: npm run build
+            - run: node --test --test-concurrency=1 tests/ci-hosted.test.mjs dist/tests/ci-changes.test.js dist/tests/run-shard.test.js dist/tests/suites.test.js
+            - name: X11 input and clipboard smoke with GC stress
+              if: fromJSON(steps.select.outputs.routes)['gui-desktop']
+              run: |
+                  test '${{ runner.environment }}' = github-hosted
+                  sudo python3 tests/fixtures/gui/install_ubuntu_deps.py libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config
+                  node tests/fixtures/gui/build-multiline.mjs work/smoke/app on
+                  python3 -B tests/fixtures/gui/multiline_desktop.py launch --backend x11 --scale 1 --binary work/smoke/app/desktop --output work/smoke/receipt
+            - uses: actions/upload-artifact@v4
+              if: failure()
+              with:
+                  name: quick-x11-evidence
+                  path: work/smoke/receipt
+                  if-no-files-found: ignore
+            - name: Require an integration-ready head
+              run: node scripts/ci-pr.mjs verify
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+    suites:
+        needs: quick
+        uses: ./.github/workflows/pr-suites.yml
+        with:
+            routes: ${{ needs.quick.outputs.routes }}
+    integrated:
+        needs: [quick, suites]
+        name: Integrated ${{ needs.quick.outputs.base }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            - uses: actions/github-script@v7
+              with:
+                  script: |
+                      const pr = context.payload.pull_request;
+                      const {data: live} = await github.rest.pulls.get({...context.repo, pull_number: pr.number});
+                      const has = (p, name) => p.labels.some(label => label.name === name);
+                      if (live.state !== 'open' || live.head.sha !== pr.head.sha || live.base.ref !== 'main' ||
+                          live.base.sha !== pr.base.sha || ['full-ci', 'gc-stress'].some(name => has(pr, name) !== has(live, name)))
+                        core.setFailed('Stale integration result. Refresh and validate this PR again.');

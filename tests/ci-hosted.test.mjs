@@ -59,3 +59,52 @@ test("timings distinguish a cancelled queue entry, job wait and first failure", 
         [200, 90, 10, 102, 3],
     );
 });
+import { sameRevision, select } from "../scripts/ci-pr.mjs";
+test("domain selectors preserve eligibility and fail open on incomplete inventories", () => {
+    const source = select(["src/runtime/gui.ts"], false);
+    assert.ok(Object.values(source).every(Boolean));
+    assert.ok(Object.values(select(null, false)).every(Boolean));
+    assert.ok(
+        !Object.values(
+            select(["docs/gui.md", "tests/fixtures/gui/data.md"], false),
+        ).some(Boolean),
+    );
+    const ordinary = select(["tests/run-shard.test.ts"], true);
+    assert.equal(ordinary.test262, true);
+    assert.equal(ordinary["gui-desktop"], false);
+    assert.equal(
+        select(["tests/fixtures/gui/a.py"], false)["gui-desktop"],
+        true,
+    );
+    assert.equal(
+        select(["tests/helpers/host.ts"], false)["http-agent-retained-control"],
+        true,
+    );
+    assert.equal(
+        select(["scripts/verify-selfhost.mjs"], false)["self-hosting"],
+        true,
+    );
+});
+test("stale bases, heads, closed PRs and changed CI labels cannot reuse admission", () => {
+    const pr = {
+        state: "open",
+        head: { sha: "a" },
+        base: { ref: "main", sha: "b" },
+        labels: [{ name: "full-ci" }],
+    };
+    assert.ok(
+        sameRevision(pr, {
+            ...pr,
+            labels: [...pr.labels, { name: "enhancement" }],
+        }),
+    );
+    for (const patch of [
+        { state: "closed" },
+        { head: { sha: "c" } },
+        { base: { ref: "main", sha: "c" } },
+        { base: { ref: "new", sha: "b" } },
+        { labels: [] },
+        { labels: [...pr.labels, { name: "gc-stress" }] },
+    ])
+        assert.equal(sameRevision(pr, { ...pr, ...patch }), false);
+});

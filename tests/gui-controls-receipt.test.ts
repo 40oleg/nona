@@ -136,9 +136,10 @@ test("real controls gate compiles production in both modes and diagnostic replay
 test("GUI PR filters end with the Markdown exclusion and retain regression and manual routes", () => {
     for (const file of ["gui-bridge.yml", "gui-desktop.yml"]) {
         const source = readFileSync(".github/workflows/" + file, "utf8");
-        const patterns = [...source.matchAll(/^            - "(.*?)"$/gm)].map(
-            (m) => m[1]!,
-        );
+        const patterns: string[] = JSON.parse(
+            readFileSync("scripts/ci-pr-paths.json", "utf8"),
+        )[file.replace(".yml", "")];
+        assert.match(source, /^    workflow_call:/m);
         assert.equal(patterns.at(-1), "!**/*.md");
         const triggers = (path: string) => {
             let selected = false;

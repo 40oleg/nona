@@ -1,0 +1,43 @@
+name: Admitted PR suites
+on:
+    workflow_call:
+        inputs:
+            routes:
+                required: true
+                type: string
+# Serialize heavy PRs without discarding queued siblings. The caller cancels
+# only obsolete revisions of the same PR. Main and release runs never wait here.
+concurrency:
+    group: nona-hosted-pr-suites
+    queue: max
+jobs:
+    check:
+        uses: ./.github/workflows/check.yml
+        with:
+            test262: ${{ fromJSON(inputs.routes).test262 }}
+    corpus:
+        uses: ./.github/workflows/program-corpus.yml
+    formal:
+        uses: ./.github/workflows/formal-verification.yml
+    platforms:
+        uses: ./.github/workflows/native-platforms.yml
+    replay:
+        uses: ./.github/workflows/semantic-replay.yml
+    http:
+        if: contains(github.event.pull_request.labels.*.name, 'full-ci')
+        uses: ./.github/workflows/http-keepalive.yml
+    gui-bridge:
+        if: fromJSON(inputs.routes)['gui-bridge']
+        uses: ./.github/workflows/gui-bridge.yml
+    gui-desktop:
+        if: fromJSON(inputs.routes)['gui-desktop']
+        uses: ./.github/workflows/gui-desktop.yml
+    self-hosting:
+        if: fromJSON(inputs.routes)['self-hosting'] && contains(github.event.pull_request.labels.*.name, 'full-ci')
+        uses: ./.github/workflows/self-hosting.yml
+    http-agent-retained-control:
+        if: fromJSON(inputs.routes)['http-agent-retained-control']
+        uses: ./.github/workflows/http-agent-retained-control.yml
+    abort-timeout-investigation:
+        if: fromJSON(inputs.routes)['abort-timeout-investigation']
+        uses: ./.github/workflows/abort-timeout-investigation.yml

@@ -6,12 +6,8 @@ on:
         branches: [main]
     workflow_dispatch:
     # On a pull request only the browser compiler runs; the platform jobs run
-    # when the PR has the full-ci label (#353). "labeled" starts them once the
-    # label is added.
-    pull_request:
-        types: [opened, synchronize, reopened, labeled]
-        # Skip Markdown-only PR validation; keep main checks after the merge.
-        paths-ignore: ["**/*.md"]
+    # when the PR has the full-ci label (#353).
+    workflow_call:
 permissions:
     contents: read
 concurrency:

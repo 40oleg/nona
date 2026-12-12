@@ -6,9 +6,7 @@ env:
 on:
     push:
         branches: [main]
-    pull_request:
-        # Skip Markdown-only PR validation; keep main checks after the merge.
-        paths-ignore: ["**/*.md"]
+    workflow_call:
 
 permissions:
     contents: read

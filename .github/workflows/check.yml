@@ -8,9 +8,11 @@ on:
     # same concurrency group would only cancel or be cancelled by it.
     push:
         branches: [main]
-    pull_request:
-        # Skip Markdown-only PR validation; keep main checks after the merge.
-        paths-ignore: ["**/*.md"]
+    workflow_call:
+        inputs:
+            test262:
+                type: boolean
+                required: true
 concurrency:
     # A pull request has one group (head_ref): a newer push cancels the older
     # run. A push to main has one group per commit (sha), so the next merge
@@ -18,30 +20,8 @@ concurrency:
     group: ${{ github.workflow }}-${{ github.repository }}-${{ github.head_ref || github.sha }}
     cancel-in-progress: true
 jobs:
-    changes:
-        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
-        # Whether this run needs the Test262 directory jobs (#371,
-        # scripts/ci-changes.mjs): always on main and manual runs; on a pull
-        # request when it changes src/, the Test262 runner, package files or
-        # this workflow, or has the full-ci label.
-        runs-on: ubuntu-latest
-        permissions:
-            contents: read
-            pull-requests: read
-        outputs:
-            test262: ${{ steps.decide.outputs.test262 }}
-        steps:
-            - uses: actions/checkout@v4
-              with:
-                  sparse-checkout: scripts/ci-changes.mjs
-                  sparse-checkout-cone-mode: false
-            - id: decide
-              run: node scripts/ci-changes.mjs
-              env:
-                  GITHUB_TOKEN: ${{ github.token }}
-                  PR_NUMBER: ${{ github.event.pull_request.number }}
-                  FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
     format:
+        if: github.event_name != 'pull_request'
         # Sources are formatted with Prettier (#250): npm run format fixes them.
         runs-on: ubuntu-latest
         steps:
@@ -324,11 +304,7 @@ jobs:
     windows-test262:
         # Same job names and report artifacts as the former per-directory jobs.
         name: windows-${{ matrix.group }}-test262
-        needs: changes
-        if: >-
-            !cancelled() && (github.event_name != 'pull_request' ||
-            contains(github.event.pull_request.labels.*.name, 'full-ci') ||
-            needs.changes.outputs.test262 == 'true')
+        if: github.event_name != 'pull_request' || inputs.test262
         runs-on: windows-latest
         strategy:
             fail-fast: false

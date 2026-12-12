@@ -1,20 +1,6 @@
 name: GUI desktop acceptance
 on:
-    pull_request:
-        types: [opened, synchronize, reopened, labeled, milestoned]
-        paths:
-            - "src/**"
-            - "tests/**gui**"
-            - "tests/helpers/gui*.ts"
-            - "tests/child-process-fairness.test.ts"
-            - "tests/fixtures/gui/**"
-            - "site/samples/gui*"
-            - "site/samples/gui-assets/**"
-            - "site/scripts/check-samples.mjs"
-            - "docs/gui*.md"
-            - "scripts/gui-*.sh"
-            - ".github/workflows/gui-desktop.yml"
-            - "!**/*.md"
+    workflow_call:
     workflow_dispatch:
         inputs:
             service_diagnostic:
