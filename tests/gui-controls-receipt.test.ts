@@ -442,7 +442,7 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
         jobMs - focusedMs >= 600000,
         "ten minutes remain for setup and upload",
     );
-    assert.match(workflow, /bridge_timeout=22m/);
+    assert.match(workflow, /^\s+bridge_timeout=29m$/m);
     assert.match(workflow, /set -o pipefail/);
     assert.match(
         workflow,
