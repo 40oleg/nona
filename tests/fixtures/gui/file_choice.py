@@ -117,6 +117,23 @@ def drive(binary, destination, backend, scenario):
     def xid(caption):
         value = subprocess.run(["xdotool","search","--onlyvisible","--all","--pid",str(app.pid),"--name","^"+caption+"$"],capture_output=True,text=True,timeout=3)
         return value.stdout.splitlines()[0] if value.returncode == 0 else None
+    def focus_owner():
+        if backend == "x11":
+            owner = await_value(lambda: xid(title), "mapped owner")
+            run(["xdotool", "windowactivate", "--sync", owner])
+            return owner
+        return await_value(lambda: named_weston("focus-title " + title), "mapped owner")
+
+    def activate_invoker():
+        for _ in range(4):
+            with budget(1):
+                selected = focused(root,"Choose file","push button",pyatspi.STATE_FOCUSED,pid=app.pid)
+            if selected:
+                key("space")
+                return
+            key("Tab")
+        raise AssertionError("live invoking focus")
+
     def close_owner():
         if backend == "x11": run(["wmctrl","-ic",hex(int(await_value(lambda:xid(title),"owner window")))])
         else: weston("close-title " + title)
@@ -138,19 +155,19 @@ def drive(binary, destination, backend, scenario):
          owned([binary,scenario,directory],stdin=subprocess.PIPE if scenario == "owner-close" else subprocess.DEVNULL,stdout=stdout,stderr=stderr) as app:
         receipt["pid"] = app.pid
         try:
-            await_value(lambda:seen("ready"),"production ELF",35)
-            if backend == "x11": run(["xdotool","windowactivate","--sync",await_value(lambda:xid(title),"mapped owner")])
-            else: await_value(lambda: named_weston("focus-title " + title),"mapped owner")
-            for _ in range(4):
-                with budget(1): selected=focused(root,"Choose file","push button",pyatspi.STATE_FOCUSED,pid=app.pid)
-                if selected: break
-                key("Tab")
-            assert selected, "live invoking focus"
-            key("space")
+            ready = await_value(lambda:seen("ready"),"production ELF",35)
+            original_owner = focus_owner()
+            activate_invoker()
             await_value(lambda:seen("invoked",1),"file request")
             await_value(lambda:seen("progress",1),"concurrent timer Promise and I/O")
             if scenario == "reopen":
                 await_value(lambda:seen("result",1),"old cancellation")
+                reopened = await_value(lambda:seen("reopened"),"mapped reopened owner")
+                assert reopened["pid"] == app.pid and reopened["surface"]["mapped"], "unmapped or foreign reopened owner"
+                assert reopened["surface"]["session"] > ready["surface"]["session"], "reopened owner reused a session"
+                new_owner = focus_owner()
+                assert backend != "x11" or new_owner != original_owner, "reopened owner reused an X11 window"
+                activate_invoker()
                 await_value(lambda:seen("invoked",2),"new session chooser")
                 await_value(lambda:seen("progress",2),"new session progress")
             if scenario == "detached":
@@ -181,12 +198,16 @@ def drive(binary, destination, backend, scenario):
                     await_value(lambda:focused(root,"Choose file","push button",pyatspi.STATE_FOCUSED,pid=app.pid),"restored live invoker")
                     receipt["restored_focus"]="Choose file"
                 else:
-                    node = await_value(lambda:lookup("Background","push button"),"live fallback control")
-                    with budget(2):
-                        validate_input(node)
-                        state = node.getState()
-                    receipt["fallback_focus"] = dict(name="Background",pid=app.pid,focused=state.contains(pyatspi.STATE_FOCUSED))
-                    assert not receipt["fallback_focus"]["focused"], "fallback focused another action"
+                    def fallback_unfocused():
+                        node = lookup("Background","push button")
+                        if node is None:
+                            return False
+                        with budget(2):
+                            validate_input(node)
+                            state = node.getState()
+                        receipt["fallback_focus"] = dict(name="Background",pid=app.pid,focused=state.contains(pyatspi.STATE_FOCUSED))
+                        return not receipt["fallback_focus"]["focused"]
+                    await_value(fallback_unfocused,"live fallback without another focused action",8)
                 close_owner()
             receipt["exit_code"] = app.wait(timeout=15)
         finally:

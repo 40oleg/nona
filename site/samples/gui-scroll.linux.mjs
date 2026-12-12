@@ -38,6 +38,11 @@ const nativeLog = new Element("textview", {
     width: 240,
     height: 36,
 });
+const nativeActions = new Element(
+    "column",
+    { width: 120, height: 36, scroll: true },
+    [appendNative, label("", { height: 64 })],
+);
 const tableText = label(
     Array.from(
         { length: 20 },
@@ -49,7 +54,7 @@ const tableText = label(
 const table = new Element(
     "column",
     { width: "fill", height: 160, scroll: true, background: "#eef4ff" },
-    [appendNative, tableText],
+    [tableText],
 );
 let lines = Array.from({ length: 32 }, (_, i) => "Log line " + i);
 const logText = label(lines.join("\n"), { width: 900 });
@@ -60,7 +65,11 @@ const log = new Element(
 );
 const root = new Element("column", { padding: 16, gap: 12, width: "fill" }, [
     new Element("row", { gap: 8, height: 36 }, [append, shrink, reset, quit]),
-    new Element("row", { gap: 8, height: 36 }, [input, nativeLog]),
+    new Element("row", { gap: 8, height: 36 }, [
+        input,
+        nativeLog,
+        nativeActions,
+    ]),
     table,
     log,
 ]);
@@ -78,6 +87,7 @@ const window = new Window({
 for (const [name, element] of [
     ["table", table],
     ["log", log],
+    ["nativeActions", nativeActions],
 ])
     element.on("viewportchange", (event) =>
         trace("viewport", { name, viewport: event.viewport }),
@@ -100,7 +110,12 @@ shrink.on("activate", () => {
 reset.on("activate", () => {
     table.scrollTo(0, 0);
     log.scrollTo(0, 0);
-    trace("reset", { table: table.viewport, log: log.viewport });
+    nativeActions.scrollTo(0, 0);
+    trace("reset", {
+        table: table.viewport,
+        log: log.viewport,
+        nativeActions: nativeActions.viewport,
+    });
 });
 function finish() {
     clearInterval(interval);
@@ -119,8 +134,10 @@ interval = setInterval(() => {
             surface,
             table: table.bounds,
             log: log.bounds,
+            nativeActions: nativeActions.bounds,
             tableViewport: table.viewport,
             logViewport: log.viewport,
+            nativeActionsViewport: nativeActions.viewport,
             canvas: native.content.canvasWindow,
         });
     }

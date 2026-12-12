@@ -1630,23 +1630,30 @@ def write_snapshot(path, root, coordinates, *, pid, errors=None, trace=None, met
 
 
 def write_initial_snapshot(path, root, coordinates, *, pid, errors=None, trace=None):
-    """Keep a vanished-object attempt and require a fresh complete startup tree."""
+    """Keep vanished-object attempts and require a fresh complete startup tree."""
     unknown_method = "org.freedesktop.DBus.Error.UnknownMethod: "
+    max_attempts = 4
     with budget(8):
-        try:
-            return write_snapshot(path, root, coordinates, pid=pid, errors=errors, trace=trace)
-        except RuntimeError as error:
-            _, _, detail = str(error.__cause__).partition(unknown_method)
-            # GDBus can report a removed child as a missing object or a
-            # missing Accessible interface while its object path is exported.
-            if not detail.startswith((
-                "Object does not exist at path ",
-                "No such interface “org.a11y.atspi.Accessible” on object at path ",
-                'No such interface "org.a11y.atspi.Accessible" on object at path ',
-            )):
-                raise
-            path.replace(path.with_name(path.stem + "-before-retry" + path.suffix))
-            return write_snapshot(path, root, coordinates, pid=pid, errors=errors, trace=trace)
+        for attempt in range(1, max_attempts + 1):
+            try:
+                return write_snapshot(path, root, coordinates, pid=pid, errors=errors, trace=trace)
+            except RuntimeError as error:
+                _, _, detail = str(error.__cause__).partition(unknown_method)
+                # GTK can unexport a child during either the Accessible
+                # or Properties part of the same live startup snapshot.
+                detail = detail.replace("“", '"').replace("”", '"')
+                vanished = detail.startswith((
+                    "Object does not exist at path ",
+                    'No such interface "org.a11y.atspi.Accessible" on object at path ',
+                ))
+                gtk_properties = detail.startswith(
+                    'No such interface "org.freedesktop.DBus.Properties" on object at path /org/gtk/application/'
+                ) and "/a11y/" in detail
+                if attempt == max_attempts or not (vanished or gtk_properties):
+                    raise
+                suffix = "" if attempt == 1 else "-" + str(attempt)
+                path.replace(path.with_name(path.stem + "-before-retry" + suffix + path.suffix))
+                pump()
 
 
 def validate_input(*nodes):

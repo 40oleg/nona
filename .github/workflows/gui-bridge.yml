@@ -61,10 +61,9 @@ concurrency:
 jobs:
     window-bridge:
         runs-on: ubuntu-24.04
-        # Full suite (10 min), eight render probes (8 x 60 s), two additional
-        # diagnostic drivers (2 x 180 s) and compile/link headroom fit in 27 min.
-        # Ten more minutes cover hosted setup and always-uploaded evidence.
-        timeout-minutes: 37
+        # The serial GTK suite includes full selection, file dialogs and Pango
+        # rendering in both GC modes. Allow setup and evidence upload separately.
+        timeout-minutes: 44
         steps:
             - uses: actions/checkout@v4
             - uses: actions/setup-node@v4
@@ -101,9 +100,9 @@ jobs:
                   GSK_RENDERER: cairo
               run: |
                   set -o pipefail
-                  bridge_timeout=22m
+                  bridge_timeout=29m
                   if test "$NONA_GUI_SERVICE_DIAGNOSTIC" = 1; then
-                    bridge_timeout=27m
+                    bridge_timeout=34m
                   fi
                   tests=(dist/tests/gui-accessibility.test.js dist/tests/gui-composite.test.js dist/tests/gui-pointer.test.js dist/tests/gui-multiline-acceptance.test.js dist/tests/gui-text.test.js dist/tests/gui-control-geometry.test.js dist/tests/gui-controls-receipt.test.js dist/tests/gui-poll-bookkeeping.test.js dist/tests/gui-service-trace.test.js dist/tests/gui-input-trace.test.js dist/tests/gui-startup.test.js dist/tests/child-process-fairness.test.js dist/tests/gui-bridge.test.js dist/tests/gui-metadata.test.js dist/tests/gui-file-choice.test.js dist/tests/gui-elements.test.js dist/tests/gui-text-layout.test.js dist/tests/gui-throughput.test.js dist/tests/gui-controls.test.js dist/tests/gui-selection.test.js)
                   if test "$NONA_GUI_CONTROLS_WITNESS" = 1; then

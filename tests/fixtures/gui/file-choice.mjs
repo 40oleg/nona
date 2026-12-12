@@ -84,8 +84,9 @@ async function select() {
         if (scenario === "reopen" && id === 1) {
             window.close();
             window.open();
-            invoker.focus();
-            trace("reopened", { surface: window.inspectSurface() });
+            observeReadySurface(window, (surface) =>
+                trace("reopened", { surface }),
+            );
         }
     }, 250);
     try {
@@ -98,10 +99,6 @@ async function select() {
         return;
     }
     pending = false;
-    if (scenario === "reopen" && id === 1) {
-        select();
-        return;
-    }
     if (scenario === "owner-close" || scenario === "owner-dispose") finish();
 }
 invoker.on("activate", select);

@@ -297,18 +297,25 @@ const deadline = setTimeout(() => {
 }, deadlineMs);
 let origin = null,
     inspectedSession = 0,
-    inspectedScale = 0;
+    inspectedScale = 0,
+    inspectedFrame = -1;
 const sampling = setInterval(() => {
     if (!window.isOpen) return;
     const surface = window.inspectSurface();
+    if (!surface.mapped) origin = null;
     if (
         surface.mapped &&
-        (surface.session !== inspectedSession ||
-            surface.scaleFactor !== inspectedScale)
+        surface.complete &&
+        (origin === null ||
+            surface.session !== inspectedSession ||
+            surface.scaleFactor !== inspectedScale ||
+            surface.frame !== inspectedFrame)
     ) {
-        origin = window.inspectControl(edit).content.origin;
+        const content = window.inspectControl(edit).content;
+        if (content) origin = content.origin;
         inspectedSession = surface.session;
         inspectedScale = surface.scaleFactor;
+        inspectedFrame = surface.frame;
     }
     emit("surface", { ...surface, origin });
 }, 100);
