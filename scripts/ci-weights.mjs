@@ -89,5 +89,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
             })),
         );
     }
-    writeFileSync("tests/timings.json", JSON.stringify(data, null, 4) + "\n");
+    const { format, resolveConfig } = await import("prettier");
+    const filepath = "tests/timings.json";
+    writeFileSync(
+        filepath,
+        await format(JSON.stringify(data), {
+            ...(await resolveConfig(filepath)),
+            filepath,
+        }),
+    );
 }
