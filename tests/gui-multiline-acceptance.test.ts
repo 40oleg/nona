@@ -125,7 +125,12 @@ test("GUI multiline sample batches output, submits through window capture and co
     click("Reject clipboard");
     assert.equal(writes.length, accepted);
     assert.equal(clipboard, "界".repeat(1048576));
-    assert.equal(events.find((e) => e.action === "rejection").rejected, 5);
+    const rejection = events.filter((e) => e.action === "rejection");
+    assert.deepEqual(
+        rejection.map((e) => e.type),
+        ["clipboard-start", "clipboard-case"],
+    );
+    assert.equal(rejection[1]!.rejected, 5);
     click("Close writer");
     assert.equal(clipboard, whole);
 });
