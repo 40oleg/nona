@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,12 +15,27 @@ def drive(args):
     destination = Path(args.output).resolve()
     compiler = json.loads(Path(args.binary).with_name("compiler.json").read_text())
     binary_sha256 = hashlib.sha256(Path(args.binary).read_bytes()).hexdigest()
-    assert compiler["target"] == "linux-x64" and compiler["images"]["scroll"]["sha256"] == binary_sha256
+    image = compiler["images"]["scroll"]
+    assert compiler["target"] == "linux-x64" and image["sha256"] == binary_sha256
+    assert image["build"] == "production" and image["allocation_fault"] is None
+    assert type(compiler["gcStress"]) is bool
+    forced = compiler["gcStress"]
+    sequence_seconds = 100 if forced else 60
+    watchdog_ms = 160000 if forced else 80000
     event_path = destination / "scroll-events.jsonl"
+    input_path = destination / "scroll-input-events.jsonl"
+    input_path.write_text("")
     inputs = []
     root = desktop(pyatspi)
+
+    def record(entry):
+        inputs.append(entry)
+        with input_path.open("a") as stream:
+            stream.write(json.dumps(dict(entry, monotonic_ms=round(time.monotonic()*1000))) + "\n")
+
     with event_path.open("w") as output, (destination / "scroll.stderr.txt").open("w") as errors:
-        with owned([Path(args.binary).resolve()], stdout=output, stderr=errors) as app:
+        environment = dict(os.environ, NONA_GUI_SCROLL_WATCHDOG_MS=str(watchdog_ms))
+        with owned([Path(args.binary).resolve()], stdout=output, stderr=errors, env=environment) as app:
             (destination / "application.pid").write_text(str(app.pid))
 
             def events():
@@ -39,6 +55,7 @@ def drive(args):
             ready = observe(lambda: next((e for e in events() if e["type"] == "ready"), None), "mapped scroll sample", 60)
             assert args.backend in ready["surface"]["backend"].lower(), ready
             assert ready["surface"]["scaleFactor"] == args.scale, ready
+            assert ready["watchdogMs"] == watchdog_ms, ready
             frame = observe(lambda: find(root, "Nona desktop acceptance", "frame", pid=app.pid), "owned scroll frame")
             xid = None
             if args.backend == "x11":
@@ -51,25 +68,25 @@ def drive(args):
                 # Points are GtkWindow logical coordinates. For canvas points
                 # callers add the independently queried canvas allocation.
                 if args.backend == "wayland":
-                    inputs.append({"move": [x, y], "reply": weston("move %f %f" % (x, y))})
+                    record({"move": [x, y], "reply": weston("move %f %f" % (x, y))})
                 else:
                     geometry = dict(line.split("=", 1) for line in run(["xdotool", "getwindowgeometry", "--shell", xid], capture_output=True, text=True).stdout.splitlines())
                     bounds = frame.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
                     point = x11_point(SimpleNamespace(x=bounds.x+x, y=bounds.y+y, width=0.01, height=0.01), bounds,
                                       SimpleNamespace(width=int(geometry["WIDTH"]), height=int(geometry["HEIGHT"])))
                     run(["xdotool", "mousemove", "--window", xid, *point])
-                    inputs.append({"move": [x, y], "device": point})
+                    record({"move": [x, y], "device": point})
 
             def button(down):
                 if args.backend == "wayland": weston("button 272 " + str(int(down)))
                 else: run(["xdotool", "mousedown" if down else "mouseup", "1"])
-                inputs.append({"button": int(down)})
+                record({"button": int(down)})
 
             def key(name, code):
                 if args.backend == "wayland":
                     weston("key %d 1" % code); weston("key %d 0" % code)
                 else: run(["xdotool", "key", name])
-                inputs.append({"key": name})
+                record({"key": name})
 
             def move_to_button(name):
                 def button_bounds():
@@ -87,6 +104,7 @@ def drive(args):
                 move(b.x + b.width / 2, b.y + b.height / 2)
 
             def action(name):
+                record({"action": name})
                 move_to_button(name)
                 button(True); button(False)
 
@@ -105,11 +123,11 @@ def drive(args):
                 previous = len(events()); action("Reset scroll")
                 observe(lambda: any(e["type"] == "reset" for e in events()[previous:]), "reset acknowledgement")
 
-            with budget(60):
+            with budget(sequence_seconds):
                 move_to_button("Append native text")
                 if args.backend == "wayland": weston("axis 0 12 0")
                 else: run(["xdotool", "click", "5"])
-                inputs.append({"wheel": "vertical over native button"})
+                record({"wheel": "vertical over native button"})
                 observe(lambda: current("nativeActions")["scrollY"] > 0, "wheel over native button")
                 reset()
                 action("Append native text")
@@ -117,18 +135,18 @@ def drive(args):
                 canvas_point("table", 40, 40)
                 if args.backend == "wayland": weston("axis 0 12 0")
                 else: run(["xdotool", "click", "5"])
-                inputs.append({"wheel": "vertical"})
+                record({"wheel": "vertical"})
                 observe(lambda: current("table")["scrollY"] > 0, "vertical wheel after native append")
                 # Weston 13 sends axis_discrete. GTK 4.14 maps a negative
                 # horizontal detent to GDK_SCROLL_RIGHT for this protocol.
                 if args.backend == "wayland": weston("axis 1 -12 0")
                 else: run(["xdotool", "click", "7"])
-                inputs.append({"wheel": "horizontal"})
+                record({"wheel": "horizontal"})
                 observe(lambda: current("table")["scrollX"] > 0, "horizontal wheel")
                 if args.backend == "wayland":
                     before = current("table")["scrollY"]
                     weston("axis 0 2.5 1")
-                    inputs.append({"finger_axis": 2.5})
+                    record({"finger_axis": 2.5})
                     observe(lambda: current("table")["scrollY"] > before, "smooth finger axis")
                     weston("axis 0 0 1")  # finger scroll-stop
                 reset()
@@ -147,7 +165,7 @@ def drive(args):
                     canvas_point("table", *end); button(False)
                     observe(lambda: current("table")[field] == current("table")[maximum],
                             axis + " scrollbar release endpoint")
-                    inputs.append({"drag": axis})
+                    record({"drag": axis})
                     reset()
                 canvas_point("table", 40, 40); button(True); button(False)
                 key("End", 107)
@@ -159,8 +177,11 @@ def drive(args):
                     appended = observe(lambda: next((e for e in events() if e["type"] == "appended" and e["lines"] == expected_lines), None), "append-to-end")
                     v = appended["viewport"]
                     assert v["scrollY"] == v["maxScrollY"] and v["scrollY"] > 0, appended
+                previous = len(events())
                 action("Shrink log")
-                shrunk = observe(lambda: next((e for e in events() if e["type"] == "shrunk"), None), "shrink clamp")
+                observe(lambda: any(e["type"] == "shrink-start" for e in events()[previous:]), "shrink handler delivery")
+                shrunk = observe(lambda: next((e for e in events()[previous:] if e["type"] == "shrunk"), None),
+                                 "shrink clamp", 20 if forced else 8)
                 assert shrunk["viewport"]["scrollY"] == shrunk["viewport"]["maxScrollY"] == 0, shrunk
                 picture = destination / "scroll.png"
                 if args.backend == "x11": run(["import", "-window", xid, picture])

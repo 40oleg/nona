@@ -76,6 +76,8 @@ const root = new Element("column", { padding: 16, gap: 12, width: "fill" }, [
 let mapped = false,
     interval,
     watchdog;
+const watchdogMs =
+    process.env.NONA_GUI_SCROLL_WATCHDOG_MS === "160000" ? 160000 : 80000;
 const window = new Window({
     title: "Nona desktop acceptance",
     width: 660,
@@ -103,6 +105,7 @@ appendNative.on("activate", () => {
     trace("native-appended");
 });
 shrink.on("activate", () => {
+    trace("shrink-start");
     lines = ["Short log"];
     logText.update({ text: lines.join("\n") });
     trace("shrunk", { viewport: log.viewport });
@@ -132,6 +135,7 @@ interval = setInterval(() => {
         mapped = true;
         trace("ready", {
             surface,
+            watchdogMs,
             table: table.bounds,
             log: log.bounds,
             nativeActions: nativeActions.bounds,
@@ -145,4 +149,4 @@ interval = setInterval(() => {
 watchdog = setTimeout(() => {
     trace("timeout");
     finish();
-}, 80000);
+}, watchdogMs);
