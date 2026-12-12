@@ -273,6 +273,13 @@ for(let status=0;status<7;status++){p=w.chooseFile();const id=nextChooser-1;comp
 p=w.chooseFile();const old=nextChooser-1;w.close();w.open();const newer=w.chooseFile();const current=nextChooser-1;
 complete(old,1);drain();console.log('old',await p,'new retained',loop.total()===2);complete(current,1);drain();console.log('new',await newer);
 p=w.chooseFile();const last=nextChooser-1;w.dispose();console.log('disposed retained',loop.total()===1);complete(last,1);drain();console.log('disposed',await p,'released',loop.total()===0);
+const choice=new Element('button',{text:'Choose again'}),other=new Element('button',{text:'Other'}),extra=new Element('button',{text:'Extra'});
+const tree=new Element('column',{},[choice,other,extra]),owner=new Window().setRoot(tree).open();
+drain();choice.focus();const initial=guiConfirmStat(40);
+p=owner.chooseFile();const request=nextChooser-1;tree.setChildren([choice,other]);
+const unchanged=guiConfirmStat(40)===initial;tree.setChildren([other]);
+console.log('detached modal invoker',unchanged,guiConfirmStat(40)===0);
+complete(request,0);drain();await p;owner.dispose();
 }
 run();
 `,
@@ -282,7 +289,7 @@ run();
             assert.equal(result.status, 0, result.stderr + result.stdout);
             assert.equal(
                 result.stdout,
-                "bounds 9 1 1 2 1\nstrings true\nretained true\nfile /tmp/日本語\nfocus true model freed true packet freed true\nkind /tmp/日本語\nextracted cancel null\nresult 0 null\nresult 1 /tmp/日本語\nerror 2 true\nerror 3 true\nerror 4 true\nerror 5 true\nerror 6 true\nold null new retained true\nnew /tmp/日本語\ndisposed retained true\ndisposed null released true\n",
+                "bounds 9 1 1 2 1\nstrings true\nretained true\nfile /tmp/日本語\nfocus true model freed true packet freed true\nkind /tmp/日本語\nextracted cancel null\nresult 0 null\nresult 1 /tmp/日本語\nerror 2 true\nerror 3 true\nerror 4 true\nerror 5 true\nerror 6 true\nold null new retained true\nnew /tmp/日本語\ndisposed retained true\ndisposed null released true\ndetached modal invoker true true\n",
             );
         },
     );

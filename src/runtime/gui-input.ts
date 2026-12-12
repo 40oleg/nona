@@ -804,6 +804,8 @@ function inputControls(b: RuntimeBuilder) {
     });
     b.fn("gui.input.remove", 88, (a) => {
         a.store(slot(48), "rcx");
+        a.call("gui.dialog.beforeDetach");
+        a.load("rcx", slot(48));
         const noViewport = a.unique("noViewport");
         a.load("rax", { base: "rcx", disp: C.kind });
         a.cmp("rax", 13);

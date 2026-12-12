@@ -856,6 +856,52 @@ function confirmationFocus(b: RuntimeBuilder) {
         a.jcc("ne", focus);
         a.label(captured);
     });
+    // GTK defers moving focus away from a removed widget until a frame
+    // phase. Clear the live modal invoker first so that deferred traversal
+    // cannot pick a different action after the dialog restores focus.
+    b.fn("gui.dialog.beforeDetach", 72, (a) => {
+        a.mov("r10", "rcx");
+        const done = a.unique("done"),
+            modal = a.unique("modal"),
+            clear = a.unique("clear");
+        a.load("rax", f(C.attached));
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        a.load("r11", f(C.owner));
+        dialogGuard(a, modal);
+        a.jmp(done);
+        a.label(modal);
+        a.mov("rdx", "rax");
+        for (const [control, request] of [
+            [C.id, Q.invoker],
+            [C.epoch, Q.epoch],
+            [C.generation, Q.generation],
+        ] as const) {
+            a.load("rax", f(control));
+            a.load("rcx", { base: "rdx", disp: request });
+            a.cmp("rax", "rcx");
+            a.jcc("ne", done);
+        }
+        a.load("rcx", { base: "r11" });
+        a.test("rcx", "rcx");
+        a.jcc("e", done);
+        a.store(slot(48), "rcx");
+        a.load("rax", f(C.widget));
+        a.store(slot(56), "rax");
+        call(a, "gtk_window_get_focus", ["rcx"]);
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        a.load("r10", slot(56));
+        a.cmp("rax", "r10");
+        a.jcc("e", clear);
+        call(a, "gtk_widget_is_ancestor", ["rax", slot(56)]);
+        narrow(a);
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        a.label(clear);
+        call(a, "gtk_window_set_focus", [slot(48), 0]);
+        a.label(done);
+    });
     b.fn("gui.confirm.restoreFocus", 104, (a) => {
         a.store(slot(48), "rcx");
         a.mov("r10", "rcx");
