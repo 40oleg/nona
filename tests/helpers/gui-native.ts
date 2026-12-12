@@ -5,10 +5,10 @@ import {
     mkdtempSync,
     writeFileSync,
     chmodSync,
-    rmSync,
 } from "node:fs";
 import { resolve, join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { removeTemporaryDirectory } from "./cleanup.js";
 import { compileModuleToIR } from "../../src/compiler.js";
 import { generate } from "../../src/backend/x64/codegen.js";
 import {
@@ -129,7 +129,7 @@ export function runGuiProbe(
     } finally {
         // mkdtemp's literal prefix resolves inside the current checkout.
         assert.equal(resolve(directory, ".."), resolve("work"));
-        rmSync(directory, { recursive: true, force: true });
+        removeTemporaryDirectory(directory);
     }
 }
 

@@ -79,6 +79,20 @@ def drive(args):
             assert ready["pid"] == app.pid and ready["deadlineMs"] == args.deadline_ms, "scene application deadline mismatch"
             wait(lambda: any(observed_surface(e,args.backend) and e["scaleFactor"] == args.scale for e in events()), "mapped scale")
 
+            def compositor_geometry():
+                try:
+                    return weston("geometry")
+                except AssertionError as error:
+                    if str(error) != "error invalid command or unmapped main surface":
+                        raise
+                    return None
+
+            if args.backend == "wayland":
+                target = weston("target Nona scene interaction")
+                geometry = wait(compositor_geometry, "scene compositor view")
+                inputs.append(dict(transport="weston-seat", target=target, geometry=geometry,
+                                   focus=weston("focus")))
+
             def wid():
                 return run(["xdotool","search","--onlyvisible","--pid",str(app.pid),"--name","Nona scene interaction"],capture_output=True,text=True).stdout.strip().splitlines()[-1]
 
@@ -99,6 +113,7 @@ def drive(args):
                 frame = accessible("Nona scene interaction", "frame")
                 bounds = frame.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
                 if args.backend == "wayland":
+                    wait(compositor_geometry, "scene compositor pointer target")
                     replies = [weston("move %f %f" % tuple(point))]
                     if action != "move": replies.append(weston("button 272 %d" % (action == "down")))
                     inputs.append(dict(transport="weston-seat",action=action,point=point,replies=replies))
@@ -127,8 +142,11 @@ def drive(args):
                 observations.append(dict(name=name,role=node.getRoleName(),selected=selected))
                 return node
 
+            def measured_surface():
+                return next((e for e in reversed(events()) if observed_surface(e, args.backend)
+                             and e.get("origin")), None)
+
             def clipped_peers(scroll_y, stage):
-                surface = next(e for e in reversed(events()) if e["type"] == "surface" and e.get("origin"))
                 cases = [("Tiny multiline", [300,20,1,1], "Tiny\n尾 🐈")]
                 if scroll_y < 40:
                     cases.append(("Scrolled first", [300,100,64,min(20,40-scroll_y)], "First line\nПривет 🐈\nLast"))
@@ -136,15 +154,15 @@ def drive(args):
                     cases.append(("Scrolled second", [300,100+max(0,40-scroll_y),64,min(20,scroll_y-20)], "Second line\n第二行\nTail 🐈"))
                 for name, expected, text in cases:
                     def matches():
+                        surface = measured_surface()
                         node = find(root,name,pid=app.pid)
-                        return node is not None and scene_extents(node,expected,surface["origin"],surface["scaleFactor"],observations,stage)
+                        return surface is not None and node is not None and scene_extents(node,expected,surface["origin"],surface["scaleFactor"],observations,stage)
                     wait(matches, "clipped AT-SPI GetExtents " + name)
                     passive(name,"label",text)
                 for name, hidden in [("Scrolled first",scroll_y >= 40),("Scrolled second",scroll_y <= 20)]:
                     if hidden: wait(lambda: absent(name), "fully clipped peer removed: " + name)
 
             def overflowing_peers(stage):
-                surface = next(e for e in reversed(events()) if e["type"] == "surface" and e.get("origin"))
                 for name, role, expected, text, selected in [
                     # GTK's GROUP is published as the AT-SPI panel role.
                     ("Overflow group", "panel", [400,160,10,10], None, None),
@@ -153,8 +171,9 @@ def drive(args):
                     ("Option overflow", "option pane", [430,190,100,20], "Option overflow", True),
                 ]:
                     def matches():
+                        surface = measured_surface()
                         node = find(root,name,role,pid=app.pid)
-                        return node is not None and scene_extents(node,expected,surface["origin"],surface["scaleFactor"],observations,stage)
+                        return surface is not None and node is not None and scene_extents(node,expected,surface["origin"],surface["scaleFactor"],observations,stage)
                     wait(matches, "overflowing AT-SPI GetExtents " + name)
                     passive(name,role,text,selected)
 
