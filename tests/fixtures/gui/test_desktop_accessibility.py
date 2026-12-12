@@ -2234,6 +2234,29 @@ class WireDriver(unittest.TestCase):
         self.assertEqual(sum(path == "/box" and method == "GetRole" for path, _, method, _ in self.calls), 1)
         self.assertIsNotNone(frame.identity)
 
+    def test_large_complete_snapshot_honors_explicit_and_inherited_deadlines(self):
+        self.delay = 0
+        frame = self.lookup("Owned frame", "frame")
+        assert frame is not None
+        for offset in range(548):
+            path = "/row" + str(offset)
+            self.nodes[path] = [path, 105, "/box", []]
+            self.nodes["/box"][3].append(path)
+            self.exported.add(path)
+        # At 280 ms per batch, 552 nodes need more than the ordinary bound.
+        self.bus.latency = lambda path, method: 0.28
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tree.json"
+            with self.assertRaisesRegex(RuntimeError, "snapshot deadline exhausted"):
+                access.write_snapshot(path, frame, 1, pid=42)
+            self.assertFalse(json.loads(path.read_text())["complete"])
+            with access.budget(8), self.assertRaisesRegex(RuntimeError, "snapshot deadline exhausted"):
+                access.write_snapshot(path, frame, 1, pid=42, deadline_seconds=40)
+            result = access.write_snapshot(path, frame, 1, pid=42, deadline_seconds=40)
+            self.assertTrue(result["complete"])
+            self.assertEqual(len(result["tree"]), 552)
+            self.assertLess(result["elapsed_ms"], 40_000)
+
     def captured_tree(self, fixture="snapshot-tree.json"):
         """Full, unpruned production trees and their original WINDOW bounds."""
         tree = json.loads(Path(__file__).with_name(fixture).read_text(encoding="utf-8"))
@@ -3275,6 +3298,100 @@ class WireDriver(unittest.TestCase):
                 self.assertFalse(any(m == "DoAction" for _, m, _ in operations))
                 self.assertEqual(self.actions, [])
                 self.pid, self.states = 42, {}
+
+    def test_scoped_list_row_requires_live_control_identity_and_ancestry(self):
+        self.delay = 0
+        access._atspi.ROLE_LIST_BOX = 207
+        access._atspi.ROLE_LIST_ITEM = 208
+        self.nodes["/box"][3].extend(["/list", "/other"])
+        self.nodes["/list"] = ["Branch", 207, "/box", ["/row"]]
+        self.nodes["/row"] = ["Бета", 208, "/list", []]
+        self.nodes["/other"] = ["Бета", 208, "/box", []]
+        self.exported.update(self.nodes)
+        branch = self.lookup("Branch", "list box")
+        self.assertIsNotNone(branch)
+        scope = (branch, "Branch", "list box")
+
+        row = self.lookup("Бета", "list item", within=scope)
+        self.assertIsNotNone(row)
+        self.assertEqual(access.reference(row), self.ref("/row"))
+        access.validate_input(row)
+
+        for index, value in [(0, "Unrelated"), (1, 101)]:
+            with self.subTest(changed_field=index):
+                original = self.nodes["/list"][index]
+                self.nodes["/list"][index] = value
+                with self.assertRaisesRegex(RuntimeError, "stale or unavailable control scope"):
+                    access.validate_input(row)
+                self.nodes["/list"][index] = original
+
+        self.nodes["/row"][2] = "/box"
+        self.assertIsNone(self.lookup("Бета", "list item", within=scope))
+        with self.assertRaisesRegex(RuntimeError, "changed accessible ancestry hint|detached or foreign accessible scope"):
+            access.validate_input(row)
+
+    def test_selection_reaches_receipt_for_native_gtk_option_pane(self):
+        import sys
+        import selection
+
+        self.delay = 0
+        access._atspi.ROLE_LIST_BOX = 207
+        access._atspi.ROLE_OPTION_PANE = 36
+        access._atspi.ROLE_COMBO_BOX = 208
+        access._atspi.STATE_SELECTED = 23
+        access._atspi.WINDOW_COORDS = 1
+        self.nodes["/frame"][0] = "Nona desktop acceptance"
+        self.nodes["/box"][3].extend(["/repository", "/list"])
+        self.nodes["/repository"] = ["Repository", 208, "/box", []]
+        self.nodes["/list"] = ["Branch", 207, "/box", ["/alpha", "/row"]]
+        self.nodes["/alpha"] = ["Alpha", 36, "/list", []]
+        self.nodes["/row"] = ["Бета", 36, "/list", ["/label"]]
+        self.nodes["/label"] = ["Бета", 106, "/row", []]
+        self.states["/row"] = (1 << access._atspi.STATE_SELECTED) | (1 << access._atspi.STATE_FOCUSED)
+        self.exported.update(self.nodes)
+        events = [
+            dict(seq=1, type="surface", session=1, surface="test", mapped=True, width=400, height=390),
+            dict(seq=2, type="control-allocation", session=1, surface="test"),
+        ]
+
+        def key(name):
+            if name == "Return":
+                events.extend([
+                    dict(seq=3, type="change", name="Repository", selectedId="б", property="б"),
+                    dict(seq=4, type="state", name="repository-branches", repository="б", branch=None),
+                ])
+
+        def click(name, role, within=None):
+            if name == "Бета":
+                self.assertEqual(role, "option pane")
+                self.assertEqual(within[1:], ("Branch", "list box"))
+                self.assertEqual(access.reference(within[0]), self.ref("/list"))
+                events.append(dict(seq=5, type="change", name="Branch", selectedId="б", property="б"))
+
+        def observe(check, description, seconds=8):
+            self.assertEqual(seconds, 8)
+            result = check()
+            self.assertTrue(result, description)
+            return result
+
+        class SelectedSnapshotReached(Exception):
+            pass
+
+        def snapshot(path, *_args, **_kwargs):
+            if path.name == "selection-selected.json": raise SelectedSnapshotReached
+            return {"tree": [{}]}
+
+        # Stop at the first post-selection snapshot. Wire identity and state use
+        # the same real validation path as the GTK receipt.
+        with (patch.dict(sys.modules, {"pyatspi": access._atspi}),
+              patch.object(selection, "write_snapshot", side_effect=snapshot),
+              patch.object(selection, "component_receipt"),
+              patch.object(selection, "validate_geometry"),
+              self.assertRaises(SelectedSnapshotReached)):
+            selection.exercise(Path("."), SimpleNamespace(pid=42), lambda: events, observe,
+                               lambda name, role=None, **options: self.lookup(name, role, **options),
+                               key, click, [], None,
+                               drag_scrollbar=None, backend="x11", scale=1, overflow_seconds=45, overflow_snapshot_seconds=8)
 
     def test_wire_modal_scope_uses_the_current_owned_dialog_and_rejects_its_replacement(self):
         self.nodes["/root"][3].append("/dialog")

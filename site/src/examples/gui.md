@@ -61,6 +61,19 @@ policy. Successful text, scroll, scale and subtree updates publish matching
 accessibility; failed candidates retain the old tree, and detached peers disappear.
 See the [role/state and interaction contract](/reference/gui-elements#scene-accessibility).
 
+## Selection controls
+
+The [dropdown/list API](/reference/gui-elements#dropdown-and-visible-list-selection)
+uses stable IDs, preserves surviving selection/focus, and supports dependent
+repository/branch choices. Build this Ubuntu 24.04 example with:
+
+```sh
+node dist/cli.js build site/samples/gui-selection.linux.mjs --target linux-x64 -o work/gui-selection
+./work/gui-selection
+```
+
+<<< ../../samples/gui-selection.linux.mjs{js}
+
 ## Multiline input and selectable output
 
 The separate sample uses one native `textview` buffer for editable JSON/questions

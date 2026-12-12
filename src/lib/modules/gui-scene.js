@@ -9,12 +9,18 @@ import {
 // This packet is borrowed only while the runtime builds a Cairo recording.
 // Cairo owns all paths, glyphs and image references after the synchronous call.
 const sceneEncoder = new TextEncoder();
-const accessibilityLimit = new RangeError(
-    "GUI accessibility capacity exceeded",
-);
-const accessibilityBytesLimit = new RangeError(
-    "GUI scene packet with accessibility exceeds 8 MiB",
-);
+let accessibilityLimit = null,
+    accessibilityBytesLimit = null;
+function accessibilityOverflow() {
+    return (accessibilityLimit ||= new RangeError(
+        "GUI accessibility capacity exceeded",
+    ));
+}
+function accessibilityBytesOverflow() {
+    return (accessibilityBytesLimit ||= new RangeError(
+        "GUI scene packet with accessibility exceeds 8 MiB",
+    ));
+}
 const sceneNative = __nonaGui;
 const sceneNow = performance.now.bind(performance);
 const noSceneStrings = [0, 0, 0];
@@ -186,7 +192,7 @@ function buildAccessibleScenePacket(
             s = state(frame.element),
             p = s.props,
             isText = s.kind === "text",
-            role = p.role || isText ? sceneRole(p.role) : 0;
+            role = !frame.control && (p.role || isText) ? sceneRole(p.role) : 0;
         if (!role) continue;
         if (p.role === "option") {
             if (structure && !ancestry) ancestry = sceneParents(structure);
@@ -246,7 +252,7 @@ function buildAccessibleScenePacket(
         const index = count++,
             word = index * 16,
             position = index * 8;
-        if (index === 4096) throw accessibilityLimit;
+        if (index === 4096) throw accessibilityOverflow();
         words[word] = role;
         words[word + 1] = ancestor ? ancestor.index : 0;
         words[word + 2] = length;
@@ -271,7 +277,7 @@ function buildAccessibleScenePacket(
     }
     // Retained packets can carry reusable string reservations. Let the caller
     // retry fresh construction when those, plus peers, exceed the shared cap.
-    if (bytes > 8388608) throw accessibilityBytesLimit;
+    if (bytes > 8388608) throw accessibilityBytesOverflow();
     if (!count) return packet;
     const result = new Uint32Array(Math.ceil(bytes / 4)),
         start = packet.byteLength;
@@ -361,7 +367,7 @@ export function editAccessibleScenePacket(candidate, previous, element, props) {
     }
     const change = encoded ? encoded.length + 1 - (after - first) : 0,
         bytes = end + move + change;
-    if (bytes > 8388608) throw accessibilityBytesLimit;
+    if (bytes > 8388608) throw accessibilityBytesOverflow();
     const result = copyScenePacket(packet, Math.ceil(bytes / 4));
     serviceScene();
     copySceneBytes(
@@ -488,7 +494,7 @@ export function scenePacket(result, session) {
         const values = [
             c.op === 7 ? assetPath(c.text, assets) : c.text,
             c.family,
-            assetPath(c.font, assets),
+            c.op >= 16 && c.op <= 17 ? c.font : assetPath(c.font, assets),
         ];
         const offsets = [];
         for (const value of values) {
@@ -604,6 +610,7 @@ export function scenePacket(result, session) {
             executable: assets.executable,
             controlCount: (result.controls || []).length,
             pointerCount: result.pointers ? result.pointers.length : 0,
+            hasSelection: result.hasSelection,
             stringRanges,
             bytes,
             hasTextLayout: result.hasTextLayout,
@@ -618,8 +625,8 @@ const fullSceneLimit = {};
 export function sceneWriterOverflow(error) {
     return (
         error === fullSceneLimit ||
-        error === accessibilityLimit ||
-        error === accessibilityBytesLimit
+        (accessibilityLimit !== null && error === accessibilityLimit) ||
+        (accessibilityBytesLimit !== null && error === accessibilityBytesLimit)
     );
 }
 function copyFullSceneBytes(source, target, start, length, offset) {
@@ -646,7 +653,8 @@ export function createSceneWriter(
     spare = null,
     props = null,
 ) {
-    if (retained && retained.hasTextLayout) return null;
+    if (retained && (retained.hasTextLayout || retained.hasSelection))
+        return null;
     const assets = { executable: null };
     let records = new Uint32Array(2048),
         scalars = new Float64Array(records.buffer),
@@ -888,7 +896,7 @@ export function createSceneWriter(
         previous,
         width,
         height,
-        spare,
+        spare: spare && !spare.retained.hasSelection ? spare : null,
         props,
         assets,
     };
@@ -901,6 +909,8 @@ export function createSceneWriter(
 export function reflowScenePacket(result, retained, previous, session) {
     const controls = result.controls;
     if (
+        result.hasSelection ||
+        retained.hasSelection ||
         (retained.executable !== null &&
             retained.executable !== process.execPath) ||
         controls.length !== retained.controlCount ||
@@ -1080,7 +1090,8 @@ export function reflowScenePacket(result, retained, previous, session) {
 // every control record stay byte-identical. Each translated leaf gets its full
 // paint range, new logical bounds and effective clip, including offscreen leaves.
 export function scrollScenePacket(result, previous, element, props) {
-    if (result.hasTextLayout || result.pointerCount) return null;
+    if (result.hasTextLayout || result.pointerCount || result.hasSelection)
+        return null;
     const region = result.scrollRecords.get(element);
     if (!region) return null;
     const oldViewport = region.frame.viewport,
@@ -1273,7 +1284,12 @@ function repeatSceneRecords(raw, first, count) {
 export function textScenePacket(result, previous, element, props) {
     // The caller only changes text. An ordinary committed scene already
     // rules out layout properties and spans on this element.
-    if (result.hasTextLayout || hasPangoSeparators(props.text)) return null;
+    if (
+        result.hasTextLayout ||
+        result.hasSelection ||
+        hasPangoSeparators(props.text)
+    )
+        return null;
     serviceScene();
     const record = result.textRecords.get(element),
         text = props.text;

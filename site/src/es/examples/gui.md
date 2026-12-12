@@ -13,6 +13,19 @@ El botón con imagen y etiqueta conserva una sola parada de Tab. El texto pasivo
 
 Scroll containers support two-axis wheel/touchpad input, draggable scrollbars, focused keyboard scrolling and [viewport notifications](/reference/gui-elements#scroll-geometry-and-viewport-notifications). The shared reference includes a wide-table and append-to-end sample; hosted interaction receipts remain pending.
 
+## Selection controls
+
+The [dropdown/list API](/reference/gui-elements#dropdown-and-visible-list-selection)
+uses stable IDs, preserves surviving selection/focus, and supports dependent
+repository/branch choices. Build this Ubuntu 24.04 example with:
+
+```sh
+node dist/cli.js build site/samples/gui-selection.linux.mjs --target linux-x64 -o work/gui-selection
+./work/gui-selection
+```
+
+<<< ../../../samples/gui-selection.linux.mjs{js}
+
 ## Multiline input and selectable output
 
 The maintained English [multiline example and build command](/examples/gui#multiline-input-and-selectable-output)

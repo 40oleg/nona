@@ -13,6 +13,7 @@
                 "gui-elements",
                 "gui-text-layout",
                 "gui-controls",
+                "gui-selection",
                 "gui-desktop",
                 "gui-desktop-diagnostic",
                 "gui-first-settings",

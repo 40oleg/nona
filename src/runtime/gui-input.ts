@@ -1,3 +1,12 @@
+import {
+    connectSelectionSignals,
+    emitPopupShortcuts,
+    guiSelection,
+    guiSelectionCalls,
+    prepareSelectionControl,
+    releaseSelectionControl,
+    releaseSelectionSnapshot,
+} from "./gui-selection.js";
 import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler } from "../backend/machine/context.js";
 import { guiSystemCall } from "./gui-abi.js";
@@ -12,61 +21,11 @@ import { guiScrolling } from "./gui-scroll.js";
 import { guiSecret, guiSecretCalls } from "./gui-secret.js";
 import { folderChooser, guiFolderCalls } from "./gui-folder.js";
 import { inspectControl } from "./gui-input-inspect.js";
+import { GuiControl, GuiEvent, windowControl } from "./gui-input-records.js";
 
 export { GuiChooser } from "./gui-folder.js";
+export { GuiControl, GuiEvent, windowControl } from "./gui-input-records.js";
 
-// All storage is native, process owned. No managed Value crosses a callback.
-export const GuiControl = {
-    size: 256,
-    widget: 0,
-    wrapper: 8,
-    owner: 16,
-    generation: 24,
-    id: 32,
-    epoch: 40,
-    kind: 48,
-    revision: 56,
-    muted: 64,
-    seen: 72,
-    key: 80,
-    focus: 88,
-    click: 96,
-    attached: 104,
-    layout: 112,
-    content: 120, // owned off-tree button candidate; zero outside transactions
-    // Per-kind storage. Password and textview records share these bytes.
-    // Guard reads and cleanup with kind before accessing either layout.
-    secret: 192,
-    delegate: 200,
-    secretMirror: 208,
-    secretInsert: 216,
-    secretDelete: 224,
-    secretVisibility: 232,
-    buffer: 192,
-    scroller: 200,
-    preedit: 208,
-    shortcutHeld: 216,
-    insertSignal: 224,
-    preeditSignal: 232,
-    bufferSignal: 240,
-    viewport: 248,
-} as const;
-export const GuiEvent = {
-    size: 128,
-    owner: 0,
-    generation: 8,
-    id: 16,
-    epoch: 24,
-    code: 32,
-    value: 40,
-    modifiers: 48,
-    revision: 56,
-    text: 64,
-    x: 72,
-    y: 80,
-    dx: 88,
-    dy: 96,
-} as const;
 const C = GuiControl,
     E = GuiEvent;
 // A transaction may replace every live control before retiring the old tree.
@@ -80,14 +39,6 @@ const mem = (name: string, addend = 0) => ({
     addend,
 });
 const f = (offset: number) => ({ base: "r10" as const, disp: offset });
-// R10: window record (128 bytes) -> its synthetic control (256 bytes).
-export function windowControl(a: Assembler) {
-    a.lea("r11", { rip: "gui.records" });
-    a.sub("r10", "r11");
-    a.shl("r10", 1);
-    a.lea("r11", mem("windows"));
-    a.add("r10", "r11");
-}
 const narrow = (a: Assembler) => {
     a.shl("rax", 32);
     a.shr("rax", 32);
@@ -96,6 +47,7 @@ export const guiInputCalls: [string, string, string][] = [
     ...guiPointerCalls,
     ...guiAccessibilityCalls,
     ...guiSecretCalls,
+    ...guiSelectionCalls,
     ...[
         ["gtk_overlay_new", ""],
         ["gtk_overlay_set_child", "pp"],
@@ -221,6 +173,7 @@ export function guiInput(b: RuntimeBuilder): void {
         b.data("gui.input." + signal, new TextEncoder().encode(signal + "\0"));
     b.data("gui.input.zero", new Uint8Array(8));
     b.data("gui.input.empty", new Uint8Array(1));
+    guiSelection(b);
     inputQueue(b);
     guiSecret(b, C);
     inputCallbacks(b);
@@ -646,10 +599,11 @@ function inputCallbacks(b: RuntimeBuilder) {
             a.label(done);
         });
     }
-    b.fn("gui.input.shortcutCallback", 88, (a) => {
+    b.fn("gui.input.shortcutCallback", 104, (a) => {
         a.store(slot(48), "r8");
         a.store(slot(56), "rsi");
         a.store(slot(64), "rcx");
+        a.store(slot(88), "rdi");
         a.mov("rcx", "r8");
         a.call("gui.input.composing");
         const propagate = a.unique("propagate"),
@@ -709,6 +663,14 @@ function inputCallbacks(b: RuntimeBuilder) {
         a.sub("rax", 1);
         a.store(slot(80), "rax");
         a.jcc("ne", loop);
+        // Unmatched keys on a modal popover belong to GTK's popup navigation.
+        // Only the window controller can fall back to scene scrolling.
+        a.load("r10", slot(48));
+        windowControl(a);
+        a.load("rax", f(C.key));
+        a.load("r11", slot(88));
+        a.cmp("rax", "r11");
+        a.jcc("ne", propagate);
         a.load("rcx", slot(48));
         a.load("rdx", slot(56));
         a.load("r8", slot(64));
@@ -779,13 +741,15 @@ export function connect(
 }
 
 function inputControls(b: RuntimeBuilder) {
+    emitPopupShortcuts(b, connect);
     // RCX=window record, RDX=window slot. Fixed arrays outlive any synchronous
     // destruction callbacks; invalidation precedes disconnect and unparenting.
     b.fn("gui.input.initialize", 72, (a) => {
         a.store(slot(48), "rcx");
         a.store(slot(56), "rdx");
         a.mov("rax", "rdx");
-        a.shl("rax", 16);
+        a.mov("r11", guiControlSlots * C.size);
+        a.imul("rax", "r11");
         a.lea("r11", mem("controls"));
         a.add("rax", "r11");
         a.store({ base: "rcx", disp: 112 }, "rax");
@@ -849,6 +813,7 @@ function inputControls(b: RuntimeBuilder) {
         a.jcc("ne", ordinary);
         a.call("gui.secret.dispose");
         a.label(ordinary);
+        releaseSelectionControl(a, 48);
         // Disconnect every source before removing ownership, including
         // controllers temporarily retained by in-flight native dispatch.
         for (const [off, start] of [
@@ -992,6 +957,10 @@ function controlsTransaction(b: RuntimeBuilder) {
                 next = a.unique("next");
             a.label(loop);
             a.load("r10", slot(48));
+            if (rollback) {
+                releaseSelectionSnapshot(a, 48, C.pendingSelection);
+                a.load("r10", slot(48));
+            }
             a.load("rax", f(C.widget));
             a.test("rax", "rax");
             a.jcc("e", next);
@@ -1054,8 +1023,10 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.load("rax", f(0), 32);
         a.cmp("rax", 10);
         a.jcc("b", next);
-        a.cmp("rax", 14);
+        a.cmp("rax", 17);
         a.jcc("a", next);
+        a.cmp("rax", 15); // scene pointer regions are not native controls
+        a.jcc("e", next);
         a.load("rax", slot(80));
         a.cmp("rax", 128);
         a.jcc("ae", failed);
@@ -1132,6 +1103,14 @@ function controlsTransaction(b: RuntimeBuilder) {
             C.revision,
             C.attached,
             C.content,
+            C.selection,
+            C.pendingSelection,
+            C.selected,
+            C.selectionList,
+            C.popover,
+            C.selectionSignal,
+            C.closedSignal,
+            C.programmaticFocus,
             C.buffer,
             C.scroller,
             C.preedit,
@@ -1170,6 +1149,12 @@ function controlsTransaction(b: RuntimeBuilder) {
             textview = a.unique("textview"),
             toggle = a.unique("toggle"),
             made = a.unique("made");
+        const dropdown = a.unique("dropdown"),
+            list = a.unique("list");
+        a.cmp("rax", 16);
+        a.jcc("e", dropdown);
+        a.cmp("rax", 17);
+        a.jcc("e", list);
         a.cmp("rax", 11);
         a.jcc("e", entry);
         a.cmp("rax", 12);
@@ -1191,6 +1176,11 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.jmp(made);
         a.label(toggle);
         call(a, "gtk_check_button_new", []);
+        a.jmp(made);
+        a.label(dropdown);
+        a.label(list);
+        a.load("rcx", slot(112));
+        a.call("gui.selection.create");
         a.label(made);
         a.test("rax", "rax");
         a.jcc("e", failed);
@@ -1275,6 +1265,7 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.jcc("ne", noEntry);
         call(a, "gtk_entry_set_max_length", [slot(120), 1024]);
         a.label(noEntry);
+        connectSelectionSignals(a, 112);
         // Widget-level activation/state signals.
         for (const [kind, signal, callback] of [
             [10, "clicked", "activate"],
@@ -1349,6 +1340,7 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.load("r10", slot(112));
         a.store(f(C.content), "rax");
         a.label(noContent);
+        prepareSelectionControl(a, 112, 72, 56, failed);
         a.load("r10", slot(112));
         a.load("rax", slot(80));
         a.shl("rax", 4);
@@ -1518,6 +1510,10 @@ function controlsTransaction(b: RuntimeBuilder) {
         const unchanged = a.unique("unchanged");
         a.jcc("e", unchanged);
         a.store(f(C.revision), "rax");
+        a.load("rcx", slot(80));
+        a.load("rdx", slot(88));
+        a.call("gui.selection.commit");
+        a.load("r10", slot(80));
         a.load("rax", f(C.kind));
         const noEntry = a.unique("noEntry"),
             noToggle = a.unique("noToggle");

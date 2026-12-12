@@ -1,5 +1,8 @@
 import {
     Element,
+    selectionKind,
+    selectionOrdinal,
+    selectionPayload,
     setWindowRoot,
     disposeWindowElements,
     state,
@@ -325,7 +328,7 @@ function deliverEvent(event) {
         window._scrollFocus = null;
         clearViewportChanges(window._elements);
     }
-    if (code >= 4 && code <= 12) {
+    if ((code >= 4 && code <= 12) || code === 25) {
         if (code === 12) {
             const shortcut = window._shortcuts.get(event.value);
             if (shortcut)
@@ -341,11 +344,28 @@ function deliverEvent(event) {
             return;
         const element = target.element,
             s = state(element),
-            stateEvent = code === 5 || code === 6;
+            stateEvent = code === 5 || code === 6 || code === 25;
         if (stateEvent && event.revision && event.revision !== s.revision)
             return;
+        if (code === 25) {
+            if (
+                !selectionKind(s.kind) ||
+                event.revision !== s.revision ||
+                event.value > s.props.items.length
+            )
+                return;
+            event.selectedId = event.value
+                ? s.props.items[event.value - 1].id
+                : null;
+            if (event.selectedId === s.props.selectedId) return;
+        }
         if (stateEvent) acceptControlState(element, event, s);
-        deliverElementEvent(element, inputTypes[code - 4], event, s);
+        deliverElementEvent(
+            element,
+            code === 25 ? "change" : inputTypes[code - 4],
+            event,
+            s,
+        );
         return;
     }
     if (code === 13 || (code >= 22 && code <= 24)) {
@@ -677,7 +697,11 @@ export class Window {
                             ? 2
                             : s.kind === "password"
                               ? 4
-                              : prepareTextviewControl();
+                              : s.kind === "dropdown"
+                                ? 6
+                                : s.kind === "list"
+                                  ? 7
+                                  : prepareTextviewControl();
                 if (i >= 128 || s.id > 2147483647 || s.revision > 2147483647)
                     throw new RangeError("GUI control capacity exceeded");
                 const old = this._attached.get(s.id),
@@ -725,7 +749,7 @@ export class Window {
                     bounds.y,
                     bounds.width,
                     bounds.height,
-                    p.checked ? 1 : 0,
+                    kind >= 6 ? selectionOrdinal(p) : p.checked ? 1 : 0,
                     p.enabled ? 1 : 0,
                     s.revision,
                     x,
@@ -753,7 +777,12 @@ export class Window {
                         family:
                             p.accessibleName ||
                             (s.kind === "password" ? "" : p.text),
-                        font: s.kind === "button" ? p.src || "" : "",
+                        font:
+                            kind >= 6
+                                ? selectionPayload(p)
+                                : s.kind === "button"
+                                  ? p.src || ""
+                                  : "",
                     });
             }
         const { pointers, accessibleBounds, viewportCount } = sceneInputBounds(

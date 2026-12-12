@@ -147,8 +147,8 @@ doubles and do not constitute compositor evidence. Hosted scrolling receipts
 remain pending until these jobs run successfully on the changed source.
 
 `new Element(kind, properties = {}, children = [])` supports `row`, `column`,
-`stack`, `text`, `image`, `drawing`, `button`, `entry`, `password`, `toggle` and
-`textview`. Only the three containers accept children.
+`stack`, `text`, `image`, `drawing`, `button`, `entry`, `password`, `toggle`,
+`dropdown`, `list` and `textview`. Only the three containers accept children.
 `id` is a process-unique monotonically increasing safe integer, never reused,
 and remains readable after disposal. `kind`, `properties`, `children`, `bounds`
 and `disposed` are readable. Properties, padding and copied drawing commands
@@ -936,6 +936,106 @@ accessibility validation belongs to the later #695 steps.
 
 ## Native controls and input
 
+### Dropdown and visible list selection
+
+```js
+const repositories = new Element("dropdown", {
+    accessibleName: "Repository",
+    items: [
+        { id: "nona", label: "Nona" },
+        { id: "пример", label: "Пример" },
+    ],
+});
+const branches = new Element("list", {
+    accessibleName: "Branch",
+    items: [],
+    selectedId: null,
+    height: 180,
+});
+repositories.on("change", (event) => {
+    branches.update({ items: branchesFor(event.selectedId) });
+});
+```
+
+Both controls accept `items: [{ id, label }]` and `selectedId: string | null`.
+The default is an empty list with no selection, including after adding the first
+items. IDs are unique, nonempty strings; labels may be empty or identical.
+Labels never serve as identities. Item arrays and their `{id, label}` records
+are copied by index using the array length captured before reading records,
+then frozen. Custom iterators are not invoked; getters cannot extend the copy
+beyond that captured length. Previously published property/event snapshots remain
+unchanged after native input, replacement or disposal.
+
+Each control holds at most **256 items**. IDs occupy at most **255 UTF-8 bytes**,
+labels at most **1024 UTF-8 bytes**. Both must contain well-formed Unicode and
+exclude NUL, U+001E and U+001F. The shared 128-control/window, 4096-element/tree,
+64-level depth and 8 MiB scene limits still apply. Invalid or duplicate IDs,
+invalid labels and an explicitly supplied unknown `selectedId` reject the entire
+candidate, preserving properties, revisions, native rows and the prior scene.
+
+Replacing `items` without `selectedId` preserves the selected ID if it survives,
+otherwise clears selection to `null`. Supplying `selectedId: null` explicitly
+clears selection. Reordering or renaming a surviving ID preserves selection.
+Programmatic updates, including removal/empty-list clearing, emit no `change`.
+Keyboard focus is independent: a surviving focused row keeps its ID and native
+row, even when selection changes. Removing that row focuses the item at its
+former position, clamped to the remaining range. An empty list retains focus on
+the control, without selecting an item. Replacement never takes focus from
+another control. `focus()` also preserves selection.
+
+The visible list supports pointer selection and GTK keyboard navigation. Tab and
+Shift+Tab traverse controls. The dropdown uses a native GTK menu button with a
+combobox accessible role and a native popover/listbox with option rows. The
+popup uses a scrolling viewport bounded to 320 logical pixels in height, with
+a vertical scrollbar when needed. When the option list exceeds that height,
+the popup includes the scrollbar width in its size request. Keyboard focus
+scrolls rows into view. Enter or Space opens it, and arrows move provisional
+focus and selection inside the popup. Enter,
+Space or a pointer activation accepts the choice and closes it. Escape or
+outside dismissal cancels provisional navigation and restores the accepted
+selection. Replacing options keeps an open popup and surviving native rows;
+removing its focused item uses the same clamped focus rule. No table
+virtualization is provided. Default extents are 240 by 36 logical pixels for
+dropdowns and 240 by 180 for lists; normal size/clip properties apply. Set
+`accessibleName`; optional `role` assertions are `combobox` and `listbox`.
+
+User acceptance/selection queues one deferred, frozen
+`{type: "change", target, selectedId}` event. Properties update **before** listeners,
+even if no listener subscribes. Reaccepting the already selected ID emits no
+duplicate change. FIFO delivery, attachment epochs and window sessions follow
+the existing controls contract. An item/selection update advances the state
+revision; queued old ordinals are discarded rather than interpreted against a
+replacement list. Listener additions wait for the next event; removals/disposal
+take effect during delivery. A listener may replace a dependent list safely.
+
+The managed wrapper establishes snapshots, validation, replacement and event
+semantics; the native bridge validates payload bounds before mutation, stages
+owned snapshots/new rows, then reconciles surviving rows in place. GTK sorting
+uses only native state. Callbacks retain no managed Values and execute no JS.
+Rollback, removal, window close and disposal release staged/live item references
+and disconnect native signals. Selection scenes deliberately use full
+serialization for reflow, scroll and text redraw, preserving live revisions and
+options until an equivalent retained encoding is implemented.
+
+See the runnable [dependent-selector sample](../site/samples/gui-selection.linux.mjs)
+and [focused regressions](../tests/gui-selection.test.ts). Physical input and
+live AT-SPI acceptance run in the hosted GUI bridge/desktop workflows. New
+selection acceptance is pending successful hosted receipts at the tested commit;
+the earlier #664 desktop receipts do not certify these controls.
+Acceptance requires successful hosted `check`, `compare`, GUI bridge and all
+eight X11/Wayland × scale 1/2 × GC off/on desktop rows at that revision. Retain
+`selection-input.json`, the complete live accessibility snapshots and
+`SELECTION-PASS.json` with the executable/source receipts. The harness must apply
+`full-ci` and `gc-stress` to the PR before its CI-triggering push.
+Selection receipts bind both initial and reopened controls to the owned PID and
+session, a mapped/presented surface, the measured GTK backend/scale and exact
+native allocations corroborated by live AT-SPI identities and ancestry.
+Overflow coverage requires the last of 256 choices to start outside the popup
+viewport and become fully visible through keyboard navigation before acceptance.
+Wayland rows also drag the native scrollbar and click that final choice using
+the compositor seat. Live component receipts bound the viewport height and
+record the final row's visibility; navigation alone must not emit a change.
+
 ```js
 const name = new Element("entry", {
     text: "Service",
@@ -1231,6 +1331,13 @@ Each window has 256 native control records for the 128 live widgets and up to
 128 staged replacements. The synthetic shortcut record has separate storage,
 so replacing an entire tree at the public limit does not exhaust staging.
 
+The Linux x64 scene protocol assigns opcodes 13–17 to textview, password,
+passive pointer, dropdown and list, in that order. Selection changes use
+event code 25. [The native input records](../src/runtime/gui-input-records.ts)
+define the 320-byte control stride and the per-kind fields used by the input,
+focus and scene transactions. The [mixed-control regression](../tests/gui-selection.test.ts)
+exercises these private records together, including reconciliation and cleanup.
+
 `element.on(type, listener)` returns an idempotent unsubscribe function. Events
 are `activate`, `input`, `change`, `focus`, `blur`, `keydown`, `keyup`,
 `pointerdown`, `pointerup`. Native controls accept these subscriptions; scene
@@ -1292,11 +1399,13 @@ native capture rules and returns a remover. Keyvals are GDK integers; modifiers
 use Shift=1, Control=4, Alt=8, Super=0x04000000, Hyper=0x08000000,
 Meta=0x10000000. Lock/button bits are ignored. The first matching rule consumes
 the key press before GTK target/default processing, queues `shortcut` to its
-callback and prevents that key from editing a control. Rules are restored on
-reopen. A removed rule's queued callback is ignored. This explicit native
-policy works even though its JS callback runs after dispatch. Input overflow
-can drop the queued callback after the key was consumed; see the
-[bounded event transport](gui.md#private-bridge-protocol-version-4).
+callback and prevents that key from editing a control. An open dropdown popup
+uses the same window rules while it holds keyboard focus. GTK handles unmatched
+popup keys normally. Rules are restored on reopen. A removed rule's queued
+callback is ignored. The native capture rule applies before its JS callback
+runs. Input overflow can drop the queued callback after the key was consumed.
+See the
+[bounded event transport](gui.md#private-bridge-protocol-version-5).
 
 See [folder selection](gui.md#asynchronous-folder-selection) for asynchronous
 chooser ownership and cancellation during parent close/disposal. Actual IME

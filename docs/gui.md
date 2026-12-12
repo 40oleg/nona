@@ -395,7 +395,34 @@ canvas floats remain raw observations and independently corroborate device edges
 they need not have identical bits. See the
 [native extent evidence and raster contract](../tests/fixtures/gui/x11-extent-7a539ba7.md).
 
-## Private bridge protocol, version 4
+## Private bridge protocol, version 5
+
+Scene records use **13** for textviews, **14** for password fields, **15** for
+pointer regions, **16** for dropdowns and **17** for lists. These numbers belong
+to scene records. The dropdown and list records retain the existing
+control geometry, ID/epoch, enabled flag and state revision. Numeric argument 6
+is the one-based selected ordinal; zero means no selection. The string offset
+at byte 124 addresses an owned-by-packet UTF-8 item payload: repeated
+`id U+001F label U+001E`, terminated by NUL; offset zero is an empty list.
+Native validation proves UTF-8, unique nonempty IDs, 255-byte IDs, 1024-byte labels,
+at most 256 items, valid separators and a selected ordinal within the item count
+before native mutation. General packet/offset/termination and scene bounds also
+apply. No packet address survives the call. Native staging copies strings and
+owns references to persistent option rows; GTK sorting does not unparent
+surviving rows, including inside an open dropdown. Rollback releases pending
+snapshots without changing the committed rows; removal/close/disposal disconnect
+signals and release both pending and committed snapshots.
+
+Input event code **25** carries the accepted one-based ordinal in word 12 and the
+captured state revision in word 9, alongside the normal control ID/epoch and
+window slot/generation. Zero denotes no selection. The managed wrapper resolves
+the ordinal to `selectedId` only after all lifetime/revision checks, updates
+properties without requiring a subscription, then delivers an immutable deferred
+`change`. Stale ordinals are discarded, programmatic changes emit no synthetic
+event, and popup provisional navigation/cancellation emits no change. See
+[selection semantics and limits](gui-elements.md#dropdown-and-visible-list-selection).
+Selection scenes currently fall back to full serialization for every rendering
+route so cached/reflow/scroll packets cannot retain old items or revisions.
 
 The module captures/removes `__nonaGui`. Its single argument is a Uint32Array
 with at least 160 elements over a fixed, nonshared, attached ArrayBuffer,

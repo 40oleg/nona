@@ -40,7 +40,7 @@ jobs:
               with:
                   script: |
                       const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: context.issue.number});
-                      const issueNumber = [695, 664].find(n => new RegExp(`(?:^|/)issue-${n}(?:-|$)`).test(pr.head.ref) || new RegExp(`(?:closes|fixes|resolves|part of)\\s+(?:40oleg/nona)?#${n}\\b`, 'i').test(pr.body || ''));
+                      const issueNumber = [697, 695, 664].find(n => new RegExp(`(?:^|/)issue-${n}(?:-|$)`).test(pr.head.ref) || new RegExp(`(?:closes|fixes|resolves|part of)\\s+(?:40oleg/nona)?#${n}\\b`, 'i').test(pr.body || ''));
                       if (!issueNumber) return core.info('Reusable GUI regression: scoped metadata requirements do not apply to this PR.');
                       const {data: issue} = await github.rest.issues.get({...context.repo, issue_number: issueNumber});
                       const labels = pr.labels.map(x => x.name);
@@ -113,6 +113,10 @@ jobs:
                   live=()
                   if test '${{ matrix.backend }}-${{ matrix.scale }}' = wayland-1; then live=(--live-scale); fi
                   python3 tests/fixtures/gui/desktop.py launch --backend '${{ matrix.backend }}' --scale '${{ matrix.scale }}' --binary work/gui-evidence/app/desktop --output 'work/gui-evidence/${{ matrix.backend }}-${{ matrix.scale }}-${{ matrix.gc }}' --allocation-negatives --text-layout "${live[@]}"
+            - name: Native selection input and AT-SPI acceptance
+              timeout-minutes: 8
+              run: |
+                  python3 tests/fixtures/gui/desktop.py launch --selection --backend '${{ matrix.backend }}' --scale '${{ matrix.scale }}' --binary work/gui-evidence/app/selection --output 'work/gui-evidence/selection-${{ matrix.backend }}-${{ matrix.scale }}-${{ matrix.gc }}'
             - name: Separate full lifecycle diagnostic after canonical app deadline (not acceptance)
               id: lifecycle_diagnostic
               # The driver still waits at most 360s; allow display setup and

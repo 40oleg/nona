@@ -239,6 +239,21 @@ def wayland_click(bounds, weston):
     return dict(window_logical_point=point, compositor_seat_reply=reply)
 
 
+def wayland_scrollbar_drag(bounds, weston):
+    # Start on the topmost thumb after Home, then drag to the bottom of its
+    # track. Like wayland_click, every coordinate is window-relative/logical.
+    assert bounds.width > 0 and bounds.height > 16, "unallocated scrollbar"
+    start = [bounds.x + bounds.width / 2, bounds.y + 8]
+    end = [start[0], bounds.y + bounds.height - 1]
+    replies = [weston("move %f %f" % tuple(start))]
+    weston("button 272 1")
+    try:
+        replies.append(weston("move %f %f" % tuple(end)))
+    finally:
+        weston("button 272 0")
+    return dict(window_logical_start=start, window_logical_end=end, compositor_seat_replies=replies)
+
+
 def physical_keys(backend, names, run, weston, inputs):
     # Linux evdev codes go through the real Weston seat; X11 uses keysyms.
     keycodes = {"Tab": 15, "Return": 28, "space": 57, "Escape": 1, "ctrl": 29, "shift": 42,
@@ -246,7 +261,7 @@ def physical_keys(backend, names, run, weston, inputs):
                 "s": 31, "l": 38, "r": 19, "u": 22, "x": 45, "1": 2, "f": 33, "4": 5, "0": 11, "8": 9,
                 "Home": 102, "Up": 103, "Down": 108, "Page_Up": 104, "Page_Down": 109,
                 "BackSpace": 14, "Delete": 111, "a": 30, "b": 48, "c": 46, "d": 32,
-                "e": 18, "i": 23, "t": 20, "v": 47, "2": 3, "3": 4, "5": 6,
+                "p": 25, "o": 24, "e": 18, "i": 23, "t": 20, "v": 47, "2": 3, "3": 4, "5": 6,
                 "6": 7, "9": 10}
     replies = []
     if backend == "wayland":
@@ -424,7 +439,7 @@ def launch(args, *, driver_path=None):
                                     for p in [ROOT / "tests/fixtures/gui/desktop-layout.json",
                                               ROOT / "tests/fixtures/gui/layout.json", ROOT / "tests/fixtures/gui/pixels.json",
                                               ROOT / "site/samples/gui-assets/pixels.png", ROOT / "site/samples/gui-assets/Abel-Regular.ttf"]}
-    if selected["mode"] == "forced-canonical":
+    if selected["mode"] in ["forced-canonical", "forced-selection"]:
         metadata["compiler"] = json.loads(Path(args.binary).with_name("compiler.json").read_text())
     if getattr(args, "interaction", False):
         assert not (args.lifecycle_diagnostic or args.service_diagnostic or args.allocation_negatives or args.expect_allocation_failure), "interaction has independent acceptance receipts"
@@ -474,6 +489,7 @@ def launch(args, *, driver_path=None):
                 driver = ["dbus-run-session", "--", "/usr/bin/python3", selected_driver, "drive",
                           "--backend", args.backend, "--scale", str(args.scale), "--binary", str(binary),
                           "--output", str(evidence)]
+                if getattr(args, "selection", False): driver.append("--selection")
                 if fault: driver += ["--expect-allocation-failure", fault]
                 elif args.live_scale: driver.append("--live-scale")
                 if getattr(args, "scroll_acceptance", False): driver.append("--scroll-acceptance")
@@ -604,8 +620,8 @@ def drive(args):
         inputs.append({"focus": name, "role": role, "atspi_focused": True, "application_focus": True})
     def key(*names):
         physical_keys(args.backend, names, run, weston, inputs)
-    def click(name, role=None):
-        node = accessible(name, role)
+    def click(name, role=None, within=None):
+        node = accessible(name, role, within)
         receipt = component_receipt(node, pyatspi.WINDOW_COORDS, pid=app.pid)
         inputs.append({"atspi": receipt})
         bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], receipt["window_bounds"])))
@@ -630,6 +646,13 @@ def drive(args):
         dialog = accessible("Nona workspace", "dialog")
         assert accessible(name, "push button", within=(dialog, "Nona workspace", "dialog")).queryAction().doAction(0), name
         inputs.append({"accessibility_action": name})
+    def drag_scrollbar(node):
+        assert args.backend == "wayland", "popup drag requires the compositor seat"
+        receipt = component_receipt(node, pyatspi.WINDOW_COORDS, pid=app.pid)
+        bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], receipt["window_bounds"])))
+        validate_input(node)
+        inputs.append(dict(pointer="dropdown scrollbar", transport="weston-seat", atspi=receipt,
+                           **wayland_scrollbar_drag(bounds, weston)))
     def screenshot(name):
         surface = next(e for e in reversed(events()) if observed_surface(e, args.backend))
         picture = destination / (name + ".png")
@@ -691,6 +714,13 @@ def drive(args):
                 # take tens of seconds before the first ready trace exists.
                 observe(lambda: seen("ready"), "application ready", seconds=60)
                 lifecycle.require_ready_contract(events(), app.pid, selected)
+                if getattr(args, "selection", False):
+                    from selection import exercise
+                    exercise(destination, app, events, observe, accessible, key, click, inputs, trace,
+                             drag_scrollbar=drag_scrollbar, backend=args.backend, scale=args.scale,
+                             overflow_seconds=selected["deadlines_seconds"]["overflow"],
+                             overflow_snapshot_seconds=selected["deadlines_seconds"]["overflow_snapshot"])
+                    return
                 if timing:
                     # Hard cumulative driver cap, independent of a busy JS
                     # event loop's delivery of the real application watchdog.
@@ -884,6 +914,7 @@ def main():
     parser.add_argument("--allocation-negatives", action="store_true")
     parser.add_argument("--text-layout", action="store_true")
     parser.add_argument("--scroll-acceptance", action="store_true")
+    parser.add_argument("--selection", action="store_true")
     parser.add_argument("--service-diagnostic", action="store_true")
     parser.add_argument("--lifecycle-diagnostic", action="store_true")
     parser.add_argument("--canonical-output")
