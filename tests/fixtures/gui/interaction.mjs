@@ -302,10 +302,12 @@ let origin = null,
 const sampling = setInterval(() => {
     if (!window.isOpen) return;
     const surface = window.inspectSurface();
-    if (!surface.mapped) origin = null;
+    const mapped = surface.mapped && surface.width > 1 && surface.height > 1;
+    if (!mapped) origin = null;
     if (
-        surface.mapped &&
-        surface.complete &&
+        mapped &&
+        (surface.backend === "GdkX11Display" ||
+            (surface.complete && surface.presentationTime > 0)) &&
         (origin === null ||
             surface.session !== inspectedSession ||
             surface.scaleFactor !== inspectedScale ||
