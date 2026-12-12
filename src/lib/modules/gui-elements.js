@@ -358,26 +358,32 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
     const listeners = s.listeners.get(type);
     if (!listeners || listeners.size === 0) return;
     const detail =
-        type === "pointerup"
+        type === "viewportchange"
             ? {
                   type,
                   target: element,
-                  button: event.value,
-                  modifiers: event.modifiers,
-                  x: event.x,
-                  y: event.y,
+                  viewport: event.viewport ? { ...event.viewport } : null,
               }
-            : {
-                  type,
-                  target: element,
-                  text: event.text,
-                  checked: !!event.value,
-                  keyval: event.value,
-                  button: event.value,
-                  modifiers: event.modifiers,
-                  x: event.x,
-                  y: event.y,
-              };
+            : type === "pointerup"
+              ? {
+                    type,
+                    target: element,
+                    button: event.value,
+                    modifiers: event.modifiers,
+                    x: event.x,
+                    y: event.y,
+                }
+              : {
+                    type,
+                    target: element,
+                    text: event.text,
+                    checked: !!event.value,
+                    keyval: event.value,
+                    button: event.value,
+                    modifiers: event.modifiers,
+                    x: event.x,
+                    y: event.y,
+                };
     if (listeners.size === 1) {
         // Returning after the captured listener excludes additions made by it.
         // No user code runs between selecting it and the call.
@@ -399,6 +405,31 @@ export function state(element) {
     if (s.disposed) throw new Error("GUI Element is disposed");
     return s;
 }
+export function publishBounds(result) {
+    // Native has committed these frames. Collect only the elements whose
+    // viewport may have changed so notification delivery avoids a second walk.
+    let viewports = null;
+    for (let i = 0; i < result.bounds.length; i++) {
+        const b = result.bounds[i],
+            s = elementState.get(b.element);
+        s.bounds = b;
+        if (b.viewport || s.viewport) (viewports ||= []).push(b);
+        if (
+            b.viewport &&
+            (s.props.scrollX !== b.viewport.scrollX ||
+                s.props.scrollY !== b.viewport.scrollY)
+        ) {
+            s.props = {
+                ...s.props,
+                scrollX: b.viewport.scrollX,
+                scrollY: b.viewport.scrollY,
+            };
+            s.propsFrozen = false;
+            invalidateLayout(s);
+        }
+    }
+    return viewports;
+}
 // Invalidate the edited subtree and its private ancestor certificates. The
 // immutable sizing rules stay usable when their exact inputs still match.
 export function invalidateLayout(s) {
@@ -408,6 +439,46 @@ export function invalidateLayout(s) {
         s = state(s.parent);
     }
 }
+// Overlay tracks share geometry between painting and managed input hit tests.
+// Keep four records even when an axis has no overflow, so retained reflow can
+// update only coordinates without changing command topology.
+export function scrollBars(frame) {
+    const v = frame.viewport,
+        p = state(frame.element).props,
+        x = frame.x + p.padding[3],
+        y = frame.y + p.padding[0],
+        width = v.viewportWidth,
+        height = v.viewportHeight,
+        size = Math.min(10, width, height),
+        horizontal = v.maxScrollX > 0 && width > size && size > 0,
+        vertical = v.maxScrollY > 0 && height > size && size > 0,
+        w = horizontal ? width - (vertical ? size : 0) : 0,
+        h = vertical ? height - (horizontal ? size : 0) : 0,
+        tw = Math.min(
+            w,
+            Math.max(20, v.contentWidth ? (w * width) / v.contentWidth : 0),
+        ),
+        th = Math.min(
+            h,
+            Math.max(20, v.contentHeight ? (h * height) / v.contentHeight : 0),
+        );
+    return [
+        [x, y + height - size, w, horizontal ? size : 0],
+        [
+            x + (v.maxScrollX ? (v.scrollX / v.maxScrollX) * (w - tw) : 0),
+            y + height - size,
+            tw,
+            horizontal ? size : 0,
+        ],
+        [x + width - size, y, vertical ? size : 0, h],
+        [
+            x + width - size,
+            y + (v.maxScrollY ? (v.scrollY / v.maxScrollY) * (h - th) : 0),
+            vertical ? size : 0,
+            th,
+        ],
+    ];
+}
 function inspect(element, owner, seen, depth) {
     const s = state(element);
     if (seen.has(element) || depth > 64 || seen.size >= 4096)
@@ -415,13 +486,14 @@ function inspect(element, owner, seen, depth) {
     seen.add(element);
     if (s.owner && s.owner !== owner)
         throw new Error("GUI Element belongs to another window");
-    for (const child of s.children) inspect(child, owner, seen, depth + 1);
+    for (let i = 0; i < s.children.length; i++)
+        inspect(s.children[i], owner, seen, depth + 1);
 }
 function own(element, owner) {
     const s = state(element);
     s.owner = owner;
     owner._elements.add(element);
-    for (const child of s.children) own(child, owner);
+    for (let i = 0; i < s.children.length; i++) own(s.children[i], owner);
 }
 export function setWindowRoot(window, element) {
     if (element !== null) {
@@ -452,6 +524,7 @@ export function disposeWindowElements(window) {
         s.props = null;
         s.layout = null;
         s.bounds = null;
+        s.viewport = null;
         s.parent = null;
         s.owner = null;
         s.root = null;
@@ -477,6 +550,7 @@ export class Element {
             root: null,
             disposed: false,
             bounds: null,
+            viewport: null,
             layout: null,
             version: 0,
             listeners: new Map(),
@@ -513,6 +587,22 @@ export class Element {
     get bounds() {
         const b = state(this).bounds;
         return b ? { x: b.x, y: b.y, width: b.width, height: b.height } : null;
+    }
+    get viewport() {
+        const v = state(this).viewport;
+        return v ? { ...v } : null;
+    }
+    scrollTo(x, y) {
+        const s = state(this);
+        if (!s.props.scroll) throw new Error("GUI element is not scrollable");
+        return this.update({ scrollX: finite(x), scrollY: finite(y) });
+    }
+    scrollToEnd() {
+        const s = state(this);
+        if (!s.props.scroll) throw new Error("GUI element is not scrollable");
+        // A request, not a sticky follow mode: the next committed layout clamps
+        // it to the current content. Call again after appending to a log.
+        return this.update({ scrollY: 1048576 });
     }
     update(patch) {
         const s = state(this),
@@ -605,11 +695,12 @@ export class Element {
     on(type, listener) {
         const s = state(this);
         if (
-            !controlRoles[s.kind] ||
-            !elementEvents.includes(type) ||
+            (type === "viewportchange"
+                ? !s.props.scroll
+                : !controlRoles[s.kind] || !elementEvents.includes(type)) ||
             typeof listener !== "function"
         )
-            throw new TypeError("Expected a native control event and listener");
+            throw new TypeError("Expected a GUI element event and listener");
         let listeners = s.listeners.get(type);
         if (!listeners) {
             listeners = new Set();
@@ -620,7 +711,7 @@ export class Element {
     }
     focus() {
         const s = state(this);
-        if (!s.owner || !controlRoles[s.kind])
+        if (!s.owner || (!controlRoles[s.kind] && !s.props.scroll))
             throw new Error("GUI control is not attached");
         s.owner._focus(this);
         return this;
@@ -678,6 +769,7 @@ export class Element {
             c.root = null;
             c.owner = null;
             c.bounds = null;
+            c.viewport = null;
             c.listeners.clear();
         };
         release(this);

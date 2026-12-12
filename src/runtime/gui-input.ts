@@ -2,6 +2,7 @@ import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler } from "../backend/machine/context.js";
 import { guiSystemCall } from "./gui-abi.js";
 import { renderCall as call } from "./gui-render-api.js";
+import { guiScrolling } from "./gui-scroll.js";
 import { guiSecret, guiSecretCalls } from "./gui-secret.js";
 import { folderChooser, guiFolderCalls } from "./gui-folder.js";
 import { inspectControl } from "./gui-input-inspect.js";
@@ -56,6 +57,8 @@ export const GuiEvent = {
     text: 64,
     x: 72,
     y: 80,
+    dx: 88,
+    dy: 96,
 } as const;
 const C = GuiControl,
     E = GuiEvent;
@@ -71,7 +74,7 @@ const mem = (name: string, addend = 0) => ({
 });
 const f = (offset: number) => ({ base: "r10" as const, disp: offset });
 // R10: window record (128 bytes) -> its synthetic control (256 bytes).
-function windowControl(a: Assembler) {
+export function windowControl(a: Assembler) {
     a.lea("r11", { rip: "gui.records" });
     a.sub("r10", "r11");
     a.shl("r10", 1);
@@ -95,6 +98,7 @@ export const guiInputCalls: [string, string, string][] = [
         ["gtk_scrolled_window_new", ""],
         ["gtk_scrolled_window_set_child", "pp"],
         ["gtk_scrolled_window_get_child", "p"],
+        ["gtk_scrolled_window_get_type", ""],
         ["gtk_scrolled_window_set_policy", "ppp"],
         ["gtk_button_new", ""],
         ["gtk_button_set_label", "pp"],
@@ -103,6 +107,7 @@ export const guiInputCalls: [string, string, string][] = [
         ["gtk_editable_set_text", "pp"],
         ["gtk_editable_get_text", "p"],
         ["gtk_text_view_new", ""],
+        ["gtk_text_view_get_type", ""],
         ["gtk_text_view_get_buffer", "p"],
         ["gtk_text_view_set_editable", "pp"],
         ["gtk_text_view_set_wrap_mode", "pp"],
@@ -133,8 +138,17 @@ export const guiInputCalls: [string, string, string][] = [
         ["gtk_window_get_child", "p"],
         ["gtk_overlay_get_child", "p"],
         ["gtk_widget_get_parent", "p"],
+        ["gtk_widget_get_ancestor", "pp"],
         ["gtk_native_get_surface_transform", "ppp"],
         ["gtk_event_controller_key_new", ""],
+        ["gtk_event_controller_scroll_new", "p"],
+        ["gtk_event_controller_scroll_get_unit", "p"],
+        ["gtk_event_controller_get_current_event", "p"],
+        ["gdk_event_get_seat", "p"],
+        ["gdk_seat_get_pointer", "p"],
+        ["gdk_surface_get_device_position", "ppppp"],
+        ["gtk_widget_pick", "pddp"],
+        ["gtk_gesture_drag_new", ""],
         ["gtk_event_controller_focus_new", ""],
         ["gtk_gesture_click_new", ""],
         ["gtk_event_controller_set_propagation_phase", "pp"],
@@ -178,6 +192,10 @@ export function guiInput(b: RuntimeBuilder): void {
         "key-released",
         "pressed",
         "released",
+        "scroll",
+        "drag-begin",
+        "drag-update",
+        "drag-end",
         "insert-text",
         "preedit-changed",
     ])
@@ -188,6 +206,7 @@ export function guiInput(b: RuntimeBuilder): void {
     guiSecret(b, C);
     textBuffers(b);
     inputCallbacks(b);
+    guiScrolling(b, C, E, windowControl, connect);
     inputControls(b);
     inspectControl(b, C, guiControlSlots);
     folderChooser(b);
@@ -243,7 +262,15 @@ function inputQueue(b: RuntimeBuilder) {
             a.store({ base: "rax", disp: dest }, "rcx");
         }
         a.mov("rcx", 0);
-        for (const offset of [E.value, E.modifiers, E.text, E.x, E.y])
+        for (const offset of [
+            E.value,
+            E.modifiers,
+            E.text,
+            E.x,
+            E.y,
+            E.dx,
+            E.dy,
+        ])
             a.store({ base: "rax", disp: offset }, "rcx");
         a.jmp(done);
         a.label(full);
@@ -318,6 +345,15 @@ function inputQueue(b: RuntimeBuilder) {
         }
         a.mov("rax", 0);
         a.store({ base: "rcx", disp: 56 }, "rax", 32);
+        // Scroll deltas use independent double slots, never a borrowed text
+        // pointer. Only code 15 reads them on the managed side.
+        for (const [src, dest] of [
+            [E.dx, 64],
+            [E.dy, 72],
+        ]) {
+            a.load("rax", f(src!));
+            a.store({ base: "rcx", disp: dest }, "rax");
+        }
         a.load("rdx", f(E.text));
         a.test("rdx", "rdx");
         a.jcc("e", noText);
@@ -441,59 +477,6 @@ function inputQueue(b: RuntimeBuilder) {
 }
 
 function textBuffers(b: RuntimeBuilder) {
-    // GtkTextIter is an opaque 80-byte public ABI struct on the x64 baseline.
-    // Both iterators and the returned GLib allocation are native call-local.
-    b.fn("gui.input.bufferText", 232, (a) => {
-        a.store(slot(48), "rcx");
-        a.lea("rdx", slot(64));
-        a.lea("r8", slot(144));
-        call(a, "gtk_text_buffer_get_bounds", [slot(48), "rdx", "r8"]);
-        a.lea("rdx", slot(64));
-        a.lea("r8", slot(144));
-        call(a, "gtk_text_buffer_get_text", [slot(48), "rdx", "r8", 1]);
-    });
-    // RCX=valid GTK UTF-8, RDX=byte length or -1 for NUL termination.
-    // Count UTF-16 units, not GTK character offsets. Reject overlong byte spans
-    // and embedded NUL in explicit insert lengths without scanning past them.
-    b.fn("gui.input.textUnits", 8, (a) => {
-        a.mov("rax", 0);
-        a.mov("r9", 0);
-        const loop = a.unique("loop"),
-            next = a.unique("next"),
-            done = a.unique("done"),
-            bad = a.unique("bad");
-        a.label(loop);
-        a.cmp("r9", "rdx");
-        a.jcc("e", done);
-        a.cmp("r9", guiTextBytes);
-        a.jcc("a", bad);
-        a.mov("r10", "rcx");
-        a.add("r10", "r9");
-        a.load("r11", { base: "r10" }, 8);
-        a.test("r11", "r11");
-        const nonzero = a.unique("nonzero");
-        a.jcc("ne", nonzero);
-        a.cmp("rdx", -1);
-        a.jcc("e", done);
-        a.jmp(bad);
-        a.label(nonzero);
-        a.cmp("r11", 0x80);
-        a.jcc("b", next);
-        a.cmp("r11", 0xc0);
-        const advance = a.unique("advance");
-        a.jcc("b", advance);
-        a.cmp("r11", 0xf0);
-        a.jcc("b", next);
-        a.add("rax", 1); // supplementary scalar = two UTF-16 units
-        a.label(next);
-        a.add("rax", 1);
-        a.label(advance);
-        a.add("r9", 1);
-        a.jmp(loop);
-        a.label(bad);
-        a.mov("rax", -1);
-        a.label(done);
-    });
     b.fn("gui.input.textChangedCallback", 88, (a) => {
         a.store(slot(48), "rdi");
         a.mov("rcx", "rsi");
@@ -841,8 +824,10 @@ function inputCallbacks(b: RuntimeBuilder) {
         a.sub("rax", 1);
         a.store(slot(80), "rax");
         a.jcc("ne", loop);
-        a.label(propagate);
-        a.mov("rax", 0);
+        a.load("rcx", slot(48));
+        a.load("rdx", slot(56));
+        a.load("r8", slot(64));
+        a.call("gui.scroll.key");
         a.jmp(done);
         a.label(matched);
         // An independently owned synthetic control record represents the
@@ -877,11 +862,14 @@ function inputCallbacks(b: RuntimeBuilder) {
         a.store({ base: "rax", disp: E.value }, "r11");
         a.label(dropped);
         a.mov("rax", 1);
+        a.jmp(done);
+        a.label(propagate);
+        a.mov("rax", 0);
         a.label(done);
     });
 }
 
-function connect(
+export function connect(
     a: Assembler,
     widget: number,
     signal: string,
@@ -951,6 +939,8 @@ function inputControls(b: RuntimeBuilder) {
         a.load("r10", slot(48));
         a.load("rcx", f(0));
         call(a, "gtk_widget_add_controller", ["rcx", slot(64)]);
+        a.load("rcx", slot(48));
+        a.call("gui.scroll.initialize");
     });
     b.fn("gui.input.remove", 88, (a) => {
         a.store(slot(48), "rcx");
@@ -1083,6 +1073,8 @@ function inputControls(b: RuntimeBuilder) {
         a.jcc("e", noRelease);
         call(a, "g_signal_handler_disconnect", ["rcx", "rdx"]);
         a.label(noRelease);
+        a.load("rcx", slot(48));
+        a.call("gui.scroll.destroy");
         a.load("rcx", slot(48));
         a.call("gui.folder.cancelWindow");
         a.load("rcx", slot(48));

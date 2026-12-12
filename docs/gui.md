@@ -65,9 +65,10 @@ password.update({ text: "" }); // clear; no application input event
 password.dispose();
 ```
 
-The documented application input boundary is `properties.text` and the `text`
-field of an `input` event. The application can initialize/update the value
-through `text`. Values are strings without NUL, limited to 1,024 Unicode
+The application reads the committed password value through `properties.text`
+and the `text` field of an `input` event. It can initialize or update the value
+through `text`. Application keyboard listeners receive key metadata for input
+handling. Values are strings without NUL, limited to 1,024 Unicode
 characters, like an ordinary entry. Paste, Cyrillic, native input-method
 composition/commit/cancellation, selection, deletion, Tab/Shift+Tab focus and
 Enter activation use GTK. Selection positions and the visible mask count are
@@ -277,7 +278,9 @@ local PNG image, custom drawing and a separate settings page with a native toggl
 and system folder chooser. Tab/Shift+Tab traverse controls; Enter/Space activate
 native buttons. Ctrl+S switches pages, Ctrl+L changes the log scroll offset and
 Ctrl+R requests an 820×700 content size. The Scroll log button also changes the
-offset; automatic scrollbars/wheel scrolling are not implemented. GTK owns text
+offset. Scroll containers also accept wheel/touchpad input, draggable overlay
+scrollbars and focused keyboard scrolling, with content clamping and viewport
+notifications; see [scrolling and focus](gui-elements.md#scrolling-input-and-focus). GTK owns text
 entry, IM composition, focus and accessible roles/names.
 
 Closing the native window deliberately reopens the retained tree after 100 ms.
@@ -445,6 +448,12 @@ typed-array view and borrow its actual byte offset. Geometry remains Linux x64
 only; other targets retain the GUI import rejection.
 
 Scene words 10/11 are record count and exact packet byte length (max 8 MiB).
+Scene word 13 is the managed count of committed scroll viewports (0..4096).
+Native validation checks its bound before graphics work; successful scene
+replacement publishes it to the window's synthetic input record and makes the
+canvas focusable while nonzero. Recording-only edits preserve this count and
+native control identity. Focus command 7 with ID zero selects that canvas;
+positive IDs retain the native-control ID/epoch lookup.
 At byte 640 are up to 16384 128-byte records: u32 opcode at 0, primary string
 offset at 4, fourteen f64 slots at 8..119, family/font offsets at 120/124.
 Integers and floats are little-endian, matching the supported x64 backend;
@@ -558,6 +567,21 @@ Control events use words 10/11 for ID/generation, 12/13 for value/modifiers,
 Codes 4..11 are activate/input/change/focus/blur/keydown/keyup/pointerdown;
 12 is a consumed shortcut, 13 pointerup, 14 overflow. Shortcut command 10
 holds count in word 10 and up to 32 `(id,keyval,modifiers)` triples at byte 64.
+
+Scrolling uses the same bounded FIFO and window generation checks: code 15 is
+wheel/touchpad input; 16/17/18 are drag begin/update/end; 19 is a canvas-focused
+scrolling key. Code 15 copies float64 dx/dy at bytes 64/72 and the GDK scroll unit
+in word 12 (wheel=0, surface=1); word 13 holds modifiers. Its float32 x/y at
+28/32 are relative to the actual canvas, converted from surface coordinates using
+`gtk_native_get_surface_transform` and `gtk_widget_compute_bounds`. Drag begin
+converts window-local GTK coordinates to canvas-local; updates/end carry logical
+offsets relative to the initial press. Drag callbacks ignore sequences starting
+on native controls and do not claim their GTK gestures. Code 19 carries keyval in
+word 12 and is consumed only with canvas focus, after shortcut matching. Native
+callbacks hold no element pointer: the managed wrapper resolves the latest
+committed hit/scroll owner at delivery. Overflow cancels managed drag ownership;
+closing disconnects all controller signals and purges queued records before slot
+reuse. See [scrolling ownership and focus](gui-elements.md#scrolling-input-and-focus).
 
 Win64-shaped runtime calls cross dedicated SysV wrappers, preserving RDI/RSI
 and full XMM6..15 with aligned calls. Private scalar signatures stage Win64's

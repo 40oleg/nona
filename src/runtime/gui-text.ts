@@ -43,6 +43,59 @@ const at = (base: "r10" | "r11", disp: number) => ({ base, disp });
 export function guiText(b: RuntimeBuilder) {
     for (const [lib, name, sig] of guiTextCalls)
         guiSystemCall(b, lib, name, sig);
+    // GtkTextIter is an opaque 80-byte public ABI struct on the x64 baseline.
+    // Both iterators and the returned GLib allocation are native call-local.
+    b.fn("gui.input.bufferText", 232, (a) => {
+        a.store(slot(48), "rcx");
+        a.lea("rdx", slot(64));
+        a.lea("r8", slot(144));
+        call(a, "gtk_text_buffer_get_bounds", [slot(48), "rdx", "r8"]);
+        a.lea("rdx", slot(64));
+        a.lea("r8", slot(144));
+        call(a, "gtk_text_buffer_get_text", [slot(48), "rdx", "r8", 1]);
+    });
+    // RCX=valid GTK UTF-8, RDX=byte length or -1 for NUL termination.
+    // Count UTF-16 units, not GTK character offsets. Reject overlong byte spans
+    // and embedded NUL in explicit insert lengths without scanning past them.
+    b.fn("gui.input.textUnits", 8, (a) => {
+        a.mov("rax", 0);
+        a.mov("r9", 0);
+        const loop = a.unique("loop"),
+            next = a.unique("next"),
+            done = a.unique("done"),
+            bad = a.unique("bad");
+        a.label(loop);
+        a.cmp("r9", "rdx");
+        a.jcc("e", done);
+        a.cmp("r9", guiTextBytes);
+        a.jcc("a", bad);
+        a.mov("r10", "rcx");
+        a.add("r10", "r9");
+        a.load("r11", { base: "r10" }, 8);
+        a.test("r11", "r11");
+        const nonzero = a.unique("nonzero");
+        a.jcc("ne", nonzero);
+        a.cmp("rdx", -1);
+        a.jcc("e", done);
+        a.jmp(bad);
+        a.label(nonzero);
+        a.cmp("r11", 0x80);
+        a.jcc("b", next);
+        a.cmp("r11", 0xc0);
+        const advance = a.unique("advance");
+        a.jcc("b", advance);
+        a.cmp("r11", 0xf0);
+        a.jcc("b", next);
+        a.add("rax", 1); // supplementary scalar = two UTF-16 units
+        a.label(next);
+        a.add("rax", 1);
+        a.label(advance);
+        a.add("r9", 1);
+        a.jmp(loop);
+        a.label(bad);
+        a.mov("rax", -1);
+        a.label(done);
+    });
     // RCX=valid UTF-8; RDX=position; R8=0: characters -> UTF-16,
     // R8=1: UTF-16 -> characters. Also return byte offset in RDX.
     b.fn("gui.text.position", 8, (a) => {

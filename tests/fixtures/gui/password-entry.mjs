@@ -198,15 +198,17 @@ function state(name) {
         bounds: [bounds.x, bounds.y, bounds.width, bounds.height],
     };
 }
+const watchdogMs =
+    process.env.NONA_GUI_PASSWORD_FORCED === "1" ? 435000 : 315000;
 const watchdog = setTimeout(() => {
     window.dispose();
     process.exit(2);
-}, 315000);
+}, watchdogMs);
 const ready = setInterval(() => {
     try {
         window.inspectControl(entries.secret);
         clearInterval(ready);
-        reply({ pid: process.pid, implementation: "nona:gui" });
+        reply({ pid: process.pid, implementation: "nona:gui", watchdogMs });
     } catch (_) {
         /* GTK has not mapped the native controls yet. */
     }

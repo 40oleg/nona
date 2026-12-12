@@ -5,6 +5,8 @@
 The shared English [example and exact ELF build command](/examples/gui) is the maintained source for this experimental API. Distribute the local `gui-assets/` directory beside the executable. The sample covers service/log and settings screens while a real child writes stdout. Native acceptance remains open until the hosted artifacts pass.
 Журнал сохраняет последние 28 логических строк при частичном или объединённом чтении UTF-8 из канала; настоящий дочерний процесс продолжает писать с частотой 10 Гц. Настройка шрифта используется повторно в пределах одной записи сцены; при следующем обновлении ресурсы проверяются заново. Ограничение длины строки описано в поддерживаемом английском примере.
 
+Scroll containers support two-axis wheel/touchpad input, draggable scrollbars, focused keyboard scrolling and [viewport notifications](/reference/gui-elements#scroll-geometry-and-viewport-notifications). The shared reference includes a wide-table and append-to-end sample; hosted interaction receipts remain pending.
+
 ## Multiline input and selectable output
 
 The maintained English [multiline example and build command](/examples/gui#multiline-input-and-selectable-output)

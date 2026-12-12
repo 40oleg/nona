@@ -488,7 +488,7 @@ test("GUI deterministic layout, scrolling, clipping, resize and device coverage 
             .map((c: any) => c.args);
         assert.equal(clips.length, 6);
         assert.deepEqual(json(clips[0]), [0, 0, width, height, 0]);
-        assert.deepEqual(json(clips[3]), [8, 30, width! - 16, 72, 4]);
+        assert.deepEqual(json(clips[3]), [8, 36, width! - 16, 72, 4]);
     }
     assert.deepEqual(
         json(
@@ -554,6 +554,7 @@ for (const gcStress of [false, true])
 const raw=globalThis.guiNative, p=new Uint32Array(256), bytes=new Uint8Array(p.buffer), view=new DataView(p.buffer);
 p[0]=1;p[3]=64;p[4]=64;console.log(raw(p));
 p[0]=6;p[10]=16385;p[11]=p.byteLength;console.log(raw(p));
+p[10]=0;p[13]=4097;console.log(raw(p));p[13]=0;
 p[10]=2;p[160]=1;p[192]=2;view.setFloat64(648,Infinity,true);console.log(raw(p));
 view.setFloat64(648,0,true);p[161]=1023;bytes[1023]=65;console.log(raw(p));
 p[161]=0;p[160]=2;console.log(raw(p));
@@ -567,7 +568,7 @@ console.log(globalThis.guiStat(8));p[0]=2;console.log(raw(p));
             assert.equal(run.status, 0, run.stderr);
             assert.equal(
                 run.stdout.replaceAll("\r", ""),
-                "0\n-3\n-3\n-3\n-3\n-3\n0\n0\n",
+                "0\n-3\n-3\n-3\n-3\n-3\n-3\n0\n0\n",
             );
         },
     );

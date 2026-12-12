@@ -48,6 +48,104 @@ window.dispose();
 
 ## Trees and transactions
 
+### Scroll geometry and viewport notifications
+
+`scroll: true` establishes a two-axis viewport. `scrollX` and `scrollY` are
+nonnegative logical pixels, independent of device scale. Successful layout clamps
+them to the allocated content minus the padded viewport, including after resize,
+child replacement and content shrink. Content extents include the allocated
+direct children's positions, sizes and gaps, not glyph or drawing overflow.
+Use explicit child dimensions for a wide table or a virtualized content surface.
+Offsets are capped at 1048576 logical pixels per axis.
+
+`element.scrollTo(x, y)` updates both offsets; `element.scrollToEnd()` requests
+the current vertical end while retaining the horizontal position. Both return
+the element. Call `scrollToEnd()` after each log append to follow its end; it does
+not install a persistent follow mode. Detached/closed trees keep requested
+offsets until their next successful layout. Negative/non-finite offsets reject.
+
+`element.viewport` is null before layout and otherwise returns a copy of the
+last committed geometry: `scrollX`, `scrollY`, `viewportWidth`, `viewportHeight`,
+`contentWidth`, `contentHeight`, `maxScrollX`, `maxScrollY`, and the visible
+rectangle `x`, `y`, `width`, `height`. The visible rectangle follows the
+container's border clip and ancestor/window clipping, including any visible
+padding. Its coordinates are relative to the padded content origin before
+scroll subtraction, so `x` and `y` can be negative. Detached elements retain
+their last snapshot.
+Removing `scroll` clears it on the next successful layout.
+
+`element.on("viewportchange", listener)` observes committed offset, extent or
+visibility changes. Delivery is deferred to the I/O loop, after the transaction
+has installed its tree and properties. Multiple changes before delivery coalesce
+to the latest snapshot per element. The event supplies `target` and a copied
+`viewport`; listener changes/disposal follow the ordinary element event rules.
+The managed poller reserves space for pending viewport notifications alongside
+native input in each bounded batch, so sustained wheel/touchpad input does not
+delay notifications until idle. Pending snapshots precede newly taken input;
+terminal close events remain exclusive and discard that window's notifications.
+Failed recordings publish neither geometry nor notifications. Closing a window
+discards its pending notifications. Virtualizers can use this snapshot without
+mutating layout from inside native dispatch. The focused regressions are in
+[gui-scroll.test.ts](../tests/gui-scroll.test.ts).
+
+### Scrolling input and focus
+
+GTK's [scroll controller](https://docs.gtk.org/gtk4/class.EventControllerScroll.html)
+handles wheel and touchpad deltas on both axes. Wheel units move 48 logical pixels;
+surface units retain their fractional logical-pixel deltas. Shift+vertical wheel
+maps to horizontal movement. The bridge queues scalar input and converts surface
+positions through the actual native-window transform and canvas allocation.
+For GTK 4.14 scroll events, it obtains the position from the event seat's
+logical pointer. This supplies XInput with its required master pointer.
+JavaScript selects ownership against the latest committed scene at delivery.
+Wheel input does not move keyboard focus. Momentum is supplied by the input
+device/compositor; Nona adds no kinetic animation.
+
+The innermost scrolling element under the pointer owns a wheel record if it can
+move in either requested direction. Otherwise the nearest movable scrolling
+ancestor owns it. Each record has one owner; leftover distance does not propagate
+to another container or a sibling underneath. Ancestor/window clipping applies
+to hit testing. A native textview's inner scroller keeps wheel and touchpad
+input over that widget. For other targets, windows with scroll containers
+consume GTK scroll records at capture, and positions outside every scroll
+container have no managed effect.
+
+Overflowing axes have 10-pixel overlay tracks and proportional thumbs (minimum
+20 pixels, capped by the track). Drag a thumb to move that axis, including beyond
+the original thumb; clicking its track pages by 90% of the viewport. A drag uses
+its press-time travel ratio and clamps against current geometry after resize or
+content shrink. Detaching/disposing its owner cancels further managed movement.
+Tracks paint over Cairo content without reserving layout space. An ancestor's
+visible track owns input over nested scrolling content, matching the overlay
+paint order. Native controls remain above the Cairo layer, so keep those edges
+free of overlapping controls when the tracks must remain exposed.
+
+Clicking painted content gives the shared canvas keyboard focus and selects its
+innermost scroll container. `scrollElement.focus()` selects it programmatically
+while attached in an open window. Tab/Shift+Tab traverse native controls and the
+shared focusable canvas; entering the canvas uses the last selected attached
+scroller, or the first attached scroller initially. Arrow keys move 48 pixels;
+Page Up/Down move 90% of the viewport height; Home/End move to the vertical
+start/end. Control/Alt/Super/Hyper/Meta combinations retain native propagation.
+An active textview input method receives keys before window shortcuts and
+retained scrolling. Registered window shortcuts otherwise take precedence over
+scrolling. Focused native controls keep their editing and key behavior.
+Scrolling itself emits
+`viewportchange`, not synthetic control activation/input events.
+
+The [wide table and append-to-end sample](../site/samples/gui-scroll.linux.mjs)
+includes both-axis tracks, a native entry and log append/shrink controls. Build
+it using the GUI sample command in [the GUI reference](gui.md#acceptance-application),
+substituting its source filename and copying the same `gui-assets/` directory.
+The `scrolling` job in [GUI desktop acceptance](../.github/workflows/gui-desktop.yml)
+drives XTest and the private Weston seat at scales 1/2, with/without GC stress.
+It archives owned-PID input traces, binary hashes, screenshots and a
+`SCROLL-PASS.json` only after wheel input, both scrollbar drags, Home/End and
+append/end/shrink checks succeed. Wayland additionally sends fractional finger
+axis input; X11 uses physical wheel button events. Local callback probes use GTK
+doubles and do not constitute compositor evidence. Hosted scrolling receipts
+remain pending until these jobs run successfully on the changed source.
+
 `new Element(kind, properties = {}, children = [])` supports `row`, `column`,
 `stack`, `text`, `image`, `drawing`, `button`, `entry`, `password`, `toggle` and
 `textview`. Only the three containers accept children.
@@ -122,9 +220,11 @@ range and its origin before scroll subtraction. The writer copies the packet
 once and reconstructs every leaf's background, border, clip and line positions
 in full-layout arithmetic order, including fractional offsets and negative
 origins. It publishes every affected leaf's bounds and effective clip only after
-native recording succeeds. The container's own paint and clip, unrelated packet
+native recording succeeds. The container's background and clip, unrelated packet
 regions and all native control records remain unchanged; GTK keeps the same
-widgets, input state and attachment generations. The native reader still builds
+widgets, input state and attachment generations. Both geometry interpreters
+publish the updated viewport frame for subsequent scroll-only patches. The
+four scrollbar rectangles move with their committed offsets. The native reader still builds
 a real recording and rechecks assets synchronously before success.
 
 Mixed patches, nested container descendants, interactive descendants, stale
@@ -458,19 +558,19 @@ timing must still establish end-to-end headroom at the unchanged deadline.
 Lengths are finite logical pixels, including fractions. `x`/`y` allow
 -1048576..1048576; other lengths allow 0..1048576.
 
-| Properties                                       | Meaning and default                                                                                                                          |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `width`, `height`                                | Number, `"auto"` (default) or `"fill"`; allocated border box.                                                                                |
-| `minWidth`, `minHeight`, `maxWidth`, `maxHeight` | Clamp allocations; defaults 0 and 1048576.                                                                                                   |
-| `x`, `y`                                         | Offset from computed position, default 0; does not affect flow sizing.                                                                       |
-| `padding`                                        | Number or `[top,right,bottom,left]`, default 0, inside border box. Border width does not add padding.                                        |
-| `gap`                                            | Space between row/column children, default 0.                                                                                                |
-| `align`                                          | Cross-axis `"start"` (default), `"center"`, `"end"`, `"stretch"`; both axes in stacks. Stretch affects auto sizes only.                      |
-| `justify`                                        | Flow-axis `"start"` (default), `"center"`, `"end"`; ignored in stacks.                                                                       |
-| `clip`, `scroll`                                 | Booleans, default false; either clips descendants to the rounded border box.                                                                 |
-| `scrollX`, `scrollY`                             | Nonnegative logical offsets, default 0; translate children only when `scroll` is true. No automatic clamping, scrollbars or wheel input yet. |
-| `background`, `color`, `borderColor`             | `#RRGGBB` or `#RRGGBBAA`; defaults transparent, black, black. No style inheritance.                                                          |
-| `borderWidth`, `radius`                          | Default 0; border centres on border-box path and is clipped by ancestors. Radius clamps to half the smaller dimension.                       |
+| Properties                                       | Meaning and default                                                                                                                                                    |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `width`, `height`                                | Number, `"auto"` (default) or `"fill"`; allocated border box.                                                                                                          |
+| `minWidth`, `minHeight`, `maxWidth`, `maxHeight` | Clamp allocations; defaults 0 and 1048576.                                                                                                                             |
+| `x`, `y`                                         | Offset from computed position, default 0; does not affect flow sizing.                                                                                                 |
+| `padding`                                        | Number or `[top,right,bottom,left]`, default 0, inside border box. Border width does not add padding.                                                                  |
+| `gap`                                            | Space between row/column children, default 0.                                                                                                                          |
+| `align`                                          | Cross-axis `"start"` (default), `"center"`, `"end"`, `"stretch"`; both axes in stacks. Stretch affects auto sizes only.                                                |
+| `justify`                                        | Flow-axis `"start"` (default), `"center"`, `"end"`; ignored in stacks.                                                                                                 |
+| `clip`, `scroll`                                 | Booleans, default false; either clips descendants to the rounded border box.                                                                                           |
+| `scrollX`, `scrollY`                             | Nonnegative logical-pixel offsets, default 0; clamp to content and viewport when `scroll` is true. See [scroll geometry](#scroll-geometry-and-viewport-notifications). |
+| `background`, `color`, `borderColor`             | `#RRGGBB` or `#RRGGBBAA`; defaults transparent, black, black. No style inheritance.                                                                                    |
+| `borderWidth`, `radius`                          | Default 0; border centres on border-box path and is clipped by ancestors. Radius clamps to half the smaller dimension.                                                 |
 
 Rows flow left to right, columns top to bottom. Stacks paint children in array
 order and position them with alignment plus offsets. Container auto dimensions

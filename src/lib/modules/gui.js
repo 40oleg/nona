@@ -6,9 +6,11 @@ import {
     acceptControlState,
     invalidateLayout,
     deliverElementEvent,
+    scrollBars,
     unicodeText,
+    publishBounds,
 } from "nona:internal/gui-elements";
-import { scene, publishBounds } from "nona:internal/gui-layout";
+import { scene } from "nona:internal/gui-layout";
 import {
     scenePacket,
     createSceneWriter,
@@ -40,6 +42,7 @@ const inputTypes = [
     "pointerdown",
 ];
 const choosers = new Map();
+let viewportChanges = null;
 let nextChooser = 1;
 const sessions = [];
 for (let i = 0; i < 32; i++) sessions[i] = null;
@@ -130,18 +133,39 @@ const poller = {
                 budget,
                 Math.max(0, Math.ceil(deadline - performance.now())),
             );
-        scratch[5] = budget;
-        if (call() === 0) return 0;
-        const batch = [];
+        const viewports = viewportChanges;
+        let hasNative = true;
+        if (viewports) {
+            scratch[5] = 0;
+            hasNative = call() !== 0;
+        } else {
+            scratch[5] = budget;
+            if (call() === 0) return 0;
+        }
+        const first = hasNative ? captureEvent() : null,
+            batch = [];
+        // Pending viewports precede new input, even while the native queue
+        // stays populated. Reserve room for both in the eight-record batch.
+        // A terminal event remains exclusive because poll released its slot.
+        if (viewports && (!first || first.code !== 1)) {
+            const limit = hasNative ? 4 : 8;
+            for (const [element, event] of viewports) {
+                viewports.delete(element);
+                batch.push(event);
+                if (batch.length === limit) break;
+            }
+            if (!viewports.size) viewportChanges = null;
+        }
         // Only the first operation services GTK/samples allocations/waits.
         // Buffered takes cannot create work: copy at most eight owned records
         // before any callback, including text borrowed from native storage.
-        for (let i = 0; i < 8; i++) {
-            const event = captureEvent();
+        for (let i = 0; hasNative && i < 8; i++) {
+            const event = i === 0 ? first : captureEvent();
             if (event) batch.push(event);
             // Ordinary poll alone may release a terminal slot. Dispatch it
             // exclusively, so no earlier callback can reuse that ownership.
-            if (i === 7 || (event && event.code === 1)) break;
+            if (batch.length === 8 || i === 7 || (event && event.code === 1))
+                break;
             scratch[0] = 14;
             if (call() === 0) break;
         }
@@ -184,6 +208,17 @@ function captureEvent() {
     if (code === 3) return { session, code, scaleFactor: scratch[9] };
     if (code === 12 || code === 14)
         return { session, code, value: scratch[12] };
+    if (code >= 15 && code <= 19)
+        return {
+            session,
+            code,
+            value: scratch[12],
+            modifiers: scratch[13],
+            x: scratchView.getFloat32(28, true),
+            y: scratchView.getFloat32(32, true),
+            dx: code === 15 ? scratchView.getFloat64(64, true) : 0,
+            dy: code === 15 ? scratchView.getFloat64(72, true) : 0,
+        };
     return {
         session,
         code,
@@ -203,6 +238,13 @@ function captureEvent() {
         y: code === 11 || code === 13 ? scratchView.getFloat32(32, true) : 0,
     };
 }
+function clearViewportChanges(elements) {
+    const viewports = viewportChanges;
+    if (!viewports) return;
+    for (const element of elements) viewports.delete(element);
+    if (!viewports.size) viewportChanges = null;
+}
+
 function deliverEvent(event) {
     const code = event.code;
     if (code === 20) {
@@ -221,6 +263,20 @@ function deliverEvent(event) {
         window = session.window;
     if (sessions[session.slot] !== session || window._session !== session)
         return;
+    if (code === 21) {
+        const element = event.element;
+        if (
+            !element.disposed &&
+            window._scene &&
+            window._scene.structure.has(element)
+        )
+            deliverElementEvent(element, "viewportchange", event);
+        return;
+    }
+    if (code >= 15 && code <= 19) {
+        window._scrollInput(event);
+        return;
+    }
     if (code === 1) {
         sessions[session.slot] = null;
         window._session = null;
@@ -232,6 +288,9 @@ function deliverEvent(event) {
         window._syncedShortcuts = false;
         count--;
         window._attached.clear();
+        window._scrollDrag = null;
+        window._scrollFocus = null;
+        clearViewportChanges(window._elements);
     }
     if (code >= 4 && code <= 12) {
         if (code === 12) {
@@ -263,6 +322,7 @@ function deliverEvent(event) {
         return;
     }
     if (code === 14) {
+        window._scrollDrag = null;
         window._onEvent({ type: "overflow", dropped: event.value });
         return;
     }
@@ -322,6 +382,8 @@ export class Window {
         this._attached = new Map();
         this._shortcuts = new Map();
         this._nextShortcut = 1;
+        this._scrollFocus = null;
+        this._scrollDrag = null;
     }
     get isOpen() {
         return this._session !== null;
@@ -485,9 +547,8 @@ export class Window {
         s.propsFrozen = false;
         s.revision = revision;
         invalidateLayout(s);
-        // Retired packets contain the older text/revision. A later sibling paint
-        // must rebuild its candidate rather than replaying those stale controls.
-        this._scene = null;
+        // The displayed geometry still owns input. Its packet contains the old
+        // text/revision, so a later render must rebuild from current controls.
         this._scenePacket = null;
         this._spareScene = null;
         this._sceneProps = null;
@@ -523,6 +584,7 @@ export class Window {
         if (!this._session) return;
         // Empty windows need no drawing widget until their first root.
         if (!this._root && !this._hasScene) return;
+        geometryOnly = geometryOnly && this._scenePacket !== null;
         serviceScene();
         let result =
             !fresh &&
@@ -545,7 +607,7 @@ export class Window {
                 fresh
                     ? null
                     : createSceneWriter(
-                          this._scene,
+                          this._scenePacket ? this._scene : null,
                           this._scenePacket,
                           this._sceneWidth,
                           this._sceneHeight,
@@ -671,11 +733,15 @@ export class Window {
         }
         if (!candidate) candidate = scenePacket(result, this._session);
         const packet = candidate.packet;
+        packet[13] = result.bounds.reduce(
+            (n, b) => n + (b.viewport ? 1 : 0),
+            0,
+        );
         serviceScene();
         const status = native(packet);
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
-        publishBounds(result);
+        const viewports = publishBounds(result);
         if (!prepared)
             for (let i = 0; i < result.controlBounds.length; i++) {
                 const s = result.controlBounds[i].control;
@@ -687,7 +753,7 @@ export class Window {
         // It contains only previously committed work, never hidden pre-rendering.
         // Rotate the override map on full success: retained edits may mutate
         // only the new current map, never a source archived for future reuse.
-        if (!geometryOnly && this._scene)
+        if (!geometryOnly && this._scenePacket)
             this._spareScene = {
                 retained: this._scene,
                 previous: this._scenePacket,
@@ -703,6 +769,7 @@ export class Window {
         this._sceneWidth = this._width;
         this._sceneHeight = this._height;
         this._sceneScaleFactor = this._scaleFactor;
+        this._publishViewports(viewports);
     }
     _renderText(element) {
         if (!this._session) return;
@@ -719,7 +786,7 @@ export class Window {
         }
         const props = state(element).props,
             candidate =
-                this._scene &&
+                this._scenePacket &&
                 textScenePacket(this._scene, this._scenePacket, element, props);
         if (!candidate) {
             invalidateLayout(state(element));
@@ -745,7 +812,7 @@ export class Window {
         if (!this._session) return;
         const props = state(element).props,
             candidate =
-                this._scene &&
+                this._scenePacket &&
                 this._sceneWidth === this._width &&
                 this._sceneHeight === this._height &&
                 this._sceneScaleFactor === this._scaleFactor &&
@@ -764,19 +831,214 @@ export class Window {
         const status = native(candidate.packet);
         if (status < 0)
             throw new Error("GUI scene update failed (" + status + ")");
-        publishBounds(candidate);
+        const viewports = publishBounds(candidate);
         this._scene = candidate.scene;
         this._scenePacket = candidate.packet;
-        this._sceneProps.set(element, props);
+        this._sceneProps.set(element, state(element).props);
+        this._publishViewports(viewports);
+    }
+    _publishViewports(bounds) {
+        if (!bounds) return;
+        for (let i = 0; i < bounds.length; i++) {
+            const b = bounds[i],
+                s = state(b.element),
+                old = s.viewport,
+                next = b.viewport || null;
+            s.viewport = next;
+            if (
+                old === next ||
+                (old &&
+                    next &&
+                    Object.keys(next).every((key) => old[key] === next[key]))
+            )
+                continue;
+            if (next) this._sceneProps.set(b.element, s.props);
+            const listeners = s.listeners.get("viewportchange");
+            if (listeners && listeners.size) {
+                if (!viewportChanges) viewportChanges = new Map();
+                viewportChanges.set(b.element, {
+                    code: 21,
+                    session: this._session,
+                    element: b.element,
+                    viewport: next,
+                });
+            }
+        }
     }
     _focus(element) {
         this._requireOpen();
         const target = this._attached.get(element.id);
+        if (
+            !target &&
+            state(element).props.scroll &&
+            this._scene &&
+            this._scene.structure.has(element)
+        ) {
+            command(7, this._session);
+            scratch[10] = 0;
+            scratch[11] = 0;
+            call();
+            this._scrollFocus = element;
+            return;
+        }
         if (!target) throw new Error("GUI control is not attached");
         command(7, this._session);
         scratch[10] = element.id;
         scratch[11] = target.epoch;
         call();
+    }
+    _scrollInput(event) {
+        const scene = this._scene;
+        if (!scene) return;
+        const attached = (element) =>
+            element &&
+            !element.disposed &&
+            scene.structure.has(element) &&
+            state(element).props.scroll;
+        const frameFor = (element) =>
+            scene.bounds.find((b) => b.element === element && b.viewport);
+        const inside = (r, x, y) =>
+            r[2] > 0 &&
+            r[3] > 0 &&
+            x >= r[0] &&
+            y >= r[1] &&
+            x < r[0] + r[2] &&
+            y < r[1] + r[3];
+        const hit = () => {
+            let element = null;
+            for (let i = scene.bounds.length - 1; i >= 0; i--) {
+                const b = scene.bounds[i],
+                    c = b.inheritedClip;
+                if (
+                    b.viewport &&
+                    inside([b.x, b.y, b.width, b.height], event.x, event.y) &&
+                    inside([c.x, c.y, c.width, c.height], event.x, event.y)
+                ) {
+                    element = b.element;
+                    break;
+                }
+            }
+            // Ancestor tracks paint after their descendants. Resolve those
+            // overlays last, just as the renderer does, so nested content
+            // cannot steal a press or wheel record on a visible outer track.
+            for (
+                let ancestor = element && state(element).parent;
+                ancestor;
+                ancestor = state(ancestor).parent
+            ) {
+                const b = frameFor(ancestor);
+                if (b && scrollBars(b).some((r) => inside(r, event.x, event.y)))
+                    element = ancestor;
+            }
+            return element;
+        };
+        const move = (element, dx, dy) => {
+            // One owner per gesture record. At an edge, the closest scrolling
+            // ancestor which can move owns the record; residual deltas do not
+            // move another container or a sibling behind the hit target.
+            for (
+                let current = element;
+                current;
+                current = state(current).parent
+            ) {
+                const b = frameFor(current);
+                if (!b) continue;
+                const v = b.viewport,
+                    x = Math.max(0, Math.min(v.maxScrollX, v.scrollX + dx)),
+                    y = Math.max(0, Math.min(v.maxScrollY, v.scrollY + dy));
+                if (x !== v.scrollX || y !== v.scrollY) {
+                    current.scrollTo(x, y);
+                    return;
+                }
+            }
+        };
+        if (event.code === 15) {
+            let dx = event.dx,
+                dy = event.dy;
+            if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+            if (event.modifiers & 1 && dx === 0) {
+                dx = dy;
+                dy = 0;
+            }
+            // GDK_SCROLL_UNIT_WHEEL=0; SURFACE=1 is already logical pixels.
+            const unit = event.value === 1 ? 1 : 48;
+            move(hit(), dx * unit, dy * unit);
+        } else if (event.code === 16) {
+            this._scrollDrag = null;
+            const element = hit();
+            this._scrollFocus = element;
+            if (!element) return;
+            const b = frameFor(element),
+                v = b.viewport,
+                bars = scrollBars(b);
+            for (let axis = 0; axis < 2; axis++) {
+                const track = bars[axis * 2],
+                    thumb = bars[axis * 2 + 1],
+                    coordinate = axis === 0 ? event.x : event.y;
+                if (!inside(track, event.x, event.y)) continue;
+                if (inside(thumb, event.x, event.y))
+                    this._scrollDrag = {
+                        element,
+                        axis,
+                        offset: axis === 0 ? v.scrollX : v.scrollY,
+                        travel: track[axis + 2] - thumb[axis + 2],
+                        maximum: axis === 0 ? v.maxScrollX : v.maxScrollY,
+                    };
+                else {
+                    const distance =
+                        (coordinate < thumb[axis] ? -1 : 1) *
+                        (axis === 0 ? v.viewportWidth : v.viewportHeight) *
+                        0.9;
+                    move(
+                        element,
+                        axis === 0 ? distance : 0,
+                        axis === 1 ? distance : 0,
+                    );
+                }
+                return;
+            }
+        } else if (event.code === 17 || event.code === 18) {
+            const drag = this._scrollDrag;
+            if (event.code === 18) this._scrollDrag = null;
+            if (!drag || !attached(drag.element) || drag.travel <= 0) return;
+            const v = frameFor(drag.element).viewport,
+                delta = drag.axis === 0 ? event.x : event.y,
+                position = Math.max(
+                    0,
+                    Math.min(
+                        drag.maximum,
+                        drag.offset + (delta * drag.maximum) / drag.travel,
+                    ),
+                );
+            drag.element.scrollTo(
+                drag.axis === 0 ? position : v.scrollX,
+                drag.axis === 1 ? position : v.scrollY,
+            );
+        } else if (event.code === 19) {
+            const element = attached(this._scrollFocus)
+                ? this._scrollFocus
+                : (scene.bounds.find((b) => b.viewport) || {}).element;
+            if (!element) return;
+            const v = frameFor(element).viewport,
+                key = event.value;
+            move(
+                element,
+                key === 65361 ? -48 : key === 65363 ? 48 : 0,
+                key === 65362
+                    ? -48
+                    : key === 65364
+                      ? 48
+                      : key === 65365
+                        ? -v.viewportHeight * 0.9
+                        : key === 65366
+                          ? v.viewportHeight * 0.9
+                          : key === 65360
+                            ? -v.scrollY
+                            : key === 65367
+                              ? v.maxScrollY - v.scrollY
+                              : 0,
+            );
+        }
     }
     chooseFolder(options = {}) {
         this._requireOpen();
@@ -917,6 +1179,9 @@ export class Window {
         this._sceneProps = null;
         this._syncedShortcuts = false;
         this._attached.clear();
+        this._scrollDrag = null;
+        this._scrollFocus = null;
+        clearViewportChanges(this._elements);
         count--;
         // Keep the enumeration intact for other windows. Identity checks at
         // dispatch reject this session's remaining records after close/reopen.

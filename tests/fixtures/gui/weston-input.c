@@ -28,6 +28,8 @@ int weston_seat_init_keyboard(struct weston_seat *, struct xkb_keymap *);
 void notify_motion_absolute(struct weston_seat *, const struct timespec *, struct weston_coord_global);
 void notify_pointer_frame(struct weston_seat *);
 void notify_button(struct weston_seat *, const struct timespec *, int32_t, enum wl_pointer_button_state);
+void notify_axis(struct weston_seat *, const struct timespec *, struct weston_pointer_axis_event *);
+void notify_axis_source(struct weston_seat *, uint32_t);
 void notify_key(struct weston_seat *, const struct timespec *, uint32_t,
                 enum wl_keyboard_key_state, enum weston_key_state_update);
 
@@ -128,6 +130,16 @@ static int command(int fd, uint32_t mask, void *data) {
         notify_key(&d->seat, &now, code, state, STATE_UPDATE_AUTOMATIC);
     } else if (sscanf(line, "button %u %u", &code, &state) == 2 && code == 272 && state < 2) {
         notify_button(&d->seat, &now, code, state);
+        notify_pointer_frame(&d->seat);
+    } else if (sscanf(line, "axis %u %lf %u", &code, &x, &state) == 3 && code < 2 && state < 2 && x >= -1000 && x <= 1000) {
+        /* Wheel and finger sources travel through the compositor seat and
+         * ordinary wl_pointer events. No GTK signal or JS handler injection. */
+        struct weston_pointer_axis_event event = {
+            .axis = code, .value = x, .has_discrete = state == 0,
+            .discrete = state == 0 ? (x > 0) - (x < 0) : 0
+        };
+        notify_axis_source(&d->seat, state == 0 ? WL_POINTER_AXIS_SOURCE_WHEEL : WL_POINTER_AXIS_SOURCE_FINGER);
+        notify_axis(&d->seat, &now, &event);
         notify_pointer_frame(&d->seat);
     } else if (sscanf(line, "move %lf %lf", &x, &y) == 2 && v) {
         struct weston_geometry g = weston_desktop_surface_get_geometry(weston_surface_get_desktop_surface(v->surface));

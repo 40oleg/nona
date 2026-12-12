@@ -1,3 +1,4 @@
+import { scrollBars } from "nona:internal/gui-elements";
 // This packet is borrowed only while the runtime builds a Cairo recording.
 // Cairo owns all paths, glyphs and image references after the synchronous call.
 const sceneEncoder = new TextEncoder();
@@ -36,6 +37,19 @@ export function sceneClip(clip, x, y, width, height) {
         width: Math.max(0, Math.min(clip.x + clip.width, x + width) - left),
         height: Math.max(0, Math.min(clip.y + clip.height, y + height) - top),
     };
+}
+export function clipScrollViewport(frame, padding, clip, viewport) {
+    viewport.x =
+        viewport.scrollX +
+        Math.min(frame.width, Math.max(0, clip.x - frame.x)) -
+        padding[3];
+    viewport.y =
+        viewport.scrollY +
+        Math.min(frame.height, Math.max(0, clip.y - frame.y)) -
+        padding[0];
+    viewport.width = clip.width;
+    viewport.height = clip.height;
+    return viewport;
 }
 export function scenePacket(result, session) {
     if (result.writer) return result.writer.finish(result, session);
@@ -668,18 +682,29 @@ export function reflowScenePacket(result, retained, previous, session) {
 export function scrollScenePacket(result, previous, element, props) {
     const region = result.scrollRecords.get(element);
     if (!region) return null;
+    const oldViewport = region.frame.viewport,
+        scrollX = Math.min(props.scrollX, oldViewport.maxScrollX),
+        scrollY = Math.min(props.scrollY, oldViewport.maxScrollY),
+        viewport = {
+            ...oldViewport,
+            x: oldViewport.x - oldViewport.scrollX + scrollX,
+            y: oldViewport.y - oldViewport.scrollY + scrollY,
+            scrollX,
+            scrollY,
+        },
+        container = { ...region.frame, viewport };
     serviceScene();
     const packet = copyScenePacket(previous);
     const view = new DataView(packet.buffer),
         textRecords = new Map(result.textRecords),
-        bounds = [];
+        bounds = [container];
     for (const child of region.children) {
         serviceScene();
         const record = result.textRecords.get(child),
             p = record.props,
             old = record.bounds,
-            x = record.originX - props.scrollX + p.x,
-            y = record.originY - props.scrollY + p.y,
+            x = record.originX - scrollX + p.x,
+            y = record.originY - scrollY + p.y,
             frame = { ...old, x, y },
             clip =
                 p.clip || p.scroll
@@ -691,6 +716,10 @@ export function scrollScenePacket(result, previous, element, props) {
                           old.height,
                       )
                     : record.inheritedClip;
+        if (old.viewport)
+            frame.viewport = clipScrollViewport(frame, p.padding, clip, {
+                ...old.viewport,
+            });
         for (let i = record.first; i < record.after; i++) {
             serviceScene();
             const at = 640 + i * 128,
@@ -727,8 +756,38 @@ export function scrollScenePacket(result, previous, element, props) {
         bounds.push(frame);
         textRecords.set(child, { ...record, bounds: frame, clip });
     }
+    // Child text spans already include edits which changed their line counts.
+    // Their last restore precedes the container's four fixed overlay records.
+    let index = 0;
+    for (const child of region.children)
+        index = Math.max(index, result.textRecords.get(child).after);
+    for (const r of scrollBars(container)) {
+        const at = 640 + index++ * 128;
+        for (let j = 0; j < 4; j++) view.setFloat64(at + 8 + j * 8, r[j], true);
+    }
     packet[12] = 1;
-    return { packet, scene: { ...result, textRecords }, bounds };
+    const scrollRecords = new Map(result.scrollRecords),
+        replacements = new Map(),
+        nextBounds = [];
+    for (const b of bounds) {
+        serviceScene();
+        replacements.set(b.element, b);
+    }
+    for (const b of result.bounds) {
+        serviceScene();
+        nextBounds.push(replacements.get(b.element) || b);
+    }
+    scrollRecords.set(element, { ...region, frame: container });
+    return {
+        packet,
+        scene: {
+            ...result,
+            textRecords,
+            scrollRecords,
+            bounds: nextBounds,
+        },
+        bounds,
+    };
 }
 
 // Text width uses available width. Intrinsic height depends on the line count;
