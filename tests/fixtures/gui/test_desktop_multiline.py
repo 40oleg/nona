@@ -154,18 +154,20 @@ class MultilineGeometry(unittest.TestCase):
         missing = unknown_method + "Object does not exist at path /child"
         unexported = unknown_method + "No such interface “org.a11y.atspi.Accessible” on object at path /child"
         unsupported = unknown_method + "No such interface “org.a11y.atspi.Text” on object at path /child"
-        property_prefix = unknown_method + "No such interface “org.freedesktop.DBus.Properties” on object at path "
-        gtk_properties = property_prefix + "/org/gtk/application/unknown/a11y/child"
-        other_properties = property_prefix + "/unrelated/object"
+        gtk_path = "/org/gtk/application/unknown/a11y/child"
+        component_prefix = unknown_method + 'No such interface "org.a11y.atspi.Component" on object at path '
+        properties_prefix = unknown_method + 'No such interface "org.freedesktop.DBus.Properties" on object at path '
         cases = [
-            ([gtk_properties], True, 2),
-            ([other_properties], False, 1),
             ([missing], True, 2),
             ([unexported], True, 2),
             ([missing, unexported], True, 3),
-            ([missing, unexported, missing, unexported], False, 4),
+            ([missing, missing, unexported, component_prefix + gtk_path], True, 5),
+            ([properties_prefix + gtk_path], True, 2),
+            ([missing] * 16, False, 16),
             ([missing, unsupported], False, 2),
             ([unsupported], False, 1),
+            ([component_prefix + "/foreign/child"], False, 1),
+            ([properties_prefix + "/foreign/child"], False, 1),
         ]
         for failures, recovered, attempts in cases:
             with self.subTest(failures=failures), TemporaryDirectory() as directory:
@@ -185,7 +187,8 @@ class MultilineGeometry(unittest.TestCase):
                     if failure:
                         raise RuntimeError(failure) from RuntimeError(failure)
 
-                with patch("multiline_desktop.a11y.write_snapshot", side_effect=snapshot) as write:
+                with (patch("multiline_desktop.a11y.write_snapshot", side_effect=snapshot) as write,
+                      patch("multiline_desktop.a11y.time.sleep") as sleep):
                     if recovered:
                         driver.initial_snapshot(frame)
                         self.assertEqual((driver.destination / "accessibility.json").read_text(encoding="utf-8"), "complete")
@@ -193,6 +196,7 @@ class MultilineGeometry(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, failures[-1]):
                             driver.initial_snapshot(frame)
                     self.assertEqual(write.call_count, attempts)
+                    self.assertEqual(sleep.call_count, attempts - 1)
                     previous = driver.destination / "accessibility-before-retry.json"
                     self.assertEqual(previous.exists(), attempts >= 2)
                     for attempt in range(1, attempts):
