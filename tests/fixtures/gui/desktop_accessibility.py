@@ -1633,13 +1633,17 @@ def write_initial_snapshot(path, root, coordinates, *, pid, errors=None, trace=N
                 return write_snapshot(path, root, coordinates, pid=pid, errors=errors, trace=trace)
             except RuntimeError as error:
                 _, _, detail = str(error.__cause__).partition(unknown_method)
-                # GDBus can report a removed child as a missing object or a
-                # missing Accessible interface while its object path is exported.
-                if attempt == max_attempts or not detail.startswith((
+                # GTK can unexport a child during either the Accessible
+                # or Properties part of the same live startup snapshot.
+                detail = detail.replace("“", '"').replace("”", '"')
+                vanished = detail.startswith((
                     "Object does not exist at path ",
-                    "No such interface “org.a11y.atspi.Accessible” on object at path ",
                     'No such interface "org.a11y.atspi.Accessible" on object at path ',
-                )):
+                ))
+                gtk_properties = detail.startswith(
+                    'No such interface "org.freedesktop.DBus.Properties" on object at path /org/gtk/application/'
+                ) and "/a11y/" in detail
+                if attempt == max_attempts or not (vanished or gtk_properties):
                     raise
                 suffix = "" if attempt == 1 else "-" + str(attempt)
                 path.replace(path.with_name(path.stem + "-before-retry" + suffix + path.suffix))

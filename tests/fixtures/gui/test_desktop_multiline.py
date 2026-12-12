@@ -154,7 +154,12 @@ class MultilineGeometry(unittest.TestCase):
         missing = unknown_method + "Object does not exist at path /child"
         unexported = unknown_method + "No such interface “org.a11y.atspi.Accessible” on object at path /child"
         unsupported = unknown_method + "No such interface “org.a11y.atspi.Text” on object at path /child"
+        property_prefix = unknown_method + "No such interface “org.freedesktop.DBus.Properties” on object at path "
+        gtk_properties = property_prefix + "/org/gtk/application/unknown/a11y/child"
+        other_properties = property_prefix + "/unrelated/object"
         cases = [
+            ([gtk_properties], True, 2),
+            ([other_properties], False, 1),
             ([missing], True, 2),
             ([unexported], True, 2),
             ([missing, unexported], True, 3),
