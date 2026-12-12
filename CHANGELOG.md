@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units
+  (3,145,728 UTF-8 payload bytes), independent of textview and scene limits.
+  Add complete-payload native regressions, a 1,500-line model/excerpt sample and
+  physical peer-paste receipts for replacement, empty content, boundaries,
+  rejection and writer lifetime. Hosted evidence for this revision remains pending
+  ([#700](https://github.com/40oleg/nona/issues/700)).
+
 - Add asynchronous single-file GUI selection with bounded named pattern/MIME
   filters, GTK list-model ownership, kind-scoped cancellation and session-safe
   bounded UTF-8 local-path delivery. Preserve folder selection and reuse modal

@@ -161,11 +161,13 @@ are exposed through AT-SPI without adding focus stops; see the
 
 The multiline [`textview`](docs/gui-elements.md#multiline-textview) supports
 editable or selectable read-only text up to 65,535 UTF-16 units, selection
-snapshots, incremental append/trim and Unicode clipboard writing; its hosted
+snapshots and incremental append/trim. Unicode clipboard writing independently
+accepts 1,048,576 UTF-16 units with atomic validation; its hosted
 desktop acceptance is pending.
 The runnable [multiline/output example](site/samples/gui-multiline.linux.mjs)
 shows Ctrl+Enter submission, selectable logs/SQL/diffs/cells, batched append,
-head trimming, explicit follow-to-end and a Unicode clipboard button. See its
+head trimming, explicit follow-to-end and whole-log clipboard export from a
+1,500-line data model with only a bounded excerpt rendered. See its
 [build command and hosted acceptance protocol](docs/gui.md#multiline-desktop-acceptance-692).
 
 Native `password` entries expose committed values through the application

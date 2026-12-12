@@ -33,6 +33,10 @@ const sources = Object.fromEntries(
         "tests/fixtures/gui/desktop.py",
         "tests/fixtures/gui/desktop_accessibility.py",
         "tests/fixtures/gui/weston-input.c",
+        "src/lib/modules/gui-elements.js",
+        "src/lib/modules/gui.js",
+        "src/runtime/gui-input.ts",
+        "src/runtime/gui-text.ts",
     ].map((path) => [path, digest(readFileSync(path))]),
 );
 mkdirSync(destination, { recursive: true });

@@ -14,6 +14,7 @@ function managedText() {
         text = "",
         anchor = 0,
         caret = 0,
+        clipboard = "",
         fail = false;
     const calls: Uint32Array[] = [];
     const context: any = {
@@ -39,6 +40,10 @@ function managedText() {
                 p[14] = bytes.length;
                 new Uint8Array(p.buffer).set(bytes, 64);
             }
+            if (p[0] === 25)
+                clipboard = new TextDecoder().decode(
+                    new Uint8Array(p.buffer, 64, p[14]),
+                );
             return 0;
         },
     };
@@ -50,6 +55,7 @@ function managedText() {
     return {
         ...context.api,
         calls,
+        copied: () => clipboard,
         snapshot(value: string, a: number, c: number) {
             text = value;
             anchor = a;
@@ -134,7 +140,7 @@ test("GUI clipboard requires an open window and validates Unicode before borrowi
     assert.throws(() => w.writeClipboardText("closed"));
     w.open();
     const before = m.calls.length;
-    for (const value of ["\udc00", "a\0b", "x".repeat(65536), 42])
+    for (const value of ["\udc00", "a\0b", "x".repeat(1048577), 42])
         assert.throws(() => w.writeClipboardText(value));
     assert.equal(m.calls.length, before);
     assert.equal(w.writeClipboardText("https://example.invalid/Ж/🐈\n"), w);
@@ -151,7 +157,119 @@ test("GUI clipboard requires an open window and validates Unicode before borrowi
     assert.throws(() => w.writeClipboardText("disposed"));
 });
 
+test("GUI clipboard transfers whole logs and its own Unicode boundary without enlarging polling storage", () => {
+    const m = managedText(),
+        w = new m.Window().open();
+    const log = Array.from(
+        { length: 1500 },
+        (_, i) => `log ${i}: Привет ${"界".repeat(90)} 🐈\n`,
+    ).join("");
+    assert.ok(log.length >= 142889);
+    for (const text of [
+        log,
+        "界".repeat(1048576),
+        "🐈".repeat(524288),
+        "replacement Ж🐈",
+        "",
+    ]) {
+        const count = m.calls.length;
+        assert.equal(w.writeClipboardText(text), w);
+        assert.equal(m.calls.length, count + 1);
+        const packet = m.calls.at(-1)!;
+        assert.equal(packet[0], 25);
+        assert.ok(packet.length >= 160);
+        const bytes = new TextEncoder().encode(text);
+        assert.equal(packet[14], bytes.length);
+        assert.ok(packet.byteLength >= 65 + bytes.length);
+        assert.deepEqual(
+            new Uint8Array(packet.buffer, 64, bytes.length),
+            bytes,
+        );
+        assert.equal(new Uint8Array(packet.buffer)[64 + bytes.length], 0);
+    }
+    w.writeClipboardText("preserved 🐈");
+    const count = m.calls.length;
+    for (const value of [
+        "界".repeat(1048577),
+        "🐈".repeat(524288) + "x",
+        "\ud800",
+        "\udc00",
+        "x".repeat(5000) + "\ud800",
+        "a\0b",
+        null,
+        42,
+    ])
+        assert.throws(() => w.writeClipboardText(value));
+    assert.equal(m.calls.length, count);
+    assert.equal(m.copied(), "preserved 🐈");
+    m.fail();
+    assert.throws(() => w.writeClipboardText("native rejection"));
+    assert.equal(m.copied(), "preserved 🐈");
+    w.inspectSurface();
+    assert.equal(m.calls.at(-1)!.byteLength, 8192);
+    assert.throws(
+        () => new m.Element("textview", { text: "界".repeat(65536) }),
+    );
+    w.dispose();
+});
+
 for (const stress of [false, true]) {
+    test(
+        `GUI native whole-log clipboard has independent atomic limits and owns the entire payload (GC stress ${stress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            // Host expectations are generated separately from the compiled program.
+            const log = Array.from(
+                { length: 1500 },
+                (_, i) => `log ${i}: Привет ${"界".repeat(90)} 🐈\n`,
+            ).join("");
+            const expected = [
+                log,
+                "replacement Ж🐈",
+                "",
+                "界".repeat(1048576),
+                "🐈".repeat(524288),
+                "界".repeat(1048574) + "🐈",
+            ];
+            const source = `${guiWrapper}
+globalThis.__nonaIoLoop=()=>{};
+const w=new Window().open();
+let log='';for(let i=0;i<1500;i++)log+='log '+i+': Привет '+'界'.repeat(90)+' 🐈\\n';
+if(log.length<142889)throw Error('fixture length');
+w.writeClipboardText(log);globalThis.guiTextClipboardCheck(0);
+if(globalThis.guiTextStat(64)!==1)throw Error('whole log must be one call');
+w.inspectSurface();globalThis.guiTextClipboardCheck(0);
+w.writeClipboardText('replacement Ж🐈');globalThis.guiTextClipboardCheck(1);
+function rejected(action){const before=globalThis.guiTextStat(64);let failed=false;try{action();}catch(e){failed=true;}if(!failed||globalThis.guiTextStat(64)!==before)throw Error('rejection replaced provider');globalThis.guiTextClipboardCheck(1);}
+for(const value of ['界'.repeat(1048577),'🐈'.repeat(524288)+'x','\\ud800','\\udc00','x'.repeat(5000)+'\\ud800','a\\0b',42,null])rejected(()=>w.writeClipboardText(value));
+const p=new Uint32Array(160),raw=new Uint8Array(p.buffer);p[0]=25;p[1]=w._session.slot;p[2]=w._session.generation;
+let badCase=0;function bad(code=-2){badCase++;const count=globalThis.guiTextStat(64),result=globalThis.guiNative(p);if(result!==code||globalThis.guiTextStat(64)!==count)throw Error('native packet admitted '+badCase+' result '+result);globalThis.guiTextClipboardCheck(1);}
+p[14]=576;bad();p[14]=3145729;bad();p[14]=4294967295;bad();
+p[14]=1;raw[64]=65;raw[65]=66;bad();
+p[14]=3;raw[64]=65;raw[65]=0;raw[66]=66;raw[67]=0;bad();
+for(const bytes of [[255],[128],[192,128],[226,130],[237,160,128],[244,144,128,128],[240,159,144]]){p[14]=bytes.length;raw.set(bytes,64);raw[64+bytes.length]=0;bad();}
+p[14]=0;raw[64]=0;p[2]++;bad(-3);p[2]--;p[1]=32;bad(-3);p[1]=w._session.slot;
+const tiny=new Uint32Array(159);tiny[0]=25;tiny[1]=p[1];tiny[2]=p[2];rejected(()=>globalThis.guiNative(tiny));
+const oldSlot=p[1],oldGeneration=p[2];w.close();w.open();p[1]=oldSlot;p[2]=oldGeneration;bad(-3);
+w.writeClipboardText('');globalThis.guiTextClipboardCheck(2);
+w.writeClipboardText('界'.repeat(1048576));globalThis.guiTextClipboardCheck(3);
+w.writeClipboardText('🐈'.repeat(524288));globalThis.guiTextClipboardCheck(4);
+w.writeClipboardText('界'.repeat(1048574)+'🐈');globalThis.guiTextClipboardCheck(5);
+// A legal buffer capacity cannot relax the UTF-16 ceiling in the native API.
+const over=new Uint32Array(262161);over[0]=25;over[1]=w._session.slot;over[2]=w._session.generation;over[14]=1048577;const overRaw=new Uint8Array(over.buffer);overRaw.fill(65,64,1048641);overRaw[1048641]=0;
+const writes=globalThis.guiTextStat(64);if(globalThis.guiNative(over)!==-2||globalThis.guiTextStat(64)!==writes)throw Error('native unit limit');globalThis.guiTextClipboardCheck(5);
+// Accepted raw storage is borrowed synchronously, then reusable immediately.
+p[1]=w._session.slot;p[2]=w._session.generation;const replacement=new TextEncoder().encode('replacement Ж🐈');p[14]=replacement.length;raw.set(replacement,64);raw[64+replacement.length]=0;if(globalThis.guiNative(p)!==0)throw Error('raw packet');raw.fill(88);globalThis.guiTextClipboardCheck(1);
+w.writeClipboardText(log);w.inspectSurface();w.close();globalThis.guiTextClipboardCheck(0);w.dispose();
+console.log('whole clipboard');`;
+            const run = runGuiProbe(
+                guiTextProbe(source, stress, { clipboardExpected: expected }),
+            );
+            assert.equal(run.error, undefined);
+            assert.equal(run.status, 0, run.stderr + run.stdout);
+            assert.equal(run.stdout, "whole clipboard\n");
+        },
+    );
     test(
         `GUI native text snapshots, incremental edits and deferred viewport (GC stress ${stress})`,
         { skip: !canRunGuiProbe },
@@ -231,7 +349,7 @@ const sets=globalThis.guiTextStat(32);let failed=false;try{v.appendText('x');}ca
 v.appendText('🐈',{trimStart:2});if(v.properties.text.length!==65535)throw Error('capacity after trim');
 globalThis.guiTextFlush();
 w.writeClipboardText('first');w.writeClipboardText('https://example.invalid/Ж/🐈\\n');
-v.getSelection();w.close();globalThis.guiTextClipboardCheck();
+ v.getSelection();w.close();globalThis.guiTextClipboardCheck(0);
 if(globalThis.guiTextStat(64)!==2)throw Error('clipboard replacement');
 let closed=false;try{w.writeClipboardText('closed');}catch(e){closed=true;}if(!closed)throw Error('closed clipboard');
 w.open();w.writeClipboardText('');w.dispose();console.log('native limits',globalThis.guiTextStat(64));`;

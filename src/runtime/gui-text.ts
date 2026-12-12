@@ -4,8 +4,8 @@ import {
     GuiEvent as E,
     guiControlSlots,
     guiTextBytes,
-    windowControl,
-} from "./gui-input.js";
+} from "./gui-input-records.js";
+import { windowControl } from "./gui-input.js";
 import { guiSystemCall } from "./gui-abi.js";
 import { renderCall as call } from "./gui-render-api.js";
 
@@ -42,6 +42,8 @@ export const guiTextCalls: [string, string, string][] = [
     ["libglib-2.0.so.0", "g_source_remove", "p"],
 ];
 
+const guiClipboardUnits = 1048576;
+const guiClipboardBytes = guiClipboardUnits * 3;
 const at = (base: "r10" | "r11", disp: number) => ({ base, disp });
 
 /** All helpers are leaf with respect to the managed heap. No native allocation,
@@ -102,47 +104,53 @@ export function guiText(b: RuntimeBuilder) {
         call(a, "gtk_text_buffer_get_text", [slot(48), "rdx", "r8", 1]);
     });
     // RCX=valid GTK UTF-8, RDX=byte length or -1 for NUL termination.
-    // Count UTF-16 units, not GTK character offsets. Reject overlong byte spans
-    // and embedded NUL in explicit insert lengths without scanning past them.
-    b.fn("gui.input.textUnits", 8, (a) => {
-        a.mov("rax", 0);
-        a.mov("r9", 0);
-        const loop = a.unique("loop"),
-            next = a.unique("next"),
-            done = a.unique("done"),
-            bad = a.unique("bad");
-        a.label(loop);
-        a.cmp("r9", "rdx");
-        a.jcc("e", done);
-        a.cmp("r9", guiTextBytes);
-        a.jcc("a", bad);
-        a.mov("r10", "rcx");
-        a.add("r10", "r9");
-        a.load("r11", { base: "r10" }, 8);
-        a.test("r11", "r11");
-        const nonzero = a.unique("nonzero");
-        a.jcc("ne", nonzero);
-        a.cmp("rdx", -1);
-        a.jcc("e", done);
-        a.jmp(bad);
-        a.label(nonzero);
-        a.cmp("r11", 0x80);
-        a.jcc("b", next);
-        a.cmp("r11", 0xc0);
-        const advance = a.unique("advance");
-        a.jcc("b", advance);
-        a.cmp("r11", 0xf0);
-        a.jcc("b", next);
-        a.add("rax", 1); // supplementary scalar = two UTF-16 units
-        a.label(next);
-        a.add("rax", 1);
-        a.label(advance);
-        a.add("r9", 1);
-        a.jmp(loop);
-        a.label(bad);
-        a.mov("rax", -1);
-        a.label(done);
-    });
+    // Count UTF-16 units, not GTK character offsets. The clipboard has a separate
+    // byte bound; control callbacks keep their original textUnits entry point.
+    // Reject overlong spans and embedded NUL without scanning past explicit lengths.
+    for (const [name, maxBytes] of [
+        ["textUnits", guiTextBytes],
+        ["clipboardUnits", guiClipboardBytes],
+    ] as const) {
+        b.fn("gui.input." + name, 8, (a) => {
+            a.mov("rax", 0);
+            a.mov("r9", 0);
+            const loop = a.unique("loop"),
+                next = a.unique("next"),
+                done = a.unique("done"),
+                bad = a.unique("bad");
+            a.label(loop);
+            a.cmp("r9", "rdx");
+            a.jcc("e", done);
+            a.cmp("r9", maxBytes);
+            a.jcc("a", bad);
+            a.mov("r10", "rcx");
+            a.add("r10", "r9");
+            a.load("r11", { base: "r10" }, 8);
+            a.test("r11", "r11");
+            const nonzero = a.unique("nonzero");
+            a.jcc("ne", nonzero);
+            a.cmp("rdx", -1);
+            a.jcc("e", done);
+            a.jmp(bad);
+            a.label(nonzero);
+            a.cmp("r11", 0x80);
+            a.jcc("b", next);
+            a.cmp("r11", 0xc0);
+            const advance = a.unique("advance");
+            a.jcc("b", advance);
+            a.cmp("r11", 0xf0);
+            a.jcc("b", next);
+            a.add("rax", 1); // supplementary scalar = two UTF-16 units
+            a.label(next);
+            a.add("rax", 1);
+            a.label(advance);
+            a.add("r9", 1);
+            a.jmp(loop);
+            a.label(bad);
+            a.mov("rax", -1);
+            a.label(done);
+        });
+    }
     // RCX=valid UTF-8; RDX=position; R8=0: characters -> UTF-16,
     // R8=1: UTF-16 -> characters. Also return byte offset in RDX.
     b.fn("gui.text.position", 8, (a) => {
@@ -202,37 +210,47 @@ export function guiText(b: RuntimeBuilder) {
 
     // RCX=packet, RDX=capacity. Validate the entire explicit UTF-8 payload
     // (including its terminator) before any native mutation. Returns units/-2.
-    b.fn("gui.text.payload", 72, (a) => {
-        a.store(slot(48), "rcx");
-        const bad = a.unique("bad"),
-            done = a.unique("done");
-        a.load("rax", { base: "rcx", disp: 56 }, 32);
-        a.cmp("rax", guiTextBytes);
-        a.jcc("a", bad);
-        a.add("rax", 65);
-        a.cmp("rax", "rdx");
-        a.jcc("a", bad);
-        a.add("rax", "rcx");
-        a.load("rax", { base: "rax", disp: -1 }, 8);
-        a.test("rax", "rax");
-        a.jcc("ne", bad);
-        a.load("rdx", { base: "rcx", disp: 56 }, 32);
-        a.add("rcx", 64);
-        call(a, "g_utf8_validate", ["rcx", "rdx", 0]);
-        a.shl("rax", 32);
-        a.shr("rax", 32);
-        a.test("rax", "rax");
-        a.jcc("e", bad);
-        a.load("rcx", slot(48));
-        a.load("rdx", { base: "rcx", disp: 56 }, 32);
-        a.add("rcx", 64);
-        a.call("gui.input.textUnits");
-        a.cmp("rax", 65535);
-        a.jcc("be", done);
-        a.label(bad);
-        a.mov("rax", -2);
-        a.label(done);
-    });
+    for (const [name, maxBytes, maxUnits, counter] of [
+        ["payload", guiTextBytes, 65535, "textUnits"],
+        [
+            "clipboardPayload",
+            guiClipboardBytes,
+            guiClipboardUnits,
+            "clipboardUnits",
+        ],
+    ] as const) {
+        b.fn("gui.text." + name, 72, (a) => {
+            a.store(slot(48), "rcx");
+            const bad = a.unique("bad"),
+                done = a.unique("done");
+            a.load("rax", { base: "rcx", disp: 56 }, 32);
+            a.cmp("rax", maxBytes);
+            a.jcc("a", bad);
+            a.add("rax", 65);
+            a.cmp("rax", "rdx");
+            a.jcc("a", bad);
+            a.add("rax", "rcx");
+            a.load("rax", { base: "rax", disp: -1 }, 8);
+            a.test("rax", "rax");
+            a.jcc("ne", bad);
+            a.load("rdx", { base: "rcx", disp: 56 }, 32);
+            a.add("rcx", 64);
+            call(a, "g_utf8_validate", ["rcx", "rdx", 0]);
+            a.shl("rax", 32);
+            a.shr("rax", 32);
+            a.test("rax", "rax");
+            a.jcc("e", bad);
+            a.load("rcx", slot(48));
+            a.load("rdx", { base: "rcx", disp: 56 }, 32);
+            a.add("rcx", 64);
+            a.call("gui.input." + counter);
+            a.cmp("rax", maxUnits);
+            a.jcc("be", done);
+            a.label(bad);
+            a.mov("rax", -2);
+            a.label(done);
+        });
+    }
 
     // RCX=window, RDX=packet. Resolve a live textview by identity, never by a
     // caller-supplied pointer. Returns a native control or zero.
@@ -376,7 +394,7 @@ export function guiText(b: RuntimeBuilder) {
         a.store(slot(56), "rdx");
         a.mov("rcx", "rdx");
         a.mov("rdx", "r8");
-        a.call("gui.text.payload");
+        a.call("gui.text.clipboardPayload");
         const done = a.unique("done"),
             bad = a.unique("bad");
         a.test("rax", "rax");

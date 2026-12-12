@@ -1300,9 +1300,22 @@ transfer; successful hosted receipts for the final revision remain required.
 
 `window.writeClipboardText(text)` returns the window and requires it to be open.
 It writes to the desktop's regular clipboard (not X11 primary selection).
-Text accepts the same well-formed Unicode, NUL rejection and 65,535-unit ceiling
-as textviews. Empty text replaces the previous clipboard content with an empty
-string. Validation failure leaves the previous clipboard content in place.
+Text must be a primitive string containing well-formed Unicode without NUL.
+The clipboard-specific capacity is **1,048,576 UTF-16 code units** (`text.length`),
+including line breaks; a supplementary character counts as two units. The UTF-8
+transport allows **3,145,728 bytes excluding its terminating NUL**, enough for
+every accepted string, including all three-byte BMP characters at the limit.
+Lone high/low surrogates, embedded NUL, non-strings and over-limit text throw
+before replacing the provider. Packet preparation and native validation complete
+before the write, so rejection leaves the entire previous clipboard available.
+Empty text replaces it with a valid empty string; this differs from no text offer.
+
+One call can copy a complete filtered log from an application's data model
+without an attached textview. Clipboard capacity does not enlarge the separate
+65,535-unit textview/input limits, scene limits or normal polling storage. The
+[multiline sample](../site/samples/gui-multiline.linux.mjs) copies exactly 1,500
+synthetic lines (151,500 UTF-16 units, including Cyrillic, supplementary characters
+and line breaks) while rendering only a 40-line excerpt.
 
 The call synchronously passes UTF-8 to
 [`gdk_clipboard_set_text`](https://docs.gtk.org/gdk4/method.Clipboard.set_text.html),
@@ -1317,6 +1330,12 @@ from servicing GTK, even if a timer or other I/O keeps the process alive. Clipbo
 availability without a servicing window, and persistence after process exit,
 depend on a desktop clipboard manager and are not promised;
 Nona does not request a persistent clipboard-store operation.
+The managed and compiled-native regressions in
+[`gui-text.test.ts`](../tests/gui-text.test.ts) compare complete payloads in both
+GC modes, including replacement, empty writes, exact boundaries, rejected native
+packets, transfer-buffer reuse and writer closure. The physical
+[desktop matrix](gui.md#multiline-desktop-acceptance-692) separately checks the
+GDK provider and event-loop lifetime with an independent peer process.
 
 ### Shared control events and ownership
 

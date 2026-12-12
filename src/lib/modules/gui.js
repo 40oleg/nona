@@ -821,15 +821,21 @@ export class Window {
     }
     writeClipboardText(text) {
         this._requireOpen();
-        unicodeText(text);
+        unicodeText(text, 1048576);
         const bytes = encoder.encode(text);
-        if (bytes.length + 65 > scratch.byteLength) reserveTextScratch();
-        command(25, this._session);
-        scratch[14] = bytes.length;
-        const raw = new Uint8Array(scratch.buffer);
+        // Clipboard transfer has its own capacity, independent of polling and
+        // attached textviews. Prepare everything before replacing the provider.
+        const packet = new Uint32Array(
+            Math.max(160, Math.ceil((bytes.length + 65) / 4)),
+        );
+        packet[0] = 25;
+        packet[1] = this._session.slot;
+        packet[2] = this._session.generation;
+        packet[14] = bytes.length;
+        const raw = new Uint8Array(packet.buffer);
         raw.set(bytes, 64);
         raw[64 + bytes.length] = 0;
-        call();
+        callPacket(packet);
         return this;
     }
     setRoot(element) {

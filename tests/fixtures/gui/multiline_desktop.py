@@ -17,7 +17,7 @@ import desktop as shared
 import desktop_lifecycle as lifecycle
 import desktop_accessibility as a11y
 from desktop_receipts import observed_surface
-from multiline_receipts import CASES, payload, utf16_length, validate
+from multiline_receipts import CASES, payload, whole_log, utf16_length, validate
 
 ROOT = Path(__file__).resolve().parents[3]
 TITLE = "Nona desktop acceptance"
@@ -85,6 +85,7 @@ class Driver:
         self.observations = []
         self.peer_path = self.destination / "peer.jsonl"
         self.events_path = self.destination / "events.jsonl"
+        self.offer_request = 0
 
     def events(self): return json_lines(self.events_path)
 
@@ -233,27 +234,33 @@ class Driver:
         self.state("Clipboard peer")
 
     def wait_for_peer_offer(self, value):
-        # Weston ownership and Gtk focus can both precede GDK consuming the
-        # receiving client's new data offer. Leave the physical paste intact.
+        # Match a fresh request from the receiving GTK process. A stalled
+        # asynchronous transfer must finish or cancel before a new attempt.
+        large = len(value.encode("utf-8")) > 65535
+        timeout_ms = 15000 if large else 3000
         seen = len(json_lines(self.peer_path))
-        pending = False
+        pending, retry_at = None, 0
+        self.offer_request = getattr(self, "offer_request", 0)
 
         def received():
-            nonlocal seen, pending
+            nonlocal seen, pending, retry_at
             events = json_lines(self.peer_path)
             for event in events[seen:]:
-                if event["type"] == "offer" and event["pid"] == self.peer.pid:
-                    pending = False
-                    if event.get("local") is False and event.get("text") == value:
-                        return True
+                if (pending is not None and event["type"] == "offer"
+                        and event["pid"] == self.peer.pid and event.get("request") == pending):
+                    pending = None
+                    if event.get("local") is False and event.get("present") is True and event.get("text") == value:
+                        return event
+                    retry_at = time.monotonic() + 0.15
             seen = len(events)
-            if not pending:
-                self.peer.stdin.write('{"readOffer":true}\n')
+            if pending is None and time.monotonic() >= retry_at:
+                self.offer_request += 1
+                pending = self.offer_request
+                self.peer.stdin.write(json.dumps(dict(readOffer=True, request=pending, timeout_ms=timeout_ms)) + '\n')
                 self.peer.stdin.flush()
-                pending = True
             return False
 
-        self.observe(received, "matching remote offer in GTK clipboard peer")
+        return self.observe(received, "matching remote offer in GTK clipboard peer", seconds=40 if large else 8)
 
     def copy_to_peer(self, value):
         before = self.wayland_clipboard_owner() if self.args.backend == "wayland" else None
@@ -323,7 +330,8 @@ class Driver:
 
     def exercise(self):
         self.observe(lambda: any(e["type"] == "ready" for e in self.events()), "production sample ready", 60)
-        lifecycle.require_ready_contract(self.events(), self.app.pid, lifecycle.contract(self.args))
+        contract = lifecycle.contract(self.args)
+        lifecycle.require_ready_contract(self.events(), self.app.pid, contract)
         surface = self.observe(lambda: next((e for e in self.events() if e["type"] == "surface" and observed_surface(e, self.args.backend)), None), "mapped presented production surface")
         assert surface["scaleFactor"] == self.args.scale
         assert surface["backend"] == ("GdkX11Display" if self.args.backend == "x11" else "GdkWaylandDisplay")
@@ -442,6 +450,7 @@ class Driver:
             self.expected["Clipboard peer"] = URL
             receipt["external"] = self.state("Clipboard peer")
             self.pointer("Question")
+        self.clipboard_cases(long_write_seconds=30 if contract["mode"] == "forced-canonical" else 8)
         self.capture("final")
         self.pointer("Finish", "push button")
         self.app.wait(timeout=8)
@@ -453,6 +462,65 @@ class Driver:
                     capabilities=self.capabilities,
                     external=self.cases["clipboard"]["external"], clipboard=URL,
                     submissions=[e for e in self.events() if e["type"] == "submit"])
+
+    def clipboard_cases(self, long_write_seconds):
+        # Keep the original #692 cases above, including native control capacity.
+        self.key("ctrl", "a"); self.key("BackSpace")
+        self.expected["Question"] = ""
+        self.state("Question", caret=0, selections=[])
+        for name, button, action, value in [
+            ("whole-log", "Copy whole log", "whole-log", whole_log()),
+            ("clipboard-replacement", "Copy URL", None, URL),
+            ("clipboard-empty", "Copy empty", "empty", ""),
+            ("clipboard-boundary", "Copy boundary", "boundary", "界" * 1048576),
+            ("clipboard-rejection", "Reject clipboard", "rejection", "界" * 1048576),
+            ("clipboard-closed-writer", "Close writer", "closed-writer", whole_log()),
+        ]:
+            with self.case(name) as receipt:
+                seq = self.events()[-1]["seq"]
+                self.pointer(button, "push button")
+                if action:
+                    started = self.event("clipboard-start", seq, action=action)
+                    seconds = 8 if action == "empty" else long_write_seconds
+                    receipt["start"] = started
+                    receipt["write"] = self.event("clipboard-case", started["seq"], seconds=seconds, action=action)
+                else:
+                    receipt["write"] = self.event("clipboard", seq, text=URL)
+                if name == "whole-log":
+                    self.expected["Output"] = "".join(whole_log().splitlines(keepends=True)[:40])
+                    receipt["excerpt"] = self.state("Output", require_focus=False)
+                receipt.update(self.paste_programmatic(name, value))
+                self.pointer("Question")
+
+    def paste_programmatic(self, name, value):
+        self.focus_peer()
+        offer = self.wait_for_peer_offer(value)
+        witness = "clipboard witness " + name
+        before = len(json_lines(self.peer_path))
+        self.peer.stdin.write(json.dumps(dict(sink=witness)) + "\n")
+        self.peer.stdin.flush()
+        self.observe(lambda: any(e.get("type") == "sink" and e.get("pid") == self.peer.pid and e.get("text") == witness
+            for e in json_lines(self.peer_path)[before:]), "fresh peer paste witness")
+        self.expected["Clipboard peer"] = witness
+        sink = self.state("Clipboard peer")
+        self.key("ctrl", "a", peer=True)
+        clear_input, prepared = None, None
+        if value == "":
+            # GTK 4.14 empty paste leaves a selection unchanged. Clear it
+            # physically, then require both a real empty offer and native Ctrl+V.
+            clear_input = len(self.inputs)
+            self.key("BackSpace", peer=True)
+            self.expected["Clipboard peer"] = ""
+            prepared = self.state("Clipboard peer", caret=0, selections=[])
+        before_paste = len(json_lines(self.peer_path))
+        paste_input = len(self.inputs)
+        self.key("ctrl", "v", peer=True)
+        paste_key = self.observe(lambda: next((e for e in json_lines(self.peer_path)[before_paste:]
+            if e.get("type") == "key" and e.get("pid") == self.peer.pid and e.get("keyval") == 118
+            and e.get("modifiers", 0) & 4), None), "native peer paste key")
+        self.expected["Clipboard peer"] = value
+        return dict(offer=offer, sink=sink, clear_input=clear_input, prepared=prepared,
+                    paste_input=paste_input, paste_key=paste_key, external=self.state("Clipboard peer"))
 
     def show_output(self, name, value):
         after = self.events()[-1]["seq"]

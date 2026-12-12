@@ -97,6 +97,9 @@ values. Enter inserts a newline; the window's Ctrl+Enter shortcut submits once
 while the textview owns focus, with GTK composition suppression. Batch append
 and head trimming retain unaffected caret/selection/visible text; Follow end is
 explicit. Copy URL writes a synthetic Unicode URL through GDK for another app.
+Copy whole log copies all 1,500 filtered model lines (151,500 UTF-16 units) in
+one call while showing only 40 lines. Clipboard capacity is independently
+1,048,576 UTF-16 units / 3,145,728 UTF-8 bytes, excluding the terminator.
 
 ```sh
 node dist/cli.js build site/samples/gui-multiline.linux.mjs --target linux-x64 -o work/gui-multiline
@@ -106,7 +109,10 @@ node dist/cli.js build site/samples/gui-multiline.linux.mjs --target linux-x64 -
 This sample needs no external assets or Python child. Ctrl+B appends a batch,
 Ctrl+T trims ten old lines and appends, Ctrl+F follows the end and Ctrl+I reads
 the current output selection. Capacity demonstrates the 65,535 UTF-16-unit
-ceiling; it replaces both buffers. Copy URL requires a running window/event loop
+ceiling; it replaces both buffers. Copy empty, Copy boundary and Reject clipboard
+exercise empty content, the independent clipboard limit and atomic preservation.
+Close writer disposes a temporary writer while the main window services GTK.
+External paste requires a running window/event loop
 while the other application pastes. See the [API contract](/reference/gui-elements#multiline-textview)
 and [eight-row hosted acceptance protocol](/reference/gui#multiline-desktop-acceptance-692).
 Hosted acceptance for this revision remains pending.

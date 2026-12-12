@@ -33,6 +33,18 @@ function logLines(start, count) {
         text += "log " + String(i).padStart(3, "0") + ": ready Ж🐈\n";
     return text;
 }
+// The complete filtered data model is independent of the bounded native view.
+const logModel = [];
+for (let i = 0; i < 1500; i++)
+    logModel.push(
+        "log " +
+            String(i).padStart(4, "0") +
+            ": Привет 🐈 " +
+            "Ж".repeat(80) +
+            "\n",
+    );
+const filteredLog = logModel.filter((line) => line.includes("Привет"));
+const wholeLog = filteredLog.join("");
 const records = {
     Logs: logLines(0, 120),
     SQL: "id\tname\tvalue\n1\tПривет 🐈\tNULL\n2\t東京\t3.14159\n",
@@ -43,14 +55,14 @@ const question = new Element("textview", {
     text: "",
     accessibleName: "Question",
     width: "fill",
-    height: 140,
+    height: 120,
     wrap: true,
 });
 const output = new Element("textview", {
     text: records.Logs,
     accessibleName: "Output",
     width: "fill",
-    height: 200,
+    height: 180,
     editable: false,
     wrap: true,
 });
@@ -141,6 +153,43 @@ function submit() {
     status.update({ text: "Submitted " + submissions + " times" });
 }
 const url = "https://example.invalid/Ж/🐈?q=東京%20тест";
+function clipboardCase(action) {
+    trace("clipboard-start", { action });
+    let rejected = 0;
+    if (action === "whole-log") {
+        output.update({ text: filteredLog.slice(0, 40).join("") });
+        window.writeClipboardText(wholeLog);
+    } else if (action === "empty") window.writeClipboardText("");
+    else if (action === "boundary")
+        window.writeClipboardText("界".repeat(1048576));
+    else if (action === "rejection") {
+        for (const value of [
+            "界".repeat(1048577),
+            "\ud800",
+            "\udc00",
+            "a\0b",
+            42,
+        ]) {
+            try {
+                window.writeClipboardText(value);
+            } catch {
+                rejected++;
+            }
+        }
+    } else if (action === "closed-writer") {
+        // Another open window keeps this process's GTK service loop alive.
+        const writer = new Window({ title: "Clipboard writer" }).open();
+        writer.writeClipboardText(wholeLog);
+        writer.dispose();
+    }
+    trace("clipboard-case", {
+        action,
+        rejected,
+        lines: filteredLog.length,
+        units: wholeLog.length,
+        renderedUnits: output.properties.text.length,
+    });
+}
 const finish = button("Finish", () => {
     clearInterval(timer);
     clearTimeout(watchdog);
@@ -171,6 +220,13 @@ window.setRoot(
             button("Trim head", trim),
             button("Follow end", follow),
             button("Capacity", capacity),
+        ]),
+        new Element("row", { gap: 6 }, [
+            button("Copy whole log", () => clipboardCase("whole-log")),
+            button("Copy empty", () => clipboardCase("empty")),
+            button("Copy boundary", () => clipboardCase("boundary")),
+            button("Reject clipboard", () => clipboardCase("rejection")),
+            button("Close writer", () => clipboardCase("closed-writer")),
         ]),
         entry,
         finish,
