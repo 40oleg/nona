@@ -25,6 +25,20 @@ the contributing run IDs. Review changes to `tests/timings.json` in a PR.
 The isolated HTTP Agent tail occupies the entire VM while ordinary files
 share three execution slots.
 
+## Test262 and native distribution
+
+Test262 filters run before partitioning. Three Windows VMs interleave the
+sorted TypedArray inventory. Reassembly checks identical settings, a digest
+of the complete selection, per-shard counts, unique paths and original order
+before writing the canonical group report. A failing case stays a failure.
+Reflect, ArrayBuffer, SharedArrayBuffer and JSON share setup, run in separate
+processes even after an earlier failure, and retain individual reports.
+
+The macOS and Windows ARM64 loaders retain platform probes and the isolated
+Windows oracle. Each platform runs its portable builtins inventory in two
+independent jobs, weighted by the full-stress profile. Other targets keep
+their existing loader suites.
+
 ## Pull request admission
 
 [PR validation](../.github/workflows/pr.yml) cancels superseded pushes to

@@ -7,7 +7,10 @@ import {
     loadTimings,
     windowsWeights,
 } from "../scripts/run-shard.mjs";
-import { testNames } from "../scripts/run-suite.mjs";
+import { sameRevision, select } from "../scripts/ci-pr.mjs";
+import { builtinShards } from "../scripts/native-builtins.mjs";
+import { loadSuites, suiteTests, testNames } from "../scripts/run-suite.mjs";
+import { partition, combine } from "../scripts/ci-test262.mjs";
 
 test("profile medians ignore missing files and isolated Agent reserves three slots", () => {
     assert.equal(median([1, 5, 7, 2]), 3.5);
@@ -59,7 +62,6 @@ test("timings distinguish a cancelled queue entry, job wait and first failure", 
         [200, 90, 10, 102, 3],
     );
 });
-import { sameRevision, select } from "../scripts/ci-pr.mjs";
 test("domain selectors preserve eligibility and fail open on incomplete inventories", () => {
     const source = select(["src/runtime/gui.ts"], false);
     assert.ok(Object.values(source).every(Boolean));
@@ -107,4 +109,51 @@ test("stale bases, heads, closed PRs and changed CI labels cannot reuse admissio
         { labels: [...pr.labels, { name: "gc-stress" }] },
     ])
         assert.equal(sameRevision(pr, { ...pr, ...patch }), false);
+});
+test("ARM shards are nonempty and contain the entire portable suite exactly once", () => {
+    const shards = builtinShards();
+    assert.equal(shards.length, 2);
+    assert.ok(shards.every((batch) => batch.length));
+    assert.deepEqual(
+        shards.flat().sort(),
+        suiteTests(loadSuites(), "builtins", testNames()).sort(),
+    );
+});
+test("TypedArray reassembly preserves order, outcomes, metadata and exact post-filter membership", () => {
+    const group = "built-ins/TypedArray";
+    const paths = Array.from({ length: 17 }, (_, i) => group + "/" + i + ".js");
+    const reports = [1, 2, 3].map((n) => {
+        const p = partition(paths, n);
+        const outcome = ["pass", "fail", "skip"][n - 1];
+        return {
+            group,
+            revision: "pin",
+            runtimeTimeout: 600000,
+            shard: p.shard,
+            results: p.paths.map((path) => ({ path, outcome })),
+            counts: { pass: 0, fail: 0, skip: 0, [outcome]: p.paths.length },
+        };
+    });
+    const merged = combine([...reports].reverse());
+    assert.deepEqual(
+        merged.results.map((r) => r.path),
+        paths,
+    );
+    assert.deepEqual(merged.counts, { pass: 6, fail: 6, skip: 5 });
+    assert.equal(merged.runtimeTimeout, 600000);
+    assert.throws(() => partition(paths, 4));
+    assert.throws(() => combine(reports.slice(0, 2)));
+    assert.throws(() => combine([reports[0], reports[0], reports[2]]));
+    for (const corrupt of [
+        (r) => (r.revision = "other"),
+        (r) => (r.runtimeTimeout = 1),
+        (r) => r.results.pop(),
+        (r) => (r.results[0].path = paths[0]),
+        (r) => (r.results[0].path = group + "/extra.js"),
+        (r) => (r.counts.fail = 0),
+    ]) {
+        const bad = structuredClone(reports);
+        corrupt(bad[1]);
+        assert.throws(() => combine(bad));
+    }
 });
