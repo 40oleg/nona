@@ -10,6 +10,7 @@ import { supportedNativeTargets, type Target } from "../src/target.js";
 import { isFfiLibraryImport, parseFfiSignature } from "../src/ffi.js";
 import { RuntimeBuilder, slot, failIf } from "../src/runtime/abi.js";
 import { guiSystemCall } from "../src/runtime/gui-abi.js";
+import { guiHelpers } from "../src/runtime/gui-bridge.js";
 import { prependFunctionBuiltin } from "../src/runtime/function-builtin.js";
 import { replaceImport } from "./helpers/native.js";
 import {
@@ -29,6 +30,16 @@ const wrapper = guiManagedSource;
 const source = `import {Window} from 'nona:gui';
 const w = new Window({title:'Nona bridge',width:320,height:240});
 w.open(); w.resize(400,300); w.show(); w.dispose();`;
+
+test("GUI integrated runtime emits each native symbol once", () => {
+    const bundle = withNativeTarget("linux-x64", () => guiHelpers().bundle);
+    for (const names of [
+        bundle.imports.map((entry) => entry.symbol),
+        bundle.fragments.map((entry) => entry.name),
+        bundle.functions.map((entry) => entry.begin),
+    ])
+        assert.equal(new Set(names).size, names.length);
+});
 
 test("GUI surface inspection requires an open session and copies native observations", () => {
     const m = managed();
@@ -129,6 +140,7 @@ function managed(batch = false) {
                 buffer[7] = width;
                 buffer[8] = height;
                 buffer[9] = scale;
+                buffer[12] = width;
                 if (code === 1 && live.get(slot!) === generation)
                     live.delete(slot!);
                 return 1;
@@ -168,6 +180,159 @@ test("GUI opening a shorter Unicode title clears the previous native title bytes
     const title = new Uint8Array(new Uint32Array(opens[1]!).buffer, 64, 512);
     assert.deepEqual(Array.from(title.slice(0, 3)), [0xe7, 0x8c, 0xab]);
     assert.ok(title.subarray(3).every((value) => value === 0));
+});
+
+test("GUI metadata clears the native tail after a long chooser path", async () => {
+    const m = managed();
+    const w = new m.Window().open();
+    const longIcon = "é".repeat(255) + "z";
+    const initialFolder = "/" + "x".repeat(1200);
+
+    async function writeFolderPath() {
+        m.fail(-3);
+        await assert.rejects(w.chooseFolder({ initialFolder }), /\(-3\)/);
+    }
+
+    function assertTail(op: number, value: string) {
+        const packets = m.calls.filter((packet) => packet[0] === op);
+        const tail = new Uint8Array(
+            new Uint32Array(packets.at(-1)!).buffer,
+            640,
+            512,
+        );
+        assert.equal(tail[511], 0);
+        assert.equal(new TextDecoder().decode(tail).split("\0")[0], value);
+    }
+
+    for (const iconName of [null, "document-open", longIcon]) {
+        await writeFolderPath();
+        w.close();
+        w.setIconName(iconName).open();
+        assertTail(1, iconName ?? "");
+    }
+
+    for (const detail of ["", "Short detail", longIcon]) {
+        await writeFolderPath();
+        m.fail(-4);
+        await assert.rejects(w.confirm({ detail }), /\(-4\)/);
+        assertTail(19, detail);
+    }
+    w.dispose();
+});
+
+test("GUI metadata validates, commits successful updates and survives failed creation and reopen", () => {
+    const m = managed();
+    for (const options of [
+        { minWidth: 0 },
+        { minHeight: 16385 },
+        { minWidth: 1.5 },
+        { iconName: "" },
+        { iconName: 42 },
+        { iconName: "a\0b" },
+        { iconName: "/tmp/icon.png" },
+        { iconName: "é".repeat(256) },
+    ])
+        assert.throws(() => new m.Window(options));
+    const w = new m.Window({
+        title: "Initial",
+        iconName: "applications-system",
+        minWidth: 300,
+        minHeight: 200,
+    });
+    assert.equal(w.setTitle("猫"), w);
+    assert.equal(w.setMinimumSize(320, 240), w);
+    assert.equal(w.setIconName(null), w);
+    assert.equal(m.calls.length, 0);
+    m.fail(-4);
+    assert.throws(() => w.open(), /-4/);
+    assert.equal(w.isOpen, false);
+    assert.equal(w.title, "猫");
+    w.open();
+    const before = m.calls.length;
+    assert.throws(() => w.setTitle("a\0b"), /title/);
+    assert.throws(() => w.setIconName("a/b"), /icon/);
+    assert.throws(() => w.setMinimumSize(123, NaN), /size/);
+    assert.equal(m.calls.length, before);
+    for (const update of [
+        () => w.setTitle("Failed"),
+        () => w.setIconName("failed"),
+        () => w.setMinimumSize(500, 400),
+    ]) {
+        m.fail(-3);
+        assert.throws(update, /-3/);
+    }
+    assert.equal(w.title, "猫");
+    assert.equal(w.iconName, null);
+    assert.equal(w.minWidth, 320);
+    assert.equal(w.minHeight, 240);
+    w.setTitle("Changed").setIconName("document-open").setMinimumSize(360, 260);
+    w.resize(900, 700);
+    m.events.push([0, 1, 2, 800, 600]);
+    m.poller.poll(0);
+    m.poller.run();
+    w.close();
+    w.open();
+    const packet = m.calls.filter((p: number[]) => p[0] === 1).at(-1)!;
+    assert.deepEqual(packet.slice(3, 5), [900, 700]);
+    assert.deepEqual(packet.slice(10, 12), [360, 260]);
+    const bytes = new Uint8Array(new Uint32Array(packet).buffer);
+    const string = (offset: number) =>
+        new TextDecoder()
+            .decode(bytes.subarray(offset, offset + 512))
+            .split("\0")[0];
+    assert.equal(string(64), "Changed");
+    assert.equal(string(640), "document-open");
+    w.setTitle("").setIconName(null);
+    for (const p of m.calls
+        .filter((p: number[]) => p[0] === 16 || p[0] === 18)
+        .slice(-2))
+        assert.ok(
+            new Uint8Array(new Uint32Array(p).buffer, 64, 512).every(
+                (v) => v === 0,
+            ),
+        );
+    w.dispose();
+    for (const update of [
+        () => w.setTitle("x"),
+        () => w.setIconName(null),
+        () => w.setMinimumSize(1, 1),
+    ])
+        assert.throws(update, /disposed/);
+});
+
+test("GUI top-level activation is deferred, session checked and independent of element focus", () => {
+    const m = managed(true),
+        seen: boolean[] = [];
+    const w = new m.Window({
+        onEvent(e: any) {
+            if (e.type === "activation") {
+                assert.equal(w.isActive, e.active);
+                seen.push(e.active);
+            }
+        },
+    }).open();
+    assert.equal(w.isActive, false);
+    m.events.push([0, 1, 26, 1]);
+    const n = m.poller.poll(0);
+    assert.equal(w.isActive, false);
+    for (let i = 0; i < n; i++) m.poller.run(i);
+    assert.equal(w.isActive, true);
+    m.events.push([0, 1, 7], [0, 1, 8]);
+    const focus = m.poller.poll(0);
+    for (let i = 0; i < focus; i++) m.poller.run(i);
+    assert.deepEqual(seen, [true]);
+    m.events.push([0, 1, 26, 0]);
+    m.poller.poll(0);
+    w.close();
+    w.open();
+    m.poller.run(0);
+    assert.equal(w.isActive, false);
+    assert.deepEqual(seen, [true]);
+    m.events.push([0, 1, 26, 1], [0, 2, 26, 1], [0, 2, 26, 0]);
+    const fresh = m.poller.poll(0);
+    for (let i = 0; i < fresh; i++) m.poller.run(i);
+    assert.deepEqual(seen, [true, true, false]);
+    w.dispose();
 });
 
 test("GUI validates options before creating native resources and retries failed creation", () => {
@@ -708,13 +873,60 @@ function expectProbe(
 }
 
 const raw = `const raw = globalThis.guiNative;
-const cmd = new Uint32Array(160);
+const cmd = new Uint32Array(288);
 function send(op) { cmd[0]=op; return raw(cmd); }
-function open() { cmd[3]=320; cmd[4]=240; return send(1); }
+function open() { cmd[3]=320; cmd[4]=240; cmd[10]=1; cmd[11]=1; return send(1); }
 function stats(...indices) { console.log(...indices.map(i => globalThis.guiStat(i))); }
 `;
 
 for (const gcStress of [false, true]) {
+    test(
+        `GUI native metadata borrowing, minimums and stale updates (GC stress ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            expectProbe(
+                `${raw}
+const short=new Uint32Array(160);short[0]=1;short[3]=320;short[4]=240;short[10]=1;short[11]=1;
+console.log('short',raw(short));
+cmd[3]=320;cmd[4]=240;cmd[10]=0;cmd[11]=1;console.log('bad-create-minimum',send(1));
+cmd[10]=1;new Uint8Array(cmd.buffer)[1151]=1;console.log('bad-create-icon',send(1));
+new Uint8Array(cmd.buffer)[1151]=0;stats(6,0);
+console.log('open',open());
+const bytes=new Uint8Array(cmd.buffer);
+bytes[64]=65;console.log('title',send(16));
+bytes[64]=66;console.log('icon',send(18));
+cmd[3]=360;cmd[4]=260;console.log('minimum',send(17));stats(24,25,26,27);
+bytes[575]=1;console.log('bad-title',send(16),'bad-icon',send(18));bytes[575]=0;
+cmd[3]=0;console.log('bad-minimum',send(17));
+cmd[2]++;console.log('stale',send(16),send(17),send(18));cmd[2]--;
+bytes[64]=0;console.log('clear',send(18));stats(25);
+send(2);console.log('closed',send(16),send(17),send(18));
+console.log('retry',open(),cmd[2]);send(2);
+`,
+                "short -3\nbad-create-minimum -3\nbad-create-icon -3\n0 0\nopen 0\ntitle 0\nicon 0\nminimum 0\n65 66 360 260\nbad-title -3 bad-icon -3\nbad-minimum -3\nstale -3 -3 -3\nclear 0\n0\nclosed -3 -3 -3\nretry 0 2\n",
+                gcStress,
+            );
+        },
+    );
+    test(
+        `GUI native activity sampling is deferred and reset across reopen (GC stress ${gcStress})`,
+        { skip: !canRunGuiProbe },
+        () => {
+            expectProbe(
+                `${raw}
+open();
+for(let i=0;i<3;i++)console.log('event',send(i===0?3:14),cmd[6],cmd[12]);
+console.log('inactive',send(3),cmd[6],cmd[12]);
+send(2);open();console.log('reopen',cmd[2]);
+for(let i=0;i<3;i++)console.log('event',send(i===0?3:14),cmd[6],cmd[12]);
+send(2);console.log('empty',send(3));
+`,
+                "event 1 2 0\nevent 1 3 0\nevent 1 26 1\ninactive 1 26 0\nreopen 2\nevent 1 2 0\nevent 1 3 0\nevent 1 26 1\nempty 0\n",
+                gcStress,
+                { activeFromIterations: true },
+            );
+        },
+    );
     test(
         `GUI native buffer validation, offset borrowing and command validation (GC stress ${gcStress})`,
         { skip: !canRunGuiProbe },
@@ -734,11 +946,12 @@ console.log('rejected',rejected);
 console.log('empty',send(3));
 cmd[3]=0; cmd[4]=240; console.log('size',send(1));
 cmd[3]=320; cmd[4]=16385; console.log('size',send(1));
+cmd[10]=1;cmd[11]=1;
 cmd[4]=240; new Uint8Array(cmd.buffer)[575]=1; console.log('title',send(1));
 stats(6,0);
 new Uint8Array(cmd.buffer)[575]=0;
-const backing=new Uint32Array(180), view=backing.subarray(10,170);
-view[0]=1;view[3]=320;view[4]=240;
+const backing=new Uint32Array(308), view=backing.subarray(10,298);
+view[0]=1;view[3]=320;view[4]=240;view[10]=1;view[11]=1;
 console.log('offset',raw(view),view[1],view[2],backing[0]);
 view[0]=2; console.log('destroy',raw(view));
 cmd[1]=32; console.log('slot',send(2));

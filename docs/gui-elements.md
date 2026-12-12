@@ -1393,6 +1393,16 @@ an entry retains GTK's native Enter behavior and emits `activate`. `focus()`
 requires an attached control in an open window. Detached/disposed generations
 cannot receive pending events. Native widget identity survives layout updates,
 so those updates do not cancel composition or reset the caret.
+During [modal confirmation](gui.md#asynchronous-modal-confirmation) or
+[file selection](gui.md#asynchronous-filtered-file-selection), owner
+`focus()` requests throw, native keyboard/pointer capture consumes background
+input, and managed delivery suppresses owner control/shortcut events, including
+events already copied into a poll batch. Completion restores the actual native
+invoker by ID/attachment epoch only while attached, enabled, mapped and live;
+otherwise it clears owner focus. Detaching and reattaching the same element
+invalidates its old attachment epoch. GTK keeps Tab traversal inside the alert;
+timers, Promises and I/O continue. Only the explicit result `"accept"` authorizes
+a destructive action; the string `"cancel"` is also truthy.
 
 `window.addShortcut(keyval, modifiers, listener)` installs up to 32 synchronous
 native capture rules and returns a remover. Keyvals are GDK integers; modifiers

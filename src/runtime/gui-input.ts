@@ -9,6 +9,7 @@ import {
 } from "./gui-selection.js";
 import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler } from "../backend/machine/context.js";
+import { guiDialogs, guiDialogCalls, dialogGuard } from "./gui-dialogs.js";
 import { guiSystemCall } from "./gui-abi.js";
 import { renderCall as call } from "./gui-render-api.js";
 import { guiPointer, guiPointerCalls } from "./gui-pointer.js";
@@ -19,21 +20,29 @@ import {
 import { buttonContent } from "./gui-composite.js";
 import { guiScrolling } from "./gui-scroll.js";
 import { guiSecret, guiSecretCalls } from "./gui-secret.js";
-import { folderChooser, guiFolderCalls } from "./gui-folder.js";
 import { inspectControl } from "./gui-input-inspect.js";
-import { GuiControl, GuiEvent, windowControl } from "./gui-input-records.js";
+import {
+    GuiControl,
+    GuiEvent,
+    guiControlSlots,
+    windowControl,
+} from "./gui-input-records.js";
 
-export { GuiChooser } from "./gui-folder.js";
-export { GuiControl, GuiEvent, windowControl } from "./gui-input-records.js";
+export {
+    GuiChooser,
+    GuiControl,
+    GuiEvent,
+    guiControlSlots,
+    guiTextBytes,
+    windowControl,
+} from "./gui-input-records.js";
 
 const C = GuiControl,
     E = GuiEvent;
-// A transaction may replace every live control before retiring the old tree.
-// Keep all 256 slots for 128 live + 128 staged widgets; window shortcuts have
-// their own record and cannot consume a staging slot.
-export const guiControlSlots = 256;
-// 65535 UTF-16 units require at most three bytes per unit (all BMP triples).
-export const guiTextBytes = 65535 * 3;
+// Only synthetic window records use these bytes. Keep modal capture separate
+// from scroll drag (C.click, signal IDs 176/184/192) and shortcutHeld at 216.
+const windowModalController = 256,
+    windowModalSignal = 264;
 const mem = (name: string, addend = 0) => ({
     rip: "gui.input." + name,
     addend,
@@ -44,6 +53,7 @@ const narrow = (a: Assembler) => {
     a.shr("rax", 32);
 };
 export const guiInputCalls: [string, string, string][] = [
+    ...guiDialogCalls,
     ...guiPointerCalls,
     ...guiAccessibilityCalls,
     ...guiSecretCalls,
@@ -82,7 +92,6 @@ export const guiInputCalls: [string, string, string][] = [
         ["gtk_text_buffer_get_bounds", "ppp"],
         ["gtk_text_buffer_get_text", "pppp"],
         ["gtk_text_buffer_set_text", "ppp"],
-        ["gtk_window_get_focus", "p"],
         ["gtk_check_button_new", ""],
         ["gtk_check_button_set_label", "pp"],
         ["gtk_check_button_set_active", "pp"],
@@ -132,7 +141,6 @@ export const guiInputCalls: [string, string, string][] = [
     ["libgobject-2.0.so.0", "g_object_ref_sink", "p"],
     ["libgobject-2.0.so.0", "g_signal_stop_emission_by_name", "pp"],
     ["libglib-2.0.so.0", "g_strdup", "p"],
-    ...guiFolderCalls,
 ];
 
 /** Dedicated SysV callback adapters only use volatile registers. All calls to
@@ -163,6 +171,7 @@ export function guiInput(b: RuntimeBuilder): void {
         "key-released",
         "pressed",
         "released",
+        "event",
         "scroll",
         "drag-begin",
         "drag-update",
@@ -180,7 +189,7 @@ export function guiInput(b: RuntimeBuilder): void {
     guiScrolling(b, C, E, windowControl, connect);
     inputControls(b);
     inspectControl(b, C, guiControlSlots);
-    folderChooser(b);
+    guiDialogs(b);
 }
 
 function inputQueue(b: RuntimeBuilder) {
@@ -198,6 +207,7 @@ function inputQueue(b: RuntimeBuilder) {
         a.test("rax", "rax");
         a.jcc("ne", no);
         a.load("r11", f(C.owner));
+        dialogGuard(a, no);
         a.load("rax", { base: "r11" });
         a.test("rax", "rax");
         a.jcc("e", no);
@@ -409,49 +419,22 @@ function inputQueue(b: RuntimeBuilder) {
         for (const off of [0, 8, 16]) a.store(mem("indices", off), "rax");
         a.label(done);
     });
-    // Copies a complete bounded UTF-8 payload plus NUL. An undersized caller
-    // gets -2 and no partial text, so take() can retain the FIFO record.
-    b.fn("gui.input.copyText", 8, (a) => {
-        const scan = a.unique("scan"),
-            copy = a.unique("copy"),
-            loop = a.unique("loop"),
-            done = a.unique("done"),
-            short = a.unique("short");
-        a.mov("rax", 0);
-        a.label(scan);
-        a.cmp("rax", guiTextBytes + 1);
-        a.jcc("ae", short);
-        a.mov("r10", "rdx");
-        a.add("r10", "rax");
-        a.load("r11", { base: "r10" }, 8);
-        a.test("r11", "r11");
-        a.jcc("e", copy);
-        a.add("rax", 1);
-        a.jmp(scan);
-        a.label(copy);
-        a.mov("r10", "rax");
-        a.add("r10", 65);
-        a.cmp("r10", "r8");
-        a.jcc("a", short);
-        a.store({ base: "rcx", disp: 56 }, "rax", 32);
-        a.add("rcx", 64);
-        a.add("rax", 1);
-        a.label(loop);
-        a.load("r11", { base: "rdx" }, 8);
-        a.store({ base: "rcx" }, "r11", 8);
-        a.add("rcx", 1);
-        a.add("rdx", 1);
-        a.sub("rax", 1);
-        a.jcc("ne", loop);
-        a.mov("rax", 1);
-        a.jmp(done);
-        a.label(short);
-        a.mov("rax", -2);
-        a.label(done);
-    });
 }
 
 function inputCallbacks(b: RuntimeBuilder) {
+    // Legacy capture runs before GTK target/default handlers, for pointer and
+    // keyboard input alike. The alert has its own top-level, outside this owner.
+    b.fn("gui.input.modalCaptureCallback", 8, (a) => {
+        const blocked = a.unique("blocked"),
+            done = a.unique("done");
+        a.mov("r11", "rdx");
+        dialogGuard(a, blocked);
+        a.mov("rax", 0);
+        a.jmp(done);
+        a.label(blocked);
+        a.mov("rax", 1);
+        a.label(done);
+    });
     for (const [name, code] of [
         ["activate", 4],
         ["changed", 5],
@@ -520,6 +503,9 @@ function inputCallbacks(b: RuntimeBuilder) {
             a.store(slot(48), "r8");
             a.store(slot(56), "rsi");
             a.store(slot(64), "rcx");
+            const blocked = a.unique("blocked");
+            a.load("r11", { base: "r8", disp: C.owner });
+            dialogGuard(a, blocked);
             a.mov("rcx", "r8");
             a.mov("rdx", code);
             a.call("gui.input.reserve");
@@ -558,7 +544,13 @@ function inputCallbacks(b: RuntimeBuilder) {
                 a.label(done);
                 a.mov("rax", 0);
                 a.label(end);
+                const returned = a.unique("returned");
+                a.jmp(returned);
+                a.label(blocked);
+                a.mov("rax", 1);
+                a.label(returned);
             } else {
+                a.label(blocked);
                 a.label(done);
                 a.mov("rax", 0);
             }
@@ -604,6 +596,9 @@ function inputCallbacks(b: RuntimeBuilder) {
         a.store(slot(56), "rsi");
         a.store(slot(64), "rcx");
         a.store(slot(88), "rdi");
+        const blocked = a.unique("blocked");
+        a.mov("r11", "r8");
+        dialogGuard(a, blocked);
         a.mov("rcx", "r8");
         a.call("gui.input.composing");
         const propagate = a.unique("propagate"),
@@ -708,6 +703,7 @@ function inputCallbacks(b: RuntimeBuilder) {
         a.load("r11", { base: "r10" }, 32);
         a.store({ base: "rax", disp: E.value }, "r11");
         a.label(dropped);
+        a.label(blocked);
         a.mov("rax", 1);
         a.jmp(done);
         a.label(propagate);
@@ -788,6 +784,19 @@ function inputControls(b: RuntimeBuilder) {
         a.load("r10", slot(48));
         a.load("rcx", f(0));
         call(a, "gtk_widget_add_controller", ["rcx", slot(64)]);
+        call(a, "gtk_event_controller_legacy_new", []);
+        a.store(slot(64), "rax");
+        a.load("r10", slot(48));
+        windowControl(a);
+        a.store(f(windowModalController), "rax");
+        connect(a, 64, "event", "modalCapture", 48);
+        a.load("r10", slot(48));
+        windowControl(a);
+        a.store(f(windowModalSignal), "rax");
+        call(a, "gtk_event_controller_set_propagation_phase", [slot(64), 1]);
+        a.load("rcx", slot(48));
+        a.load("rcx", { base: "rcx" });
+        call(a, "gtk_widget_add_controller", ["rcx", slot(64)]);
         a.load("rcx", slot(48));
         a.call("gui.scroll.initialize");
         a.load("rcx", slot(48));
@@ -795,6 +804,8 @@ function inputControls(b: RuntimeBuilder) {
     });
     b.fn("gui.input.remove", 88, (a) => {
         a.store(slot(48), "rcx");
+        a.call("gui.dialog.beforeDetach");
+        a.load("rcx", slot(48));
         const noViewport = a.unique("noViewport");
         a.load("rax", { base: "rcx", disp: C.kind });
         a.cmp("rax", 13);
@@ -920,6 +931,17 @@ function inputControls(b: RuntimeBuilder) {
         a.label(noShortcut);
         a.load("r10", slot(48));
         windowControl(a);
+        a.load("rcx", f(windowModalController));
+        a.load("rdx", f(windowModalSignal));
+        a.mov("rax", 0);
+        a.store(f(windowModalSignal), "rax");
+        const noCapture = a.unique("noCapture");
+        a.test("rdx", "rdx");
+        a.jcc("e", noCapture);
+        call(a, "g_signal_handler_disconnect", ["rcx", "rdx"]);
+        a.label(noCapture);
+        a.load("r10", slot(48));
+        windowControl(a);
         a.load("rcx", f(C.key));
         a.load("rdx", f(152));
         a.mov("rax", 0);
@@ -933,6 +955,10 @@ function inputControls(b: RuntimeBuilder) {
         a.call("gui.scroll.destroy");
         a.load("rcx", slot(48));
         a.call("gui.folder.cancelWindow");
+        a.load("rcx", slot(48));
+        a.call("gui.file.cancelWindow");
+        a.load("rcx", slot(48));
+        a.call("gui.confirm.cancelWindow");
         a.load("rcx", slot(48));
         a.call("gui.input.purge");
         a.load("r10", slot(48));

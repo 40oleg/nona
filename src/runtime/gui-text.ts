@@ -50,6 +50,46 @@ export function guiText(b: RuntimeBuilder) {
     for (const [lib, name, sig] of guiTextCalls)
         guiSystemCall(b, lib, name, sig);
     textBuffers(b);
+    // Copies a complete bounded UTF-8 payload plus NUL. An undersized caller
+    // gets -2 and no partial text, so take() can retain the FIFO record.
+    b.fn("gui.input.copyText", 8, (a) => {
+        const scan = a.unique("scan"),
+            copy = a.unique("copy"),
+            loop = a.unique("loop"),
+            done = a.unique("done"),
+            short = a.unique("short");
+        a.mov("rax", 0);
+        a.label(scan);
+        a.cmp("rax", guiTextBytes + 1);
+        a.jcc("ae", short);
+        a.mov("r10", "rdx");
+        a.add("r10", "rax");
+        a.load("r11", { base: "r10" }, 8);
+        a.test("r11", "r11");
+        a.jcc("e", copy);
+        a.add("rax", 1);
+        a.jmp(scan);
+        a.label(copy);
+        a.mov("r10", "rax");
+        a.add("r10", 65);
+        a.cmp("r10", "r8");
+        a.jcc("a", short);
+        a.store({ base: "rcx", disp: 56 }, "rax", 32);
+        a.add("rcx", 64);
+        a.add("rax", 1);
+        a.label(loop);
+        a.load("r11", { base: "rdx" }, 8);
+        a.store({ base: "rcx" }, "r11", 8);
+        a.add("rcx", 1);
+        a.add("rdx", 1);
+        a.sub("rax", 1);
+        a.jcc("ne", loop);
+        a.mov("rax", 1);
+        a.jmp(done);
+        a.label(short);
+        a.mov("rax", -2);
+        a.label(done);
+    });
     // GtkTextIter is an opaque 80-byte public ABI struct on the x64 baseline.
     // Both iterators and the returned GLib allocation are native call-local.
     b.fn("gui.input.bufferText", 232, (a) => {

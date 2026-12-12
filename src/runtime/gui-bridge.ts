@@ -7,6 +7,7 @@ import { emitViewCheck } from "./view-bounds.js";
 import { guiSystemCall } from "./gui-abi.js";
 import { guiRendering } from "./gui-render.js";
 import { guiInput, GuiControl, guiControlSlots } from "./gui-input.js";
+import { dialogGuard } from "./gui-dialogs.js";
 import { guiText } from "./gui-text.js";
 
 // Image-owned native records; none of these words contains a managed pointer.
@@ -34,6 +35,16 @@ const R = GuiRecord;
 const mem = (name: string) => ({ rip: "gui." + name });
 const field = (offset: number) => ({ base: "r10" as const, disp: offset });
 const api = (a: Assembler, name: string) => a.call("gui.abi." + name);
+// R10 owns a window record; R11 receives its activity word. Keep the existing
+// 128-byte window ABI used by input/rendering. This storage has no GTK pointers.
+const activity = (a: Assembler) => {
+    a.lea("r11", mem("records"));
+    a.mov("rax", "r10");
+    a.sub("rax", "r11");
+    a.shr("rax", 4);
+    a.lea("r11", mem("activity"));
+    a.add("r11", "rax");
+};
 
 export const guiSurfaceCalls = [
     "gtk_native_get_surface",
@@ -65,7 +76,9 @@ export function guiHelpers(): RuntimeBuilder {
         "gtk_window_new",
         "gtk_window_destroy",
         "gtk_window_set_title",
+        "gtk_window_set_icon_name",
         "gtk_window_set_default_size",
+        "gtk_window_is_active",
         "gtk_window_present",
         "gtk_widget_get_width",
         "gtk_widget_get_height",
@@ -81,6 +94,7 @@ export function guiHelpers(): RuntimeBuilder {
     ])
         guiSystemCall(b, "libglib-2.0.so.0", name);
     b.data("gui.records", new Uint8Array(guiSlots * R.size), ".data");
+    b.data("gui.activity", new Uint8Array(guiSlots * 8), ".data");
     for (const name of ["init", "cursor"])
         b.data("gui." + name, new Uint8Array(8), ".data");
     b.data("gui.closeSignal", new TextEncoder().encode("close-request\0"));
@@ -253,7 +267,9 @@ export function guiHelpers(): RuntimeBuilder {
         api(a, "gtk_window_destroy");
         a.label(done);
         a.load("r10", slot(48));
+        activity(a);
         a.mov("rax", 0);
+        a.store({ base: "r11" }, "rax");
         a.store(field(R.signal), "rax");
     });
     b.fn("gui.sample", 88, (a) => {
@@ -295,6 +311,25 @@ export function guiHelpers(): RuntimeBuilder {
             a.store(field(R.dirty), "rax");
             a.label(unchanged);
         }
+        // Top-level activity is independent of GtkEventControllerFocus on a
+        // control. Sample only here, after dispatch; service never enters JS.
+        a.load("r10", slot(48));
+        a.load("rcx", field(R.window));
+        api(a, "gtk_window_is_active");
+        a.shl("rax", 32);
+        a.shr("rax", 32);
+        a.mov("r8", "rax");
+        a.load("r10", slot(48));
+        activity(a);
+        a.load("rax", { base: "r11" });
+        const sameActivity = a.unique("sameActivity");
+        a.cmp("rax", "r8");
+        a.jcc("e", sameActivity);
+        a.store({ base: "r11" }, "r8");
+        a.load("rax", field(R.dirty));
+        a.or("rax", 4);
+        a.store(field(R.dirty), "rax");
+        a.label(sameActivity);
         a.label(next);
         a.load("rax", slot(48));
         a.add("rax", R.size);
@@ -387,7 +422,7 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("r10", slot(72));
         a.load("rax", { base: "r10" }, 32);
         const measure = a.unique("measure");
-        a.cmp("rax", 20);
+        a.cmp("rax", 27);
         a.jcc("e", measure);
         a.cmp("rax", 1);
         a.jcc("e", create);
@@ -402,16 +437,27 @@ export function guiHelpers(): RuntimeBuilder {
         const service = a.unique("service");
         a.cmp("rax", 12);
         a.jcc("e", service);
-        const cancel = a.unique("cancel"),
+        const file = a.unique("file"),
+            cancelFile = a.unique("cancelFile"),
+            cancel = a.unique("cancel"),
             folder = a.unique("folder"),
             focus = a.unique("focus"),
             shortcuts = a.unique("shortcuts"),
             inspect = a.unique("inspect"),
             inspectControl = a.unique("inspectControl"),
+            setTitle = a.unique("setTitle"),
+            minimum = a.unique("minimum"),
+            icon = a.unique("icon"),
+            confirm = a.unique("confirm"),
+            cancelConfirmation = a.unique("cancelConfirmation"),
             text = a.unique("text"),
             clipboard = a.unique("clipboard");
         a.cmp("rax", 9);
         a.jcc("e", cancel);
+        a.cmp("rax", 20);
+        a.jcc("e", cancelConfirmation);
+        a.cmp("rax", 22);
+        a.jcc("e", cancelFile);
         // Every mutating command validates both slot and generation.
         a.load("rax", { base: "r10", disp: 4 }, 32);
         a.cmp("rax", guiSlots);
@@ -439,10 +485,15 @@ export function guiHelpers(): RuntimeBuilder {
             [11, inspect],
             [13, inspectControl],
             [15, inspectControl],
-            [16, text],
-            [17, text],
-            [18, clipboard],
-            [19, hide],
+            [16, setTitle],
+            [17, minimum],
+            [18, icon],
+            [19, confirm],
+            [21, file],
+            [23, text],
+            [24, text],
+            [25, clipboard],
+            [26, hide],
         ] as const) {
             a.cmp("rax", op);
             a.jcc("e", label);
@@ -464,7 +515,7 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("r8", slot(112));
         a.load("rax", { base: "rdx" }, 32);
         const append = a.unique("append");
-        a.cmp("rax", 17);
+        a.cmp("rax", 24);
         a.jcc("e", append);
         a.call("gui.text.snapshot");
         a.jmp(done);
@@ -491,6 +542,42 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("rdx", { base: "r10", disp: 60 }, 32);
         a.call("gui.folder.cancelRequest");
         a.jmp(success);
+        a.label(cancelConfirmation);
+        a.load("rdx", { base: "r10", disp: 60 }, 32);
+        a.call("gui.confirm.cancelRequest");
+        a.jmp(success);
+        a.label(cancelFile);
+        a.load("rdx", { base: "r10", disp: 60 }, 32);
+        a.call("gui.file.cancelRequest");
+        a.jmp(success);
+        a.label(file);
+        a.load("rcx", slot(72));
+        a.load("rdx", slot(112));
+        a.call("gui.file.validate");
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.load("rcx", slot(80));
+        a.load("rdx", slot(72));
+        a.call("gui.file.start");
+        a.jmp(done);
+        a.label(confirm);
+        a.load("rax", slot(112));
+        a.cmp("rax", 1152);
+        a.jcc("b", invalid);
+        for (const offset of [575, 1151]) {
+            a.load("rax", { base: "r10", disp: offset }, 8);
+            a.test("rax", "rax");
+            a.jcc("ne", invalid);
+        }
+        a.load("rax", { base: "r10", disp: 60 }, 32);
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.cmp("rax", 0x7fffffff);
+        a.jcc("a", invalid);
+        a.load("rcx", slot(80));
+        a.load("rdx", slot(72));
+        a.call("gui.confirm.start");
+        a.jmp(done);
         a.label(folder);
         a.load("rax", slot(112));
         a.cmp("rax", 4736);
@@ -511,6 +598,9 @@ export function guiHelpers(): RuntimeBuilder {
         a.call("gui.folder.start");
         a.jmp(done);
         a.label(focus);
+        a.load("r11", slot(80));
+        dialogGuard(a, invalid);
+        a.load("r10", slot(72));
         a.load("rax", { base: "r10", disp: 40 }, 32);
         const nativeControlFocus = a.unique("nativeControlFocus");
         a.test("rax", "rax");
@@ -609,6 +699,36 @@ export function guiHelpers(): RuntimeBuilder {
                 a.jcc("a", invalid);
             }
         };
+        for (const [label, name] of [
+            [setTitle, "gtk_window_set_title"],
+            [icon, "gtk_window_set_icon_name"],
+        ] as const) {
+            a.label(label);
+            a.load("rax", { base: "r10", disp: 575 }, 8);
+            a.test("rax", "rax");
+            a.jcc("ne", invalid);
+            a.lea("rdx", { base: "r10", disp: 64 });
+            if (label === icon) {
+                const named = a.unique("namedIcon");
+                a.load("rax", { base: "rdx" }, 8);
+                a.test("rax", "rax");
+                a.jcc("ne", named);
+                a.mov("rdx", 0);
+                a.label(named);
+            }
+            a.load("r10", slot(80));
+            a.load("rcx", field(R.window));
+            api(a, name);
+            a.jmp(success);
+        }
+        a.label(minimum);
+        validSize(a);
+        a.load("rdx", { base: "r10", disp: 12 }, 32);
+        a.load("r8", { base: "r10", disp: 16 }, 32);
+        a.load("r10", slot(80));
+        a.load("rcx", field(R.window));
+        api(a, "gtk_widget_set_size_request");
+        a.jmp(success);
         a.label(resize);
         validSize(a);
         a.load("rdx", { base: "r10", disp: 12 }, 32);
@@ -619,6 +739,19 @@ export function guiHelpers(): RuntimeBuilder {
         a.jmp(success);
         a.label(create);
         validSize(a);
+        a.load("rax", slot(112));
+        a.cmp("rax", 1152);
+        a.jcc("b", invalid);
+        for (const offset of [40, 44]) {
+            a.load("rax", { base: "r10", disp: offset }, 32);
+            a.cmp("rax", 1);
+            a.jcc("b", invalid);
+            a.cmp("rax", 16384);
+            a.jcc("a", invalid);
+        }
+        a.load("rax", { base: "r10", disp: 1151 }, 8);
+        a.test("rax", "rax");
+        a.jcc("ne", invalid);
         a.load("rax", { base: "r10", disp: 575 }, 8);
         a.test("rax", "rax");
         a.jcc("ne", invalid);
@@ -675,6 +808,23 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("rdx", slot(72));
         a.add("rdx", 64);
         api(a, "gtk_window_set_title");
+        a.load("r10", slot(72));
+        a.lea("rdx", { base: "r10", disp: 640 });
+        a.load("rax", { base: "rdx" }, 8);
+        const namedIcon = a.unique("namedIcon");
+        a.test("rax", "rax");
+        a.jcc("ne", namedIcon);
+        a.mov("rdx", 0);
+        a.label(namedIcon);
+        a.load("r10", slot(80));
+        a.load("rcx", field(R.window));
+        api(a, "gtk_window_set_icon_name");
+        a.load("r10", slot(72));
+        a.load("rdx", { base: "r10", disp: 40 }, 32);
+        a.load("r8", { base: "r10", disp: 44 }, 32);
+        a.load("r10", slot(80));
+        a.load("rcx", field(R.window));
+        api(a, "gtk_widget_set_size_request");
         a.load("r10", slot(72));
         a.load("rdx", { base: "r10", disp: 12 }, 32);
         a.load("r8", { base: "r10", disp: 16 }, 32);
@@ -738,6 +888,7 @@ export function guiHelpers(): RuntimeBuilder {
             noEvent = a.unique("noEvent"),
             terminal = a.unique("terminal"),
             scale = a.unique("scale"),
+            active = a.unique("active"),
             emit = a.unique("emit"),
             nextRecord = a.unique("nextRecord");
         a.label(scan);
@@ -781,10 +932,22 @@ export function guiHelpers(): RuntimeBuilder {
         a.load("rax", field(R.dirty));
         a.mov("r11", "rax");
         a.and("r11", 2);
-        a.jcc("e", nextRecord);
+        a.jcc("e", active);
         a.and("rax", -3);
         a.store(field(R.dirty), "rax");
         a.mov("rax", 3);
+        a.jmp(emit);
+        a.label(active);
+        a.load("rax", field(R.dirty));
+        a.mov("r11", "rax");
+        a.and("r11", 4);
+        a.jcc("e", nextRecord);
+        a.and("rax", -5);
+        a.store(field(R.dirty), "rax");
+        activity(a);
+        a.load("rax", { base: "r11" });
+        a.store({ base: "rdx", disp: 48 }, "rax", 32);
+        a.mov("rax", 26);
         a.jmp(emit);
         a.label(terminal);
         // A terminal take releases its native slot. Never prefetch it ahead
@@ -822,6 +985,15 @@ export function guiHelpers(): RuntimeBuilder {
         a.store(slot(88), "rax");
         a.jcc("ne", scan);
         a.label(noEvent);
+        a.load("rcx", slot(72));
+        a.call("gui.confirm.take");
+        a.test("rax", "rax");
+        a.jcc("ne", done);
+        a.load("rcx", slot(72));
+        a.load("rdx", slot(112));
+        a.call("gui.file.take");
+        a.test("rax", "rax");
+        a.jcc("ne", done);
         a.load("rcx", slot(72));
         a.load("rdx", slot(112));
         a.call("gui.folder.take");

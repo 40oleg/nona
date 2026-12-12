@@ -61,7 +61,7 @@ export function measureTextProperties(p, width) {
     const packet = new Uint32Array((spanAt + spans.length) / 4);
     if (packet.byteLength > 1048576)
         throw new RangeError("GUI measurement exceeds 1 MiB");
-    packet[0] = 20;
+    packet[0] = 27;
     packet[11] = packet.byteLength;
     packet[160] = 6;
     packet[161] = 768;
