@@ -330,7 +330,8 @@ class Driver:
 
     def exercise(self):
         self.observe(lambda: any(e["type"] == "ready" for e in self.events()), "production sample ready", 60)
-        lifecycle.require_ready_contract(self.events(), self.app.pid, lifecycle.contract(self.args))
+        contract = lifecycle.contract(self.args)
+        lifecycle.require_ready_contract(self.events(), self.app.pid, contract)
         surface = self.observe(lambda: next((e for e in self.events() if e["type"] == "surface" and observed_surface(e, self.args.backend)), None), "mapped presented production surface")
         assert surface["scaleFactor"] == self.args.scale
         assert surface["backend"] == ("GdkX11Display" if self.args.backend == "x11" else "GdkWaylandDisplay")
@@ -449,7 +450,7 @@ class Driver:
             self.expected["Clipboard peer"] = URL
             receipt["external"] = self.state("Clipboard peer")
             self.pointer("Question")
-        self.clipboard_cases()
+        self.clipboard_cases(long_write_seconds=30 if contract["mode"] == "forced-canonical" else 8)
         self.capture("final")
         self.pointer("Finish", "push button")
         self.app.wait(timeout=8)
@@ -462,7 +463,7 @@ class Driver:
                     external=self.cases["clipboard"]["external"], clipboard=URL,
                     submissions=[e for e in self.events() if e["type"] == "submit"])
 
-    def clipboard_cases(self):
+    def clipboard_cases(self, long_write_seconds):
         # Keep the original #692 cases above, including native control capacity.
         self.key("ctrl", "a"); self.key("BackSpace")
         self.expected["Question"] = ""
@@ -478,7 +479,13 @@ class Driver:
             with self.case(name) as receipt:
                 seq = self.events()[-1]["seq"]
                 self.pointer(button, "push button")
-                receipt["write"] = self.event("clipboard-case", seq, action=action) if action else self.event("clipboard", seq, text=URL)
+                if action:
+                    started = self.event("clipboard-start", seq, action=action)
+                    seconds = 8 if action == "empty" else long_write_seconds
+                    receipt["start"] = started
+                    receipt["write"] = self.event("clipboard-case", started["seq"], seconds=seconds, action=action)
+                else:
+                    receipt["write"] = self.event("clipboard", seq, text=URL)
                 if name == "whole-log":
                     self.expected["Output"] = "".join(whole_log().splitlines(keepends=True)[:40])
                     receipt["excerpt"] = self.state("Output", require_focus=False)

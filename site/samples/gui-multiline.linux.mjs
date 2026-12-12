@@ -154,6 +154,7 @@ function submit() {
 }
 const url = "https://example.invalid/Ж/🐈?q=東京%20тест";
 function clipboardCase(action) {
+    trace("clipboard-start", { action });
     let rejected = 0;
     if (action === "whole-log") {
         output.update({ text: filteredLog.slice(0, 40).join("") });
