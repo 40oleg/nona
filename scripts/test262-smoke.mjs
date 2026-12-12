@@ -1,3 +1,4 @@
+import { partition } from "./ci-test262.mjs";
 import { spawnSync } from "node:child_process";
 import {
     readFileSync,
@@ -558,7 +559,7 @@ if (!isMainThread) {
     for (const path of workerData.paths)
         parentPort.postMessage(safeRunCase(path));
 } else {
-    const paths = (
+    const selected = (
         group
             ? filesUnder(join(root, "test", group), group).sort()
             : manifest.tests
@@ -572,6 +573,9 @@ if (!isMainThread) {
                 !group ||
                 !path.slice(group.length + 1).includes("/")),
     );
+    const { paths, shard } = process.env.TEST262_TYPEDARRAY_PART
+        ? partition(selected, Number(process.env.TEST262_TYPEDARRAY_PART))
+        : { paths: selected };
     if (progressPath) {
         mkdirSync(dirname(progressPath), { recursive: true });
         writeFileSync(
@@ -643,6 +647,7 @@ if (!isMainThread) {
         ]),
     );
     const report = {
+        shard,
         date: new Date().toISOString(),
         revision: PIN,
         target,

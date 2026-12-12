@@ -99,7 +99,12 @@ test("GUI workflows explicitly retain multiline checks alongside existing entry 
         "tests/gui-multiline-acceptance.test.ts",
         "site/samples/gui-multiline.linux.mjs",
     ])
-        assert.ok(bridge.includes(`- "${path}"`), path);
+        assert.ok(
+            JSON.parse(readFileSync("scripts/ci-pr-paths.json", "utf8"))[
+                "gui-bridge"
+            ].includes(path),
+            path,
+        );
     for (const file of [
         "gui-text.test.js",
         "gui-multiline-acceptance.test.js",

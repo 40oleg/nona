@@ -15,11 +15,11 @@ import { fileURLToPath } from "node:url";
 /** Changed paths that the Test262 directory jobs depend on. */
 export const test262Paths = [
     /^src\//,
-    /^scripts\/(test262-smoke|lib-sources|build)\.mjs$/,
+    /^scripts\/(test262-smoke|ci-test262|lib-sources|build)\.mjs$/,
     /^tests\/test262/,
     /^package(-lock)?\.json$/,
     /^tsconfig\.json$/,
-    /^\.github\/workflows\/check\.yml$/,
+    /^\.github\/workflows\/(check|pr|pr-suites)\.yml$/,
 ];
 
 /** The decision from plain data; files is null when the list is unknown. */
@@ -39,7 +39,7 @@ export function needsTest262({ event, fullCi, files }) {
           };
 }
 
-async function changedFiles() {
+export async function changedFiles() {
     const files = [];
     for (let page = 1; page <= 30; page++) {
         const response = await fetch(

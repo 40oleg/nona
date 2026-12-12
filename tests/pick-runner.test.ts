@@ -32,26 +32,49 @@ const local = ["self-hosted", "Windows", "X64"];
 const idle: Runner = { status: "online", busy: false, labels: local };
 const hostedJob = { labels: ["windows-latest"] };
 
-test("full CI routing stays hosted even with queued jobs and an idle local runner", async () => {
-    const pick = await decide();
-    for (const name of ["check", "program-corpus"]) {
+test("full CI uses only explicit hosted runners regardless of local availability", () => {
+    const allowed = new Set([
+        "ubuntu-24.04",
+        "ubuntu-latest",
+        "windows-latest",
+    ]);
+    for (const name of ["check", "program-corpus", "pr"]) {
         const workflow = readFileSync(`.github/workflows/${name}.yml`, "utf8");
-        const setting = workflow.match(
-            /^\s+TRUSTED:\s*["']?(true|false)["']?\s*$/m,
+        assert.doesNotMatch(
+            workflow,
+            /self-hosted|scripts\/pick-runner\.mjs|needs\.route|RUNNER_STATUS_TOKEN/i,
         );
-        assert.ok(
-            setting,
-            `${name} must explicitly disable local overflow for all events`,
-        );
-        assert.equal(
-            pick({
-                trusted: setting[1] === "true",
-                runners: [idle],
-                queuedJobs: [hostedJob],
-            }).runner,
-            "windows-latest",
-            `${name} must not send full suites to the owner's PC`,
-        );
+        const jobs = new Map<string, string>();
+        for (const section of workflow.split(/(?=^    [\w-]+:\s*$)/m)) {
+            if (!section.includes("runs-on:")) continue;
+            const id = section.match(/^    ([\w-]+):/m)?.[1];
+            const runner = section.match(/^        runs-on: (.+)$/m)?.[1];
+            assert.ok(id && runner, name);
+            jobs.set(id, runner);
+            if (runner === "${{ matrix.os }}") {
+                assert.match(
+                    section,
+                    /^                os: \[ubuntu-latest, windows-latest\]$/m,
+                );
+                assert.doesNotMatch(section, /^\s+include:/m);
+            } else {
+                assert.ok(
+                    allowed.has(runner),
+                    `${name}: unexpected runner ${runner}`,
+                );
+            }
+        }
+        assert.ok(jobs.size, name);
+        if (name === "check")
+            for (const job of [
+                "windows",
+                "windows-compare",
+                "windows-test262",
+                "small-test262",
+            ])
+                assert.equal(jobs.get(job), "windows-latest");
+        if (name === "program-corpus")
+            assert.equal(jobs.get("programs"), "${{ matrix.os }}");
     }
 });
 
