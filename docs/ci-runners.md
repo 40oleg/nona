@@ -6,6 +6,25 @@ and the owner's self-hosted runner is idle. The owner's PC is reserved for at
 most three agents running small targeted checks with concurrency 1
 ([#620](https://github.com/40oleg/nona/issues/620)).
 
+## Measuring hosted CI
+
+The [CI timing report](../.github/workflows/ci-metrics.yml) reads Actions
+metadata on the default branch after check and PR validation finish. It
+reports elapsed time, runner time, longest wait, first failure, uneven
+Windows shards, repeated failures and recent cancellations. Never sum job
+waits to estimate elapsed time. See each Windows shard summary for slow
+test files. Treat forecasts as estimates until several comparable runs
+finish with the same stress profile.
+
+Keep each successful run's four Windows timing artifacts under a separate
+numeric directory. For example, run `gh run download RUN_ID -p 'windows-test-timings-*' -D work/timing-inputs/RUN_ID`
+for each run, then `node scripts/ci-weights.mjs work/timing-inputs`.
+Use several complete successful runs per profile. The refresh separates
+marked stress reports from full stress, applies per-file medians and records
+the contributing run IDs. Review changes to `tests/timings.json` in a PR.
+The isolated HTTP Agent tail occupies the entire VM while ordinary files
+share three execution slots.
+
 ## Pull request validation filters
 
 The workflows establish the Markdown-only PR policy from
