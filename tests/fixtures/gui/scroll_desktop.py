@@ -78,9 +78,9 @@ def drive(args):
                     b = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
                     if b.width <= 0 or b.height <= 0: return None
                     if name == "Append native text":
-                        table, canvas = ready["table"], ready["canvas"]
-                        top = canvas["y"] + table["y"]
-                        if not top <= b.y + b.height / 2 < top + table["height"]:
+                        scroller, canvas = ready["nativeActions"], ready["canvas"]
+                        top = canvas["y"] + scroller["y"]
+                        if not top <= b.y + b.height / 2 < top + scroller["height"]:
                             return None
                     return b
                 b = observe(button_bounds, name + " visible bounds")
@@ -110,7 +110,7 @@ def drive(args):
                 if args.backend == "wayland": weston("axis 0 12 0")
                 else: run(["xdotool", "click", "5"])
                 inputs.append({"wheel": "vertical over native button"})
-                observe(lambda: current("table")["scrollY"] > 0, "wheel over native button")
+                observe(lambda: current("nativeActions")["scrollY"] > 0, "wheel over native button")
                 reset()
                 action("Append native text")
                 observe(lambda: any(e["type"] == "native-appended" for e in events()), "native append acknowledgement")
@@ -136,13 +136,17 @@ def drive(args):
                     b = ready["table"]
                     start = (b["width"]-5, 5) if axis == "vertical" else (5, b["height"]-5)
                     end = (start[0], b["height"]-15) if axis == "vertical" else (b["width"]-15, start[1])
+                    field, maximum = ("scrollY", "maxScrollY") if axis == "vertical" else ("scrollX", "maxScrollX")
                     canvas_point("table", *start); button(True)
                     # Cross GTK's drag threshold while retaining the same seat
                     # button sequence; release outside the original thumb.
-                    canvas_point("table", (start[0]+end[0])/2, (start[1]+end[1])/2)
+                    canvas_point("table", start[0] + (end[0]-start[0])/4,
+                                 start[1] + (end[1]-start[1])/4)
+                    observe(lambda: 0 < current("table")[field] < current("table")[maximum],
+                            axis + " scrollbar midpoint")
                     canvas_point("table", *end); button(False)
-                    field = "scrollY" if axis == "vertical" else "scrollX"
-                    observe(lambda: current("table")[field] > 0, axis + " scrollbar drag")
+                    observe(lambda: current("table")[field] == current("table")[maximum],
+                            axis + " scrollbar release endpoint")
                     inputs.append({"drag": axis})
                     reset()
                 canvas_point("table", 40, 40); button(True); button(False)
