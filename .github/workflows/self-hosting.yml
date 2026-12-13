@@ -9,23 +9,6 @@ on:
     workflow_call:
     # On a pull request the jobs run only with the full-ci label (#353); they
     # always run on main, on manual dispatch and for releases.
-    pull_request:
-        types: [opened, synchronize, reopened, labeled]
-        paths:
-            - "src/**"
-            - "scripts/bootstrap-selfhost.mjs"
-            - "scripts/verify-selfhost.mjs"
-            - "scripts/native-cli-smoke.sh"
-            - "scripts/package-native-cli.mjs"
-            - "scripts/run-suite.mjs"
-            - "tests/suites.json"
-            - "tests/selfhost-liveness.test.ts"
-            - "tests/selfhost-traversal.test.ts"
-            - "tests/selfhost-filesystem.test.ts"
-            - "tests/selfhost-adapters.test.ts"
-            - "tests/fixtures/selfhost-regexp-run-ir.json"
-            - ".github/workflows/self-hosting.yml"
-            - "!**/*.md"
 permissions:
     contents: read
 concurrency:
