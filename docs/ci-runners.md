@@ -44,7 +44,9 @@ their existing loader suites.
 [PR validation](../.github/workflows/pr.yml) cancels superseded pushes to
 the same PR, builds and runs focused checks before requesting a heavy slot.
 The quick job also runs a real X11 input and clipboard smoke with GC stress
-for desktop changes. Keep the original X11 and Wayland matrix for acceptance.
+for desktop changes. Pointer and scene fixture changes also exercise real
+Wayland input and remapping at 1×. Keep the original X11 and Wayland matrix
+for acceptance.
 The quick job doubles as a debounce interval. Edits to the base and additions
 of full-ci or gc-stress re-evaluate admission. Other label and description
 changes cannot cancel active validation.

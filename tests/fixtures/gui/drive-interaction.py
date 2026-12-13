@@ -33,6 +33,23 @@ def wait_for_reopen(wait, seen, after, *, forced_gc):
                 seconds=30 if forced_gc else 12)
 
 
+def aim_wayland_splitter(weston, point, scale, last_sequence):
+    command = "move %f %f" % tuple(point)
+    before = last_sequence()
+    replies = [weston(command), weston("pointer-state")]
+    routing = json.loads(replies[-1].removeprefix("ok "))
+    if not routing["target"]:
+        # The desktop shell can remap a shown window under a different
+        # view. Place it on its measured output before physically
+        # approaching the splitter again. No button has been sent.
+        assert routing["buttons"] == 0, "cannot reposition while a button is held"
+        replies.extend([weston("scale %d" % scale), weston("focus"),
+                        weston("move %f %f" % (point[0] - 24, point[1]))])
+        before = last_sequence()
+        replies.extend([weston(command), weston("pointer-state")])
+    return before, replies
+
+
 def matching_scene_hover(events, after, point, origin):
     x, y = point[0] - origin["x"], point[1] - origin["y"]
     return next((e for e in events if e["seq"] > after and e["type"] in ("pointerenter", "pointermove")
@@ -134,15 +151,15 @@ def drive(args):
                 bounds = frame.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
                 if args.backend == "wayland":
                     wait(compositor_geometry, "scene compositor pointer target")
-                    before = events()[-1]["seq"]
-                    replies = [weston("move %f %f" % tuple(point))]
+                    if splitter:
+                        surface = wait(measured_surface, "mapped splitter canvas")
+                        before, replies = aim_wayland_splitter(
+                            weston, point, surface["scaleFactor"], lambda: events()[-1]["seq"])
+                    else:
+                        replies = [weston("move %f %f" % tuple(point))]
                     inputs.append(dict(transport="weston-seat",action=action,point=point,replies=replies))
                     if splitter:
-                        # The remapped view can be repositioned by Weston. Prove
-                        # that GTK and the scene received the new physical hover
-                        # before pressing, and preserve the actual seat routing.
-                        replies.append(weston("pointer-state"))
-                        surface = wait(measured_surface, "mapped splitter canvas")
+                        surface = wait(measured_surface, "splitter canvas after pointer routing")
                         wait(lambda: matching_scene_hover(events(), before, point, surface["origin"]),
                              "physical hover over splitter")
                     if action != "move": replies.append(weston("button 272 %d" % (action == "down")))
