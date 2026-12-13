@@ -82,6 +82,7 @@ async function select() {
             window.cancelFile();
         }
         if (scenario === "reopen" && id === 1) {
+            trace("owner-reopening", { request: id });
             window.close();
             window.open();
             observeReadySurface(window, (surface) =>

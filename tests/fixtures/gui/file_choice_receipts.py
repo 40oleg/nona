@@ -28,7 +28,11 @@ def validate(receipt):
     assert results[-1]["path"] == expected, "selected path"
     if receipt["scenario"] == "reopen":
         reopened = next(e for e in events if e["type"] == "reopened")
-        assert results[0]["path"] is None and reopened["surface"]["session"] != ready["surface"]["session"] and invoked[0]["seq"] < reopened["seq"] < results[0]["seq"] < invoked[1]["seq"], "stale session"
+        closing = next((e for e in events if e["type"] == "owner-reopening" and e["request"] == 1), None)
+        assert closing and reopened["surface"]["mapped"], "missing close or remap"
+        assert results[0]["path"] is None and reopened["surface"]["session"] > ready["surface"]["session"], "stale session"
+        assert invoked[0]["seq"] < closing["seq"] < min(reopened["seq"], results[0]["seq"]), "stale session"
+        assert max(reopened["seq"], results[0]["seq"]) < invoked[1]["seq"], "stale session"
     action = {"detached":"invoker-detached", "cancel-request":"cancel-request", "owner-close":"owner-close", "owner-dispose":"owner-dispose"}.get(receipt["scenario"])
     if action:
         assert any(e["type"] == action and invoked[0]["seq"] < e["seq"] < results[0]["seq"] for e in events), "missing lifecycle action"

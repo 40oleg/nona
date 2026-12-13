@@ -9,7 +9,9 @@ def receipt(scenario="matching",backend="x11",scale=1,gc=False):
     events=[dict(type="ready",scenario=scenario,surface=dict(backend={"x11":"GdkX11Display","wayland":"GdkWaylandDisplay"}[backend],scaleFactor=scale,session=1))]
     for request in range(1,3 if scenario=="reopen" else 2):
         events += [dict(type="invoked",request=request),dict(type="progress",request=request,timer=True,promise=True,io=True)]
-        if scenario=="reopen" and request==1: events += [dict(type="reopened",surface=dict(session=2))]
+        if scenario=="reopen" and request==1:
+            events += [dict(type="owner-reopening", request=1),
+                       dict(type="reopened", surface=dict(session=2, mapped=True))]
         action={"detached":"invoker-detached","cancel-request":"cancel-request","owner-close":"owner-close","owner-dispose":"owner-dispose"}.get(scenario)
         if action: events += [dict(type=action)]
         if action == "owner-close": events[-1]["source"] = "application"
@@ -48,9 +50,20 @@ class FileChoiceReceipts(unittest.TestCase):
         for scenario,action in [("detached","invoker-detached"),("cancel-request","cancel-request"),("owner-close","owner-close"),("owner-dispose","owner-dispose")]:
             changed=receipt(scenario);changed["events"]=[e for e in changed["events"] if e["type"]!=action]
             with self.assertRaisesRegex(AssertionError,"lifecycle action"): validate(changed)
-        changed=receipt("reopen");next(e for e in changed["events"] if e["type"]=="reopened")["seq"]=5.5
+        changed=receipt("reopen");next(e for e in changed["events"] if e["type"]=="reopened")["seq"]=7.5
         changed["events"].sort(key=lambda e:e["seq"])
         with self.assertRaisesRegex(AssertionError,"stale session"): validate(changed)
+
+    def test_close_cancellation_can_arrive_before_or_after_the_new_frame(self):
+        changed = receipt("reopen")
+        first_result = next(e for e in changed["events"] if e["type"] == "result")
+        first_result["seq"] = 4.5
+        changed["events"].sort(key=lambda e:e["seq"])
+        validate(changed)
+        first_result["seq"] = 3.5
+        changed["events"].sort(key=lambda e:e["seq"])
+        with self.assertRaisesRegex(AssertionError, "stale session"):
+            validate(changed)
 
     def test_negative_observation_must_complete_without_accessibility_errors(self):
         for status in ["deadline-exhausted","accessibility-query-error","owned-tree-empty"]:
