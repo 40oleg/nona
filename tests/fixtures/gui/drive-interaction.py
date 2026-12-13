@@ -25,6 +25,14 @@ def observe(app, check, description, seconds=12):
     return desktop_wait(check, description=description, seconds=seconds, process=app)
 
 
+def wait_for_reopen(wait, seen, after, *, forced_gc):
+    started = wait(lambda: seen("reopen-start", after=after), "reopen shortcut delivery")
+    # The physical key keeps the ordinary input deadline. Rebuilding a fresh
+    # Pango/GTK scene under forced GC can outlast that deadline.
+    return wait(lambda: seen("reopened", after=started["seq"]), "reopened",
+                seconds=30 if forced_gc else 12)
+
+
 def scene_extents(node, expected, origin, scale, observations, stage):
     # Query the actual AT-SPI Component allocation, not the scene packet or a
     # requested GTK minimum. WINDOW_COORDS are logical at either device scale.
@@ -66,8 +74,9 @@ def drive(args):
             def wait(check, description, seconds=12):
                 return observe(app, check, description, seconds)
 
-            def seen(kind, **fields):
-                return next((e for e in reversed(events()) if e["type"] == kind and all(e.get(k) == v for k,v in fields.items())), None)
+            def seen(kind, *, after=0, **fields):
+                return next((e for e in reversed(events()) if e["type"] == kind and e["seq"] > after
+                             and all(e.get(k) == v for k,v in fields.items())), None)
 
             def accessible(name, role=None):
                 return wait(lambda: find(root,name,role,pid=app.pid,trace=trace), "AT-SPI " + (name or role))
@@ -234,16 +243,18 @@ def drive(args):
                                  abs(e["x"]-logical[0]) <= 3 and abs(e["y"]-logical[1]) <= 3
                                  for e in events()), "captured departure before " + marker)
                 key("ctrl",number)
-                if marker == "detached":
-                    started = wait(lambda: seen("detach-start"), "detach shortcut delivery")
-                    wait(lambda: seen(marker) and seen(marker)["seq"] > started["seq"],
-                         marker, seconds=30 if args.deadline_ms == 360000 else 12)
+                if marker == "reopened":
+                    completed = wait_for_reopen(wait, seen, down["seq"], forced_gc=args.deadline_ms == 360000)
+                elif marker == "detached":
+                    started = wait(lambda: seen("detach-start", after=down["seq"]), "detach shortcut delivery")
+                    completed = wait(lambda: seen(marker, after=started["seq"]), marker,
+                                     seconds=30 if args.deadline_ms == 360000 else 12)
                 else:
-                    wait(lambda: seen(marker),marker)
-                wait(lambda: any(observed_surface(e,args.backend) and e["seq"] > seen(marker)["seq"] for e in events()), "mapped after " + marker)
+                    completed = wait(lambda: seen(marker, after=down["seq"]),marker)
+                wait(lambda: any(observed_surface(e,args.backend) and e["seq"] > completed["seq"] for e in events()), "mapped after " + marker)
                 outside = [530, departure[1] + 20]
                 pointer(outside); pointer(outside,"up")
-                reset(seen(marker)["seq"], "cancellation fence")
+                reset(completed["seq"], "cancellation fence")
                 receipts.append(cancelled(events(),after,marker))
                 drag()  # cancellation must allow a new physical acquisition
 

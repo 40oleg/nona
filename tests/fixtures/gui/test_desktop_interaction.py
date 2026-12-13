@@ -77,6 +77,37 @@ class InteractionReceipts(unittest.TestCase):
         with patch.object(access, "GLib", glib):
             self.assertTrue(driver["observe"](app, lambda: not pending[0], "AT-SPI removal", .01))
 
+    def test_reopen_slower_than_input_requires_a_fresh_shortcut(self):
+        with patch.dict(sys.modules, {"pyatspi": Mock()}):
+            driver = runpy.run_path(str(Path(__file__).with_name("drive-interaction.py")))
+        for forced, delivered, failure in [(True, 1, None), (False, 1, "reopened"),
+                                           (True, 13, "reopen shortcut delivery")]:
+            with self.subTest(forced=forced, delivered=delivered):
+                now = 0
+                events = [("reopen-start", 8, 0), ("reopened", 9, 0),
+                          ("reopen-start", 11, delivered), ("reopened", 12, delivered+15)]
+
+                def seen(kind, *, after):
+                    return next((dict(seq=seq) for event, seq, arrival in events
+                                 if event == kind and seq > after and arrival <= now), None)
+
+                def wait(check, description, seconds=12):
+                    nonlocal now
+                    deadline = now + seconds
+                    while now <= deadline:
+                        receipt = check()
+                        if receipt:
+                            return receipt
+                        now += 1
+                    raise TimeoutError(description)
+
+                reopen = driver["wait_for_reopen"]
+                if failure:
+                    with self.assertRaisesRegex(TimeoutError, failure):
+                        reopen(wait, seen, 10, forced_gc=forced)
+                else:
+                    self.assertEqual(reopen(wait, seen, 10, forced_gc=forced), dict(seq=12))
+
     def test_cancellation_shortcuts_use_real_evdev_press_and_release_codes(self):
         for key,code in [("1",2),("2",3),("3",4),("4",5)]:
             commands, inputs = [], []
