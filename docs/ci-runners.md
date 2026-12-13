@@ -6,18 +6,72 @@ and the owner's self-hosted runner is idle. The owner's PC is reserved for at
 most three agents running small targeted checks with concurrency 1
 ([#620](https://github.com/40oleg/nona/issues/620)).
 
+## Measuring hosted CI
+
+The [CI timing report](../.github/workflows/ci-metrics.yml) reads Actions
+metadata on the default branch after check and PR validation finish. It
+reports elapsed time, runner time, longest wait, first failure, uneven
+Windows shards, repeated failures and recent cancellations. Never sum job
+waits to estimate elapsed time. See each Windows shard summary for slow
+test files. Treat forecasts as estimates until several comparable runs
+finish with the same stress profile.
+
+Keep each successful run's four Windows timing artifacts under a separate
+numeric directory. For example, run `gh run download RUN_ID -p 'windows-test-timings-*' -D work/timing-inputs/RUN_ID`
+for each run, then `node scripts/ci-weights.mjs work/timing-inputs`.
+Use several complete successful runs per profile. The refresh separates
+marked stress reports from full stress, applies per-file medians and records
+the contributing run IDs. Review changes to `tests/timings.json` in a PR.
+The isolated HTTP Agent tail occupies the entire VM while ordinary files
+share three execution slots.
+
+## Test262 and native distribution
+
+Test262 filters run before partitioning. Three Windows VMs interleave the
+sorted TypedArray inventory. Reassembly checks identical settings, a digest
+of the complete selection, per-shard counts, unique paths and original order
+before writing the canonical group report. A failing case stays a failure.
+Reflect, ArrayBuffer, SharedArrayBuffer and JSON share setup, run in separate
+processes even after an earlier failure, and retain individual reports.
+
+The macOS and Windows ARM64 loaders retain platform probes and the isolated
+Windows oracle. Each platform runs its portable builtins inventory in two
+independent jobs, weighted by the full-stress profile. Other targets keep
+their existing loader suites.
+
+## Pull request admission
+
+[PR validation](../.github/workflows/pr.yml) cancels superseded pushes to
+the same PR, builds and runs focused checks before requesting a heavy slot.
+The quick job also runs a real X11 input and clipboard smoke with GC stress
+for desktop changes. Keep the original X11 and Wayland matrix for acceptance.
+The quick job doubles as a debounce interval. Edits to the base and additions
+of full-ci or gc-stress re-evaluate admission. Other label and description
+changes cannot cancel active validation.
+
+A stacked child gets early feedback but fails admission explicitly until
+its base is main. Retarget the child before the parent branch is deleted,
+then refresh its head on the merged base. The final Integrated check
+identifies the base SHA. A new base, head or stress selection invalidates
+old results. Never treat the quick job alone as merge evidence.
+
+[Admitted PR suites](../.github/workflows/pr-suites.yml) queues one heavy
+PR at a time using GitHub's multi-entry concurrency queue. Independent jobs
+within a PR still run in parallel. Main, release, manual diagnostics and
+the separate Pages deployment workflow stay outside this queue.
+
 ## Pull request validation filters
 
-The workflows establish the Markdown-only PR policy from
+The entry workflow and [domain filters](../scripts/ci-pr-paths.json) establish the Markdown-only PR policy from
 [#368](https://github.com/40oleg/nona/issues/368). Contributors and the PR
 coordinator should expect no automatic validation when every changed path ends
 in `.md`, subject to GitHub's path-filter limits below. A non-Markdown change
-keeps the existing workflow-specific selection:
+keeps the following selection:
 
 | Workflows                                                                                                                                                                 | PR path selection                                                                                                                |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `check`, `program-corpus`, `formal-verification`, `native-platforms`, `semantic-replay`, `http-keepalive`, `release-benchmark`, `issue646-profile`, `issue646-gc-witness` | `paths-ignore: ["**/*.md"]`; any non-Markdown change passes this filter.                                                         |
-| `pages`, `self-hosting`, `abort-timeout-investigation`, `http-agent-retained-control`                                                                                     | Existing domain paths followed by `!**/*.md`; a non-Markdown file must match a positive domain pattern. Keep the exclusion last. |
+| `pages`, `gui-bridge`, `gui-desktop`, `self-hosting`, `abort-timeout-investigation`, `http-agent-retained-control`                                                        | Existing domain paths followed by `!**/*.md`; a non-Markdown file must match a positive domain pattern. Keep the exclusion last. |
 | `http-soak-control`, `process-environment-startup`, `native-gc-diagnosis`                                                                                                 | Only non-Markdown domain paths are included.                                                                                     |
 
 For example, `README.md` plus `docs/network.md` starts no validation workflow.

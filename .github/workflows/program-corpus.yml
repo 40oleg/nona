@@ -6,13 +6,10 @@ env:
 on:
     push:
         branches: [main]
-    pull_request:
-        # Skip Markdown-only PR validation; keep main checks after the merge.
-        paths-ignore: ["**/*.md"]
+    workflow_call:
 
 permissions:
     contents: read
-    actions: read
 
 concurrency:
     # A pull request has one group (head_ref): a newer push cancels the older
@@ -24,31 +21,9 @@ concurrency:
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-    route:
-        # Full CI stays on GitHub-hosted runners for every event, including
-        # main and manual runs. The owner's PC is reserved for small targeted
-        # checks (scripts/pick-runner.mjs, docs/ci-runners.md).
-        runs-on: ubuntu-latest
-        permissions:
-            contents: read
-            actions: read
-        outputs:
-            windows: ${{ steps.pick.outputs.runner }}
-        steps:
-            - uses: actions/checkout@v4
-              with:
-                  sparse-checkout: scripts/pick-runner.mjs
-                  sparse-checkout-cone-mode: false
-            - id: pick
-              run: node scripts/pick-runner.mjs
-              env:
-                  GITHUB_TOKEN: ${{ github.token }}
-                  RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
-                  TRUSTED: "false"
     programs:
         name: programs (${{ matrix.os }})
-        needs: route
-        runs-on: ${{ matrix.os == 'windows-latest' && fromJSON(needs.route.outputs.windows) || matrix.os }}
+        runs-on: ${{ matrix.os }}
         timeout-minutes: 60
         strategy:
             fail-fast: false
