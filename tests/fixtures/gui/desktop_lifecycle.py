@@ -14,8 +14,7 @@ TOKEN = "NONA_GUI_LIFECYCLE_DIAGNOSTIC"
 FORCED_TOKEN = "NONA_GUI_CANONICAL_GC"
 SERVICE_TOKEN = "NONA_GUI_SERVICE_LIFETIME"
 SELECTION_TOKEN = "NONA_GUI_SELECTION_GC"
-ALLOCATION_TOKEN = "NONA_GUI_ALLOCATION_PROBE"
-MODE_TOKENS = (TOKEN, FORCED_TOKEN, SERVICE_TOKEN, SELECTION_TOKEN, ALLOCATION_TOKEN)
+MODE_TOKENS = (TOKEN, FORCED_TOKEN, SERVICE_TOKEN, SELECTION_TOKEN)
 ORIGINAL = dict(action=8, ready=60, application=80, outer=180)
 CANONICAL = dict(action=8, ready=60, application=180, outer=255)
 MULTILINE_CANONICAL = dict(action=8, ready=60, application=300, outer=375)
@@ -60,7 +59,6 @@ def run_environment(args, inherited):
     result = environment(args.lifecycle_diagnostic, inherited,
                          forced=mode == "forced-canonical", service=mode == "service-diagnostic")
     if mode == "forced-selection": result[SELECTION_TOKEN] = "1"
-    if args.expect_allocation_failure: result[ALLOCATION_TOKEN] = "1"
     return result
 
 
