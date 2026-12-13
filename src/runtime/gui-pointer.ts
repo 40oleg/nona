@@ -626,15 +626,15 @@ function pointerCallbacks(b: RuntimeBuilder) {
         a.lea("rdx", slot(88));
         a.lea("r8", slot(96));
         call(a, "gtk_native_get_surface_transform", ["rcx", "rdx", "r8"]);
-        // GtkNative coordinates include any client decorations/content offset.
-        // Convert to the committed drawing canvas, whose origin layout uses.
+        // Match GTK's pointer focus conversion by subtracting the surface
+        // origin before converting into the committed drawing canvas.
         // Graphene points contain two floats, not the two doubles above.
         for (const [position, translation, out] of [
             [72, 88, 120],
             [80, 96, 124],
         ] as const) {
             a.movsd("xmm0", slot(position));
-            a.addsd("xmm0", slot(translation));
+            a.subsd("xmm0", slot(translation));
             a.cvtsd2ss("xmm0", "xmm0");
             a.movqFromXmm("rax", "xmm0");
             a.store(slot(out), "rax", 32);

@@ -132,6 +132,7 @@ interval = setInterval(() => {
     if (!mapped && surface.mapped) {
         const native = window.inspectControl(reset);
         if (!native.content) return;
+        const appendControl = window.inspectControl(appendNative);
         mapped = true;
         trace("ready", {
             surface,
@@ -139,6 +140,10 @@ interval = setInterval(() => {
             table: table.bounds,
             log: log.bounds,
             nativeActions: nativeActions.bounds,
+            appendControl: {
+                border: appendControl.border,
+                viewport: appendControl.viewport,
+            },
             tableViewport: table.viewport,
             logViewport: log.viewport,
             nativeActionsViewport: nativeActions.viewport,

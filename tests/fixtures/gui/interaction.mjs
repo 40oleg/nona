@@ -266,6 +266,7 @@ window.addShortcut(0x31, 4, () => {
     }, 250);
 });
 window.addShortcut(0x32, 4, () => {
+    emit("detach-start");
     root.setChildren(children.filter((e) => e !== splitter));
     dragging = false;
     emit("detached");

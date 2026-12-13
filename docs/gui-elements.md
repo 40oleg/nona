@@ -93,8 +93,9 @@ mutating layout from inside native dispatch. The focused regressions are in
 GTK's [scroll controller](https://docs.gtk.org/gtk4/class.EventControllerScroll.html)
 handles wheel and touchpad deltas on both axes. Wheel units move 48 logical pixels;
 surface units retain their fractional logical-pixel deltas. Shift+vertical wheel
-maps to horizontal movement. The bridge queues scalar input and converts surface
-positions through the actual native-window transform and canvas allocation.
+maps to horizontal movement. The bridge queues scalar input and subtracts GTK's
+native surface origin and the canvas allocation from the surface position. This
+aligns hit testing with GTK's pointer focus under client-side decorations.
 For GTK 4.14 scroll events, it obtains the position from the event seat's
 logical pointer. This supplies XInput with its required master pointer.
 JavaScript selects ownership against the latest committed scene at delivery.
@@ -866,7 +867,9 @@ window-content logical coordinates, shared with retained `bounds`, after
 ancestor scroll offsets. They are not element-local or device pixels and are
 not multiplied by the scale factor. Coordinates may be fractional or outside
 the window during a captured drag; transport rounds them to float32, as for
-native control pointer records. `button` is the GDK button number on press/up
+native control pointer records. The native bridge subtracts GTK's surface origin
+and maps the resulting window point into the drawing canvas, matching GTK's
+pointer focus under client-side decorations. `button` is the GDK button number on press/up
 (1 primary, 2 middle, 3 secondary), otherwise zero. `modifiers` is the native
 GDK modifier mask at that input: Shift 1, Control 4, Alt 8, button 1 held 256,
 with other GDK bits preserved. Press/release masks describe the state reported

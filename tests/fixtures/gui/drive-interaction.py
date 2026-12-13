@@ -245,6 +245,10 @@ def drive(args):
                 key("ctrl",number)
                 if marker == "reopened":
                     completed = wait_for_reopen(wait, seen, down["seq"], forced_gc=args.deadline_ms == 360000)
+                elif marker == "detached":
+                    started = wait(lambda: seen("detach-start", after=down["seq"]), "detach shortcut delivery")
+                    completed = wait(lambda: seen(marker, after=started["seq"]), marker,
+                                     seconds=30 if args.deadline_ms == 360000 else 12)
                 else:
                     completed = wait(lambda: seen(marker, after=down["seq"]),marker)
                 wait(lambda: any(observed_surface(e,args.backend) and e["seq"] > completed["seq"] for e in events()), "mapped after " + marker)

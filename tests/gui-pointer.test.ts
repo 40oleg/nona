@@ -196,16 +196,16 @@ test(
             `
 const p=new Element('stack',{width:30,height:30,pointerEvents:true});
 const w=new Window().setRoot(p).open();p.on('pointerdown',e=>console.log(e.x,e.y,e.button,e.modifiers));
-guiPointer(2,2,6,3,5);for(let j=0;j<10;j++){const n=poller.poll(0);if(!n)break;for(let i=0;i<n;i++)poller.run(i);}w.dispose();
+guiPointer(2,4,6,3,5);for(let j=0;j<10;j++){const n=poller.poll(0);if(!n)break;for(let i=0;i<n;i++)poller.run(i);}w.dispose();
 `;
         const r = runGuiProbe(
             guiPointerProbe(source, false, {
-                transform: [1.5, -2.25],
+                transform: [1.5, 2.25],
                 canvasOffset: [2, -1],
             }),
         );
         assert.equal(r.status, 0, r.stderr + r.stdout);
-        assert.equal(r.stdout.replace(/\r/g, ""), "1.5 4.75 3 5\n");
+        assert.equal(r.stdout.replace(/\r/g, ""), "0.5 4.75 3 5\n");
     },
 );
 
