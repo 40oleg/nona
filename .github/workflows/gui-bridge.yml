@@ -1,6 +1,7 @@
 name: GUI window bridge
 on:
-    workflow_call:\n    workflow_dispatch:
+    workflow_call:
+    workflow_dispatch:
         inputs:
             service_diagnostic:
                 description: "Add a separate bounded instrumented controls replay"
