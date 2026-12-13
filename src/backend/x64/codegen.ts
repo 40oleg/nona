@@ -24,7 +24,7 @@ import type {
 } from "../machine/model.js";
 import type { ModuleIR, FunctionIR } from "../../ir/model.js";
 import { emitRuntime } from "../../runtime/index.js";
-import { failIf } from "../../runtime/abi.js";
+import { RuntimeBuilder, failIf } from "../../runtime/abi.js";
 import { RootLayout as R } from "../../runtime/heap-layout.js";
 import { StackBudget } from "../../runtime/context-switch.js";
 import { FunctionLayout, FunctionKind } from "../../runtime/functions.js";
@@ -52,6 +52,7 @@ import { stringLiteral } from "../../runtime/value.js";
 import { emitFfi } from "../../runtime/ffi.js";
 import { win32SettingsHelpers } from "../../runtime/win32-settings.js";
 import { guiHelpers } from "../../runtime/gui-bridge.js";
+import { guiTextSeparatorKernel } from "../../runtime/gui-packet.js";
 import { CompileError } from "../../diagnostics.js";
 import { emitFunction as emitFunctionCode } from "./operations.js";
 import { recordName } from "./function-names.js";
@@ -502,6 +503,8 @@ function generateImage(
                     path === "nona:internal/gui-elements"
                         ? {
                               __nonaGuiFreeze: "rt.Object.freeze.fn",
+                              __nonaGuiHasPangoSeparators:
+                                  "gui.hasPangoSeparators",
                           }
                         : path === "nona:internal/gui-scene"
                           ? {
@@ -811,6 +814,12 @@ function generateImage(
         functions.push(...helpers.functions);
         runtime.imports.push(...helpers.imports);
         hostGlobal("__nonaGui", "gui.code", 1);
+    } else if (module.scripts?.includes("nona:internal/gui-elements")) {
+        // The element-only module needs the separator predicate but no GTK imports.
+        const helpers = new RuntimeBuilder();
+        guiTextSeparatorKernel(helpers);
+        fragments.push(...helpers.bundle.fragments);
+        functions.push(...helpers.bundle.functions);
     }
     if (hasPrelude && linked.includes("encoding")) {
         // UTF-8 transcoding, captured and removed from the global object by the encoding prelude.

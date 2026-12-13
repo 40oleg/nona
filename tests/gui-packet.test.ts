@@ -117,6 +117,8 @@ if(!globalThis.guiWriteRecord(p,0,13,args))throw Error('unsupported');
 const view=new DataView(buffer,64,128);if(view.getUint32(0,true)!==13)throw Error('opcode');
 for(let i=0;i<14;i++)if(view.getFloat64(8+i*8,true)!==args[i])throw Error('operand');
 const session=new Uint32Array(6144);session[0]=1;session[3]=640;session[4]=480;
+// Creation requires the same positive minimum dimensions as Window's default.
+session[10]=1;session[11]=1;
 if(globalThis.guiNative(session)!==0)throw Error('open');
 let revision=0;
 function scene(text,flags){

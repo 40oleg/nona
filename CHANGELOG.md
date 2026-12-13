@@ -2,6 +2,68 @@
 
 ## Unreleased
 
+- Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units
+  (3,145,728 UTF-8 payload bytes), independent of textview and scene limits.
+  Add complete-payload native regressions, a 1,500-line model/excerpt sample and
+  physical peer-paste receipts for replacement, empty content, boundaries,
+  rejection and writer lifetime. Hosted evidence for this revision remains pending
+  ([#700](https://github.com/40oleg/nona/issues/700)).
+
+- Add asynchronous single-file GUI selection with bounded named pattern/MIME
+  filters, GTK list-model ownership, kind-scoped cancellation and session-safe
+  bounded UTF-8 local-path delivery. Preserve folder selection and reuse modal
+  focus restoration, including after owner close and request-buffer reuse.
+  Add media/model samples, translations, managed/native regressions and required
+  isolated hosted X11/Wayland scenarios at scales 1/2 with GC off/on; desktop
+  receipts verify the requested compiler GC mode and lifecycle actions.
+  Pending-owner cancellation uses application-driven close after observing the
+  modal; document GTK compositor-close suppression and application-wide modality.
+  Desktop receipts and full validation remain required on the final revision
+  ([#698](https://github.com/40oleg/nona/issues/698), step 3).
+
+- Add asynchronous modal GUI confirmation with safe default/dismissal, explicit
+  accept/cancel results, dialog arbitration, native and managed input suppression,
+  and identity/epoch focus restoration. Preserve folder chooser capacity and late
+  completion ownership in a focused dialog module; add samples, managed/native
+  probes and hosted X11/Wayland fixtures
+  ([#698](https://github.com/40oleg/nona/issues/698), step 2).
+
+- Add runtime GUI title updates, themed icon names, minimum logical dimensions
+  and deferred top-level activation independent of control focus. Retain metadata
+  across reopen and register separate hosted X11/Wayland focus and application-return
+  fixtures ([#698](https://github.com/40oleg/nona/issues/698), step 1).
+
+- Add window-independent Pango text measurement, width wrapping, ellipsis,
+  text alignment and copied Unicode color spans to `nona:gui`. Share font
+  construction and transactional rendering, remeasure auto-height at resolved
+  widths and invalidate retained LF-based shortcuts for these options and
+  CR/CRLF/Unicode separators, keeping default and styled geometry consistent. Add
+  multilingual samples and focused native/hosted geometry checks
+  ([#696](https://github.com/40oleg/nona/issues/696)).
+- Expose committed passive `nona:gui` text, supported scene roles/names and
+  option selection through AT-SPI, with transactional peer replacement,
+  clipped allocations independent of intrinsic label size or overflowing
+  group/listbox descendants, and removal.
+  Add hosted physical splitter/composite/accessibility checks across
+  X11/Wayland, scales 1/2, both GC modes and live Wayland scaling
+  ([#695](https://github.com/40oleg/nona/issues/695), scene-accessibility step).
+
+- Add optional image-and-label content to native `nona:gui` buttons, with
+  explicit accessible names, GTK focus/pressed feedback and transactional
+  content replacement ([#695](https://github.com/40oleg/nona/issues/695),
+  composite-button step).
+
+- Add opt-in scene pointer events, clipped hit testing, native drag capture and
+  `Window.hide()` to `nona:gui`, preserving transactional scene replacement and
+  native-control overlay precedence
+  ([#695](https://github.com/40oleg/nona/issues/695), pointer-routing step).
+
+- Add accessible `nona:gui` dropdown and visible list controls with stable item
+  IDs, scrolling dropdown popups, transactional dependent-option replacement,
+  preserved keyboard focus and deferred selection events. Add a runnable dependent-selector example and
+  hosted physical-input/AT-SPI acceptance coverage; native matrix receipts remain
+  pending ([#697](https://github.com/40oleg/nona/issues/697)).
+
 - Keep external control focus when removing a virtual row whose logical focus
   survived clipping blur ([#699](https://github.com/40oleg/nona/issues/699)).
 

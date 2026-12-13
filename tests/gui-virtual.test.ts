@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { compile } from "../src/compiler.js";
+import { compile, compileModuleToIR } from "../src/compiler.js";
+import { collectBuiltinPruning } from "../src/frontend/builtin-pruning.js";
 import {
-    guiManagedSource,
-    guiWrapper,
+    virtualGuiManagedSource,
+    guiNativeWrapper,
     canRunGuiProbe,
     runGuiProbe,
 } from "./helpers/gui-native.js";
@@ -40,7 +41,7 @@ function managed() {
         },
     };
     runInNewContext(
-        guiManagedSource +
+        virtualGuiManagedSource() +
             "\nglobalThis.api={Element,Window,VirtualList,createVirtualLog,createVirtualTable,state,deliverElementEvent,poller};",
         context,
     );
@@ -424,6 +425,23 @@ test("virtual views reject duplicate keys, excessive extents and viewport budget
     w.dispose();
 });
 
+test("named Window and Element imports do not retain virtual view code", () => {
+    const { pruning } = collectBuiltinPruning(() =>
+        compileModuleToIR(
+            'import { Window, Element } from "nona:gui"; console.log(Window, Element);',
+            resolve("gui-window-imports.mjs"),
+            undefined,
+            "",
+            "linux-x64",
+        ),
+    );
+    const virtual = pruning.find(
+        ({ path }) => path === "nona:internal/gui-virtual",
+    );
+    assert.ok(virtual);
+    assert.deepEqual(virtual.kept, []);
+});
+
 test("public virtualized sample compiles through the Linux builtin module resolver", () => {
     const fileName = resolve("site/samples/gui-virtual.linux.mjs"),
         result = compile(readFileSync(fileName, "utf8"), {
@@ -438,7 +456,7 @@ for (const stress of [false, true])
         `compiled virtual rows retain identity and release native attachments (GC stress ${stress})`,
         { skip: !canRunGuiProbe },
         () => {
-            const source = `${guiWrapper}
+            const source = `${guiNativeWrapper(virtualGuiManagedSource())}
 globalThis.__nonaIoLoop=()=>{};
 const items=Array.from({length:6},(_,id)=>({id,text:'Row '+id}));
 const list=new VirtualList({items,key:item=>item.id,height:40,rowHeight:40,overscan:0,

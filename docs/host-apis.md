@@ -1,5 +1,13 @@
 # Host APIs
 
+`nona:gui` includes [asynchronous filtered single-file choice](gui.md#asynchronous-filtered-file-selection):
+`Window.chooseFile({title, initialFolder, filters})` resolves an absolute local path
+or `null`; `cancelFile()` cancels only file requests. Filters contain a name and
+basename `patterns` and/or `mimeTypes`. See the reference for bounds, errors,
+modal focus/lifetime guarantees and GTK portal/host chooser limits. Runnable
+[media](../site/samples/gui-media.linux.mjs) and [model](../site/samples/gui-model.linux.mjs)
+examples target Ubuntu x64 / GTK 4.14.
+
 `nona:gui` also exports `VirtualList`, `createVirtualLog` and `createVirtualTable`
 for [bounded rows, stable identity, selection and navigation](gui-virtual.md).
 
@@ -10,7 +18,10 @@ Buttons, native text/password entry, toggles, deferred input and asynchronous
 system folder selection require Ubuntu 24.04 x64/GTK 4.14. Multiline textviews support
 [UTF-16 selection snapshots and incremental append/trim](gui-elements.md#selection-and-incremental-output);
 [`Window.writeClipboardText`](gui-elements.md#clipboard-writing) writes Unicode
-using GDK-owned storage, with event-loop and lifetime requirements. The
+using GDK-owned storage up to 1,048,576 UTF-16 units (3,145,728 UTF-8 payload
+bytes), independently of textview/scene limits. Invalid Unicode, NUL, type or
+capacity is rejected atomically. External paste requires a servicing window and
+event loop; the provider can outlive its writer window. The
 [hosted desktop checks](../.github/workflows/gui-desktop.yml) exercise X11 and
 Wayland. Unrelated ELF programs keep their dependency baseline.
 Password values use the documented application `text`/`input` API; GTK stores
@@ -23,6 +34,14 @@ and [hosted receipt requirements](gui.md#validation-and-acceptance-receipts).
 `Window.inspectSurface()` copies actual mapped GDK backend, scale, dimensions and
 recent presentation timing for diagnostics; requested environment values are not
 substitutes for those observations.
+
+`measureText(text, options)` uses the same Pango font/layout contract as text
+elements and returns `{logical, ink, baseline, lineCount}` in logical pixels.
+It works before any window opens, with no GTK display initialization or scene
+commit. Options include wrapping to a width, ellipsis, `textAlign` and copied
+color spans with checked half-open UTF-16 ranges. See the
+[complete contract](gui-elements.md#text-measurement-and-layout) and
+[runnable text sample](../site/samples/gui-text.linux.mjs).
 
 Windows x64 programs can import `SettingsWindow` from `nona:win32/settings`
 for a modeless checkbox/seven-choice settings dialog. Windows belong to the

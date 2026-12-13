@@ -28,11 +28,12 @@ class CanonicalBudget(unittest.TestCase):
             service_diagnostic=False, allocation_negatives=False, expect_allocation_failure=None) | changes))
 
     def launch(self, args, *, timeout=False, broken_report=False, elapsed=1):
-        self.waits, self.environments, self.cleaned = [], [], []
+        self.waits, self.environments, self.cleaned, self.commands = [], [], [], []
         clock = [100.0]
         @contextmanager
         def owned(command, **kwargs):
             if command[0] == "dbus-run-session":
+                self.commands.append(command)
                 self.environments.append(dict(kwargs["env"]))
                 if "--expect-allocation-failure" in command:
                     Path(command[command.index("--output")+1], "REJECTED.json").write_text("{}")
@@ -59,7 +60,8 @@ class CanonicalBudget(unittest.TestCase):
         self.expire = timeout
         inherited = dict(NONA_GUI_LIFECYCLE_DIAGNOSTIC="x11-1-forced",
                          NONA_GUI_CANONICAL_GC="linux-x64-forced",
-                         NONA_GUI_SERVICE_LIFETIME="instrumented")
+                         NONA_GUI_SERVICE_LIFETIME="instrumented",
+                         NONA_GUI_SELECTION_GC="1")
         with patch.dict(desktop.os.environ, inherited, clear=True), \
              patch.object(desktop, "owned", owned), patch.object(desktop, "wait_display"), \
              patch.object(desktop, "x11_window_manager", return_value=nullcontext()), \
@@ -102,6 +104,26 @@ class CanonicalBudget(unittest.TestCase):
                     metadata = json.loads(Path(args.output, "environment.json").read_text())
                     self.assertEqual(metadata["deadlines_seconds"], dict(action=8, ready=60, application=application, outer=outer))
                     self.assertEqual(lifecycle.FORCED_TOKEN in self.environments[0], gc)
+
+    def test_only_the_verified_forced_selection_image_gets_overflow_headroom(self):
+        (desktop.ROOT / "work").mkdir(exist_ok=True)
+        for gc, tampered in [(False, False), (True, False), (True, True)]:
+            with self.subTest(gc=gc, tampered=tampered), tempfile.TemporaryDirectory(dir=desktop.ROOT / "work") as directory:
+                root = Path(directory)
+                binary = self.image(root, gc=gc, name="selection")
+                if tampered: binary.write_bytes(b"replaced image")
+                args = self.args(root, binary, backend="wayland", selection=True)
+                forced = gc and not tampered
+                self.expected_outer = 360 if forced else 180
+                self.launch(args)
+                metadata = json.loads(Path(args.output, "environment.json").read_text())
+                self.assertEqual(metadata["mode"], "forced-selection" if forced else "selection")
+                self.assertEqual(metadata["deadlines_seconds"], dict(action=8, ready=60, overflow=75 if forced else 45,
+                                 overflow_snapshot=40 if forced else 8,
+                                 application=300 if forced else 210, outer=self.expected_outer))
+                self.assertEqual(self.environments[0].get("NONA_GUI_SELECTION_GC"), "1" if forced else None)
+                self.assertNotIn(lifecycle.FORCED_TOKEN, self.environments[0])
+                self.assertIn("--selection", self.commands[0])
 
     def test_service_diagnostic_owns_its_outer_cap_and_mode(self):
         (desktop.ROOT / "work").mkdir(exist_ok=True)
@@ -226,6 +248,28 @@ class CanonicalBudget(unittest.TestCase):
                 else: self.launch(args, elapsed=elapsed)
                 result = json.loads(Path(args.output, "driver-budget.json").read_text())
                 self.assertEqual(result["canonical_exceeded"], exceeded)
+
+
+    def test_scene_interaction_owns_driver_budget_and_production_image_evidence(self):
+        (desktop.ROOT / "work").mkdir(exist_ok=True)
+        for gc in [False,True]:
+            with tempfile.TemporaryDirectory(dir=desktop.ROOT / "work") as directory:
+                root = Path(directory)
+                binary = self.image(root,gc=gc,name="interaction")
+                args = self.args(root,binary,interaction=True)
+                self.expected_outer = 555 if gc else 255
+                self.launch(args)
+                self.assertEqual(Path(self.commands[0][3]).name,"drive-interaction.py")
+                metadata = json.loads(Path(args.output,"environment.json").read_text())
+                self.assertEqual(metadata["mode"],"scene-interaction")
+                self.assertEqual(metadata["deadlines_seconds"]["application"], 480 if gc else 180)
+                self.assertEqual(self.environments[0]["NONA_GUI_SCENE_DEADLINE_MS"], "480000" if gc else "180000")
+                self.assertEqual(metadata["compiler"]["gcStress"],gc)
+                self.assertEqual(metadata["binary_sha256"],lifecycle.sha256(binary))
+                self.assertEqual(len(metadata["interaction_sources"]),3)
+                binary.write_bytes(b"different ELF")
+                with self.assertRaisesRegex(AssertionError,"production image"):
+                    self.launch(args)
 
 
 if __name__ == "__main__": unittest.main()

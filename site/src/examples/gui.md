@@ -42,6 +42,53 @@ requires the system packages. Console ELF dependencies remain unchanged.
 
 <<< ../../samples/gui.linux.mjs{js}
 
+## Filtered media and model selection
+
+Use `Window.chooseFile({filters})` to choose one local file asynchronously. Named filters accept basename patterns and MIME types; cancellation returns `null`. `cancelFile()` affects file selection only. Owner close/disposal cancels pending choice and restores focus only to a live invoker. GTK may use a desktop portal or its host chooser; presentation and filtering depend on that backend.
+
+[API: limits, lifecycle and platform capabilities](/reference/gui#asynchronous-filtered-file-selection). Ubuntu 24.04 x64 / GTK 4.14; X11 / Wayland.
+
+```sh
+node dist/cli.js build site/samples/gui-media.linux.mjs --target linux-x64 -o work/gui-media
+node dist/cli.js build site/samples/gui-model.linux.mjs --target linux-x64 -o work/gui-model
+```
+
+<<< ../../samples/gui-media.linux.mjs{js}
+
+<<< ../../samples/gui-model.linux.mjs{js}
+
+## Pango text layout
+
+[Multilingual text sample](https://github.com/40oleg/nona/blob/main/site/samples/gui-text.linux.mjs): measured long labels, wrapped values and highlighted Unicode text. See the [text layout contract](../reference/gui-elements#text-measurement-and-layout).
+
+## Composite buttons and accessible scene text
+
+An image and label can share one native button, one accessible name and one Tab
+stop. Pointer, Enter and Space activation update a passive status below it. The
+status exposes its current full text through AT-SPI without taking focus.
+
+<<< ../../samples/gui-composite.linux.mjs{js}
+
+Scene `text` also supports `label`, `heading` and `option`; `image` supports
+`img`, and layout containers support `group` and `listbox`. An `option` directly
+inside a `listbox` accepts boolean `selected` metadata. Applications own selection
+policy. Successful text, scroll, scale and subtree updates publish matching
+accessibility; failed candidates retain the old tree, and detached peers disappear.
+See the [role/state and interaction contract](/reference/gui-elements#scene-accessibility).
+
+## Selection controls
+
+The [dropdown/list API](/reference/gui-elements#dropdown-and-visible-list-selection)
+uses stable IDs, preserves surviving selection/focus, and supports dependent
+repository/branch choices. Build this Ubuntu 24.04 example with:
+
+```sh
+node dist/cli.js build site/samples/gui-selection.linux.mjs --target linux-x64 -o work/gui-selection
+./work/gui-selection
+```
+
+<<< ../../samples/gui-selection.linux.mjs{js}
+
 ## Multiline input and selectable output
 
 The separate sample uses one native `textview` buffer for editable JSON/questions
@@ -50,6 +97,9 @@ values. Enter inserts a newline; the window's Ctrl+Enter shortcut submits once
 while the textview owns focus, with GTK composition suppression. Batch append
 and head trimming retain unaffected caret/selection/visible text; Follow end is
 explicit. Copy URL writes a synthetic Unicode URL through GDK for another app.
+Copy whole log copies all 1,500 filtered model lines (151,500 UTF-16 units) in
+one call while showing only 40 lines. Clipboard capacity is independently
+1,048,576 UTF-16 units / 3,145,728 UTF-8 bytes, excluding the terminator.
 
 ```sh
 node dist/cli.js build site/samples/gui-multiline.linux.mjs --target linux-x64 -o work/gui-multiline
@@ -59,7 +109,10 @@ node dist/cli.js build site/samples/gui-multiline.linux.mjs --target linux-x64 -
 This sample needs no external assets or Python child. Ctrl+B appends a batch,
 Ctrl+T trims ten old lines and appends, Ctrl+F follows the end and Ctrl+I reads
 the current output selection. Capacity demonstrates the 65,535 UTF-16-unit
-ceiling; it replaces both buffers. Copy URL requires a running window/event loop
+ceiling; it replaces both buffers. Copy empty, Copy boundary and Reject clipboard
+exercise empty content, the independent clipboard limit and atomic preservation.
+Close writer disposes a temporary writer while the main window services GTK.
+External paste requires a running window/event loop
 while the other application pastes. See the [API contract](/reference/gui-elements#multiline-textview)
 and [eight-row hosted acceptance protocol](/reference/gui#multiline-desktop-acceptance-692).
 Hosted acceptance for this revision remains pending.

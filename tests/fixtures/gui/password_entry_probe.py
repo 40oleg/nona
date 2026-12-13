@@ -62,15 +62,21 @@ class Application:
         self.selector = selectors.DefaultSelector()
         self.selector.register(self.process.stdout, selectors.EVENT_READ)
 
-    def receive(self):
-        wait(lambda: self.selector.select(0))
+    def receive(self, seconds=5, observation="password fixture reply"):
+        deadline = time.monotonic() + seconds
+
+        def readable():
+            wait(lambda: self.selector.select(0), seconds=deadline-time.monotonic(),
+                 observation=observation)
+
+        readable()
         line = self.process.stdout.readline()
         if not line:
             raise RuntimeError("GTK fixture ended before its reply")
         # GLib debug output can share stdout; observe it before discarding it.
         while not line.startswith(b"{"):
             self.evidence.observe("fixture-stdout-diagnostic", line.decode("utf-8", "replace"))
-            wait(lambda: self.selector.select(0))
+            readable()
             line = self.process.stdout.readline()
             if not line:
                 raise RuntimeError("GTK fixture ended in diagnostic output")
@@ -760,7 +766,7 @@ def main():
     signal.alarm(seconds)
     try:
         app = Application(evidence, sys.argv[2], forced)
-        ready = app.receive()
+        ready = app.receive(30 if forced else 5, "password fixture readiness")
         evidence.check("production-nona-application", ready["implementation"] == "nona:gui")
         evidence.check("application-probe-watchdog", ready.get("watchdogMs") == (seconds + 15) * 1000)
         evidence.check("GTK-4.14-baseline", environment["gtk"][:2] == [4, 14])

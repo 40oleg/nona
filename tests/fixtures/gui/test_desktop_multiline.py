@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 
-from multiline_receipts import CASES, validate, utf16_length, payload
+from multiline_receipts import CASES, validate, utf16_length, payload, whole_log
 from multiline_desktop import Driver, text_capabilities
 
 
@@ -61,6 +61,31 @@ def complete():
         value = result["clipboard"] if name == "clipboard" else identity["actual"]
         external.update(actual=value, expected=value)
         result["cases"][name]["external"] = external
+    for i, (name, action, value) in enumerate([
+        ("whole-log", "whole-log", whole_log()), ("clipboard-replacement", None, result["clipboard"]),
+        ("clipboard-empty", "empty", ""), ("clipboard-boundary", "boundary", "界" * 1048576),
+        ("clipboard-rejection", "rejection", "界" * 1048576), ("clipboard-closed-writer", "closed-writer", whole_log()),
+    ], 1):
+        case = result["cases"][name]
+        start = len(result["inputs"])
+        result["inputs"].append(dict(transport="weston-seat", pid=102, keys=["ctrl", "a"]))
+        if name == "clipboard-empty":
+            result["inputs"].append(dict(transport="weston-seat", pid=102, keys=["BackSpace"]))
+        paste = len(result["inputs"])
+        result["inputs"].append(dict(transport="weston-seat", pid=102, keys=["ctrl", "v"]))
+        external = dict(result["external"], actual=value, expected=value)
+        witness = "clipboard witness " + name
+        case.update(input_start=start, input_end=paste+1, paste_input=paste, external=external,
+            sink=dict(result["external"], actual=witness, expected=witness),
+            write=dict(type="clipboard-case" if action else "clipboard", action=action, pid=101, seq=100+i,
+                rejected=5 if action == "rejection" else 0, units=utf16_length(whole_log()), lines=1500,
+                text=value if not action else None, renderedUnits=utf16_length("".join(whole_log().splitlines(keepends=True)[:40]))),
+            offer=dict(type="offer", pid=102, seq=i*10, request=i, local=False, present=True, text=value),
+            paste_key=dict(type="key", pid=102, seq=i*10+5, keyval=118, modifiers=4))
+        if name == "clipboard-empty":
+            case.update(clear_input=paste-1, prepared=copy.deepcopy(external))
+    excerpt = "".join(whole_log().splitlines(keepends=True)[:40])
+    result["cases"]["whole-log"]["excerpt"] = dict(identity, actual=excerpt, expected=excerpt)
     for name in ["append", "trim"]:
         trim = 5 if name == "trim" else 0
         before = "gone\nretained sample line, more unchanged text\n"
@@ -88,6 +113,11 @@ class MultilineReceipts(unittest.TestCase):
 
     def test_reject_missing_or_incorrect_independent_evidence(self):
         mutations = [
+            lambda r: r["cases"]["whole-log"].pop("offer"),
+            lambda r: r["cases"]["whole-log"].pop("write"),
+            lambda r: r["cases"]["whole-log"].pop("sink"),
+            lambda r: r["cases"]["whole-log"].pop("external"),
+            lambda r: r["cases"]["whole-log"].pop("paste_input"),
             lambda r: r.pop("surface"),
             lambda r: r["surface"].update(backend="GdkX11Display"),
             lambda r: r["surface"].update(scaleFactor=1),
@@ -147,12 +177,68 @@ class MultilineReceipts(unittest.TestCase):
         import json
         self.assertEqual(json.loads(value)["question"], "Привет 🐈")
 
+    def test_whole_log_is_independent_and_exceeds_the_old_limit(self):
+        value = whole_log()
+        self.assertEqual(len(value.splitlines()), 1500)
+        self.assertGreaterEqual(utf16_length(value), 142889)
+        self.assertIn("Привет", value); self.assertIn("🐈", value)
+
+    def test_reject_incomplete_whole_clipboard_evidence(self):
+        mutations = [
+            lambda r: r["cases"]["whole-log"]["external"].update(actual=whole_log()[:65535], expected=whole_log()[:65535]),
+            lambda r: r["cases"]["whole-log"]["offer"].update(text=whole_log()[:-1]),
+            lambda r: r["cases"]["whole-log"]["write"].update(lines=1499),
+            lambda r: r["cases"]["whole-log"]["write"].update(pid=102),
+            lambda r: r["cases"]["whole-log"]["excerpt"].update(actual=whole_log(), expected=whole_log()),
+            lambda r: r["cases"]["clipboard-empty"]["offer"].update(text=None, present=False),
+            lambda r: r["cases"]["clipboard-empty"]["offer"].update(present=False),
+            lambda r: r["cases"]["clipboard-empty"]["offer"].update(local=True),
+            lambda r: r["cases"]["clipboard-empty"]["offer"].update(pid=101),
+            lambda r: r["cases"]["clipboard-empty"]["offer"].update(request=1),
+            lambda r: r["cases"]["clipboard-empty"].update(paste_input=0),
+            lambda r: r["cases"]["clipboard-empty"]["sink"].update(actual="", expected=""),
+            lambda r: r["cases"]["clipboard-empty"].pop("prepared"),
+            lambda r: r["cases"]["clipboard-empty"].update(clear_input=0),
+            lambda r: r["cases"]["clipboard-empty"].pop("paste_key"),
+            lambda r: r["cases"]["clipboard-empty"]["paste_key"].update(pid=101),
+            lambda r: r["cases"]["clipboard-empty"]["paste_key"].update(modifiers=0),
+            lambda r: r["cases"]["clipboard-empty"]["paste_key"].update(seq=1),
+            lambda r: r["cases"]["clipboard-boundary"]["external"].update(actual="界"*1048575, expected="界"*1048575),
+            lambda r: r["cases"]["clipboard-rejection"]["write"].update(rejected=4),
+            lambda r: r["cases"]["clipboard-rejection"]["external"].update(actual="", expected=""),
+            lambda r: r["cases"]["clipboard-closed-writer"]["write"].update(seq=101),
+            lambda r: r["cases"]["clipboard-closed-writer"]["external"].update(pid=101),
+            lambda r: r.update(source="d"*40),
+            lambda r: r.update(peer_pid=None),
+        ]
+        for i, mutation in enumerate(mutations):
+            with self.subTest(mutation=i):
+                receipt = complete(); mutation(receipt)
+                with self.assertRaises(AssertionError): validate(receipt)
+
 
 class MultilineGeometry(unittest.TestCase):
     def test_initial_snapshot_retries_only_a_disappearing_object(self):
-        missing = "org.freedesktop.DBus.Error.UnknownMethod: Object does not exist at path /child"
-        unsupported = "org.freedesktop.DBus.Error.UnknownMethod: No such interface on /child"
-        for failures, attempts in [([missing], 2), ([missing, missing], 2), ([unsupported], 1)]:
+        unknown_method = "org.freedesktop.DBus.Error.UnknownMethod: "
+        missing = unknown_method + "Object does not exist at path /child"
+        unexported = unknown_method + "No such interface “org.a11y.atspi.Accessible” on object at path /child"
+        unsupported = unknown_method + "No such interface “org.a11y.atspi.Text” on object at path /child"
+        gtk_path = "/org/gtk/application/unknown/a11y/child"
+        component_prefix = unknown_method + 'No such interface "org.a11y.atspi.Component" on object at path '
+        properties_prefix = unknown_method + 'No such interface "org.freedesktop.DBus.Properties" on object at path '
+        cases = [
+            ([missing], True, 2),
+            ([unexported], True, 2),
+            ([missing, unexported], True, 3),
+            ([missing, missing, unexported, component_prefix + gtk_path], True, 5),
+            ([properties_prefix + gtk_path], True, 2),
+            ([missing] * 16, False, 16),
+            ([missing, unsupported], False, 2),
+            ([unsupported], False, 1),
+            ([component_prefix + "/foreign/child"], False, 1),
+            ([properties_prefix + "/foreign/child"], False, 1),
+        ]
+        for failures, recovered, attempts in cases:
             with self.subTest(failures=failures), TemporaryDirectory() as directory:
                 driver = Driver.__new__(Driver)
                 driver.destination = Path(directory)
@@ -170,17 +256,54 @@ class MultilineGeometry(unittest.TestCase):
                     if failure:
                         raise RuntimeError(failure) from RuntimeError(failure)
 
-                with patch("multiline_desktop.a11y.write_snapshot", side_effect=snapshot) as write:
-                    if failures == [missing]:
+                with (patch("multiline_desktop.a11y.write_snapshot", side_effect=snapshot) as write,
+                      patch("multiline_desktop.a11y.time.sleep") as sleep):
+                    if recovered:
                         driver.initial_snapshot(frame)
                         self.assertEqual((driver.destination / "accessibility.json").read_text(encoding="utf-8"), "complete")
                     else:
                         with self.assertRaisesRegex(RuntimeError, failures[-1]):
                             driver.initial_snapshot(frame)
                     self.assertEqual(write.call_count, attempts)
+                    self.assertEqual(sleep.call_count, attempts - 1)
                     previous = driver.destination / "accessibility-before-retry.json"
-                    self.assertEqual(previous.exists(), attempts == 2)
-                    if previous.exists(): self.assertEqual(previous.read_text(encoding="utf-8"), missing)
+                    self.assertEqual(previous.exists(), attempts >= 2)
+                    for attempt in range(1, attempts):
+                        suffix = "" if attempt == 1 else "-" + str(attempt)
+                        receipt = driver.destination / ("accessibility-before-retry" + suffix + ".json")
+                        self.assertEqual(receipt.read_text(encoding="utf-8"), failures[attempt-1])
+
+    def test_empty_programmatic_paste_physically_clears_witness_first(self):
+        import json
+        driver = Driver.__new__(Driver)
+        driver.peer_path, driver.inputs, driver.expected = None, [], {"Clipboard peer": ""}
+        events, actual = [], [""]
+        driver.focus_peer = lambda: None
+        driver.wait_for_peer_offer = lambda value: dict(type="offer", pid=102, seq=1, local=False, present=True, request=1, text=value)
+        def write(command):
+            actual[0] = json.loads(command)["sink"]
+            events.append(dict(type="sink", pid=102, text=actual[0]))
+        driver.peer = SimpleNamespace(pid=102, stdin=SimpleNamespace(write=write, flush=lambda: None))
+        def observe(call, description):
+            result = call(); self.assertTrue(result); return result
+        driver.observe = observe
+        def state(name, **kwargs):
+            self.assertEqual(actual[0], driver.expected[name], "GTK empty paste does not replace a selection")
+            return dict(pid=102, actual=actual[0], expected=actual[0], focused=True)
+        driver.state = state
+        def key(*keys, **kwargs):
+            driver.inputs.append(dict(pid=102, keys=list(keys)))
+            if keys == ("BackSpace",): actual[0] = ""
+            if keys == ("ctrl", "v"):
+                events.append(dict(type="key", pid=102, seq=5, keyval=118, modifiers=4))
+            # Real GTK 4.14 leaves the buffer unchanged on empty Ctrl+V.
+        driver.key = key
+        with patch("multiline_desktop.json_lines", return_value=events):
+            receipt = driver.paste_programmatic("clipboard-empty", "")
+        self.assertEqual([i["keys"] for i in driver.inputs], [["ctrl", "a"], ["BackSpace"], ["ctrl", "v"]])
+        self.assertEqual(receipt["prepared"]["actual"], "")
+        self.assertEqual(receipt["clear_input"], 1)
+        self.assertEqual(receipt["paste_input"], 2)
 
     def test_viewport_settling_includes_a_full_redraw_interval(self):
         driver = Driver.__new__(Driver)
@@ -300,22 +423,72 @@ class MultilineGeometry(unittest.TestCase):
         driver = Driver.__new__(Driver)
         driver.app = SimpleNamespace(poll=lambda: None)
         driver.peer_path, driver.errors = None, []
-        events = [dict(type="offer", pid=102, local=False, text="Ж🐈")]
+        events = [dict(type="offer", pid=102, request=1, local=False, present=True, text="Ж🐈")]
         responses = iter([
-            dict(type="offer", pid=102, local=True, text="Ж🐈"),
-            dict(type="offer", pid=102, local=False, text="old"),
-            dict(type="offer", pid=102, local=False, text="Ж🐈"),
+            dict(type="offer", pid=102, request=1, local=True, present=True, text="Ж🐈"),
+            dict(type="offer", pid=102, request=1, local=False, present=True, text="old"),
+            dict(type="offer", pid=102, request=1, local=False, present=True, text="Ж🐈"),
         ])
         commands = []
 
         def write(command):
-            commands.append(command)
-            events.append(next(responses))
+            import json
+            message = json.loads(command)
+            commands.append(message)
+            events.append({**next(responses), "request": message["request"]})
 
         driver.peer = SimpleNamespace(pid=102, stdin=SimpleNamespace(write=write, flush=lambda: None))
         with patch("multiline_desktop.json_lines", return_value=events):
             driver.wait_for_peer_offer("Ж🐈")
-        self.assertEqual(commands, ['{"readOffer":true}\n'] * 3)
+        self.assertEqual(commands, [dict(readOffer=True, request=i, timeout_ms=3000) for i in range(1, 4)])
+
+    def test_clipboard_retry_does_not_accept_a_reply_for_an_earlier_attempt(self):
+        import json
+        driver = Driver.__new__(Driver)
+        driver.app = SimpleNamespace(poll=lambda: None)
+        driver.peer_path, driver.errors = None, []
+        events, commands = [], []
+
+        def write(command):
+            request = json.loads(command)["request"]
+            commands.append(request)
+            if len(commands) == 1:
+                events.append(dict(type="offer", pid=102, request=request, local=False,
+                                   present=False, error="cancelled"))
+            else:
+                events.append(dict(type="offer", pid=102, request=commands[0], local=False,
+                                   present=True, text="界" * 65536))
+                events.append(dict(type="offer", pid=102, request=request, local=False,
+                                   present=True, text="界" * 65536))
+
+        driver.peer = SimpleNamespace(pid=102, stdin=SimpleNamespace(write=write, flush=lambda: None))
+        with patch("multiline_desktop.json_lines", return_value=events):
+            result = driver.wait_for_peer_offer("界" * 65536)
+        self.assertEqual(commands, [1, 2])
+        self.assertIs(result, events[-1])
+
+    def test_empty_offer_requires_present_text_and_a_fresh_correlated_request(self):
+        driver = Driver.__new__(Driver)
+        driver.app, driver.peer_path, driver.errors = SimpleNamespace(poll=lambda: None), None, []
+        driver.offer_request = 7
+        stale = dict(type="offer", pid=102, request=8, local=False, present=True, text="")
+        events = [stale]
+        responses = iter([
+            dict(type="offer", pid=102, request=8, local=False, present=False, text=None),
+            dict(type="offer", pid=102, request=8, local=False, present=False, text=""),
+            dict(type="offer", pid=102, request=8, local=False, present=True, text=""),
+        ])
+        commands = []
+        def write(command):
+            import json
+            message = json.loads(command)
+            commands.append(message)
+            events.append({**next(responses), "request": message["request"]})
+        driver.peer = SimpleNamespace(pid=102, stdin=SimpleNamespace(write=write, flush=lambda: None))
+        with patch("multiline_desktop.json_lines", return_value=events):
+            result = driver.wait_for_peer_offer("")
+        self.assertIs(result, events[-1])
+        self.assertEqual(commands, [dict(readOffer=True, request=i, timeout_ms=3000) for i in range(8, 11)])
 
     def test_wayland_peer_claims_clipboard_with_fresh_input_before_returning_focus(self):
         driver = Driver.__new__(Driver)

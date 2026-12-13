@@ -5,14 +5,51 @@
 The shared English [example and exact ELF build command](/examples/gui) is the maintained source for this experimental API. Distribute the local `gui-assets/` directory beside the executable. The sample covers service/log and settings screens while a real child writes stdout. Native acceptance remains open until the hosted artifacts pass.
 The log retains the latest 28 logical lines across partial/coalesced UTF-8 pipe reads; the real child still writes at 10Hz. Font setup is shared within each recording, with assets rechecked on the next update. See the maintained English example for the bounded producer-line contract.
 
+## Sélection de médias et de modèles
+
+`Window.chooseFile({filters})` choisit un fichier local de façon asynchrone. Les filtres nommés acceptent des motifs et des types MIME ; une annulation renvoie `null`. `cancelFile()` annule uniquement le choix de fichiers. Fermer la fenêtre annule la sélection ; le focus revient à un contrôle encore actif. GTK peut utiliser un portail du bureau ou son propre sélecteur ; la présentation et les filtres dépendent du système.
+
+[API: limits, lifecycle and platform capabilities](/reference/gui#asynchronous-filtered-file-selection). Ubuntu 24.04 x64 / GTK 4.14; X11 / Wayland.
+
+```sh
+node dist/cli.js build site/samples/gui-media.linux.mjs --target linux-x64 -o work/gui-media
+node dist/cli.js build site/samples/gui-model.linux.mjs --target linux-x64 -o work/gui-model
+```
+
+<<< ../../../samples/gui-media.linux.mjs{js}
+
+<<< ../../../samples/gui-model.linux.mjs{js}
+
+## Pango text layout
+
+[Multilingual text sample](https://github.com/40oleg/nona/blob/main/site/samples/gui-text.linux.mjs): measured long labels, wrapped values and highlighted Unicode text. See the [text layout contract](../../reference/gui-elements#text-measurement-and-layout).
+
+Le bouton avec image et libellé conserve un seul arrêt de tabulation. Le texte passif, les rôles pris en charge, les noms et la sélection sont exposés via AT-SPI et publiés avec la scène ; les éléments détachés disparaissent de l’arbre. Voir l’[exemple et le contrat d’accessibilité](/examples/gui#composite-buttons-and-accessible-scene-text).
+
 Scroll containers support two-axis wheel/touchpad input, draggable scrollbars, focused keyboard scrolling and [viewport notifications](/reference/gui-elements#scroll-geometry-and-viewport-notifications). The shared reference includes a wide-table and append-to-end sample; hosted interaction receipts remain pending.
+
+## Selection controls
+
+The [dropdown/list API](/reference/gui-elements#dropdown-and-visible-list-selection)
+uses stable IDs, preserves surviving selection/focus, and supports dependent
+repository/branch choices. Build this Ubuntu 24.04 example with:
+
+```sh
+node dist/cli.js build site/samples/gui-selection.linux.mjs --target linux-x64 -o work/gui-selection
+./work/gui-selection
+```
+
+<<< ../../../samples/gui-selection.linux.mjs{js}
 
 ## Multiline input and selectable output
 
 The maintained English [multiline example and build command](/examples/gui#multiline-input-and-selectable-output)
 cover editable JSON/questions, read-only selectable logs/SQL/diffs/cell values,
 Ctrl+Enter submission, batched append/head trimming, explicit followEnd and
-Unicode clipboard writing. The sample is `site/samples/gui-multiline.linux.mjs`;
+Unicode clipboard writing. Copy whole log writes all 1,500 filtered model lines
+(151,500 UTF-16 units) while rendering 40 lines. Clipboard capacity is separately
+1,048,576 UTF-16 units / 3,145,728 UTF-8 payload bytes; empty writes and atomic
+rejection preserve the documented provider/event-loop lifetime. The sample is `site/samples/gui-multiline.linux.mjs`;
 it needs no external assets or Python child. See the shared [API contract](/reference/gui-elements#multiline-textview)
 and [X11/Wayland acceptance protocol](/reference/gui#multiline-desktop-acceptance-692).
 Hosted acceptance for the final revision remains pending.

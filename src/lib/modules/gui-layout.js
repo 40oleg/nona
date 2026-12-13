@@ -1,9 +1,15 @@
-import { state, scrollBars } from "nona:internal/gui-elements";
+import {
+    state,
+    scrollBars,
+    advancedTextLayout,
+    selectionControlsLayout,
+} from "nona:internal/gui-elements";
 import {
     serviceScene,
     sceneClip,
     clipScrollViewport,
     sceneAssetBase,
+    measureTextProperties,
     writeSceneTextGeometry,
     copyScenePacket,
 } from "nona:internal/gui-scene";
@@ -52,7 +58,9 @@ export function scrollGeometry(frame, props, children, xs, ys) {
         maxScrollY,
     });
 }
-function extent(s, axis, available) {
+function extent(s, axis, available, availableWidth) {
+    if (s.layoutFeatures & advancedTextLayout && axis === 1)
+        return textTreeHeight(s, availableWidth, available);
     const plan = s.layout;
     if (plan && plan.props === s.props && plan.version === s.version) {
         const rule = axis === 0 ? plan.width : plan.height;
@@ -76,6 +84,8 @@ function extent(s, axis, available) {
         s.kind === "button" ||
         s.kind === "entry" ||
         s.kind === "toggle" ||
+        s.kind === "dropdown" ||
+        s.kind === "list" ||
         s.kind === "textview" ||
         s.kind === "password"
     )
@@ -85,13 +95,19 @@ function extent(s, axis, available) {
                       available,
                       s.kind === "entry" ||
                           s.kind === "textview" ||
-                          s.kind === "password"
+                          s.kind === "password" ||
+                          s.kind === "dropdown" ||
+                          s.kind === "list"
                           ? 240
-                          : 120,
+                          : s.kind === "button" && p.src
+                            ? 146
+                            : 120,
                   )
-                : s.kind === "textview"
-                  ? 120
-                  : 36;
+                : s.kind === "list"
+                  ? 180
+                  : s.kind === "textview"
+                    ? 120
+                    : 36;
     else if (s.kind === "text")
         value =
             axis === 0
@@ -121,6 +137,58 @@ function extent(s, axis, available) {
         p[axis === 0 ? "maxWidth" : "maxHeight"],
     );
 }
+// Width-dependent text invalidates the old independent-axis sizing proof.
+// Resolve horizontal allocation first, including row fills and cross stretch.
+function textTreeHeight(s, width, available) {
+    const p = s.props;
+    if (typeof p.height === "number" || p.height === "fill")
+        return clamp(
+            p.height === "fill" ? available : p.height,
+            p.minHeight,
+            p.maxHeight,
+        );
+    const cw = Math.max(0, width - p.padding["1"] - p.padding["3"]),
+        vertical = p.padding["0"] + p.padding["2"];
+    if (s.kind === "text")
+        return clamp(
+            measureTextProperties(p, cw).lineCount * p.lineHeight + vertical,
+            p.minHeight,
+            p.maxHeight,
+        );
+    const widths = [],
+        row = s.kind === "row";
+    let used = Math.max(0, s.children.length - 1) * p.gap,
+        fills = 0;
+    for (const child of s.children) {
+        const c = state(child),
+            q = c.props;
+        const w =
+            row && q.width === "fill"
+                ? 0
+                : !row &&
+                    p.align === "stretch" &&
+                    (q.width === undefined || q.width === "auto")
+                  ? clamp(cw, q.minWidth, q.maxWidth)
+                  : extent(c, 0, cw);
+        widths.push(w);
+        if (row && q.width === "fill") fills++;
+        else used += w;
+    }
+    let height = 0;
+    for (let i = 0; i < s.children.length; i++) {
+        const c = state(s.children[i]),
+            q = c.props;
+        const w =
+            row && q.width === "fill"
+                ? clamp(Math.max(0, cw - used) / fills, q.minWidth, q.maxWidth)
+                : widths[i];
+        const h = extent(c, 1, Math.max(0, available - vertical), w);
+        height = s.kind === "column" ? height + h : Math.max(height, h);
+    }
+    if (s.kind === "column")
+        height += Math.max(0, s.children.length - 1) * p.gap;
+    return clamp(height + vertical, p.minHeight, p.maxHeight);
+}
 function rgba(value) {
     return [
         parseInt(value.slice(1, 3), 16) / 255,
@@ -134,7 +202,8 @@ function rgba(value) {
 // only extents independent of available space, retaining the original operation
 // order (including padding and clamps) in every variable rule. Text-only edits
 // can change line count only when height is numeric/fill; native control edits
-// do not affect intrinsic sizing. Other property/tree edits build a new plan.
+// do not affect intrinsic sizing, except adding/removing a button image.
+// Other property/tree edits build a new plan.
 function measureRule(s, children, axis, lines) {
     // Keep fixed rules outside the closure-producing function. The managed
     // compiler allocates captured bindings on entry, even for an early return.
@@ -153,19 +222,28 @@ function measureRule(s, children, axis, lines) {
         s.kind === "button" ||
         s.kind === "entry" ||
         s.kind === "toggle" ||
+        s.kind === "dropdown" ||
+        s.kind === "list" ||
         s.kind === "textview" ||
         s.kind === "password"
     ) {
         if (axis === 1)
             return clamp(
-                (s.kind === "textview" ? 120 : 36) + (before + after),
+                (s.kind === "list" ? 180 : s.kind === "textview" ? 120 : 36) +
+                    (before + after),
                 min,
                 max,
             );
         return controlMeasureRule(
-            s.kind === "entry" || s.kind === "textview" || s.kind === "password"
+            s.kind === "entry" ||
+                s.kind === "textview" ||
+                s.kind === "password" ||
+                s.kind === "dropdown" ||
+                s.kind === "list"
                 ? 240
-                : 120,
+                : s.kind === "button" && p.src
+                  ? 146
+                  : 120,
             before + after,
             min,
             max,
@@ -277,9 +355,10 @@ function placementRule(s, children, axis, initial, available) {
             ? p.justify !== "start"
             : p.align === "center" || p.align === "end";
     const rules = [];
-    for (const c of children) {
+    for (let i = 0; i < children.length; i++) {
         serviceScene();
-        const q = c.s.props;
+        const c = children[i],
+            q = c.s.props;
         if (along && q[name] === "fill") {
             fills++;
             variable = true;
@@ -540,6 +619,8 @@ function plannedScene(root, width, height, retained, previous) {
             kind === "button" ||
             kind === "entry" ||
             kind === "toggle" ||
+            kind === "dropdown" ||
+            kind === "list" ||
             kind === "textview" ||
             kind === "password"
         ) {
@@ -672,9 +753,13 @@ function plannedScene(root, width, height, retained, previous) {
         }
         const region = retained.scrollRecords.get(element);
         if (region) scrollRecords.set(element, { ...region, frame });
-        if (p.scroll && children.length)
-            for (const r of scrollBars(frame))
+        if (p.scroll && children.length) {
+            const bars = scrollBars(frame);
+            for (let i = 0; i < bars.length; i++) {
+                const r = bars[i];
                 move(4, count++, r[0], r[1], r[2], r[3]);
+            }
+        }
         if (!certified) skip(2, count);
         return count + 1;
     };
@@ -781,6 +866,16 @@ export function scene(
     previous = null,
     writer = null,
 ) {
+    const rootState = root && state(root),
+        features = rootState ? rootState.layoutFeatures : 0;
+    // Pointer regions are rebuilt from the same complete layout as their paint.
+    // Existing geometry-only certificates describe draw/control records only.
+    if (
+        retained &&
+        (features || retained.pointerCount || retained.hasSelection)
+    )
+        return null;
+    if (features) writer = null;
     if (retained && retained.layoutPlan) {
         const result = plannedScene(root, width, height, retained, previous);
         if (result) return result;
@@ -977,6 +1072,8 @@ export function scene(
             kind === "button" ||
             kind === "entry" ||
             kind === "toggle" ||
+            kind === "dropdown" ||
+            kind === "list" ||
             kind === "textview" ||
             kind === "password"
         ) {
@@ -1085,7 +1182,8 @@ export function scene(
                 });
                 count += record.count;
             } else {
-                const lines = p.text.split("\n"),
+                const advanced = s.layoutFeatures & advancedTextLayout,
+                    lines = advanced ? [p.text] : p.text.split("\n"),
                     color = rgba(p.color),
                     records = [];
                 textRecords.set(element, {
@@ -1096,6 +1194,7 @@ export function scene(
                     clip,
                     inheritedClip,
                     props: p,
+                    advanced,
                 });
                 // The packet seeds all records from the first complete line.
                 // Later entries need only their exact Y; keep per-line command
@@ -1222,7 +1321,7 @@ export function scene(
                                 p.align === "stretch" &&
                                 (q.height === undefined || q.height === "auto")
                               ? clamp(ch, q.minHeight, q.maxHeight)
-                              : extent(childState, 1, ch);
+                              : extent(childState, 1, ch, sw);
                 // One flat scratch array retains each validated state and size;
                 // later passes need neither a WeakMap lookup nor a pair per child.
                 sizes.push(childState, sw, sh);
@@ -1244,6 +1343,22 @@ export function scene(
                         );
                     }
                 }
+            if (s.layoutFeatures & advancedTextLayout && row && fills)
+                for (let i = 0; i < children.length; i++) {
+                    const c = sizes[i * 3],
+                        q = c.props;
+                    if (
+                        c.layoutFeatures & advancedTextLayout &&
+                        q.width === "fill" &&
+                        typeof q.height !== "number" &&
+                        q.height !== "fill" &&
+                        !(
+                            p.align === "stretch" &&
+                            (q.height === undefined || q.height === "auto")
+                        )
+                    )
+                        sizes[i * 3 + 2] = extent(c, 1, ch, sizes[i * 3 + 1]);
+                }
             let cursor = 0;
             if ((row || column) && p.justify !== "start") {
                 let total = Math.max(0, children.length - 1) * p.gap;
@@ -1255,24 +1370,22 @@ export function scene(
                 cursor = p.justify === "center" ? remaining / 2 : remaining;
             }
             for (let i = 0; i < children.length; i++) {
-                const child = children[i],
-                    childState = sizes[i * 3];
                 const sw = sizes[i * 3 + 1],
-                    sh = sizes[i * 3 + 2];
-                let dx =
-                    p.align === "center"
-                        ? Math.max(0, cw - sw) / 2
-                        : p.align === "end"
-                          ? Math.max(0, cw - sw)
-                          : 0;
-                let dy =
-                    p.align === "center"
-                        ? Math.max(0, ch - sh) / 2
-                        : p.align === "end"
-                          ? Math.max(0, ch - sh)
-                          : 0;
-                if (row) dx = cursor;
-                if (column) dy = cursor;
+                    sh = sizes[i * 3 + 2],
+                    dx = row
+                        ? cursor
+                        : p.align === "center"
+                          ? Math.max(0, cw - sw) / 2
+                          : p.align === "end"
+                            ? Math.max(0, cw - sw)
+                            : 0,
+                    dy = column
+                        ? cursor
+                        : p.align === "center"
+                          ? Math.max(0, ch - sh) / 2
+                          : p.align === "end"
+                            ? Math.max(0, ch - sh)
+                            : 0;
                 xs.push(sw, dx);
                 ys.push(sh, dy);
                 cursor += (row ? sw : sh) + p.gap;
@@ -1312,13 +1425,24 @@ export function scene(
         }
         if (p.scroll && !frame.viewport)
             frame.viewport = scrollGeometry(frame, p, children, xs, ys);
-        if (p.scroll && children.length)
-            for (const [i, r] of scrollBars(frame).entries())
+        if (p.scroll && children.length) {
+            const bars = scrollBars(frame);
+            for (let i = 0; i < bars.length; i++) {
+                const r = bars[i],
+                    thumb = i % 2;
                 push(4, [
-                    ...r,
+                    r[0],
+                    r[1],
+                    r[2],
+                    r[3],
                     0,
-                    ...(i % 2 ? [0.32, 0.38, 0.46, 1] : [0.85, 0.87, 0.9, 1]),
+                    thumb ? 0.32 : 0.85,
+                    thumb ? 0.38 : 0.87,
+                    thumb ? 0.46 : 0.9,
+                    1,
                 ]);
+            }
+        }
         push(2);
         const text = kind === "text" && textRecords.get(element);
         if (text) text.after = count;
@@ -1355,9 +1479,8 @@ export function scene(
         );
     };
     try {
-        if (root) {
-            const s = state(root),
-                p = s.props;
+        if (rootState) {
+            const p = rootState.props;
             layoutPlan = visit(
                 root,
                 0,
@@ -1373,7 +1496,7 @@ export function scene(
                     p.maxHeight,
                 ),
                 { x: 0, y: 0, width, height },
-                s,
+                rootState,
             );
         }
         if (
@@ -1398,7 +1521,13 @@ export function scene(
         // The shared geometry interpreter proved the same committed topology
         // and draw count too. Preserve its immutable plan for subsequent full
         // transactions, just as plannedScene does; it owns no viewport bounds.
-        layoutPlan: retained ? retained.layoutPlan : layoutPlan,
+        layoutPlan: features
+            ? null
+            : retained
+              ? retained.layoutPlan
+              : layoutPlan,
+        hasTextLayout: !!(features & advancedTextLayout),
+        hasSelection: !!(features & selectionControlsLayout),
         writer,
         committedProps,
     };

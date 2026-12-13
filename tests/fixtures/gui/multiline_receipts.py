@@ -4,11 +4,18 @@ import re
 CASES = ("paste-8000", "navigation", "keyboard-selection", "pointer-selection", "copy-paste",
          "wrap-scroll", "newline", "submit", "composition-commit", "composition-cancel",
          "composition-submit", "focus-preedit", "read-only", "copy-logs", "copy-sql", "copy-diff",
-         "copy-cells", "append", "trim", "trim-selected", "follow-end", "capacity", "clipboard")
+         "copy-cells", "append", "trim", "trim-selected", "follow-end", "capacity", "clipboard",
+         "whole-log", "clipboard-replacement", "clipboard-empty", "clipboard-boundary",
+         "clipboard-rejection", "clipboard-closed-writer")
 
 
 def utf16_length(value):
     return len(value.encode("utf-16-le")) // 2
+
+
+def whole_log():
+    # Independent expected data, not extracted from the Nona sample's events.
+    return "".join("log %04d: Привет 🐈 %s\n" % (i, "Ж" * 80) for i in range(1500))
 
 
 def payload():
@@ -63,6 +70,7 @@ def validate(receipt):
     assert surface.get("scaleFactor") == receipt["scale"] and surface.get("mapped") is True and surface.get("presented") is True, "unpresented or wrong-scale surface"
     pid = receipt.get("owned_pid")
     assert type(pid) is int and pid > 0, "missing application ownership"
+    assert type(receipt.get("peer_pid")) is int and receipt["peer_pid"] > 0 and receipt["peer_pid"] != pid, "missing independent clipboard process"
     inputs = receipt.get("inputs", [])
     transport = "XTest" if receipt["backend"] == "x11" else "weston-seat"
     assert inputs and all(i.get("transport") == transport and i.get("pid") in [pid, receipt.get("peer_pid")] for i in inputs), "missing physical input"
@@ -74,6 +82,50 @@ def validate(receipt):
         assert case["before"]["reference"] == case["after"]["reference"], "native control identity changed"
         assert 0 <= case["input_start"] < case["input_end"] <= len(inputs), "missing case input " + name
     cases = receipt["cases"]
+    requests, sequences, paste_sequences = [], [], []
+    for name, action, expected in [
+        ("whole-log", "whole-log", whole_log()), ("clipboard-replacement", None, "https://example.invalid/Ж/🐈?q=東京%20тест"),
+        ("clipboard-empty", "empty", ""), ("clipboard-boundary", "boundary", "界" * 1048576),
+        ("clipboard-rejection", "rejection", "界" * 1048576), ("clipboard-closed-writer", "closed-writer", whole_log()),
+    ]:
+        case = cases[name]
+        write = case.get("write", {})
+        assert write.get("pid") == pid and type(write.get("seq")) is int and write["seq"] > 0, "foreign or missing clipboard action"
+        sequences.append(write["seq"])
+        assert write.get("type") == ("clipboard-case" if action else "clipboard") and write.get("action") == action, "incorrect clipboard action"
+        if action:
+            assert write.get("rejected") == (5 if action == "rejection" else 0), "missing atomic clipboard rejection"
+            assert write.get("lines") == 1500 and write.get("units") == utf16_length(whole_log()), "missing whole data model"
+        else: assert write.get("text") == expected, "incorrect replacement write"
+        offer = case.get("offer", {})
+        assert offer.get("pid") == receipt["peer_pid"] and offer.get("type") == "offer" and offer.get("local") is False, "foreign or local clipboard offer"
+        assert type(offer.get("request")) is int and offer["request"] > 0, "missing fresh clipboard request"
+        requests.append(offer["request"])
+        assert offer.get("present") is True and offer.get("text") == expected and "error" not in offer, "missing or incorrect remote clipboard text"
+        key = case.get("paste_key", {})
+        assert key.get("type") == "key" and key.get("pid") == receipt["peer_pid"] and key.get("keyval") == 118 and type(key.get("modifiers")) is int and key["modifiers"] & 4, "missing native peer Ctrl+V"
+        assert type(offer.get("seq")) is int and type(key.get("seq")) is int and key["seq"] > offer["seq"] > 0, "stale native paste key"
+        paste_sequences.append(key["seq"])
+        external, sink = case.get("external", {}), case.get("sink", {})
+        live(external, receipt["peer_pid"]); live(sink, receipt["peer_pid"])
+        assert sink["actual"] == "clipboard witness " + name and sink["reference"] == external["reference"], "missing nonempty paste witness"
+        assert external["actual"] == expected, "truncated or incorrect physical whole clipboard paste"
+        index = case.get("paste_input")
+        assert type(index) is int and case["input_start"] <= index < case["input_end"], "unbound clipboard paste"
+        assert inputs[index].get("pid") == receipt["peer_pid"] and inputs[index].get("keys") == ["ctrl", "v"], "missing physical peer paste"
+        if name == "clipboard-empty":
+            prepared = case.get("prepared", {})
+            live(prepared, receipt["peer_pid"])
+            assert prepared["actual"] == "" and prepared["caret"] == 0 and prepared["selections"] == [] and prepared["reference"] == sink["reference"], "missing empty paste preparation"
+            clear = case.get("clear_input")
+            assert type(clear) is int and case["input_start"] < clear < index, "unbound empty paste preparation"
+            assert inputs[clear].get("pid") == receipt["peer_pid"] and inputs[clear].get("keys") == ["BackSpace"], "missing physical empty preparation"
+            assert inputs[clear-1].get("pid") == receipt["peer_pid"] and inputs[clear-1].get("keys") == ["ctrl", "a"], "missing physical witness selection"
+    assert requests == sorted(set(requests)) and sequences == sorted(set(sequences)) and paste_sequences == sorted(set(paste_sequences)), "stale clipboard evidence"
+    excerpt = cases["whole-log"].get("excerpt", {})
+    live(excerpt, pid, require_focus=False)
+    assert excerpt["actual"] == "".join(whole_log().splitlines(keepends=True)[:40]), "incorrect bounded rendering"
+    assert cases["whole-log"]["write"].get("renderedUnits") == utf16_length(excerpt["actual"]) < 65535, "unbounded log rendering"
     capabilities = receipt.get("capabilities", {})
     gtk = capabilities.get("gtk", [])
     assert len(gtk) == 3 and all(type(v) is int for v in gtk) and gtk[:2] >= [4, 14], "missing GTK baseline capability regression"

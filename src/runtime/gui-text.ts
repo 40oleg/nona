@@ -1,5 +1,11 @@
 import { RuntimeBuilder, slot } from "./abi.js";
-import { GuiControl as C, guiControlSlots, guiTextBytes } from "./gui-input.js";
+import {
+    GuiControl as C,
+    GuiEvent as E,
+    guiControlSlots,
+    guiTextBytes,
+} from "./gui-input-records.js";
+import { windowControl } from "./gui-input.js";
 import { guiSystemCall } from "./gui-abi.js";
 import { renderCall as call } from "./gui-render-api.js";
 
@@ -26,7 +32,10 @@ export const guiTextCalls: [string, string, string][] = [
         ["gtk_adjustment_get_value", "p"],
         ["gtk_adjustment_set_value", "pd"],
         ["gtk_widget_get_clipboard", "p"],
-        ["gdk_clipboard_set_text", "pp"],
+        ["gdk_content_provider_new_for_bytes", "pp"],
+        ["gdk_content_provider_new_typed", "pp"],
+        ["gdk_content_provider_new_union", "pp"],
+        ["gdk_clipboard_set_content", "pp"],
     ].map(
         ([name, sig]) =>
             ["libgtk-4.so.1", name!, sig!] as [string, string, string],
@@ -34,8 +43,12 @@ export const guiTextCalls: [string, string, string][] = [
     ["libglib-2.0.so.0", "g_utf8_validate", "ppp"],
     ["libglib-2.0.so.0", "g_idle_add_full", "pppp"],
     ["libglib-2.0.so.0", "g_source_remove", "p"],
+    ["libglib-2.0.so.0", "g_bytes_new", "pp"],
+    ["libglib-2.0.so.0", "g_bytes_unref", "p"],
 ];
 
+const guiClipboardUnits = 1048576;
+const guiClipboardBytes = guiClipboardUnits * 3;
 const at = (base: "r10" | "r11", disp: number) => ({ base, disp });
 
 /** All helpers are leaf with respect to the managed heap. No native allocation,
@@ -43,6 +56,47 @@ const at = (base: "r10" | "r11", disp: number) => ({ base, disp });
 export function guiText(b: RuntimeBuilder) {
     for (const [lib, name, sig] of guiTextCalls)
         guiSystemCall(b, lib, name, sig);
+    textBuffers(b);
+    // Copies a complete bounded UTF-8 payload plus NUL. An undersized caller
+    // gets -2 and no partial text, so take() can retain the FIFO record.
+    b.fn("gui.input.copyText", 8, (a) => {
+        const scan = a.unique("scan"),
+            copy = a.unique("copy"),
+            loop = a.unique("loop"),
+            done = a.unique("done"),
+            short = a.unique("short");
+        a.mov("rax", 0);
+        a.label(scan);
+        a.cmp("rax", guiTextBytes + 1);
+        a.jcc("ae", short);
+        a.mov("r10", "rdx");
+        a.add("r10", "rax");
+        a.load("r11", { base: "r10" }, 8);
+        a.test("r11", "r11");
+        a.jcc("e", copy);
+        a.add("rax", 1);
+        a.jmp(scan);
+        a.label(copy);
+        a.mov("r10", "rax");
+        a.add("r10", 65);
+        a.cmp("r10", "r8");
+        a.jcc("a", short);
+        a.store({ base: "rcx", disp: 56 }, "rax", 32);
+        a.add("rcx", 64);
+        a.add("rax", 1);
+        a.label(loop);
+        a.load("r11", { base: "rdx" }, 8);
+        a.store({ base: "rcx" }, "r11", 8);
+        a.add("rcx", 1);
+        a.add("rdx", 1);
+        a.sub("rax", 1);
+        a.jcc("ne", loop);
+        a.mov("rax", 1);
+        a.jmp(done);
+        a.label(short);
+        a.mov("rax", -2);
+        a.label(done);
+    });
     // GtkTextIter is an opaque 80-byte public ABI struct on the x64 baseline.
     // Both iterators and the returned GLib allocation are native call-local.
     b.fn("gui.input.bufferText", 232, (a) => {
@@ -55,47 +109,53 @@ export function guiText(b: RuntimeBuilder) {
         call(a, "gtk_text_buffer_get_text", [slot(48), "rdx", "r8", 1]);
     });
     // RCX=valid GTK UTF-8, RDX=byte length or -1 for NUL termination.
-    // Count UTF-16 units, not GTK character offsets. Reject overlong byte spans
-    // and embedded NUL in explicit insert lengths without scanning past them.
-    b.fn("gui.input.textUnits", 8, (a) => {
-        a.mov("rax", 0);
-        a.mov("r9", 0);
-        const loop = a.unique("loop"),
-            next = a.unique("next"),
-            done = a.unique("done"),
-            bad = a.unique("bad");
-        a.label(loop);
-        a.cmp("r9", "rdx");
-        a.jcc("e", done);
-        a.cmp("r9", guiTextBytes);
-        a.jcc("a", bad);
-        a.mov("r10", "rcx");
-        a.add("r10", "r9");
-        a.load("r11", { base: "r10" }, 8);
-        a.test("r11", "r11");
-        const nonzero = a.unique("nonzero");
-        a.jcc("ne", nonzero);
-        a.cmp("rdx", -1);
-        a.jcc("e", done);
-        a.jmp(bad);
-        a.label(nonzero);
-        a.cmp("r11", 0x80);
-        a.jcc("b", next);
-        a.cmp("r11", 0xc0);
-        const advance = a.unique("advance");
-        a.jcc("b", advance);
-        a.cmp("r11", 0xf0);
-        a.jcc("b", next);
-        a.add("rax", 1); // supplementary scalar = two UTF-16 units
-        a.label(next);
-        a.add("rax", 1);
-        a.label(advance);
-        a.add("r9", 1);
-        a.jmp(loop);
-        a.label(bad);
-        a.mov("rax", -1);
-        a.label(done);
-    });
+    // Count UTF-16 units, not GTK character offsets. The clipboard has a separate
+    // byte bound; control callbacks keep their original textUnits entry point.
+    // Reject overlong spans and embedded NUL without scanning past explicit lengths.
+    for (const [name, maxBytes] of [
+        ["textUnits", guiTextBytes],
+        ["clipboardUnits", guiClipboardBytes],
+    ] as const) {
+        b.fn("gui.input." + name, 8, (a) => {
+            a.mov("rax", 0);
+            a.mov("r9", 0);
+            const loop = a.unique("loop"),
+                next = a.unique("next"),
+                done = a.unique("done"),
+                bad = a.unique("bad");
+            a.label(loop);
+            a.cmp("r9", "rdx");
+            a.jcc("e", done);
+            a.cmp("r9", maxBytes);
+            a.jcc("a", bad);
+            a.mov("r10", "rcx");
+            a.add("r10", "r9");
+            a.load("r11", { base: "r10" }, 8);
+            a.test("r11", "r11");
+            const nonzero = a.unique("nonzero");
+            a.jcc("ne", nonzero);
+            a.cmp("rdx", -1);
+            a.jcc("e", done);
+            a.jmp(bad);
+            a.label(nonzero);
+            a.cmp("r11", 0x80);
+            a.jcc("b", next);
+            a.cmp("r11", 0xc0);
+            const advance = a.unique("advance");
+            a.jcc("b", advance);
+            a.cmp("r11", 0xf0);
+            a.jcc("b", next);
+            a.add("rax", 1); // supplementary scalar = two UTF-16 units
+            a.label(next);
+            a.add("rax", 1);
+            a.label(advance);
+            a.add("r9", 1);
+            a.jmp(loop);
+            a.label(bad);
+            a.mov("rax", -1);
+            a.label(done);
+        });
+    }
     // RCX=valid UTF-8; RDX=position; R8=0: characters -> UTF-16,
     // R8=1: UTF-16 -> characters. Also return byte offset in RDX.
     b.fn("gui.text.position", 8, (a) => {
@@ -155,37 +215,47 @@ export function guiText(b: RuntimeBuilder) {
 
     // RCX=packet, RDX=capacity. Validate the entire explicit UTF-8 payload
     // (including its terminator) before any native mutation. Returns units/-2.
-    b.fn("gui.text.payload", 72, (a) => {
-        a.store(slot(48), "rcx");
-        const bad = a.unique("bad"),
-            done = a.unique("done");
-        a.load("rax", { base: "rcx", disp: 56 }, 32);
-        a.cmp("rax", guiTextBytes);
-        a.jcc("a", bad);
-        a.add("rax", 65);
-        a.cmp("rax", "rdx");
-        a.jcc("a", bad);
-        a.add("rax", "rcx");
-        a.load("rax", { base: "rax", disp: -1 }, 8);
-        a.test("rax", "rax");
-        a.jcc("ne", bad);
-        a.load("rdx", { base: "rcx", disp: 56 }, 32);
-        a.add("rcx", 64);
-        call(a, "g_utf8_validate", ["rcx", "rdx", 0]);
-        a.shl("rax", 32);
-        a.shr("rax", 32);
-        a.test("rax", "rax");
-        a.jcc("e", bad);
-        a.load("rcx", slot(48));
-        a.load("rdx", { base: "rcx", disp: 56 }, 32);
-        a.add("rcx", 64);
-        a.call("gui.input.textUnits");
-        a.cmp("rax", 65535);
-        a.jcc("be", done);
-        a.label(bad);
-        a.mov("rax", -2);
-        a.label(done);
-    });
+    for (const [name, maxBytes, maxUnits, counter] of [
+        ["payload", guiTextBytes, 65535, "textUnits"],
+        [
+            "clipboardPayload",
+            guiClipboardBytes,
+            guiClipboardUnits,
+            "clipboardUnits",
+        ],
+    ] as const) {
+        b.fn("gui.text." + name, 72, (a) => {
+            a.store(slot(48), "rcx");
+            const bad = a.unique("bad"),
+                done = a.unique("done");
+            a.load("rax", { base: "rcx", disp: 56 }, 32);
+            a.cmp("rax", maxBytes);
+            a.jcc("a", bad);
+            a.add("rax", 65);
+            a.cmp("rax", "rdx");
+            a.jcc("a", bad);
+            a.add("rax", "rcx");
+            a.load("rax", { base: "rax", disp: -1 }, 8);
+            a.test("rax", "rax");
+            a.jcc("ne", bad);
+            a.load("rdx", { base: "rcx", disp: 56 }, 32);
+            a.add("rcx", 64);
+            call(a, "g_utf8_validate", ["rcx", "rdx", 0]);
+            a.shl("rax", 32);
+            a.shr("rax", 32);
+            a.test("rax", "rax");
+            a.jcc("e", bad);
+            a.load("rcx", slot(48));
+            a.load("rdx", { base: "rcx", disp: 56 }, 32);
+            a.add("rcx", 64);
+            a.call("gui.input." + counter);
+            a.cmp("rax", maxUnits);
+            a.jcc("be", done);
+            a.label(bad);
+            a.mov("rax", -2);
+            a.label(done);
+        });
+    }
 
     // RCX=window, RDX=packet. Resolve a live textview by identity, never by a
     // caller-supplied pointer. Returns a native control or zero.
@@ -324,12 +394,16 @@ export function guiText(b: RuntimeBuilder) {
             call(a, "gtk_adjustment_set_value", ["rax", { double: slot(64) }]);
         }
     });
-    b.fn("gui.text.clipboard", 88, (a) => {
+    b.data(
+        "gui.clipboard.utf8",
+        new TextEncoder().encode("text/plain;charset=utf-8\0"),
+    );
+    b.fn("gui.text.clipboard", 104, (a) => {
         a.store(slot(48), "rcx");
         a.store(slot(56), "rdx");
         a.mov("rcx", "rdx");
         a.mov("rdx", "r8");
-        a.call("gui.text.payload");
+        a.call("gui.text.clipboardPayload");
         const done = a.unique("done"),
             bad = a.unique("bad");
         a.test("rax", "rax");
@@ -339,10 +413,33 @@ export function guiText(b: RuntimeBuilder) {
         a.test("rax", "rax");
         a.jcc("e", bad);
         a.store(slot(64), "rax");
-        // GDK copies into a string GValue/provider it owns synchronously.
+        // Publish the already validated UTF-8 directly. GTK 4.14's string
+        // serializer otherwise wraps the X11 selection stream in a converter
+        // whose blocking writes can stall a large transfer. The string
+        // provider still serves local and legacy text format requests.
+        a.load("r10", slot(56));
+        a.load("rdx", at("r10", 56), 32);
+        a.lea("rcx", at("r10", 64));
+        call(a, "g_bytes_new", ["rcx", "rdx"]);
+        a.store(slot(88), "rax");
+        a.lea("rcx", { rip: "gui.clipboard.utf8" });
+        call(a, "gdk_content_provider_new_for_bytes", ["rcx", slot(88)]);
+        a.store(slot(72), "rax");
+        call(a, "g_bytes_unref", [slot(88)]);
         a.load("rdx", slot(56));
         a.add("rdx", 64);
-        call(a, "gdk_clipboard_set_text", [slot(64), "rdx"]);
+        call(a, "gdk_content_provider_new_typed", [64, "rdx"]); // G_TYPE_STRING
+        a.store(slot(80), "rax");
+        // The union copies the array and owns both child references.
+        a.lea("rcx", slot(72));
+        call(a, "gdk_content_provider_new_union", ["rcx", 2]);
+        a.store(slot(72), "rax");
+        call(a, "gdk_clipboard_set_content", [slot(64), slot(72)]);
+        a.store(slot(88), "rax", 32);
+        call(a, "g_object_unref", [slot(72)]);
+        a.load("rax", slot(88), 32);
+        a.test("rax", "rax");
+        a.jcc("e", bad);
         a.mov("rax", 0);
         a.jmp(done);
         a.label(bad);
@@ -746,6 +843,145 @@ function append(b: RuntimeBuilder) {
         a.jmp(done);
         a.label(bad);
         a.mov("rax", -2);
+        a.label(done);
+    });
+}
+
+function textBuffers(b: RuntimeBuilder) {
+    const f = (offset: number) => at("r10", offset);
+    b.fn("gui.input.textChangedCallback", 88, (a) => {
+        a.store(slot(48), "rdi");
+        a.mov("rcx", "rsi");
+        a.store(slot(56), "rsi");
+        a.mov("rdx", 5);
+        a.call("gui.input.reserve");
+        const done = a.unique("done"),
+            failed = a.unique("failed");
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        a.store(slot(64), "rax");
+        a.load("rcx", slot(48));
+        a.call("gui.input.bufferText");
+        a.test("rax", "rax");
+        a.jcc("e", failed);
+        a.load("r10", slot(64));
+        a.store(f(E.text), "rax"); // transfer GLib ownership to the FIFO
+        a.jmp(done);
+        a.label(failed);
+        // Allocation failure must never masquerade as an empty edit.
+        a.load("r10", slot(64));
+        a.mov("rax", 0);
+        a.store(f(E.owner), "rax");
+        a.load("r10", slot(56));
+        a.load("r10", f(C.owner));
+        a.load("rax", f(96));
+        a.add("rax", 1);
+        a.store(f(96), "rax");
+        a.label(done);
+    });
+    b.fn("gui.input.insertTextCallback", 104, (a) => {
+        // SysV: buffer, location, text, length, control. Run before GTK's
+        // default insertion; an oversized paste is rejected as a whole.
+        a.store(slot(48), "rdi");
+        a.store(slot(56), "rdx");
+        a.store(slot(64), "rcx");
+        a.store(slot(72), "r8");
+        a.mov("r10", "r8");
+        a.load("rax", f(C.muted));
+        const done = a.unique("done"),
+            reject = a.unique("reject");
+        a.test("rax", "rax");
+        a.jcc("ne", done);
+        a.load("rcx", slot(56));
+        a.load("rdx", slot(64));
+        a.call("gui.input.textUnits");
+        a.cmp("rax", 65535);
+        a.jcc("a", reject);
+        a.store(slot(80), "rax");
+        a.load("rcx", slot(48));
+        a.call("gui.input.bufferText");
+        a.test("rax", "rax");
+        a.jcc("e", reject);
+        a.store(slot(88), "rax");
+        a.mov("rcx", "rax");
+        a.mov("rdx", -1);
+        a.call("gui.input.textUnits");
+        a.load("r11", slot(80));
+        a.add("rax", "r11");
+        a.store(slot(80), "rax");
+        call(a, "g_free", [slot(88)]);
+        a.load("rax", slot(80));
+        a.cmp("rax", 65535);
+        a.jcc("be", done);
+        a.label(reject);
+        a.lea("rdx", { rip: "gui.input.insert-text" });
+        call(a, "g_signal_stop_emission_by_name", [slot(48), "rdx"]);
+        a.label(done);
+    });
+    b.fn("gui.input.preeditCallback", 8, (a) => {
+        a.load("rax", { base: "rsi" }, 8);
+        a.mov("r10", "rdx");
+        a.store(f(C.preedit), "rax");
+    });
+    b.fn("gui.input.shortcutReleaseCallback", 8, (a) => {
+        a.mov("r10", "r8");
+        windowControl(a);
+        a.load("rax", f(C.shortcutHeld));
+        a.cmp("rax", "rsi");
+        const done = a.unique("done");
+        a.jcc("ne", done);
+        a.mov("rax", 0);
+        a.store(f(C.shortcutHeld), "rax");
+        a.label(done);
+    });
+    // Window capture must defer to the focused textview's active input method.
+    b.fn("gui.input.composing", 88, (a) => {
+        a.store(slot(48), "rcx");
+        a.load("rcx", { base: "rcx" });
+        call(a, "gtk_window_get_focus", ["rcx"]);
+        a.store(slot(56), "rax");
+        a.load("r10", slot(48));
+        a.load("r10", f(112));
+        a.store(slot(64), "r10");
+        a.mov("rax", guiControlSlots);
+        a.store(slot(72), "rax");
+        const loop = a.unique("loop"),
+            next = a.unique("next"),
+            done = a.unique("done");
+        a.label(loop);
+        a.load("r10", slot(64));
+        a.load("rax", f(C.kind));
+        a.cmp("rax", 13);
+        a.jcc("ne", next);
+        a.load("rax", f(C.widget));
+        a.test("rax", "rax");
+        a.jcc("e", next);
+        a.load("rdx", f(C.preedit));
+        a.test("rdx", "rdx");
+        a.jcc("e", next);
+        a.load("rcx", slot(56));
+        a.cmp("rcx", "rax");
+        const composing = a.unique("composing");
+        a.jcc("e", composing);
+        a.test("rcx", "rcx");
+        a.jcc("e", next);
+        call(a, "gtk_widget_is_ancestor", ["rcx", "rax"]);
+        a.shl("rax", 32);
+        a.shr("rax", 32);
+        a.test("rax", "rax");
+        a.jcc("e", next);
+        a.label(composing);
+        a.mov("rax", 1);
+        a.jmp(done);
+        a.label(next);
+        a.load("rax", slot(64));
+        a.add("rax", C.size);
+        a.store(slot(64), "rax");
+        a.load("rax", slot(72));
+        a.sub("rax", 1);
+        a.store(slot(72), "rax");
+        a.jcc("ne", loop);
+        a.mov("rax", 0);
         a.label(done);
     });
 }

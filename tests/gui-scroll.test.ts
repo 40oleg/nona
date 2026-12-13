@@ -260,7 +260,7 @@ test("retained native controls preserve their viewport after a sibling repaint",
         before = plain(control.viewport),
         frame = window._scene.bounds.find((b: any) => b.element === control);
     assert.ok(before);
-    assert.equal(window._scenePacket[13], 1);
+    assert.equal(window._scenePacket[15], 1);
     sibling.update({ color: "#112233" });
     const current = window._scene.bounds.find(
         (b: any) => b.element === control,
@@ -268,7 +268,7 @@ test("retained native controls preserve their viewport after a sibling repaint",
     assert.notEqual(current, frame, "reuse stages a new native-control frame");
     assert.deepEqual(plain(control.viewport), before);
     assert.equal(current.viewport, frame.viewport);
-    assert.equal(window._scenePacket[13], 1);
+    assert.equal(window._scenePacket[15], 1);
     window.dispose();
 });
 
