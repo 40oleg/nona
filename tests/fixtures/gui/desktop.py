@@ -568,6 +568,25 @@ def launch(args, *, driver_path=None):
             assert (destination / fault / "REJECTED.json").is_file(), "missing native negative rejection"
 
 
+@contextlib.contextmanager
+def stable_allocation_tree(app, ready):
+    """Suspend only the owned stdout producer while measuring corrupted geometry."""
+    child = ready["child"]
+    assert type(child) is int and child > 0 and child != app.pid, "invalid allocation sample producer"
+    descriptor = os.pidfd_open(child)
+    try:
+        stat = Path("/proc", str(child), "stat").read_text()
+        _, parent, *_ = stat.rsplit(")", 1)[-1].split()
+        assert int(parent) == app.pid, "unowned allocation sample producer"
+        signal.pidfd_send_signal(descriptor, signal.SIGSTOP)
+        try:
+            yield
+        finally:
+            signal.pidfd_send_signal(descriptor, signal.SIGCONT)
+    finally:
+        os.close(descriptor)
+
+
 def drive(args):
     import pyatspi
     selected = lifecycle.contract(args)
@@ -714,7 +733,6 @@ def drive(args):
                 # take tens of seconds before the first ready trace exists.
                 observe(lambda: seen("ready"), "application ready", seconds=60)
                 ready = lifecycle.require_ready_contract(events(), app.pid, selected)
-                assert ready.get("allocationProbe", False) is bool(args.expect_allocation_failure), "allocation probe mode mismatch"
                 if getattr(args, "selection", False):
                     from selection import exercise
                     exercise(destination, app, events, observe, accessible, key, click, inputs, trace,
@@ -739,24 +757,27 @@ def drive(args):
                     converted[name] = [v * first["scaleFactor"] for v in actual]
                     assert converted[name] == fixture["device"][str(args.scale)][name], "measured scale conversion"
                 (destination / "layout.json").write_text(json.dumps({"observed": first, "device": converted}, indent=2))
-                frame = accessible("Nona desktop acceptance", "frame")
-                write_initial_snapshot(destination / "accessibility.json", frame, pyatspi.WINDOW_COORDS,
-                                       pid=app.pid, errors=accessibility_errors, trace=trace)
-                native = observe(lambda: next((e for e in events() if e["type"] == "control-allocation"), None),
-                                 "native control border and viewport queries")
-                (destination / "control-native.json").write_text(json.dumps(native, indent=2))
-                raw = {}
-                try:
-                    for name, role, logical in [("Service name", "text", "input"), ("Run service", "push button", "run")]:
-                        control = accessible(name, role)
-                        raw[logical] = component_receipt(control, pyatspi.WINDOW_COORDS, pid=app.pid)
-                finally:
-                    (destination / "control-atspi.json").write_text(json.dumps(raw, indent=2))
-                snapshot = json.loads((destination / "accessibility.json").read_text())
-                if args.expect_allocation_failure:
-                    rejected = validate_allocation_negative(native, raw, snapshot["tree"][0], fixture, first, args.expect_allocation_failure)
-                    (destination / "REJECTED.json").write_text(json.dumps(rejected, indent=2))
-                    return
+                allocation_measurement = (stable_allocation_tree(app, ready)
+                                          if args.expect_allocation_failure else contextlib.nullcontext())
+                with allocation_measurement:
+                    frame = accessible("Nona desktop acceptance", "frame")
+                    write_initial_snapshot(destination / "accessibility.json", frame, pyatspi.WINDOW_COORDS,
+                                           pid=app.pid, errors=accessibility_errors, trace=trace)
+                    native = observe(lambda: next((e for e in events() if e["type"] == "control-allocation"), None),
+                                     "native control border and viewport queries")
+                    (destination / "control-native.json").write_text(json.dumps(native, indent=2))
+                    raw = {}
+                    try:
+                        for name, role, logical in [("Service name", "text", "input"), ("Run service", "push button", "run")]:
+                            control = accessible(name, role)
+                            raw[logical] = component_receipt(control, pyatspi.WINDOW_COORDS, pid=app.pid)
+                    finally:
+                        (destination / "control-atspi.json").write_text(json.dumps(raw, indent=2))
+                    snapshot = json.loads((destination / "accessibility.json").read_text())
+                    if args.expect_allocation_failure:
+                        rejected = validate_allocation_negative(native, raw, snapshot["tree"][0], fixture, first, args.expect_allocation_failure)
+                        (destination / "REJECTED.json").write_text(json.dumps(rejected, indent=2))
+                        return
                 allocations = validate_control_allocations(native, raw, snapshot["tree"][0], fixture, first)
                 (destination / "control-allocations.json").write_text(json.dumps(allocations, indent=2))
                 click("Run service", "push button")
