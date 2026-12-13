@@ -345,6 +345,11 @@ except BrokenPipeError:
     String(process.pid),
 ]);
 const logDecoder = new StringDecoder("utf8");
+// Only the isolated fault-injection run keeps the painted log stable while
+// comparing native allocations. The child and its stdout stay live.
+const allocationProbe =
+    process.env.NONA_GUI_ACCEPTANCE === "1" &&
+    process.env.NONA_GUI_ALLOCATION_PROBE === "1";
 let logs = [],
     pendingLog = "";
 function appendLog(value, final = false) {
@@ -411,7 +416,8 @@ function appendLog(value, final = false) {
                   .slice(Math.max(0, logs.length + completed - 28))
                   .concat(retained);
     lines += completed;
-    if (!disposed) logText.update({ text: logs.join("\n") });
+    if (!disposed && !allocationProbe)
+        logText.update({ text: logs.join("\n") });
 }
 child.stdout.on("data", (chunk) => {
     appendLog(logDecoder.write(chunk));
@@ -477,6 +483,7 @@ const deadline = setTimeout(() => {
 }, lifecycleBudgetMs);
 trace("ready", {
     child: child.pid,
+    allocationProbe,
     lifecycleMode,
     lifecycleBudgetMs,
     lifecycleArmedAtMs,
