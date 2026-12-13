@@ -44,6 +44,13 @@ class Allocations(unittest.TestCase):
                                  live_role=row["role"], validation="live", live_ancestry=ancestry,
                                  window_bounds=row["window_bounds"])
 
+    def test_only_actual_allocation_negative_enables_stable_log_display(self):
+        token = driver.lifecycle.ALLOCATION_TOKEN
+        args = SimpleNamespace(lifecycle_diagnostic=False, binary="desktop", expect_allocation_failure=None)
+        self.assertNotIn(token, driver.lifecycle.run_environment(args, {token: "1"}))
+        args.expect_allocation_failure = "input-shrink"
+        self.assertEqual(driver.lifecycle.run_environment(args, {})[token], "1")
+
     def check(self):
         self.assertTrue(hasattr(receipts, "validate_control_allocations"), "native border acceptance is missing")
         return receipts.validate_control_allocations(self.native, self.raw, self.frame, self.fixture, self.surface)
