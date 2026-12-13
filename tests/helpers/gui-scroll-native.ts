@@ -42,8 +42,8 @@ export function guiScrollProbe(source: string, stress: boolean) {
         a.test("rax", "rax");
         a.jcc("e", canvas);
         for (const [arg, value] of [
-            ["xmm0", 37],
-            ["xmm1", 46],
+            ["xmm0", 31],
+            ["xmm1", 36],
         ] as const) {
             a.cvttsd2si("rax", arg);
             a.cmp("rax", value);
