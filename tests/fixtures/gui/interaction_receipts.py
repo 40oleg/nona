@@ -13,6 +13,15 @@ def captured_drag(events, after, destination):
     return dict(down=down["seq"],moves=[e["seq"] for e in moves],up=up["seq"],destination=destination)
 
 
+def assert_released_drag(events, receipt):
+    # GTK can re-enter the splitter at the release point once the splitter
+    # has moved under the pointer. Only a different motion can be the
+    # subsequent physical move outside the new splitter bounds.
+    x, y = receipt["destination"]
+    assert not any(e["seq"] > receipt["up"] and e["type"] == "pointermove"
+                   and (abs(e["x"] - x) > 3 or abs(e["y"] - y) > 3) for e in events), "capture survived mouse-up"
+
+
 def cancelled(events, after, marker):
     batch = [e for e in events if e["seq"] > after]
     assert any(e["type"] == "pointerdown" for e in batch), "cancellation never acquired capture"
