@@ -1,18 +1,7 @@
 name: HTTP Agent retained-context controls
 on:
     # Include drafts: these controls must be available before merging #631.
-    pull_request:
-        paths:
-            - "src/**"
-            - "tests/http-agent*.test.ts"
-            - "tests/helpers/**"
-            - "scripts/build.mjs"
-            - "scripts/lib-sources.mjs"
-            - "scripts/http-agent-retained-control.mjs"
-            - "package*.json"
-            - "tsconfig.json"
-            - ".github/workflows/http-agent-retained-control.yml"
-            - "!**/*.md"
+    workflow_call:
 permissions:
     contents: read
 jobs:
