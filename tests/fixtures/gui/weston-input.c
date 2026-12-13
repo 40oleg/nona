@@ -150,6 +150,13 @@ static int command(int fd, uint32_t mask, void *data) {
                  (long)pid, d->seat.selection_serial);
     } else if (sscanf(line, "key %u %u", &code, &state) == 2 && code < 768 && state < 2) {
         notify_key(&d->seat, &now, code, state, STATE_UPDATE_AUTOMATIC);
+    } else if (strcmp(line, "pointer-state") == 0) {
+        struct weston_pointer *pointer = weston_seat_get_pointer(&d->seat);
+        snprintf(reply, sizeof(reply),
+                 "ok {\"target\":%s,\"focus_resource\":%s,\"buttons\":%u,\"point\":[%.6f,%.6f]}",
+                 v && pointer->focus == v ? "true" : "false",
+                 weston_pointer_has_focus_resource(pointer) ? "true" : "false",
+                 pointer->button_count, pointer->pos.c.x, pointer->pos.c.y);
     } else if (sscanf(line, "button %u %u", &code, &state) == 2 && code == 272 && state < 2) {
         notify_button(&d->seat, &now, code, state);
         notify_pointer_frame(&d->seat);
