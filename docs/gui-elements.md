@@ -815,7 +815,9 @@ Events target one element with no bubbling to ancestors.
 
 On uncaptured input, a target change queues old `pointerleave`, then new
 `pointerenter`, then the press, release or motion record. A native surface
-enter/leave updates these boundaries without an extra motion record. On press,
+enter/leave updates these boundaries without an extra motion record. GTK's
+motion controller supplies window crossings. Leave uses the last canvas point
+because the GTK leave signal supplies no coordinates. On press,
 the target's declarative `dragCapture` policy takes effect **during native
 dispatch**, before queueing the press or running any JavaScript. Subsequent
 motion, additional button presses and releases target that attachment across

@@ -188,6 +188,35 @@ w.dispose();v.dispose();check(poller.total()===0,'no sessions');console.log('can
     );
 
 test(
+    "window boundary signals deliver enter and leave without a GDK motion event",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source =
+            guiWrapper +
+            `
+const p=new Element("stack",{width:30,height:30,pointerEvents:true});
+const w=new Window().setRoot(p).open();
+for(const type of ["pointerenter","pointermove","pointerleave"]) p.on(type,e=>console.log(type,e.x,e.y,e.button,e.modifiers));
+function drain(){for(let j=0;j<10;j++){const n=poller.poll(0);if(!n)break;for(let i=0;i<n;i++)poller.run(i);}}
+guiPointerBoundary(6,4,6);drain();
+guiPointerBoundary(6,4,6);drain();
+guiPointerBoundary(7,0,0);drain();
+w.dispose();`;
+        const result = runGuiProbe(
+            guiPointerProbe(source, false, {
+                transform: [1.5, 2.25],
+                canvasOffset: [2, -1],
+            }),
+        );
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(
+            result.stdout.replace(/\r/g, ""),
+            "pointerenter 2 7 0 5\npointerleave 2 7 0 5\n",
+        );
+    },
+);
+
+test(
     "native event adapter converts surface coordinates to logical scene coordinates",
     { skip: !canRunGuiProbe },
     () => {
