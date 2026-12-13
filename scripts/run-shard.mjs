@@ -11,8 +11,8 @@
 // same time. The split depends only on the file list and the timings, so
 // every job of a run computes the same one and each file runs exactly once.
 // With --timings-out the run also writes the duration of each file
-// (scripts/timing-reporter.mjs); scripts/test-timings.mjs merges those
-// reports into tests/timings.json.
+// (scripts/timing-reporter.mjs); scripts/ci-weights.mjs refreshes the profiles
+// from complete successful runs.
 //
 // With NONA_GC_STRESS_SCOPE=marked (CI on pull requests, #372) the files
 // that tests/gc-stress.json lists run as usual and every other file runs with
@@ -91,11 +91,22 @@ export function splitGcStress(names, root = projectRoot) {
     };
 }
 
-export function loadTimings(root = projectRoot) {
+export function loadTimings(
+    root = projectRoot,
+    scope = process.env.NONA_GC_STRESS_SCOPE,
+) {
     const file = join(root, "tests", "timings.json");
-    return existsSync(file)
-        ? JSON.parse(readFileSync(file, "utf8")).seconds
-        : {};
+    if (!existsSync(file)) return {};
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    return scope === "marked" ? (data.marked ?? data.seconds) : data.seconds;
+}
+
+// File durations are measured while three files share a hosted Windows VM.
+// The Agent phase is serial and runs after ALL its peers, so reserve three
+// worker slots for its duration. The plan must not depend on the local CPU.
+export function windowsWeights(timings) {
+    if (!Object.hasOwn(timings, "http-agent")) return timings;
+    return { ...timings, "http-agent": 3 * timings["http-agent"] };
 }
 
 /** Keep GC cohorts in order, with the assigned Agent file alone at each tail. */
@@ -151,7 +162,7 @@ function main(argv) {
         .filter(Boolean);
     const names = assignShards(
         shardableNames(projectRoot, exclude),
-        loadTimings(),
+        windowsWeights(loadTimings()),
         count,
     )[index - 1];
     if (argv.includes("--list")) {

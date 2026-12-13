@@ -1,0 +1,22 @@
+name: CI timing report
+on:
+    workflow_run:
+        workflows: [check, PR validation]
+        types: [completed]
+permissions:
+    actions: read
+    contents: read
+jobs:
+    metrics:
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
+                  sparse-checkout: scripts/ci-metrics.mjs
+                  sparse-checkout-cone-mode: false
+            - run: node scripts/ci-metrics.mjs
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
