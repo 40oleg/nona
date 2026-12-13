@@ -28,6 +28,7 @@
                 "gui-throughput",
                 "gui-startup",
                 "gui-structural",
+                "gui-virtual",
                 "runtime-link-numeric",
                 "semantic-replay",
                 "semantic-replay-selector",
