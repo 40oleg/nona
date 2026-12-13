@@ -417,7 +417,9 @@ def launch(args, *, driver_path=None):
     selected = lifecycle.contract(args)
     if getattr(args, "interaction", False):
         force_scene = lifecycle.forced_production(args.binary, image="interaction")
-        scene_seconds = 360 if force_scene else 180
+        # Forced scene reconstruction, physical reacquisition and the final
+        # live accessibility snapshot can exceed six minutes on hosted CI.
+        scene_seconds = 480 if force_scene else 180
         selected = dict(mode="scene-interaction", deadlines_seconds=dict(action=12, ready=90,
                         application=scene_seconds, outer=scene_seconds+75))
     environment = dict(lifecycle.run_environment(args, os.environ), XDG_RUNTIME_DIR=str(runtime), GTK_A11Y="atspi",
