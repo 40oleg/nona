@@ -556,7 +556,7 @@ def launch(args, *, driver_path=None):
 
 @contextlib.contextmanager
 def stable_allocation_tree(app, ready):
-    """Suspend only the owned stdout producer while measuring corrupted geometry."""
+    """Keep the application live while reading its initial GTK accessibility tree."""
     child = ready["child"]
     assert type(child) is int and child > 0 and child != app.pid, "invalid allocation sample producer"
     descriptor = os.pidfd_open(child)
@@ -729,9 +729,9 @@ def drive(args):
                     converted[name] = [v * first["scaleFactor"] for v in actual]
                     assert converted[name] == fixture["device"][str(args.scale)][name], "measured scale conversion"
                 (destination / "layout.json").write_text(json.dumps({"observed": first, "device": converted}, indent=2))
-                allocation_measurement = (stable_allocation_tree(app, ready)
-                                          if args.expect_allocation_failure else contextlib.nullcontext())
-                with allocation_measurement:
+                # The live stdout producer republishes accessible peers every 100 ms.
+                # Suspend that child only for the initial tree and geometry reads.
+                with stable_allocation_tree(app, ready):
                     frame = accessible("Nona desktop acceptance", "frame")
                     write_initial_snapshot(destination / "accessibility.json", frame, pyatspi.WINDOW_COORDS,
                                            pid=app.pid, errors=accessibility_errors, trace=trace)
@@ -752,6 +752,9 @@ def drive(args):
                         return
                 allocations = validate_control_allocations(native, raw, snapshot["tree"][0], fixture, first)
                 (destination / "control-allocations.json").write_text(json.dumps(allocations, indent=2))
+                snapshot_seq = events()[-1]["seq"]
+                observe(lambda: any(e["type"] == "stdout" and e["seq"] > snapshot_seq for e in events()),
+                        "resumed stdout before physical input")
                 click("Run service", "push button")
                 observe(lambda: seen("pointerdown", name="Run service") and seen("state", actions=1), "Run service physical pointer activation")
                 focus("Run service", "push button")
