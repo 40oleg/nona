@@ -5,6 +5,7 @@ let seq = 0,
     ticks = 0,
     submissions = 0;
 const acceptance = process.env.NONA_GUI_ACCEPTANCE === "1";
+let redrawEnabled = !acceptance;
 function trace(type, detail = {}) {
     if (acceptance)
         console.log(
@@ -238,6 +239,14 @@ window.addShortcut(98, 4, batch); // Ctrl+B
 window.addShortcut(116, 4, trim); // Ctrl+T
 window.addShortcut(102, 4, follow); // Ctrl+F
 window.addShortcut(105, 4, () => inspect("inspect")); // Ctrl+I
+if (acceptance) {
+    // Finish the initial live accessibility snapshot before replacing its
+    // sibling peers. Subsequent input tests run alongside the real redraws.
+    window.addShortcut(103, 4, () => {
+        redrawEnabled = true;
+        trace("redraw-enabled");
+    });
+}
 for (const [node, name] of [
     [question, "Question"],
     [output, "Output"],
@@ -255,10 +264,12 @@ for (const [node, name] of [
 }
 window.open();
 const timer = setInterval(() => {
-    ticks++;
-    status.update({
-        text: "Enter: newline; Ctrl+Enter: submit — tick " + ticks,
-    });
+    if (redrawEnabled) {
+        ticks++;
+        status.update({
+            text: "Enter: newline; Ctrl+Enter: submit — tick " + ticks,
+        });
+    }
     if (acceptance) trace("surface", window.inspectSurface());
 }, 500);
 const forced = process.env.NONA_GUI_CANONICAL_GC === "linux-x64-forced";

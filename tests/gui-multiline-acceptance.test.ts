@@ -52,6 +52,9 @@ test("GUI multiline sample batches output, submits through window capture and co
             return this;
         }
         dispose() {}
+        inspectSurface() {
+            return {};
+        }
         writeClipboardText(text: string) {
             if (
                 typeof text !== "string" ||
@@ -65,6 +68,7 @@ test("GUI multiline sample batches output, submits through window capture and co
         }
     }
     const events: any[] = [];
+    let tick: () => void;
     const source = readFileSync(
         "site/samples/gui-multiline.linux.mjs",
         "utf8",
@@ -74,7 +78,9 @@ test("GUI multiline sample batches output, submits through window capture and co
         Element,
         process: { env: { NONA_GUI_ACCEPTANCE: "1" }, pid: 42 },
         console: { log: (line: string) => events.push(JSON.parse(line)) },
-        setInterval() {},
+        setInterval(callback: () => void) {
+            tick = callback;
+        },
         setTimeout() {},
         clearInterval() {},
         clearTimeout() {},
@@ -82,6 +88,12 @@ test("GUI multiline sample batches output, submits through window capture and co
     const node = (name: string) =>
         nodes.find((n) => n.properties.accessibleName === name);
     const click = (name: string) => node(name).events.get("activate")();
+    tick!();
+    assert.equal(events.at(-1).ticks, 0);
+    shortcuts.get(103)!();
+    assert.equal(events.at(-1).type, "redraw-enabled");
+    tick!();
+    assert.equal(events.at(-1).ticks, 1);
     assert.equal(node("Output").properties.editable, false);
     assert.equal(node("Single line").kind, "entry");
     const original = node("Output").properties.text;
