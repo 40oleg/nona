@@ -692,14 +692,17 @@ test("GUI genuine post-stdout scroll reuses paint and controls against a fresh f
         newBytes = Buffer.from(app.window._scenePacket.buffer),
         first = 640 + span.first * 128,
         after = 640 + span.after * 128;
-    // Only the affected leaf's paint coordinates and private transaction flag
+    // The leaf's paint, four scrollbar overlay rectangles and transaction flag
     // may change. Keep unrelated commands, controls and all payload bytes exact.
     assert.deepEqual(newBytes.subarray(0, 48), oldBytes.subarray(0, 48));
     assert.deepEqual(
         newBytes.subarray(52, first),
         oldBytes.subarray(52, first),
     );
-    assert.deepEqual(newBytes.subarray(after), oldBytes.subarray(after));
+    assert.deepEqual(
+        newBytes.subarray(after + 4 * 128),
+        oldBytes.subarray(after + 4 * 128),
+    );
     assert.equal(retained.recordings, 1);
     assert.equal(
         retained.layouts,
@@ -797,7 +800,7 @@ test("GUI complete scrolled desktop resize reuses geometry rules with bounded wo
         app.events.filter((e: any) => e.type === "stdout").at(-1).lines,
         585,
     );
-    assert.equal(app.window._scenePacket[10], 88);
+    assert.equal(app.window._scenePacket[10], 92);
     const prior = app.window._scenePacket,
         saved = prior.slice(),
         scene = app.window._scene,
@@ -812,7 +815,7 @@ test("GUI complete scrolled desktop resize reuses geometry rules with bounded wo
     checkPacketSpans(app);
     assert.deepEqual(prior, saved);
     assert.equal(JSON.stringify([...scene.textRecords]), metadata);
-    assert.equal(app.window._scenePacket[10], 88);
+    assert.equal(app.window._scenePacket[10], 92);
     assert.equal(app.input.properties.text, "gateway🐈x");
     assert.equal(app.log.properties.scrollY, 104);
     assert.equal(app.events.at(-1).type, "resize");
@@ -824,7 +827,8 @@ test("GUI complete scrolled desktop resize reuses geometry rules with bounded wo
             before.copies.runtimeStatements;
     t.diagnostic(JSON.stringify({ work }));
     assert.ok(
-        work < 1800,
+        // Includes viewport clamping/publication and four scrollbar overlays.
+        work < 2000,
         "complete reflow must remove repeated geometry interpretation: " + work,
     );
 });
@@ -1348,7 +1352,12 @@ test("GUI captured 579-line resize shares immutable indices and publishes materi
         sameGeometry(app, reference);
         checkPacketSpans(app);
         assert.equal(app.window._scene.structure, old.structure);
-        assert.equal(app.window._scene.scrollRecords, old.scrollRecords);
+        assert.notEqual(app.window._scene.scrollRecords, old.scrollRecords);
+        assert.equal(
+            app.window._scene.scrollRecords.get(app.log).frame.viewport
+                .viewportWidth,
+            app.window._width - 48,
+        );
         assert.equal(
             app.state(app.logText).bounds,
             app.window._scene.textRecords.get(app.logText).bounds,
@@ -3502,7 +3511,8 @@ test("GUI full desktop open and actual page switches bound complete work with fr
         }),
     );
     assert.ok(
-        app.receipt().initialTicks + app.receipt().initialBuiltin < 8300,
+        // Includes committed viewport publication and four overlay rectangles.
+        app.receipt().initialTicks + app.receipt().initialBuiltin < 9000,
         "complete cold open work",
     );
     assert.ok(

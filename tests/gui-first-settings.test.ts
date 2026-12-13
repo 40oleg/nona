@@ -109,12 +109,39 @@ test("GUI exact 674-line first Settings and complete return cycle match independ
     );
     assert.equal(
         current.rows.at(-1),
-        "result 676 28 27 27 4 820 700 788 gateway🐈x 104 88 19",
+        "result 676 28 27 27 4 820 700 788 gateway🐈x 104 92 19",
     );
     // The complete numeric record bytes preserve -0, unused operands and exact
     // UTF-8 payloads; only owned string addresses are normalized per record.
+    // Check the four scrollbar records and the corrected translated bounds,
+    // then compare unchanged paint and strings against the historical digest.
+    const retainedScroll = new Set([146, 148, 149, 150, 152, 153, 154]);
+    const legacyRows = current.rows.map((row) => {
+        const receipt = /^(receipt (\S+)) (\S+) (\S+) (.*)$/.exec(row);
+        if (!receipt) return row.replace(" 104 92 19", " 104 88 19");
+        const [, prefix, event, paint, bounds, rest] = receipt;
+        const frames = JSON.parse(bounds!) as [number, number, number][];
+        const records = JSON.parse(paint!) as [string, string[]][];
+        const draws = records.filter(([hex]) => {
+            const bytes = Buffer.from(hex, "hex");
+            if (bytes.readUInt32LE(0) !== 4) return true;
+            const color = [48, 56, 64, 72]
+                .map((offset) => bytes.readDoubleLE(offset))
+                .join(",");
+            return color !== "0.32,0.38,0.46,1" && color !== "0.85,0.87,0.9,1";
+        });
+        const log = frames.find(([id]) => id === 12);
+        assert.equal(records.length - draws.length, log ? 4 : 0, event!);
+        if (retainedScroll.has(Number(event!.split(":")[0]))) {
+            const logText = frames.find(([id]) => id === 11)!;
+            const unscrolledY = log![2] + 8;
+            assert.equal(logText[2], unscrolledY - 104, event!);
+            logText[2] = unscrolledY;
+        }
+        return `${prefix} ${JSON.stringify(draws)} ${JSON.stringify(frames)} ${rest}`;
+    });
     assert.equal(
-        createHash("sha256").update(current.rows.join("\n")).digest("hex"),
+        createHash("sha256").update(legacyRows.join("\n")).digest("hex"),
         "d4afab7daa265b8711c8fadcfc323cef5e557db075d57e75108a45325c582ada",
     );
 });
@@ -158,7 +185,7 @@ test("GUI private sizing equivalence does not invoke a replaced public comparato
     );
     assert.equal(
         replay.rows.at(-1),
-        "result 676 28 27 27 4 820 700 788 gateway🐈x 104 88 19",
+        "result 676 28 27 27 4 820 700 788 gateway🐈x 104 92 19",
     );
 });
 
@@ -235,7 +262,7 @@ test(
         );
         assert.match(
             result.stdout,
-            /^result 676 28 27 27 4 820 700 788 gateway🐈x 104 88 19$/m,
+            /^result 676 28 27 27 4 820 700 788 gateway🐈x 104 92 19$/m,
         );
     },
 );

@@ -499,6 +499,17 @@ export function guiHelpers(): RuntimeBuilder {
         a.call("gui.folder.start");
         a.jmp(done);
         a.label(focus);
+        a.load("rax", { base: "r10", disp: 40 }, 32);
+        const nativeControlFocus = a.unique("nativeControlFocus");
+        a.test("rax", "rax");
+        a.jcc("ne", nativeControlFocus);
+        a.load("r11", slot(80));
+        a.load("rcx", { base: "r11", disp: R.drawingArea });
+        a.test("rcx", "rcx");
+        a.jcc("e", invalid);
+        api(a, "gtk_widget_grab_focus");
+        a.jmp(success);
+        a.label(nativeControlFocus);
         a.load("r11", slot(80));
         a.load("r11", { base: "r11", disp: R.controls });
         a.mov("r9", guiControlSlots);

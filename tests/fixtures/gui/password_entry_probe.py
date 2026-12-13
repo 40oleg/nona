@@ -4,6 +4,7 @@ Run only on an isolated GitHub-hosted Ubuntu 24.04 Xvfb + D-Bus session. A leak
 fails the job AFTER collecting the other surfaces, never as an expected failure.
 """
 import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -37,8 +38,18 @@ def wait(predicate, seconds=5, observation="password probe observation"):
     raise TimeoutError(observation + " deadline")
 
 
+def password_watchdog(binary):
+    binary = Path(binary)
+    compiler = json.loads(binary.with_name("compiler.json").read_text(encoding="utf-8"))
+    forced = compiler.get("gcStress")
+    if (compiler.get("build") != "production" or compiler.get("target") != "linux-x64"
+            or type(forced) is not bool or compiler.get("sha256") != hashlib.sha256(binary.read_bytes()).hexdigest()):
+        raise RuntimeError("password compatibility probe requires a verified production image")
+    return (420 if forced else 300), forced
+
+
 class Application:
-    def __init__(self, evidence, binary):
+    def __init__(self, evidence, binary, forced):
         self.evidence = evidence
         # Private, automatically deleted capture; raw diagnostics are checked in
         # memory and only redacted evidence is included in the uploaded artifact.
@@ -47,7 +58,7 @@ class Application:
             [str(Path(binary).resolve())],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors,
             env={**os.environ, "GTK_A11Y": "atspi", "GTK_IM_MODULE": "simple",
-                 "G_MESSAGES_DEBUG": "all"}, bufsize=0)
+                 "G_MESSAGES_DEBUG": "all", "NONA_GUI_PASSWORD_FORCED": "1" if forced else "0"}, bufsize=0)
         self.selector = selectors.DefaultSelector()
         self.selector.register(self.process.stdout, selectors.EVENT_READ)
 
@@ -497,7 +508,9 @@ def compatibility(app, observer, root, wid, evidence):
         app.ask("set", name, value="")
         app.ask("set", name, value=value)
         wait(lambda: any(member == "TextChanged" and str(args[0]) == "insert"
-                         for path, member, args in observer.events[before:]))
+                         and (not protected or path in observer.secret_refs)
+                         for path, member, args in observer.events[before:]),
+             observation=name + " accessible insertion")
         if not protected:
             for kind in ["insert", "delete"]:
                 evidence.check("regular-event-" + kind, any(
@@ -737,15 +750,19 @@ def main():
                            "libglib2.0-0t64", "at-spi2-core", "libatspi2.0-0t64", "python3-gi", "python3-dbus"], text=True))
     (destination / "environment.json").write_text(json.dumps(environment, indent=2))
     complete = False
+    seconds, forced = password_watchdog(sys.argv[2])
+    evidence.rows.append(dict(stage="probe-watchdog", gcStress=forced, seconds=seconds))
+
     def deadline(*_):
         raise TimeoutError("password compatibility probe deadline")
     signal.signal(signal.SIGALRM, deadline)
     signal.signal(signal.SIGTERM, deadline)
-    signal.alarm(300)
+    signal.alarm(seconds)
     try:
-        app = Application(evidence, sys.argv[2])
+        app = Application(evidence, sys.argv[2], forced)
         ready = app.receive()
         evidence.check("production-nona-application", ready["implementation"] == "nona:gui")
+        evidence.check("application-probe-watchdog", ready.get("watchdogMs") == (seconds + 15) * 1000)
         evidence.check("GTK-4.14-baseline", environment["gtk"][:2] == [4, 14])
         windows = subprocess.check_output([
             "xdotool", "search", "--all", "--onlyvisible", "--sync", "--pid", str(ready["pid"]),

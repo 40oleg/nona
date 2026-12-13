@@ -29,6 +29,10 @@
   fixture-only native input/service diagnostics, retaining identity and queue
   state for both ordinary and password controls
   ([#693](https://github.com/40oleg/nona/issues/693)).
+- Add two-axis wheel/touchpad scrolling, draggable overlay scrollbars, focused
+  keyboard scrolling, content clamping and committed viewport notifications to
+  `nona:gui`, with position/end helpers and hosted input acceptance fixtures
+  ([#694](https://github.com/40oleg/nona/issues/694)).
 
 ## v0.37.0 — 2026-12-03
 

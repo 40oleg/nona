@@ -20,7 +20,7 @@ class Lifecycle(unittest.TestCase):
             validate_chooser_lifecycle(original["events"], "x11")
 
     def close(self, backend="x11", *, completed=False, wrong_parent=False, protocol=True, failed=False,
-              cancel_failed=False, unsettled=False, ordering=None):
+              cancel_failed=False, unsettled=False, ordering=None, reopen_seconds=8):
         events = receipt(backend)
         boundary = next(i for i, e in enumerate(events) if e["type"] == "close")
         modal = next(i for i, e in enumerate(events) if e["type"] == "chooser-progress" and e["request"] == 3)
@@ -73,7 +73,8 @@ class Lifecycle(unittest.TestCase):
             if cancel_failed: raise RuntimeError("Cancel failed")
             inputs.append(dict(accessibility_action=name))
             cancelled = True
-        def observe(check, description):
+        def observe(check, description, seconds=8):
+            self.observation_limits[description] = seconds
             value = check()
             if not value and cancelled and not unsettled and not native_closed:
                 pending[:] = events[:boundary]
@@ -81,8 +82,9 @@ class Lifecycle(unittest.TestCase):
             self.assertTrue(value, description)
             return value
         self.calls, self.inputs = calls, inputs
+        self.observation_limits = {}
         return desktop.close_pending_parent(backend, "4194308" if backend == "x11" else None,
-                                            42, lambda: pending, observe, run, weston, inputs, action)
+                                            42, lambda: pending, observe, run, weston, inputs, action, reopen_seconds=reopen_seconds)
 
     def check_delivery(self):
         delivery = self.inputs[-1]
@@ -100,6 +102,13 @@ class Lifecycle(unittest.TestCase):
         self.check_delivery()
         self.assertEqual([c for c in self.calls if c[0] == "wmctrl"], [["wmctrl", "-i", "-c", "4194308"]])
         self.assertEqual(self.inputs[-1]["window"], "4194308")
+
+    def test_forced_gc_reopen_uses_its_own_observation_limit(self):
+        self.close(reopen_seconds=16)
+        self.check_delivery()
+        self.assertEqual(self.observation_limits.pop("window reopen after chooser close"), 16)
+        self.assertTrue(self.observation_limits)
+        self.assertEqual(set(self.observation_limits.values()), {8})
 
     def test_precompleted_chooser_wrong_parent_or_missing_delete_protocol_cannot_receive_close(self):
         for options in [dict(completed=True), dict(wrong_parent=True), dict(protocol=False)]:

@@ -27,8 +27,10 @@ CRLF and whitespace across partial or coalesced pipe deliveries; EOF publishes
 the final unterminated line. A producer line over 4096 UTF-16 code units fails
 explicitly instead of accumulating unlimited pending data. The real child still
 writes every 100 ms. Font setup is shared only within each candidate recording;
-the next recording rechecks its assets. Scroll log changes the retained scroll offset; automatic wheel scrolling
-and scrollbars are not implemented. Ctrl+S switches pages, Ctrl+L scrolls and
+the next recording rechecks its assets. Scroll log changes the retained scroll offset;
+wheel/touchpad input, draggable scrollbars and focused keyboard scrolling are also
+available. See [viewport reporting and interaction rules](/reference/gui-elements#scroll-geometry-and-viewport-notifications)
+and the wide-table/append-to-end sample in that reference. Ctrl+S switches pages, Ctrl+L scrolls and
 Ctrl+R resizes. Tab/Shift+Tab and Enter/Space use GTK focus and activation.
 
 See the shared [window, installation and lifecycle reference](/reference/gui),
