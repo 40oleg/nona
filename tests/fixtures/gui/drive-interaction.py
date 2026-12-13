@@ -122,7 +122,7 @@ def drive(args):
                 key("ctrl", "4")
                 started = wait(lambda: after_event("reset-start", after), description + " start")
                 completed = wait(lambda: after_event("reset", started["seq"]), description,
-                                 seconds=30 if args.deadline_ms == 360000 else 12)
+                                 seconds=30 if args.forced_gc else 12)
                 prior_frame = completed["priorFrame"]
                 if prior_frame is not None:
                     wait(lambda: any(observed_surface(e, "wayland") and e["seq"] > completed["seq"]
@@ -264,11 +264,11 @@ def drive(args):
                                  for e in events()), "captured departure before " + marker)
                 key("ctrl",number)
                 if marker == "reopened":
-                    completed = wait_for_reopen(wait, seen, down["seq"], forced_gc=args.deadline_ms == 360000)
+                    completed = wait_for_reopen(wait, seen, down["seq"], forced_gc=args.forced_gc)
                 elif marker == "detached":
                     started = wait(lambda: seen("detach-start", after=down["seq"]), "detach shortcut delivery")
                     completed = wait(lambda: seen(marker, after=started["seq"]), marker,
-                                     seconds=30 if args.deadline_ms == 360000 else 12)
+                                     seconds=30 if args.forced_gc else 12)
                 else:
                     completed = wait(lambda: seen(marker, after=down["seq"]),marker)
                 wait(lambda: any(observed_surface(e,args.backend) and e["seq"] > completed["seq"] for e in events()), "mapped after " + marker)
@@ -335,7 +335,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     assert os.environ.get("NONA_GUI_ACCEPTANCE") == "1", "requires desktop.py owned display"
     args.deadline_ms = int(os.environ["NONA_GUI_SCENE_DEADLINE_MS"])
-    assert args.deadline_ms in (180000, 360000), "unrecognized scene deadline"
+    assert args.deadline_ms in (180000, 480000), "unrecognized scene deadline"
+    args.forced_gc = args.deadline_ms == 480000
     def timeout(*_): raise TimeoutError("interaction driver deadline")
     signal.signal(signal.SIGTERM,timeout)
     signal.signal(signal.SIGALRM,timeout)
