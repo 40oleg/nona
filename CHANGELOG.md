@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Keep external control focus when removing a virtual row whose logical focus
+  survived clipping blur ([#699](https://github.com/40oleg/nona/issues/699)).
+
 - Add bounded `nona:gui` virtual lists, log batches and SQL tables with stable
   keyed focus/selection, explicit follow mode, row/cell navigation, lifecycle
   cleanup and a runnable sample. Add focused managed/native regressions and

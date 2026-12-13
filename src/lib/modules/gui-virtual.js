@@ -85,6 +85,7 @@ export class VirtualList {
         this._indices = new Map();
         this._rows = new Map();
         this._focus = null;
+        this._focusedControl = null;
         this._selection = null;
         this._selectionChanged = false;
         this._removers = [];
@@ -256,6 +257,7 @@ export class VirtualList {
             this.root.scrollTo(Math.max(0, x), this.root.properties.scrollY);
         }
         control.focus();
+        this._focusedControl = control;
         this._focus = { key, part };
         return this;
     }
@@ -401,9 +403,12 @@ export class VirtualList {
                         fresh.push(row);
                         for (let part = 0; part < row.controls.length; part++) {
                             row.controls[part].on("focus", () => {
+                                this._focusedControl = row.controls[part];
                                 this._focus = { key, part };
                             });
                             row.controls[part].on("blur", () => {
+                                if (this._focusedControl === row.controls[part])
+                                    this._focusedControl = null;
                                 this._captureSelection();
                                 // GTK hides a fully clipped control and can
                                 // drop native focus. Keep the logical identity
@@ -535,7 +540,9 @@ export class VirtualList {
         if (this._focus && !indices.has(this._focus.key)) {
             this._focus = null;
             const owner = state(this.root).owner;
-            if (owner && owner._session) this.root.focus();
+            if (this._focusedControl && owner && owner._session)
+                this.root.focus();
+            this._focusedControl = null;
         }
     }
     _release() {
@@ -547,6 +554,7 @@ export class VirtualList {
         this._indices.clear();
         this._rows.clear();
         this._focus = null;
+        this._focusedControl = null;
         this._selection = null;
         this._key = null;
         this._create = null;

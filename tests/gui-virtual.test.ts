@@ -142,12 +142,50 @@ test("virtual identity preserves focused widget on reorder/update and falls back
     assert.equal(list._rows.get(1).element, control);
     assert.equal(m.state(control).epoch, epoch);
     assert.equal(control.properties.text, "Changed");
+    list.focusItem(1);
     list.setItems(reordered.filter((item) => item.id !== 1));
     assert.equal(list.focus, null);
     assert.equal(control.disposed, true);
     assert.equal(m.focusCalls.at(-1), 0);
     w.dispose();
 });
+
+for (const externalFocus of [false, true])
+    test(`removing a clipped logical focus does not request viewport focus (external entry focused: ${externalFocus})`, () => {
+        const m = managed(),
+            items = Array.from({ length: 10 }, (_, id) => ({ id })),
+            list = new m.VirtualList({
+                items,
+                key: (item: any) => item.id,
+                height: 80,
+                rowHeight: 40,
+                overscan: 0,
+                createRow: () => new m.Element("button", { text: "Open" }),
+            }),
+            entry = new m.Element("entry", { height: 40 }),
+            root = new m.Element("column", {}, [entry, list.root]),
+            w = new m.Window({ width: 400, height: 120 }).setRoot(root).open();
+        list.focusItem(0);
+        const control = list._rows.get(0).element;
+        m.deliverElementEvent(control, "focus", {});
+        list.scrollToIndex(8);
+        m.deliverElementEvent(control, "blur", {});
+        assert.deepEqual(plain(list.focus), { key: 0, part: 0 });
+        if (externalFocus) {
+            entry.focus();
+            m.deliverElementEvent(entry, "focus", {});
+        }
+        const calls = m.focusCalls.slice();
+        list.setItems(items.slice(1));
+        assert.equal(list.focus, null);
+        assert.equal(control.disposed, true);
+        assert.deepEqual(
+            m.focusCalls,
+            calls,
+            "removal must not issue a native focus command",
+        );
+        w.dispose();
+    });
 
 test("5000-record burst follows end in one scene commit; paused anchor, selection and focus stay stable", (t) => {
     const m = managed(),

@@ -92,8 +92,10 @@ independently. GTK hides fully clipped controls and can drop their native focus;
 their logical focus identity remains available to `moveFocus`/`focusItem`, which
 reveal and focus the requested control. This does not steal focus back from
 another application control during refresh.
-If a focused record disappears, focus moves to the scrollable viewport and
-`focus` becomes `null`. Removing a selected record clears its selection.
+If a focused record disappears, `focus` becomes `null`. Focus moves to the
+scrollable viewport only if a row control still owns actual focus. Removing a
+retained logical identity after clipping blur leaves focus on any external
+control unchanged. Removing a selected record clears its selection.
 
 While paused, the first visible row's key plus intra-row pixel offset anchors
 the viewport through reorder/refresh. If that key disappears, the old pixel
