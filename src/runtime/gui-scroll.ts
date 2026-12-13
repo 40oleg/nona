@@ -103,7 +103,8 @@ export function guiScrolling(
         a.label(done);
     });
     // RCX=window, RDX=controller, R8=two doubles. Convert surface coordinates
-    // through GtkNative's transform and the canvas's actual window allocation.
+    // as GTK does for pointer focus: subtract the surface origin in GtkNative
+    // and then the canvas's actual window allocation.
     // GTK 4.14 scroll events have no position. Query the seat's logical
     // pointer: the XInput position request requires a master pointer.
     b.fn("gui.scroll.position", 136, (a) => {
@@ -143,7 +144,7 @@ export function guiScrolling(
         call(a, "gtk_native_get_surface_transform", ["rcx", "rdx", "r8"]);
         for (let axis = 0; axis < 2; axis++) {
             a.movsd("xmm0", slot(64 + axis * 8));
-            a.addsd("xmm0", slot(80 + axis * 8));
+            a.subsd("xmm0", slot(80 + axis * 8));
             a.storesd(slot(64 + axis * 8), "xmm0");
         }
         // All native controls have a clipping scroller. Only the inner

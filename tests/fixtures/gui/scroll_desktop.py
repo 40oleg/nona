@@ -10,6 +10,18 @@ from desktop import owned, run, weston
 from desktop_accessibility import desktop, find, wait, budget, x11_point
 
 
+def visible_native_button(bounds, measurement):
+    # The native GtkButton can be wider than its scene allocation. Use its
+    # independently measured, visible GTK border rather than the centre of
+    # the full AT-SPI extent, which can lie outside the clipped button.
+    border, clip = measurement["border"], measurement["viewport"]
+    left, top = max(bounds.x, border["x"], clip["x"]), max(bounds.y, border["y"], clip["y"])
+    right = min(bounds.x+bounds.width, border["x"]+border["width"], clip["x"]+clip["width"])
+    bottom = min(bounds.y+bounds.height, border["y"]+border["height"], clip["y"]+clip["height"])
+    assert left < right and top < bottom, "native button has no visible border"
+    return [(left+right)/2, (top+bottom)/2]
+
+
 def drive(args):
     import pyatspi
     destination = Path(args.output).resolve()
@@ -94,14 +106,20 @@ def drive(args):
                     if not node: return None
                     b = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
                     if b.width <= 0 or b.height <= 0: return None
-                    if name == "Append native text":
+                    if name == "Append native text" and args.backend == "x11":
                         scroller, canvas = ready["nativeActions"], ready["canvas"]
                         top = canvas["y"] + scroller["y"]
                         if not top <= b.y + b.height / 2 < top + scroller["height"]:
                             return None
                     return b
                 b = observe(button_bounds, name + " visible bounds")
-                move(b.x + b.width / 2, b.y + b.height / 2)
+                if name == "Append native text" and args.backend == "wayland":
+                    point = visible_native_button(b, ready["appendControl"])
+                    record({"target": name, "atspi": [b.x, b.y, b.width, b.height],
+                            "gtk": ready["appendControl"], "hit": point})
+                    move(*point)
+                else:
+                    move(b.x + b.width / 2, b.y + b.height / 2)
 
             def action(name):
                 record({"action": name})

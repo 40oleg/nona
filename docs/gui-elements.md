@@ -93,8 +93,9 @@ mutating layout from inside native dispatch. The focused regressions are in
 GTK's [scroll controller](https://docs.gtk.org/gtk4/class.EventControllerScroll.html)
 handles wheel and touchpad deltas on both axes. Wheel units move 48 logical pixels;
 surface units retain their fractional logical-pixel deltas. Shift+vertical wheel
-maps to horizontal movement. The bridge queues scalar input and converts surface
-positions through the actual native-window transform and canvas allocation.
+maps to horizontal movement. The bridge queues scalar input and subtracts GTK's
+native surface origin and the canvas allocation from the surface position. This
+aligns hit testing with GTK's pointer focus under client-side decorations.
 For GTK 4.14 scroll events, it obtains the position from the event seat's
 logical pointer. This supplies XInput with its required master pointer.
 JavaScript selects ownership against the latest committed scene at delivery.
