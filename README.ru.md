@@ -160,6 +160,8 @@ HTTPS-приложения могут читать сертификат реал
 
 Контейнеры поддерживают прокрутку по двум осям колесом и тачпадом, перетаскивание
 полос прокрутки, клавиатуру и [уведомления об области просмотра](docs/gui-elements.md#scroll-geometry-and-viewport-notifications).
+[`VirtualList`, log and SQL adapters](docs/gui-virtual.md) bound attached rows
+with stable keyed focus/selection; see the [99-card sample](site/samples/gui-virtual.linux.mjs).
 `Window.inspectControl` читает реальные границы нативного элемента GTK и его
 области обрезки независимо от сохраняемой раскладки.
 В [примере](site/samples/gui.linux.mjs) есть экраны служб с журналом и настроек,

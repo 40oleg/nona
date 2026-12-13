@@ -158,6 +158,9 @@ Scroll containers support two-axis wheel/touchpad input, draggable scrollbars,
 keyboard scrolling and [viewport notifications](docs/gui-elements.md#scroll-geometry-and-viewport-notifications).
 `Window.inspectControl` reads actual GTK control borders and clipping viewports
 independently of retained layout.
+[`VirtualList`, log and SQL adapters](docs/gui-virtual.md) keep long views bounded
+by the viewport with stable keyed focus/selection and row/cell navigation;
+the [runnable sample](site/samples/gui-virtual.linux.mjs) includes 99 cards.
 The baseline is Ubuntu 24.04 x64 with GTK 4.14; GUI libraries are opt-in.
 The [service-console example](site/samples/gui.linux.mjs) includes service/log and
 settings screens, local assets, native input and a real stdout child. Its log

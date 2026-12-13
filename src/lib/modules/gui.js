@@ -20,7 +20,12 @@ import {
     scrollScenePacket,
     serviceScene,
 } from "nona:internal/gui-scene";
-export { Element };
+import {
+    VirtualList,
+    createVirtualLog,
+    createVirtualTable,
+} from "nona:internal/gui-virtual";
+export { Element, VirtualList, createVirtualLog, createVirtualTable };
 // Private, synchronous buffer borrowing. No managed pointers escape to GTK.
 const native = __nonaGui;
 delete globalThis.__nonaGui;
@@ -572,6 +577,7 @@ export class Window {
         return this;
     }
     _render(geometryOnly = false, fresh = false) {
+        if (this._deferGuiRender) return;
         try {
             return this._renderCandidate(geometryOnly, fresh);
         } catch (error) {

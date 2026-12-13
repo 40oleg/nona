@@ -16,3 +16,5 @@ Unicode clipboard writing. The sample is `site/samples/gui-multiline.linux.mjs`;
 it needs no external assets or Python child. See the shared [API contract](/reference/gui-elements#multiline-textview)
 and [X11/Wayland acceptance protocol](/reference/gui#multiline-desktop-acceptance-692).
 Hosted acceptance for the final revision remains pending.
+
+See the [virtual list, log and SQL table interfaces](/reference/gui-virtual) and [99-card runnable sample](https://github.com/40oleg/nona/blob/main/site/samples/gui-virtual.linux.mjs) for bounded rows, stable focus/selection and navigation (#699).

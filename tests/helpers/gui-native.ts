@@ -45,6 +45,7 @@ export const guiManagedSource = [
     "gui-elements",
     "gui-layout",
     "gui-scene",
+    "gui-virtual",
     "gui",
 ]
     .map((name) =>
@@ -56,7 +57,7 @@ export const guiManagedSource = [
             "utf8",
         )
             .replace(/^import [\s\S]*?;\r?\n/gm, "")
-            .replace(/^export \{ Element \};\r?\n/gm, "")
+            .replace(/^export \{[^}]+\};\r?\n/gm, "")
             .replace(/export (class|function) /g, "$1 "),
     )
     .join("\n");

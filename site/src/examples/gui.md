@@ -65,3 +65,13 @@ and [eight-row hosted acceptance protocol](/reference/gui#multiline-desktop-acce
 Hosted acceptance for this revision remains pending.
 
 <<< ../../samples/gui-multiline.linux.mjs{js}
+
+## Virtual lists, logs and SQL tables
+
+`VirtualList`, `createVirtualLog` and `createVirtualTable` attach only viewport
+rows plus bounded focus/selection pins. Stable keys preserve logical identity
+through reorder and refresh; Ctrl+Alt+arrows navigate rows and cells. The sample
+has 99 three-action cards, 5000-record log bursts and wide selectable SQL values.
+See the [public interfaces, limits and hosted validation status](/reference/gui-virtual).
+
+<<< ../../samples/gui-virtual.linux.mjs{js}
