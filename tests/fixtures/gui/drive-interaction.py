@@ -16,7 +16,7 @@ import pyatspi
 from desktop import run, weston, physical_keys, stop_group
 from desktop_accessibility import Trace, desktop, find, assert_text, write_snapshot, x11_point, x11_click, budget, wait as desktop_wait
 from desktop_receipts import observed_surface, live_scale_transition
-from interaction_receipts import captured_drag, cancelled
+from interaction_receipts import assert_released_drag, captured_drag, cancelled
 
 
 def observe(app, check, description, seconds=12):
@@ -238,12 +238,13 @@ def drive(args):
                 pointer(destination,"up")
                 origin = next(e["origin"] for e in reversed(events()) if e["type"] == "surface")
                 logical = [destination[0]-origin["x"],destination[1]-origin["y"]]
-                receipts.append(wait(lambda: captured_drag(events(),after,logical),"captured release"))
+                released = wait(lambda: captured_drag(events(),after,logical),"captured release")
+                receipts.append(released)
                 after_up = events()[-1]["seq"]
                 pointer([50,210])
                 # A delivered shortcut fences the preceding physical move.
                 reset(after_up, "reset fence")
-                assert not any(e["type"] == "pointermove" and e["seq"] > after_up for e in events()), "capture survived mouse-up"
+                assert_released_drag(events(), released)
 
             drag()
             for number,marker in [("1","shown"),("2","detached"),("3","reopened")]:

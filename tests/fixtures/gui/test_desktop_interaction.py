@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 import desktop_accessibility as access
 import test_desktop_accessibility as access_tests
 from desktop import physical_keys
-from interaction_receipts import captured_drag, cancelled
+from interaction_receipts import assert_released_drag, captured_drag, cancelled
 
 
 class InteractionReceipts(unittest.TestCase):
@@ -143,6 +143,19 @@ class InteractionReceipts(unittest.TestCase):
         events[1]["pid"] = 43
         with self.assertRaisesRegex(AssertionError,"foreign"):
             captured_drag(events,0,[500,150])
+
+    def test_release_allows_stationary_reentry_but_not_the_new_outside_motion(self):
+        receipt = dict(up=153, destination=[500, 185])
+        events = [
+            dict(type="pointermove", seq=151, x=500, y=185),
+            dict(type="pointerenter", seq=155, x=500, y=185),
+            dict(type="pointermove", seq=156, x=500, y=185),
+            dict(type="pointerleave", seq=158, x=50, y=173),
+        ]
+        assert_released_drag(events, receipt)
+        events[3] = dict(type="pointermove", seq=158, x=50, y=173)
+        with self.assertRaisesRegex(AssertionError, "capture survived mouse-up"):
+            assert_released_drag(events, receipt)
 
     def test_hide_detach_and_close_must_cancel_before_subsequent_input(self):
         for marker in ["shown","detached","reopened"]:
