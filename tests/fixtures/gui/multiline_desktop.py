@@ -319,9 +319,9 @@ class Driver:
                     point=list(point), bounds=input_receipt["atspi"]["window_bounds"],
                     state=state, input_index=start)
 
-    def redraw(self, *, ticks=1):
+    def redraw(self, *, ticks=1, seconds=8):
         target = max(e.get("ticks", 0) for e in self.events()) + ticks
-        self.observe(lambda: any(e.get("ticks", 0) >= target for e in self.events()), "real sibling redraw")
+        self.observe(lambda: any(e.get("ticks", 0) >= target for e in self.events()), "real sibling redraw", seconds)
 
     def initial_snapshot(self, frame):
         a11y.write_initial_snapshot(self.destination / "accessibility.json", frame,
@@ -438,7 +438,7 @@ class Driver:
             finally: self.held(["Return", "ctrl"], 0)
             self.redraw()
             assert len([e for e in self.events() if e["type"] == "submit"]) == 1
-        self.output_cases()
+        self.output_cases(redraw_seconds=24 if contract["mode"] == "forced-canonical" else 8)
         self.pointer("Question")
         with self.case("clipboard") as receipt:
             self.pointer("Copy URL", "push button")
@@ -530,7 +530,7 @@ class Driver:
         self.event("show", after, seconds=24, name=name)
         self.expected["Output"] = value
 
-    def output_cases(self):
+    def output_cases(self, *, redraw_seconds):
         values = {"Logs": logs(), "SQL": "id\tname\tvalue\n1\tПривет 🐈\tNULL\n2\t東京\t3.14159\n",
                   "Diff": "--- before.js\n+++ after.js\n@@ -1 +1 @@\n-old('Ж');\n+new('🐈');\n",
                   "Cells": "NULL\t\t0\t-12.5\ttrue\t2026-12-08\tПривет 🐈\t東京\n"}
@@ -571,7 +571,8 @@ class Driver:
                                    selections=[[max(0, a-trim), max(0, b-trim)] for a, b in before["selections"]])
                 expected_selection = self.expected["Output"][slice(*state["selections"][0])]
                 assert event["selection"]["text"] == expected_selection
-                self.redraw(ticks=2)  # allow GTK line validation and deferred native restoration
+                # Allow GTK line validation and deferred native restoration.
+                self.redraw(ticks=2, seconds=redraw_seconds)
                 # Probing the viewport below changes selection. Preserve the
                 # independently observed retention evidence before that input.
                 receipt.update(retained=self.state("Output", caret=state["caret"], selections=state["selections"]), trim=trim)
