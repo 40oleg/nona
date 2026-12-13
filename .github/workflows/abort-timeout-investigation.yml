@@ -8,25 +8,12 @@ on:
                 default: false
     # This focused path works on the proposed PR; it does not require installing
     # a dispatch-only workflow on main before the investigation can run.
-    pull_request:
-        types: [opened, synchronize, reopened, labeled]
-        paths:
-            - .github/workflows/abort-timeout-investigation.yml
-            - scripts/diagnose-abort-timeout.mjs
-            - scripts/abort-timeout-scalar.mjs
-            - tests/events-timeout-scalar-source.test.mjs
-            - tests/events-timeout-phase-source.test.mjs
-            - tests/helpers/abort-timeout-fixture.ts
-            - tests/probes/event-probe-sources.ts
-            - tests/fixtures/abort-timeout/**
-            - src/**
-            - tests/events.test.ts
-            - "!**/*.md"
+    workflow_call:
 permissions:
     contents: read
 concurrency:
     group: abort-timeout-${{ github.event.pull_request.number || github.run_id }}
-    cancel-in-progress: false
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
     contracts:
         if: github.event_name == 'pull_request'
