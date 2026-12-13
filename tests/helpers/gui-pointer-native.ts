@@ -63,6 +63,14 @@ export function guiPointerProbe(
         a.add("rax", "r10");
         a.label(done);
     });
+    for (const query of [
+        "gtk_widget_get_display",
+        "gdk_display_get_default_seat",
+        "gdk_seat_get_pointer",
+    ])
+        replace(query, (a) => a.mov("rax", 0x6000));
+    replace("gdk_device_get_modifier_state", (a) => a.mov("rax", 5));
+
     replace("gdk_event_get_event_type", (a) => a.load("rax", { base: "rdi" }));
     replace("gdk_button_event_get_button", (a) =>
         a.load("rax", { base: "rdi", disp: 24 }),
@@ -136,6 +144,34 @@ export function guiPointerProbe(
         a.load("rcx", slot(48));
         a.store({ base: "rcx", disp: 8 }, "rax");
         a.mov("rax", 2);
+        a.store({ base: "rcx" }, "rax");
+    });
+    prependFunctionBuiltin(
+        b,
+        "gui.test.pointerBoundary",
+        "guiPointerBoundary",
+        3,
+        "rt.globalObject",
+    );
+    b.fn("gui.test.pointerBoundary.code", 56, (a) => {
+        a.store(slot(48), "rcx");
+        a.lea("rsi", { rip: "gui.records" });
+        a.mov("rdi", 0x6000);
+        a.movsd("xmm0", { base: "r8", disp: 8 });
+        a.cvttsd2si("rax", "xmm0");
+        a.cmp("rax", 6);
+        const leave = a.unique("leave"),
+            done = a.unique("done");
+        a.jcc("ne", leave);
+        a.movsd("xmm0", { base: "r8", disp: 24 });
+        a.movsd("xmm1", { base: "r8", disp: 40 });
+        a.call("gui.pointer.enterCallback");
+        a.jmp(done);
+        a.label(leave);
+        a.call("gui.pointer.leaveCallback");
+        a.label(done);
+        a.load("rcx", slot(48));
+        a.mov("rax", 0);
         a.store({ base: "rcx" }, "rax");
     });
     prependFunctionBuiltin(
