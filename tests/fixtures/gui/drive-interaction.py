@@ -233,7 +233,13 @@ def drive(args):
                 wait(lambda: any(e["type"] == "pointermove" and e["seq"] > down["seq"] and
                                  abs(e["x"]-logical[0]) <= 3 and abs(e["y"]-logical[1]) <= 3
                                  for e in events()), "captured departure before " + marker)
-                key("ctrl",number); wait(lambda: seen(marker),marker)
+                key("ctrl",number)
+                if marker == "detached":
+                    started = wait(lambda: seen("detach-start"), "detach shortcut delivery")
+                    wait(lambda: seen(marker) and seen(marker)["seq"] > started["seq"],
+                         marker, seconds=30 if args.deadline_ms == 360000 else 12)
+                else:
+                    wait(lambda: seen(marker),marker)
                 wait(lambda: any(observed_surface(e,args.backend) and e["seq"] > seen(marker)["seq"] for e in events()), "mapped after " + marker)
                 outside = [530, departure[1] + 20]
                 pointer(outside); pointer(outside,"up")
