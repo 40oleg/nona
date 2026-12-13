@@ -139,7 +139,13 @@ def drive(args):
 
             def reset():
                 previous = len(events()); action("Reset scroll")
-                observe(lambda: any(e["type"] == "reset" for e in events()[previous:]), "reset acknowledgement")
+                delivery = observe(lambda: next((i for i, e in enumerate(events()[previous:], previous)
+                                                 if e["type"] == "reset-start"), None),
+                                   "reset handler delivery")
+                reset_event = observe(lambda: next((e for e in events()[delivery+1:] if e["type"] == "reset"), None),
+                                      "reset acknowledgement", 20 if forced else 8)
+                for name in ("nativeActions", "table", "log"):
+                    assert reset_event[name]["scrollX"] == reset_event[name]["scrollY"] == 0, reset_event
 
             with budget(sequence_seconds):
                 move_to_button("Append native text")
