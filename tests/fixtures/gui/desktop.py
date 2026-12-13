@@ -690,7 +690,8 @@ def drive(args):
                 # Forced collections during synchronous module/scene setup can
                 # take tens of seconds before the first ready trace exists.
                 observe(lambda: seen("ready"), "application ready", seconds=60)
-                lifecycle.require_ready_contract(events(), app.pid, selected)
+                ready = lifecycle.require_ready_contract(events(), app.pid, selected)
+                assert ready.get("allocationProbe", False) is bool(args.expect_allocation_failure), "allocation probe mode mismatch"
                 if timing:
                     # Hard cumulative driver cap, independent of a busy JS
                     # event loop's delivery of the real application watchdog.

@@ -13,7 +13,8 @@ from desktop_receipts import observed_surface, validate
 TOKEN = "NONA_GUI_LIFECYCLE_DIAGNOSTIC"
 FORCED_TOKEN = "NONA_GUI_CANONICAL_GC"
 SERVICE_TOKEN = "NONA_GUI_SERVICE_LIFETIME"
-MODE_TOKENS = (TOKEN, FORCED_TOKEN, SERVICE_TOKEN)
+ALLOCATION_TOKEN = "NONA_GUI_ALLOCATION_PROBE"
+MODE_TOKENS = (TOKEN, FORCED_TOKEN, SERVICE_TOKEN, ALLOCATION_TOKEN)
 ORIGINAL = dict(action=8, ready=60, application=80, outer=180)
 CANONICAL = dict(action=8, ready=60, application=180, outer=255)
 MULTILINE_CANONICAL = dict(action=8, ready=60, application=300, outer=375)
@@ -47,8 +48,10 @@ def contract(args):
 
 def run_environment(args, inherited):
     mode = contract(args)["mode"]
-    return environment(args.lifecycle_diagnostic, inherited,
-                       forced=mode == "forced-canonical", service=mode == "service-diagnostic")
+    result = environment(args.lifecycle_diagnostic, inherited,
+                         forced=mode == "forced-canonical", service=mode == "service-diagnostic")
+    if args.expect_allocation_failure: result[ALLOCATION_TOKEN] = "1"
+    return result
 
 
 def require_ready_contract(events, pid, selected):
