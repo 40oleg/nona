@@ -128,7 +128,10 @@ owned PID, object reference and live ancestry. `input.json` additionally retains
 raw AT-SPI receipts for each pointer target. Those input rectangles are never
 rewritten as border bounds. `control-allocations.json` contains exact independent
 fixture comparisons for both native borders and viewports, including measured
-scale conversion. The exact content bounds translate measured window rectangles
+scale conversion. The driver suspends the owned stdout producer during the initial accessibility
+and geometry reads and leaves the GUI available to answer live GTK calls. The
+production run then requires a fresh stdout receipt before physical input.
+The exact content bounds translate measured window rectangles
 by the independently measured, verified canvas origin. Direct canvas floats are
 preserved with separate device-edge corroboration under the
 [ordinary layout raster contract](x11-extent-7a539ba7.md).

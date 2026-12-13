@@ -26,6 +26,9 @@ export const GuiPointer = {
     visible: 128,
     mapSignal: 136,
     widget: 144,
+    crossingController: 152,
+    enterSignal: 160,
+    leaveSignal: 168,
 } as const;
 export const GuiHit = {
     size: 128,
@@ -40,6 +43,10 @@ const P = GuiPointer,
 const f = (offset: number) => ({ base: "r10" as const, disp: offset });
 export const guiPointerCalls: [string, string, string][] = [
     ["gtk_event_controller_legacy_new", ""],
+    ["gtk_event_controller_motion_new", ""],
+    ["gtk_widget_get_display", "p"],
+    ["gdk_display_get_default_seat", "p"],
+    ["gdk_device_get_modifier_state", "p"],
     ["gdk_event_get_event_type", "p"],
     ["gdk_event_get_position", "ppp"],
     ["gdk_event_get_modifier_state", "p"],
@@ -73,7 +80,7 @@ export function guiPointer(
     E: typeof GuiEvent,
 ): void {
     b.data("gui.pointer.windows", new Uint8Array(32 * P.size), ".data");
-    for (const signal of ["event", "map", "unmap"])
+    for (const signal of ["event", "enter", "leave", "map", "unmap"])
         b.data(
             "gui.pointer." + signal,
             new TextEncoder().encode(signal + "\0"),
@@ -588,6 +595,21 @@ function pointerCallbacks(b: RuntimeBuilder) {
         a.load("rcx", f(0));
         call(a, "gtk_widget_set_visible", ["rcx", 0]);
     });
+    // RCX=GuiRecord, RDX=logical widget point, R8=canvas result (Graphene floats).
+    b.fn("gui.pointer.canvasPoint", 40, (a) => {
+        a.mov("r9", "r8");
+        a.mov("r8", "rdx");
+        a.load("rdx", { base: "rcx", disp: 64 });
+        a.mov("rax", 0);
+        a.test("rdx", "rdx");
+        const done = a.unique("done");
+        a.jcc("e", done);
+        a.load("rcx", { base: "rcx" });
+        call(a, "gtk_widget_compute_point", ["rcx", "rdx", "r8", "r9"]);
+        a.shl("rax", 32);
+        a.shr("rax", 32);
+        a.label(done);
+    });
     b.fn("gui.pointer.eventCallback", 152, (a) => {
         // SysV controller,event,data. Read GDK synchronously; no borrowed event
         // or surface pointer survives this callback. Capture phase precedes GTK
@@ -603,7 +625,7 @@ function pointerCallbacks(b: RuntimeBuilder) {
             cancel = a.unique("cancel");
         a.cmp("rax", 16);
         a.jcc("e", cancel);
-        for (const type of [1, 2, 3, 6, 7]) {
+        for (const type of [1, 2, 3]) {
             a.cmp("rax", type);
             a.jcc("e", dispatch);
         }
@@ -639,16 +661,10 @@ function pointerCallbacks(b: RuntimeBuilder) {
             a.movqFromXmm("rax", "xmm0");
             a.store(slot(out), "rax", 32);
         }
-        a.load("r10", slot(48));
-        a.load("rdx", f(64));
-        a.test("rdx", "rdx");
-        a.jcc("e", cancel);
-        a.load("rcx", f(0));
-        a.lea("r8", slot(120));
-        a.lea("r9", slot(128));
-        call(a, "gtk_widget_compute_point", ["rcx", "rdx", "r8", "r9"]);
-        a.shl("rax", 32);
-        a.shr("rax", 32);
+        a.load("rcx", slot(48));
+        a.lea("rdx", slot(120));
+        a.lea("r8", slot(128));
+        a.call("gui.pointer.canvasPoint");
         a.test("rax", "rax");
         a.jcc("e", cancel);
         call(a, "gdk_event_get_modifier_state", [slot(56)]);
@@ -684,6 +700,71 @@ function pointerCallbacks(b: RuntimeBuilder) {
         a.mov("rax", 0);
         a.label(done);
     });
+    // GTK consumes GDK crossing events during widget picking. Listen to
+    // the window motion controller for crossings and keep the legacy
+    // controller for motion and buttons, which GTK does propagate.
+    b.fn("gui.pointer.crossingModifiers", 40, (a) => {
+        a.load("rcx", { base: "rcx" });
+        call(a, "gtk_widget_get_display", ["rcx"]);
+        const done = a.unique("done");
+        for (const query of [
+            "gdk_display_get_default_seat",
+            "gdk_seat_get_pointer",
+            "gdk_device_get_modifier_state",
+        ]) {
+            a.test("rax", "rax");
+            a.jcc("e", done);
+            call(a, query, ["rax"]);
+        }
+        a.shl("rax", 32);
+        a.shr("rax", 32);
+        a.label(done);
+    });
+    for (const [signal, type] of [
+        ["enter", 6],
+        ["leave", 7],
+    ] as const)
+        b.fn("gui.pointer." + signal + "Callback", 88, (a) => {
+            // SysV: controller in RDI, closure data in RSI. Enter receives
+            // logical widget coordinates in XMM0/1; leave has no point.
+            a.store(slot(48), "rsi");
+            const done = a.unique("done");
+            if (signal === "enter") {
+                for (const [reg, offset] of [
+                    ["xmm0", 56],
+                    ["xmm1", 60],
+                ] as const) {
+                    a.cvtsd2ss(reg, reg);
+                    a.movqFromXmm("rax", reg);
+                    a.store(slot(offset), "rax", 32);
+                }
+                a.mov("rcx", "rsi");
+                a.lea("rdx", slot(56));
+                a.lea("r8", slot(64));
+                a.call("gui.pointer.canvasPoint");
+                a.test("rax", "rax");
+                a.jcc("e", done);
+                a.cvtss2sd("xmm0", slot(64));
+                a.cvtss2sd("xmm1", slot(68));
+            } else {
+                a.mov("rcx", "rsi");
+                pointerState(a);
+                a.movsd("xmm0", f(P.x));
+                a.movsd("xmm1", f(P.y));
+            }
+            a.storesd(slot(72), "xmm0");
+            a.storesd(slot(80), "xmm1");
+            a.load("rcx", slot(48));
+            a.call("gui.pointer.crossingModifiers");
+            a.mov("r9", "rax");
+            a.load("rcx", slot(48));
+            a.mov("rdx", type);
+            a.mov("r8", 0);
+            a.movsd("xmm4", slot(72));
+            a.movsd("xmm5", slot(80));
+            a.call("gui.pointer.route");
+            a.label(done);
+        });
     for (const [signal, visible] of [
         ["map", 1],
         ["unmap", 0],
@@ -706,21 +787,27 @@ function pointerCallbacks(b: RuntimeBuilder) {
         a.store(f(P.widget), "rax");
         a.mov("rax", 1);
         a.store(f(P.visible), "rax");
-        call(a, "gtk_event_controller_legacy_new", []);
-        a.store(slot(56), "rax");
-        a.load("rcx", slot(48));
-        pointerState(a);
-        a.store(f(P.controller), "rax");
-        for (const [signal, off] of [
-            ["event", P.eventSignal],
-            ["map", P.mapSignal],
-            ["unmap", P.unmapSignal],
+        for (const [constructor, controller] of [
+            ["gtk_event_controller_legacy_new", P.controller],
+            ["gtk_event_controller_motion_new", P.crossingController],
         ] as const) {
+            call(a, constructor, []);
+            a.load("rcx", slot(48));
+            pointerState(a);
+            a.store(f(controller), "rax");
+        }
+        for (const [signal, target, off] of [
+            ["event", P.controller, P.eventSignal],
+            ["enter", P.crossingController, P.enterSignal],
+            ["leave", P.crossingController, P.leaveSignal],
+            ["map", P.widget, P.mapSignal],
+            ["unmap", P.widget, P.unmapSignal],
+        ] as const) {
+            a.load("rcx", slot(48));
+            pointerState(a);
+            a.load("rcx", f(target));
             a.lea("rdx", { rip: "gui.pointer." + signal });
             a.lea("r8", { rip: "gui.pointer." + signal + "Callback" });
-            a.load("r10", slot(48));
-            if (signal === "event") a.load("rcx", slot(56));
-            else a.load("rcx", f(0));
             call(a, "g_signal_connect_data", [
                 "rcx",
                 "rdx",
@@ -733,10 +820,19 @@ function pointerCallbacks(b: RuntimeBuilder) {
             pointerState(a);
             a.store(f(off), "rax");
         }
-        call(a, "gtk_event_controller_set_propagation_phase", [slot(56), 1]);
-        a.load("r10", slot(48));
-        a.load("rcx", f(0));
-        call(a, "gtk_widget_add_controller", ["rcx", slot(56)]);
+        for (const controller of [P.controller, P.crossingController]) {
+            a.load("rcx", slot(48));
+            pointerState(a);
+            a.load("rax", f(controller));
+            a.store(slot(56), "rax");
+            call(a, "gtk_event_controller_set_propagation_phase", [
+                slot(56),
+                1,
+            ]);
+            a.load("r10", slot(48));
+            a.load("rcx", f(0));
+            call(a, "gtk_widget_add_controller", ["rcx", slot(56)]);
+        }
     });
     b.fn("gui.pointer.destroy", 88, (a) => {
         a.store(slot(48), "rcx");
@@ -750,6 +846,8 @@ function pointerCallbacks(b: RuntimeBuilder) {
             a.store(f(off), "rax");
         for (const [signal, widget] of [
             [P.eventSignal, P.controller],
+            [P.enterSignal, P.crossingController],
+            [P.leaveSignal, P.crossingController],
             [P.mapSignal, P.widget],
             [P.unmapSignal, P.widget],
         ] as const) {
