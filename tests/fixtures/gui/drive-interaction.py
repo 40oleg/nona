@@ -33,6 +33,12 @@ def wait_for_reopen(wait, seen, after, *, forced_gc):
                 seconds=30 if forced_gc else 12)
 
 
+def matching_scene_hover(events, after, point, origin):
+    x, y = point[0] - origin["x"], point[1] - origin["y"]
+    return next((e for e in events if e["seq"] > after and e["type"] in ("pointerenter", "pointermove")
+                 and abs(e["x"] - x) <= 3 and abs(e["y"] - y) <= 3), None)
+
+
 def scene_extents(node, expected, origin, scale, observations, stage):
     # Query the actual AT-SPI Component allocation, not the scene packet or a
     # requested GTK minimum. WINDOW_COORDS are logical at either device scale.
@@ -115,17 +121,31 @@ def drive(args):
                     return event if event is not None and event["seq"] > seq else None
                 key("ctrl", "4")
                 started = wait(lambda: after_event("reset-start", after), description + " start")
-                wait(lambda: after_event("reset", started["seq"]), description,
-                     seconds=30 if args.deadline_ms == 360000 else 12)
+                completed = wait(lambda: after_event("reset", started["seq"]), description,
+                                 seconds=30 if args.deadline_ms == 360000 else 12)
+                prior_frame = completed["priorFrame"]
+                if prior_frame is not None:
+                    wait(lambda: any(observed_surface(e, "wayland") and e["seq"] > completed["seq"]
+                                     and e["frame"] > prior_frame for e in events()),
+                         description + " presented scene")
 
-            def pointer(point, action="move"):
+            def pointer(point, action="move", *, splitter=False):
                 frame = accessible("Nona scene interaction", "frame")
                 bounds = frame.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
                 if args.backend == "wayland":
                     wait(compositor_geometry, "scene compositor pointer target")
+                    before = events()[-1]["seq"]
                     replies = [weston("move %f %f" % tuple(point))]
-                    if action != "move": replies.append(weston("button 272 %d" % (action == "down")))
                     inputs.append(dict(transport="weston-seat",action=action,point=point,replies=replies))
+                    if splitter:
+                        # The remapped view can be repositioned by Weston. Prove
+                        # that GTK and the scene received the new physical hover
+                        # before pressing, and preserve the actual seat routing.
+                        replies.append(weston("pointer-state"))
+                        surface = wait(measured_surface, "mapped splitter canvas")
+                        wait(lambda: matching_scene_hover(events(), before, point, surface["origin"]),
+                             "physical hover over splitter")
+                    if action != "move": replies.append(weston("button 272 %d" % (action == "down")))
                 else:
                     pointer_x11(wid(),point,bounds,action,inputs,pid=app.pid)
 
@@ -210,7 +230,7 @@ def drive(args):
                 b = accessible("Panel splitter").queryComponent().getExtents(pyatspi.WINDOW_COORDS)
                 start = [b.x+b.width/2,b.y+b.height/2]
                 after = events()[-1]["seq"]
-                pointer(start,"down")
+                pointer(start,"down",splitter=True)
                 wait(lambda: any(e["type"] == "pointerdown" and e["seq"] > after for e in events()),"splitter press")
                 destination = [500,start[1]+50]
                 pointer(destination)
@@ -230,7 +250,7 @@ def drive(args):
                 click_node = accessible("Panel splitter").queryComponent().getExtents(pyatspi.WINDOW_COORDS)
                 point = [click_node.x+click_node.width/2,click_node.y+click_node.height/2]
                 after = events()[-1]["seq"]
-                pointer(point,"down")
+                pointer(point,"down",splitter=True)
                 down = wait(lambda: next((e for e in events() if e["type"] == "pointerdown" and e["seq"] > after), None), "capture before " + marker)
                 # A remapped window can send a fresh hover when the pointer is
                 # still over the splitter. Move the held pointer beyond its

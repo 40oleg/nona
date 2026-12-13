@@ -108,6 +108,20 @@ class InteractionReceipts(unittest.TestCase):
                 else:
                     self.assertEqual(reopen(wait, seen, 10, forced_gc=forced), dict(seq=12))
 
+    def test_remapped_splitter_needs_fresh_hover_at_its_canvas_point(self):
+        with patch.dict(sys.modules, {"pyatspi": Mock()}):
+            driver = runpy.run_path(str(Path(__file__).with_name("drive-interaction.py")))
+        match = driver["matching_scene_hover"]
+        events = [
+            dict(type="pointerenter", seq=85, x=228, y=135),
+            dict(type="pointermove", seq=98, x=530, y=267),
+            dict(type="pointerup", seq=99, x=228, y=135),
+        ]
+        point, origin = [228, 172], {"x": 0, "y": 37}
+        self.assertIsNone(match(events, 97, point, origin))
+        fresh = dict(type="pointerenter", seq=100, x=228, y=135)
+        self.assertEqual(match(events + [fresh], 97, point, origin), fresh)
+
     def test_cancellation_shortcuts_use_real_evdev_press_and_release_codes(self):
         for key,code in [("1",2),("2",3),("3",4),("4",5)]:
             commands, inputs = [], []
