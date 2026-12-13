@@ -443,9 +443,50 @@ export function guiTextProbe(
     replace("gtk_widget_get_clipboard", (a) =>
         a.lea("rax", { rip: "gui.test.clipboard" }),
     );
-    replace("gdk_clipboard_set_text", (a) => {
-        bump(a, 64);
+    replace("g_bytes_new", (a) => {
+        a.mov("rdx", "rdi");
+        a.add("rdx", "rsi");
+        a.mov("rsi", "rdi");
+        a.lea("rdi", { rip: "gui.test.clipboard" });
         copy(a);
+        a.sub("rsi", 1);
+        a.cmp("rsi", "rdx");
+        failIf(a, "ne");
+        a.mov("rax", 1);
+    });
+    replace("gdk_content_provider_new_for_bytes", (a) => {
+        a.lea("r10", { rip: "gui.clipboard.utf8" });
+        a.cmp("rdi", "r10");
+        failIf(a, "ne");
+        a.cmp("rsi", 1);
+        failIf(a, "ne");
+        a.mov("rax", 2);
+    });
+    replace("g_bytes_unref", (a) => {
+        a.cmp("rdi", 1);
+        failIf(a, "ne");
+    });
+    replace("gdk_content_provider_new_typed", (a) => {
+        a.cmp("rdi", 64);
+        failIf(a, "ne");
+        a.mov("rax", 3);
+    });
+    replace("gdk_content_provider_new_union", (a) => {
+        a.cmp("rsi", 2);
+        failIf(a, "ne");
+        a.load("rax", { base: "rdi" });
+        a.cmp("rax", 2);
+        failIf(a, "ne");
+        a.load("rax", { base: "rdi", disp: 8 });
+        a.cmp("rax", 3);
+        failIf(a, "ne");
+        a.mov("rax", 4);
+    });
+    replace("gdk_clipboard_set_content", (a) => {
+        a.cmp("rsi", 4);
+        failIf(a, "ne");
+        bump(a, 64);
+        a.mov("rax", 0xfeedbeef00000001n);
     });
     function builtin(
         name: string,

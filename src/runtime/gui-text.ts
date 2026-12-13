@@ -32,7 +32,10 @@ export const guiTextCalls: [string, string, string][] = [
         ["gtk_adjustment_get_value", "p"],
         ["gtk_adjustment_set_value", "pd"],
         ["gtk_widget_get_clipboard", "p"],
-        ["gdk_clipboard_set_text", "pp"],
+        ["gdk_content_provider_new_for_bytes", "pp"],
+        ["gdk_content_provider_new_typed", "pp"],
+        ["gdk_content_provider_new_union", "pp"],
+        ["gdk_clipboard_set_content", "pp"],
     ].map(
         ([name, sig]) =>
             ["libgtk-4.so.1", name!, sig!] as [string, string, string],
@@ -40,6 +43,8 @@ export const guiTextCalls: [string, string, string][] = [
     ["libglib-2.0.so.0", "g_utf8_validate", "ppp"],
     ["libglib-2.0.so.0", "g_idle_add_full", "pppp"],
     ["libglib-2.0.so.0", "g_source_remove", "p"],
+    ["libglib-2.0.so.0", "g_bytes_new", "pp"],
+    ["libglib-2.0.so.0", "g_bytes_unref", "p"],
 ];
 
 const guiClipboardUnits = 1048576;
@@ -389,7 +394,11 @@ export function guiText(b: RuntimeBuilder) {
             call(a, "gtk_adjustment_set_value", ["rax", { double: slot(64) }]);
         }
     });
-    b.fn("gui.text.clipboard", 88, (a) => {
+    b.data(
+        "gui.clipboard.utf8",
+        new TextEncoder().encode("text/plain;charset=utf-8\0"),
+    );
+    b.fn("gui.text.clipboard", 104, (a) => {
         a.store(slot(48), "rcx");
         a.store(slot(56), "rdx");
         a.mov("rcx", "rdx");
@@ -404,10 +413,33 @@ export function guiText(b: RuntimeBuilder) {
         a.test("rax", "rax");
         a.jcc("e", bad);
         a.store(slot(64), "rax");
-        // GDK copies into a string GValue/provider it owns synchronously.
+        // Publish the already validated UTF-8 directly. GTK 4.14's string
+        // serializer otherwise wraps the X11 selection stream in a converter
+        // whose blocking writes can stall a large transfer. The string
+        // provider still serves local and legacy text format requests.
+        a.load("r10", slot(56));
+        a.load("rdx", at("r10", 56), 32);
+        a.lea("rcx", at("r10", 64));
+        call(a, "g_bytes_new", ["rcx", "rdx"]);
+        a.store(slot(88), "rax");
+        a.lea("rcx", { rip: "gui.clipboard.utf8" });
+        call(a, "gdk_content_provider_new_for_bytes", ["rcx", slot(88)]);
+        a.store(slot(72), "rax");
+        call(a, "g_bytes_unref", [slot(88)]);
         a.load("rdx", slot(56));
         a.add("rdx", 64);
-        call(a, "gdk_clipboard_set_text", [slot(64), "rdx"]);
+        call(a, "gdk_content_provider_new_typed", [64, "rdx"]); // G_TYPE_STRING
+        a.store(slot(80), "rax");
+        // The union copies the array and owns both child references.
+        a.lea("rcx", slot(72));
+        call(a, "gdk_content_provider_new_union", ["rcx", 2]);
+        a.store(slot(72), "rax");
+        call(a, "gdk_clipboard_set_content", [slot(64), slot(72)]);
+        a.store(slot(88), "rax", 32);
+        call(a, "g_object_unref", [slot(72)]);
+        a.load("rax", slot(88), 32);
+        a.test("rax", "rax");
+        a.jcc("e", bad);
         a.mov("rax", 0);
         a.jmp(done);
         a.label(bad);

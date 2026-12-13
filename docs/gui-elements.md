@@ -1320,11 +1320,13 @@ without an attached textview. Clipboard capacity does not enlarge the separate
 synthetic lines (151,500 UTF-16 units, including Cyrillic, supplementary characters
 and line breaks) while rendering only a 40-line excerpt.
 
-The call synchronously passes UTF-8 to
-[`gdk_clipboard_set_text`](https://docs.gtk.org/gdk4/method.Clipboard.set_text.html),
-which copies it into a native GDK-owned string provider. No pointer into a JS
-string, transfer buffer or element survives the call. A later write replaces
-the prior provider; it is independent of selection and control lifetimes.
+The call synchronously copies the validated text into native GDK-owned
+providers. Remote UTF-8 requests use the copied bytes directly, so an
+incremental X11 transfer does not have to run the GTK string converter.
+The accompanying string provider supports local and legacy text formats.
+No pointer into a JS string, transfer buffer or element survives the call.
+A later write replaces the prior provider independently of selection and
+control lifetimes. [GDK clipboard ownership](https://docs.gtk.org/gdk4/method.Clipboard.set_content.html)
 Closing or disposing the writing window does not clear the clipboard while the
 process/display connection remains alive. Other applications may replace it.
 External paste requests are asynchronous: keep at least one window open and the
