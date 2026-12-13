@@ -251,9 +251,15 @@ function reset() {
     emit("reset-start");
     dragging = false;
     const { x, width } = splitter.properties;
-    if (x !== 220 || width !== 16) splitter.update({ x: 220, width: 16 });
-    if (!root.children.includes(splitter)) root.setChildren(children);
-    emit("reset");
+    const reposition = x !== 220 || width !== 16;
+    const reattach = !root.children.includes(splitter);
+    const priorFrame =
+        (reposition || reattach) && process.env.GDK_BACKEND === "wayland"
+            ? window.inspectSurface().frame
+            : null;
+    if (reposition) splitter.update({ x: 220, width: 16 });
+    if (reattach) root.setChildren(children);
+    emit("reset", { priorFrame });
 }
 // Physical shortcuts cancel capture, then the driver moves outside and releases.
 window.addShortcut(0x31, 4, () => {
