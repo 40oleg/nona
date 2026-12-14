@@ -3339,6 +3339,7 @@ class WireDriver(unittest.TestCase):
         access._atspi.ROLE_OPTION_PANE = 36
         access._atspi.ROLE_COMBO_BOX = 208
         access._atspi.STATE_SELECTED = 23
+        access._atspi.STATE_EXPANDED = 10
         access._atspi.WINDOW_COORDS = 1
         self.nodes["/frame"][0] = "Nona desktop acceptance"
         self.nodes["/box"][3].extend(["/repository", "/list"])
@@ -3356,12 +3357,17 @@ class WireDriver(unittest.TestCase):
 
         def key(name):
             if name == "Return":
+                self.states["/repository"] = 0
                 events.extend([
                     dict(seq=3, type="change", name="Repository", selectedId="б", property="б"),
                     dict(seq=4, type="state", name="repository-branches", repository="б", branch=None),
                 ])
 
-        def click(name, role, within=None):
+        def click(name, role, within=None, *, activate=True):
+            if name == "Repository":
+                self.assertEqual(role, "combo box")
+                self.assertTrue(activate)
+                self.states["/repository"] = 1 << access._atspi.STATE_EXPANDED
             if name == "Бета":
                 self.assertEqual(role, "option pane")
                 self.assertEqual(within[1:], ("Branch", "list box"))
@@ -3391,7 +3397,8 @@ class WireDriver(unittest.TestCase):
             selection.exercise(Path("."), SimpleNamespace(pid=42), lambda: events, observe,
                                lambda name, role=None, **options: self.lookup(name, role, **options),
                                key, click, [], None,
-                               drag_scrollbar=None, backend="x11", scale=1, overflow_seconds=45, overflow_snapshot_seconds=8)
+                               popup_mapped=None, click_popup=None, drag_scrollbar=None,
+                               backend="x11", scale=1, overflow_seconds=45, overflow_snapshot_seconds=8)
 
     def test_wire_modal_scope_uses_the_current_owned_dialog_and_rejects_its_replacement(self):
         self.nodes["/root"][3].append("/dialog")

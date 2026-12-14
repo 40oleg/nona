@@ -905,8 +905,10 @@ def drive(args):
                     # The reopened forced-GC Wayland window publishes a cold
                     # AT-SPI tree incrementally, after proving mapped progress.
                     # Keep individual RPC and application deadlines intact.
-                    choose_lookup = 16 if request == 4 and args.backend == "wayland" and selected["mode"] == "forced-canonical" else 8
-                    click("Choose folder", "push button", lookup_seconds=choose_lookup)
+                    if request == 4 and args.backend == "wayland" and selected["mode"] == "forced-canonical":
+                        click("Choose folder", "push button", lookup_seconds=16)
+                    else:
+                        click("Choose folder")
                     observe(lambda: seen("chooser-open", request=request), "chooser request " + str(request))
                     observe(lambda: seen("chooser-progress", request=request, progress=True), "modal timer/Promise/stdout progress " + str(request))
                     if request < 3:
