@@ -87,12 +87,30 @@ export function instrumentFontWork(program: NativeProgram) {
         ".data",
     );
     const stat = (i: number) => ({ rip: "gui.fontWork", addend: 8 * i });
+    // Shared GLib deallocators also handle input data and passive GTK peers.
+    // Count the font callers so the existing exact allocation/free budget
+    // continues to cover the recording's owners.
+    const fontCallers = new Set([
+        "gui.textFont",
+        "gui.textFontsFree",
+        "gui.textCreate",
+        "gui.drawText",
+        "gui.layoutText",
+    ]);
     fontWorkCalls.forEach((name, i) => {
         const target = "gui.abi." + name,
             wrapper = "gui.fontWork." + name;
-        for (const fragment of program.fragments)
+        for (const fragment of program.fragments) {
+            if (
+                (name === "g_object_unref" ||
+                    name === "g_try_malloc0" ||
+                    name === "g_free") &&
+                !fontCallers.has(fragment.name)
+            )
+                continue;
             for (const fixup of fragment.fixups)
                 if (fixup.target === target) fixup.target = wrapper;
+        }
         // Old renderers have no owner allocation. Leave the count at zero.
         if (!program.fragments.some((f) => f.name === target)) return;
         b.fn(wrapper, 72, (a) => {

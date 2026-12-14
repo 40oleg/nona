@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Expose committed passive `nona:gui` text, supported scene roles/names and
+  option selection through AT-SPI, with transactional peer replacement,
+  clipped allocations independent of intrinsic label size or overflowing
+  group/listbox descendants, and removal.
+  Add hosted physical splitter/composite/accessibility checks across
+  X11/Wayland, scales 1/2, both GC modes and live Wayland scaling
+  ([#695](https://github.com/40oleg/nona/issues/695), scene-accessibility step).
+
+- Add optional image-and-label content to native `nona:gui` buttons, with
+  explicit accessible names, GTK focus/pressed feedback and transactional
+  content replacement ([#695](https://github.com/40oleg/nona/issues/695),
+  composite-button step).
+
+- Add opt-in scene pointer events, clipped hit testing, native drag capture and
+  `Window.hide()` to `nona:gui`, preserving transactional scene replacement and
+  native-control overlay precedence
+  ([#695](https://github.com/40oleg/nona/issues/695), pointer-routing step).
 - Add a production-compiled multiline/output GUI sample and dedicated physical
   desktop fixtures for X11/Wayland, scales 1/2 and GC off/on. Cover an 8,000-unit
   Unicode JSON paste, IME/focus/submission, live read-only accessibility,

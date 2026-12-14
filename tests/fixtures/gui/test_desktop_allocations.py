@@ -44,6 +44,30 @@ class Allocations(unittest.TestCase):
                                  live_role=row["role"], validation="live", live_ancestry=ancestry,
                                  window_bounds=row["window_bounds"])
 
+    def test_allocation_probe_resumes_only_its_own_producer_on_failure(self):
+        app = SimpleNamespace(pid=42)
+        ready = dict(child=57)
+        with (patch.object(driver.os, "pidfd_open", create=True, return_value=8) as opened,
+              patch.object(driver.os, "close") as closed,
+              patch.object(driver.Path, "read_text", return_value="57 (python) S 42 42"),
+              patch.object(driver.signal, "SIGSTOP", 19, create=True),
+              patch.object(driver.signal, "SIGCONT", 18, create=True),
+              patch.object(driver.signal, "pidfd_send_signal", create=True) as send):
+            with self.assertRaisesRegex(RuntimeError, "measurement failed"):
+                with driver.stable_allocation_tree(app, ready):
+                    raise RuntimeError("measurement failed")
+            opened.assert_called_once_with(57)
+            self.assertEqual([args.args for args in send.call_args_list], [(8, 19), (8, 18)])
+            closed.assert_called_once_with(8)
+        with (patch.object(driver.os, "pidfd_open", create=True, return_value=8),
+              patch.object(driver.os, "close"),
+              patch.object(driver.Path, "read_text", return_value="57 (python) S 99 99"),
+              patch.object(driver.signal, "pidfd_send_signal", create=True) as send):
+            with self.assertRaisesRegex(AssertionError, "unowned"):
+                with driver.stable_allocation_tree(app, ready):
+                    self.fail("unowned producer was stopped")
+            send.assert_not_called()
+
     def check(self):
         self.assertTrue(hasattr(receipts, "validate_control_allocations"), "native border acceptance is missing")
         return receipts.validate_control_allocations(self.native, self.raw, self.frame, self.fixture, self.surface)

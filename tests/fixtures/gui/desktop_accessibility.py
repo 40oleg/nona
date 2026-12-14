@@ -1623,6 +1623,39 @@ def write_snapshot(path, root, coordinates, *, pid, errors=None, trace=None, met
     return observation
 
 
+def write_initial_snapshot(path, root, coordinates, *, pid, errors=None, trace=None):
+    """Keep vanished-object attempts and require a fresh complete startup tree."""
+    unknown_method = "org.freedesktop.DBus.Error.UnknownMethod: "
+    retry_delay = 0.1
+    max_attempts = 16
+    with budget(8):
+        for attempt in range(1, max_attempts + 1):
+            try:
+                return write_snapshot(path, root, coordinates, pid=pid, errors=errors, trace=trace)
+            except RuntimeError as error:
+                _, _, detail = str(error.__cause__).partition(unknown_method)
+                detail = detail.replace("“", '"').replace("”", '"')
+                vanished = detail.startswith((
+                    "Object does not exist at path ",
+                    'No such interface "org.a11y.atspi.Accessible" on object at path ',
+                ))
+                gtk_child = " on object at path /org/gtk/application/" in detail and "/a11y/" in detail
+                unexported = gtk_child and detail.startswith((
+                    'No such interface "org.a11y.atspi.Component" on object at path ',
+                    'No such interface "org.freedesktop.DBus.Properties" on object at path ',
+                ))
+                if not (vanished or unexported) or attempt == max_attempts or remaining_ms() <= retry_delay*1000:
+                    raise
+                # Allow GTK to finish publishing the replacement tree before
+                # reissuing the batch of live Component/Accessible queries.
+                time.sleep(retry_delay)
+                if remaining_ms() <= 0:
+                    raise
+                suffix = "" if attempt == 1 else "-" + str(attempt)
+                path.replace(path.with_name(path.stem + "-before-retry" + suffix + path.suffix))
+                pump()
+
+
 def validate_input(*nodes):
     """Recheck retained coordinate subjects immediately before physical input."""
     with budget(8):
@@ -1660,14 +1693,17 @@ def x11_point(bounds, frame, geometry):
     return [round(x * scale), round(y * scale)]
 
 
-def x11_click(wid, point, geometry, run, *, pid, title):
+def x11_click(wid, point, geometry, run, *, pid, title, action="click"):
     """One bounded XTest transaction on the fixture's private Xvfb display.
 
     Older xdotool --sync always waits for departure; newer versions guard it
     by comparing old ROOT coordinates/screen with unconverted inputs. Window-
     relative stationary targets can therefore hang. Use root device coordinates
     without that wait, and require current ownership, geometry and focus.
+    The interaction fixture can also hold, move and release the button through
+    this same verified path; each call emits only its requested button action.
     """
+    assert action in ["click", "down", "move", "up"], "invalid X11 pointer action"
     until = time.monotonic() + 3
     receipt = {"stage": "identity"}
 
@@ -1735,8 +1771,9 @@ def x11_click(wid, point, geometry, run, *, pid, title):
         assert pointer["window_point"] == list(point), "X11 pointer did not reach requested client position"
         receipt["stage"] = "focus-before-click"
         assert int(invoke("getwindowfocus", "-f")) == int(wid), "X11 window lost focus"
-        receipt["stage"] = "click"
-        invoke("click", "1", output=False)
+        receipt["stage"] = action
+        if action != "move":
+            invoke({"click": "click", "down": "mousedown", "up": "mouseup"}[action], "1", output=False)
         return {**receipt, "moved": moved, "verified_geometry": current,
                 "verified_pid": pid, "verified_title": title, "verified_focus": str(wid)}
     except Exception as error:

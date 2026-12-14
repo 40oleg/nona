@@ -42,6 +42,21 @@ requires the system packages. Console ELF dependencies remain unchanged.
 
 <<< ../../samples/gui.linux.mjs{js}
 
+## Composite buttons and accessible scene text
+
+An image and label can share one native button, one accessible name and one Tab
+stop. Pointer, Enter and Space activation update a passive status below it. The
+status exposes its current full text through AT-SPI without taking focus.
+
+<<< ../../samples/gui-composite.linux.mjs{js}
+
+Scene `text` also supports `label`, `heading` and `option`; `image` supports
+`img`, and layout containers support `group` and `listbox`. An `option` directly
+inside a `listbox` accepts boolean `selected` metadata. Applications own selection
+policy. Successful text, scroll, scale and subtree updates publish matching
+accessibility; failed candidates retain the old tree, and detached peers disappear.
+See the [role/state and interaction contract](/reference/gui-elements#scene-accessibility).
+
 ## Multiline input and selectable output
 
 The separate sample uses one native `textview` buffer for editable JSON/questions

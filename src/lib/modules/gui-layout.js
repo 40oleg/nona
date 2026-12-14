@@ -87,7 +87,9 @@ function extent(s, axis, available) {
                           s.kind === "textview" ||
                           s.kind === "password"
                           ? 240
-                          : 120,
+                          : s.kind === "button" && p.src
+                            ? 146
+                            : 120,
                   )
                 : s.kind === "textview"
                   ? 120
@@ -134,7 +136,8 @@ function rgba(value) {
 // only extents independent of available space, retaining the original operation
 // order (including padding and clamps) in every variable rule. Text-only edits
 // can change line count only when height is numeric/fill; native control edits
-// do not affect intrinsic sizing. Other property/tree edits build a new plan.
+// do not affect intrinsic sizing, except adding/removing a button image.
+// Other property/tree edits build a new plan.
 function measureRule(s, children, axis, lines) {
     // Keep fixed rules outside the closure-producing function. The managed
     // compiler allocates captured bindings on entry, even for an early return.
@@ -165,7 +168,9 @@ function measureRule(s, children, axis, lines) {
         return controlMeasureRule(
             s.kind === "entry" || s.kind === "textview" || s.kind === "password"
                 ? 240
-                : 120,
+                : s.kind === "button" && p.src
+                  ? 146
+                  : 120,
             before + after,
             min,
             max,
@@ -277,9 +282,10 @@ function placementRule(s, children, axis, initial, available) {
             ? p.justify !== "start"
             : p.align === "center" || p.align === "end";
     const rules = [];
-    for (const c of children) {
+    for (let i = 0; i < children.length; i++) {
         serviceScene();
-        const q = c.s.props;
+        const c = children[i],
+            q = c.s.props;
         if (along && q[name] === "fill") {
             fills++;
             variable = true;
@@ -672,9 +678,13 @@ function plannedScene(root, width, height, retained, previous) {
         }
         const region = retained.scrollRecords.get(element);
         if (region) scrollRecords.set(element, { ...region, frame });
-        if (p.scroll && children.length)
-            for (const r of scrollBars(frame))
+        if (p.scroll && children.length) {
+            const bars = scrollBars(frame);
+            for (let i = 0; i < bars.length; i++) {
+                const r = bars[i];
                 move(4, count++, r[0], r[1], r[2], r[3]);
+            }
+        }
         if (!certified) skip(2, count);
         return count + 1;
     };
@@ -781,6 +791,9 @@ export function scene(
     previous = null,
     writer = null,
 ) {
+    // Pointer regions are rebuilt from the same complete layout as their paint.
+    // Existing geometry-only certificates describe draw/control records only.
+    if (retained && retained.pointerCount) return null;
     if (retained && retained.layoutPlan) {
         const result = plannedScene(root, width, height, retained, previous);
         if (result) return result;
@@ -1255,24 +1268,22 @@ export function scene(
                 cursor = p.justify === "center" ? remaining / 2 : remaining;
             }
             for (let i = 0; i < children.length; i++) {
-                const child = children[i],
-                    childState = sizes[i * 3];
                 const sw = sizes[i * 3 + 1],
-                    sh = sizes[i * 3 + 2];
-                let dx =
-                    p.align === "center"
-                        ? Math.max(0, cw - sw) / 2
-                        : p.align === "end"
-                          ? Math.max(0, cw - sw)
-                          : 0;
-                let dy =
-                    p.align === "center"
-                        ? Math.max(0, ch - sh) / 2
-                        : p.align === "end"
-                          ? Math.max(0, ch - sh)
-                          : 0;
-                if (row) dx = cursor;
-                if (column) dy = cursor;
+                    sh = sizes[i * 3 + 2],
+                    dx = row
+                        ? cursor
+                        : p.align === "center"
+                          ? Math.max(0, cw - sw) / 2
+                          : p.align === "end"
+                            ? Math.max(0, cw - sw)
+                            : 0,
+                    dy = column
+                        ? cursor
+                        : p.align === "center"
+                          ? Math.max(0, ch - sh) / 2
+                          : p.align === "end"
+                            ? Math.max(0, ch - sh)
+                            : 0;
                 xs.push(sw, dx);
                 ys.push(sh, dy);
                 cursor += (row ? sw : sh) + p.gap;
@@ -1312,13 +1323,24 @@ export function scene(
         }
         if (p.scroll && !frame.viewport)
             frame.viewport = scrollGeometry(frame, p, children, xs, ys);
-        if (p.scroll && children.length)
-            for (const [i, r] of scrollBars(frame).entries())
+        if (p.scroll && children.length) {
+            const bars = scrollBars(frame);
+            for (let i = 0; i < bars.length; i++) {
+                const r = bars[i],
+                    thumb = i % 2;
                 push(4, [
-                    ...r,
+                    r[0],
+                    r[1],
+                    r[2],
+                    r[3],
                     0,
-                    ...(i % 2 ? [0.32, 0.38, 0.46, 1] : [0.85, 0.87, 0.9, 1]),
+                    thumb ? 0.32 : 0.85,
+                    thumb ? 0.38 : 0.87,
+                    thumb ? 0.46 : 0.9,
+                    1,
                 ]);
+            }
+        }
         push(2);
         const text = kind === "text" && textRecords.get(element);
         if (text) text.after = count;

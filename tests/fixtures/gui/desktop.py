@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import desktop_lifecycle as lifecycle
 from service_trace import capture as service_capture
 from desktop_receipts import observed_surface, reopened_progress, validate, validate_control_allocations, validate_allocation_negative, live_scale_transition
-from desktop_accessibility import desktop, write_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics, budget, check_deadline, remaining_ms
+from desktop_accessibility import desktop, write_initial_snapshot, validate_input, component_receipt, find as find_accessible, focused, x11_point, x11_click, wait, assert_edit_state, reference, Trace, bus_diagnostics, budget, check_deadline, remaining_ms
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -221,7 +221,7 @@ def weston(command):
         try:
             connection.bind(client)
             connection.sendto(command.encode(), os.environ["NONA_WESTON_INPUT"])
-            reply = connection.recv(256).decode()
+            reply = connection.recv(512).decode()
             assert reply.startswith("ok"), reply
             return reply
         finally:
@@ -246,7 +246,7 @@ def physical_keys(backend, names, run, weston, inputs):
                 "s": 31, "l": 38, "r": 19, "u": 22, "x": 45, "1": 2, "f": 33, "4": 5, "0": 11, "8": 9,
                 "Home": 102, "Up": 103, "Down": 108, "Page_Up": 104, "Page_Down": 109,
                 "BackSpace": 14, "Delete": 111, "a": 30, "b": 48, "c": 46, "d": 32,
-                "e": 18, "i": 23, "t": 20, "v": 47, "2": 3, "3": 4, "5": 6,
+                "e": 18, "g": 34, "i": 23, "t": 20, "v": 47, "2": 3, "3": 4, "5": 6,
                 "6": 7, "9": 10}
     replies = []
     if backend == "wayland":
@@ -400,11 +400,20 @@ def launch(args, *, driver_path=None):
     # Unix socket paths have a small fixed limit; use a short checkout-relative
     # path by changing cwd while keeping every artifact inside this checkout.
     selected = lifecycle.contract(args)
+    if getattr(args, "interaction", False):
+        force_scene = lifecycle.forced_production(args.binary, image="interaction")
+        # Forced scene reconstruction, physical reacquisition and the final
+        # live accessibility snapshot can exceed six minutes on hosted CI.
+        scene_seconds = 480 if force_scene else 180
+        selected = dict(mode="scene-interaction", deadlines_seconds=dict(action=12, ready=90,
+                        application=scene_seconds, outer=scene_seconds+75))
     environment = dict(lifecycle.run_environment(args, os.environ), XDG_RUNTIME_DIR=str(runtime), GTK_A11Y="atspi",
                        GTK_IM_MODULE="gtk-im-context-simple", GSK_RENDERER="cairo",
                        LC_ALL="C.UTF-8", NONA_GUI_FOLDER=str(destination), NONA_GUI_ACCEPTANCE="1")
     for key in ["DISPLAY", "WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE"]:
         environment.pop(key, None)
+    if getattr(args, "interaction", False):
+        environment["NONA_GUI_SCENE_DEADLINE_MS"] = str(scene_seconds*1000)
     environment["GDK_BACKEND"] = args.backend
     metadata = {**selected, "requested_backend": args.backend, "requested_scale": args.scale, "requested_live_scale": args.live_scale,
                 "source": run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
@@ -419,6 +428,15 @@ def launch(args, *, driver_path=None):
                                               ROOT / "site/samples/gui-assets/pixels.png", ROOT / "site/samples/gui-assets/Abel-Regular.ttf"]}
     if selected["mode"] == "forced-canonical":
         metadata["compiler"] = json.loads(Path(args.binary).with_name("compiler.json").read_text())
+    if getattr(args, "interaction", False):
+        assert not (args.lifecycle_diagnostic or args.service_diagnostic or args.allocation_negatives or args.expect_allocation_failure), "interaction has independent acceptance receipts"
+        metadata["compiler"] = json.loads(Path(args.binary).with_name("compiler.json").read_text())
+        metadata["binary_sha256"] = lifecycle.sha256(Path(args.binary))
+        image = metadata["compiler"]["images"]["interaction"]
+        assert image["sha256"] == metadata["binary_sha256"] and image["build"] == "production" and image["allocation_fault"] is None, "interaction must run the bound production image"
+        metadata["interaction_sources"] = {str(p.relative_to(ROOT)): lifecycle.sha256(p) for p in [
+            ROOT / "tests/fixtures/gui/interaction.mjs", ROOT / "tests/fixtures/gui/drive-interaction.py",
+            ROOT / "tests/fixtures/gui/interaction_receipts.py"]}
     if args.lifecycle_diagnostic:
         metadata["source_sha256"] = {str(p.resolve().relative_to(ROOT)): lifecycle.sha256(p) for p in [
             ROOT / "site/samples/gui.linux.mjs", Path(__file__), ROOT / "tests/fixtures/gui/desktop_lifecycle.py",
@@ -454,7 +472,8 @@ def launch(args, *, driver_path=None):
             wait_display(readiness, environment, destination, display, display_number=display_number)
             def drive_once(binary, evidence, fault=None):
                 evidence.mkdir(parents=True, exist_ok=True)
-                driver = ["dbus-run-session", "--", "/usr/bin/python3", driver_path or __file__, "drive",
+                selected_driver = str(Path(__file__).with_name("drive-interaction.py")) if getattr(args, "interaction", False) else driver_path or __file__
+                driver = ["dbus-run-session", "--", "/usr/bin/python3", selected_driver, "drive",
                           "--backend", args.backend, "--scale", str(args.scale), "--binary", str(binary),
                           "--output", str(evidence)]
                 if fault: driver += ["--expect-allocation-failure", fault]
@@ -523,6 +542,25 @@ def launch(args, *, driver_path=None):
             negative.live_scale = False
             launch(negative)
             assert (destination / fault / "REJECTED.json").is_file(), "missing native negative rejection"
+
+
+@contextlib.contextmanager
+def stable_allocation_tree(app, ready):
+    """Keep the application live while reading its initial GTK accessibility tree."""
+    child = ready["child"]
+    assert type(child) is int and child > 0 and child != app.pid, "invalid allocation sample producer"
+    descriptor = os.pidfd_open(child)
+    try:
+        stat = Path("/proc", str(child), "stat").read_text()
+        _, parent, *_ = stat.rsplit(")", 1)[-1].split()
+        assert int(parent) == app.pid, "unowned allocation sample producer"
+        signal.pidfd_send_signal(descriptor, signal.SIGSTOP)
+        try:
+            yield
+        finally:
+            signal.pidfd_send_signal(descriptor, signal.SIGCONT)
+    finally:
+        os.close(descriptor)
 
 
 def drive(args):
@@ -663,7 +701,7 @@ def drive(args):
                 # Forced collections during synchronous module/scene setup can
                 # take tens of seconds before the first ready trace exists.
                 observe(lambda: seen("ready"), "application ready", seconds=60)
-                lifecycle.require_ready_contract(events(), app.pid, selected)
+                ready = lifecycle.require_ready_contract(events(), app.pid, selected)
                 if timing:
                     # Hard cumulative driver cap, independent of a busy JS
                     # event loop's delivery of the real application watchdog.
@@ -681,26 +719,32 @@ def drive(args):
                     converted[name] = [v * first["scaleFactor"] for v in actual]
                     assert converted[name] == fixture["device"][str(args.scale)][name], "measured scale conversion"
                 (destination / "layout.json").write_text(json.dumps({"observed": first, "device": converted}, indent=2))
-                frame = accessible("Nona desktop acceptance", "frame")
-                write_snapshot(destination / "accessibility.json", frame, pyatspi.WINDOW_COORDS,
-                               pid=app.pid, errors=accessibility_errors, trace=trace)
-                native = observe(lambda: next((e for e in events() if e["type"] == "control-allocation"), None),
-                                 "native control border and viewport queries")
-                (destination / "control-native.json").write_text(json.dumps(native, indent=2))
-                raw = {}
-                try:
-                    for name, role, logical in [("Service name", "text", "input"), ("Run service", "push button", "run")]:
-                        control = accessible(name, role)
-                        raw[logical] = component_receipt(control, pyatspi.WINDOW_COORDS, pid=app.pid)
-                finally:
-                    (destination / "control-atspi.json").write_text(json.dumps(raw, indent=2))
-                snapshot = json.loads((destination / "accessibility.json").read_text())
-                if args.expect_allocation_failure:
-                    rejected = validate_allocation_negative(native, raw, snapshot["tree"][0], fixture, first, args.expect_allocation_failure)
-                    (destination / "REJECTED.json").write_text(json.dumps(rejected, indent=2))
-                    return
+                # The live stdout producer republishes accessible peers every 100 ms.
+                # Suspend that child only for the initial tree and geometry reads.
+                with stable_allocation_tree(app, ready):
+                    frame = accessible("Nona desktop acceptance", "frame")
+                    write_initial_snapshot(destination / "accessibility.json", frame, pyatspi.WINDOW_COORDS,
+                                           pid=app.pid, errors=accessibility_errors, trace=trace)
+                    native = observe(lambda: next((e for e in events() if e["type"] == "control-allocation"), None),
+                                     "native control border and viewport queries")
+                    (destination / "control-native.json").write_text(json.dumps(native, indent=2))
+                    raw = {}
+                    try:
+                        for name, role, logical in [("Service name", "text", "input"), ("Run service", "push button", "run")]:
+                            control = accessible(name, role)
+                            raw[logical] = component_receipt(control, pyatspi.WINDOW_COORDS, pid=app.pid)
+                    finally:
+                        (destination / "control-atspi.json").write_text(json.dumps(raw, indent=2))
+                    snapshot = json.loads((destination / "accessibility.json").read_text())
+                    if args.expect_allocation_failure:
+                        rejected = validate_allocation_negative(native, raw, snapshot["tree"][0], fixture, first, args.expect_allocation_failure)
+                        (destination / "REJECTED.json").write_text(json.dumps(rejected, indent=2))
+                        return
                 allocations = validate_control_allocations(native, raw, snapshot["tree"][0], fixture, first)
                 (destination / "control-allocations.json").write_text(json.dumps(allocations, indent=2))
+                snapshot_seq = events()[-1]["seq"]
+                observe(lambda: any(e["type"] == "stdout" and e["seq"] > snapshot_seq for e in events()),
+                        "resumed stdout before physical input")
                 click("Run service", "push button")
                 observe(lambda: seen("pointerdown", name="Run service") and seen("state", actions=1), "Run service physical pointer activation")
                 focus("Run service", "push button")
@@ -853,6 +897,7 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--module", default="work/gui-evidence/weston-input.so")
     parser.add_argument("--live-scale", action="store_true")
+    parser.add_argument("--interaction", action="store_true", help="Synthetic scene interaction/AT-SPI fixture")
     parser.add_argument("--allocation-negatives", action="store_true")
     parser.add_argument("--scroll-acceptance", action="store_true")
     parser.add_argument("--service-diagnostic", action="store_true")

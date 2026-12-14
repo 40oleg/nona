@@ -25,6 +25,24 @@ const controlRoles = {
     textview: "textbox",
     password: "password",
 };
+// Concrete GtkAccessibleRole values supported by the passive scene bridge.
+const sceneRoles = {
+    label: 22,
+    heading: 19,
+    status: 61,
+    img: 20,
+    group: 18,
+    listbox: 27,
+    option: 42,
+    // Native controls expose their own GTK accessible peers.
+    button: 0,
+    textbox: 0,
+    checkbox: 0,
+    password: 0,
+};
+export function sceneRole(role) {
+    return sceneRoles[role || "label"];
+}
 const elementEvents = [
     "activate",
     "input",
@@ -35,6 +53,9 @@ const elementEvents = [
     "keyup",
     "pointerdown",
     "pointerup",
+    "pointermove",
+    "pointerenter",
+    "pointerleave",
 ];
 const numeric = [
     "x",
@@ -87,6 +108,9 @@ const defaultProperties = freezeProperties({
     checked: false,
     enabled: true,
     accessibleName: "",
+    selected: null,
+    pointerEvents: false,
+    dragCapture: false,
 });
 function finite(value, min = 0, max = 1048576) {
     if (
@@ -247,8 +271,12 @@ function properties(kind, input, previous, keys) {
                 (key.startsWith("font") && kind !== "text")
             )
                 throw new TypeError("Text properties require a text element");
-            if (key === "src" && kind !== "image")
-                throw new TypeError("src requires an image element");
+            if (key === "src" && kind !== "image" && kind !== "button")
+                throw new TypeError("src requires an image or button element");
+            if (key === "src" && kind === "button" && value === null) {
+                out.src = null;
+                continue;
+            }
             out[key] =
                 kind === "textview" && key === "text"
                     ? unicodeText(value)
@@ -256,12 +284,28 @@ function properties(kind, input, previous, keys) {
             if ((key === "font" || key === "src") && !value)
                 throw new TypeError("Empty GUI asset path");
         } else if (key === "accessibleName" || key === "role") {
-            if (
-                !controlRoles[kind] ||
-                (key === "role" && value !== controlRoles[kind])
-            )
-                throw new TypeError("GUI role must match the native control");
             out[key] = string(value);
+            if (key === "role") {
+                const allowed = controlRoles[kind]
+                    ? [controlRoles[kind]]
+                    : kind === "text"
+                      ? ["", "label", "heading", "status", "option"]
+                      : kind === "image"
+                        ? ["", "img"]
+                        : ["row", "column", "stack"].includes(kind)
+                          ? ["", "group", "listbox"]
+                          : [""];
+                if (!allowed.includes(value))
+                    throw new TypeError(
+                        "Unsupported GUI role for element kind",
+                    );
+            }
+        } else if (key === "selected") {
+            if (typeof value !== "boolean" && value !== null)
+                throw new TypeError(
+                    "GUI selected state must be boolean or null",
+                );
+            out.selected = value;
         } else if (key === "checked" || key === "enabled") {
             if (
                 !controlRoles[kind] ||
@@ -269,6 +313,12 @@ function properties(kind, input, previous, keys) {
                 typeof value !== "boolean"
             )
                 throw new TypeError("Invalid GUI control state");
+            out[key] = value;
+        } else if (key === "pointerEvents" || key === "dragCapture") {
+            if (controlRoles[kind] || typeof value !== "boolean")
+                throw new TypeError(
+                    "Scene pointer properties require a boolean and a non-native element",
+                );
             out[key] = value;
         } else if (["color", "background", "borderColor"].includes(key))
             out[key] = color(value);
@@ -333,6 +383,19 @@ function properties(kind, input, previous, keys) {
         out.lineHeight <= 0
     )
         throw new RangeError("Inconsistent GUI sizing constraints");
+    if (out.dragCapture && !out.pointerEvents)
+        throw new TypeError("GUI drag capture requires pointerEvents");
+    if (out.selected !== null && out.role !== "option")
+        throw new TypeError("GUI selected state requires the option role");
+    if (
+        out.accessibleName &&
+        !controlRoles[kind] &&
+        kind !== "text" &&
+        !out.role
+    )
+        throw new TypeError(
+            "GUI accessibleName requires a supported scene role",
+        );
     if (
         (kind === "entry" || kind === "password") &&
         Array.from(out.text).length > 1024
@@ -355,8 +418,8 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
     // Resolve listeners at delivery, after earlier callbacks may register them.
     // Unobserved records still own their fields and update native control state,
     // but need neither a public detail object nor a listener snapshot.
-    const listeners = s.listeners.get(type);
-    if (!listeners || listeners.size === 0) return;
+    const registered = s.listeners?.get(type);
+    if (!registered || (!registered.first && !registered.many?.size)) return;
     const detail =
         type === "viewportchange"
             ? {
@@ -364,7 +427,7 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
                   target: element,
                   viewport: event.viewport ? { ...event.viewport } : null,
               }
-            : type === "pointerup"
+            : type.startsWith("pointer")
               ? {
                     type,
                     target: element,
@@ -384,15 +447,12 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
                     x: event.x,
                     y: event.y,
                 };
-    if (listeners.size === 1) {
-        // Returning after the captured listener excludes additions made by it.
-        // No user code runs between selecting it and the call.
-        for (const listener of listeners) {
-            listener.call(element, detail);
-            return;
-        }
+    if (registered.first) {
+        registered.first.call(element, detail);
+        return;
     }
     // Snapshot additions, but honor removal/disposal during delivery.
+    const listeners = registered.many;
     for (const listener of Array.from(listeners)) {
         if (s.disposed) break;
         if (!listeners.has(listener)) continue;
@@ -405,9 +465,40 @@ export function state(element) {
     if (s.disposed) throw new Error("GUI Element is disposed");
     return s;
 }
+// Invalidate the edited subtree and its private ancestor certificates. The
+// immutable sizing rules stay usable when their exact inputs still match.
+// Preorder is paint order: a later sibling or eligible descendant wins. Bounds
+// are candidate-owned; inherited clipping includes scrolling ancestor viewports.
+export function sceneInputBounds(result, clip, checkpoint) {
+    const accessibleBounds = [];
+    let pointers = null,
+        viewportCount = 0;
+    for (let i = 0; i < result.bounds.length; i++) {
+        if ((i & 3) === 0) checkpoint();
+        const frame = result.bounds[i];
+        if (frame.viewport) viewportCount++;
+        if (frame.control) continue;
+        const s = elementState.get(frame.element),
+            p = s.props;
+        if (s.kind === "text" || p.role) accessibleBounds.push(frame);
+        if (!p.pointerEvents) continue;
+        (pointers ||= []).push({
+            element: frame.element,
+            state: s,
+            clip: clip(
+                frame.inheritedClip,
+                frame.x,
+                frame.y,
+                frame.width,
+                frame.height,
+            ),
+        });
+    }
+    return { pointers, accessibleBounds, viewportCount };
+}
 export function publishBounds(result) {
-    // Native has committed these frames. Collect only the elements whose
-    // viewport may have changed so notification delivery avoids a second walk.
+    // Frames are complete before native submission and their coordinates never
+    // mutate afterward. The public getter copies only the four rectangle fields.
     let viewports = null;
     for (let i = 0; i < result.bounds.length; i++) {
         const b = result.bounds[i],
@@ -430,8 +521,6 @@ export function publishBounds(result) {
     }
     return viewports;
 }
-// Invalidate the edited subtree and its private ancestor certificates. The
-// immutable sizing rules stay usable when their exact inputs still match.
 export function invalidateLayout(s) {
     for (;;) {
         s.version = s.version === Number.MAX_SAFE_INTEGER ? NaN : s.version + 1;
@@ -479,15 +568,20 @@ export function scrollBars(frame) {
         ],
     ];
 }
-function inspect(element, owner, seen, depth) {
+function inspect(element, owner, seen, depth, parent = null) {
     const s = state(element);
     if (seen.has(element) || depth > 64 || seen.size >= 4096)
         throw new Error("GUI tree cycle, duplicate, depth or capacity limit");
     seen.add(element);
     if (s.owner && s.owner !== owner)
         throw new Error("GUI Element belongs to another window");
+    if (
+        s.props.role === "option" &&
+        (!parent || state(parent).props.role !== "listbox")
+    )
+        throw new TypeError("GUI option requires a direct listbox parent");
     for (let i = 0; i < s.children.length; i++)
-        inspect(s.children[i], owner, seen, depth + 1);
+        inspect(s.children[i], owner, seen, depth + 1, element);
 }
 function own(element, owner) {
     const s = state(element);
@@ -528,7 +622,7 @@ export function disposeWindowElements(window) {
         s.parent = null;
         s.owner = null;
         s.root = null;
-        s.listeners.clear();
+        s.listeners?.clear();
     }
     window._elements.clear();
     window._root = null;
@@ -553,7 +647,7 @@ export class Element {
             viewport: null,
             layout: null,
             version: 0,
-            listeners: new Map(),
+            listeners: null,
             epoch: 0,
             revision: 1,
         });
@@ -697,17 +791,33 @@ export class Element {
         if (
             (type === "viewportchange"
                 ? !s.props.scroll
-                : !controlRoles[s.kind] || !elementEvents.includes(type)) ||
+                : !elementEvents.includes(type) ||
+                  (controlRoles[s.kind]
+                      ? type === "pointermove" ||
+                        type === "pointerenter" ||
+                        type === "pointerleave"
+                      : !type.startsWith("pointer"))) ||
             typeof listener !== "function"
         )
             throw new TypeError("Expected a GUI element event and listener");
-        let listeners = s.listeners.get(type);
-        if (!listeners) {
-            listeners = new Set();
-            s.listeners.set(type, listeners);
+        let registered = (s.listeners ||= new Map()).get(type);
+        if (!registered) {
+            registered = { first: listener, many: null };
+            s.listeners.set(type, registered);
+        } else if (registered.many) {
+            registered.many.add(listener);
+        } else if (!registered.first) {
+            registered.first = listener;
+        } else if (registered.first !== listener) {
+            registered.many = new Set([registered.first, listener]);
+            registered.first = null;
         }
-        listeners.add(listener);
-        return () => listeners.delete(listener);
+        return () => {
+            if (registered.many) return registered.many.delete(listener);
+            if (registered.first !== listener) return false;
+            registered.first = null;
+            return true;
+        };
     }
     focus() {
         const s = state(this);
@@ -722,19 +832,21 @@ export class Element {
             throw new TypeError("Expected GUI children array");
         if (!["row", "column", "stack"].includes(s.kind) && children.length)
             throw new TypeError("GUI leaf cannot have children");
-        for (const child of children) {
-            const c = state(child);
+        for (let i = 0; i < children.length; i++) {
+            const c = state(children[i]);
             if ((c.parent && c.parent !== this) || c.root)
                 throw new Error("GUI child is already attached");
         }
-        const old = s.children;
-        s.children = children.slice();
+        const old = s.children,
+            next = children.slice();
+        s.children = next;
         invalidateLayout(s);
         try {
             // Validate the candidate once, including ancestors: this catches
             // duplicate/cyclic children, ownership, whole-tree depth/capacity.
             let top = this;
-            while (state(top).parent) top = state(top).parent;
+            for (let parent = s.parent; parent; parent = state(parent).parent)
+                top = parent;
             inspect(top, s.owner, new Set(), 0);
             if (s.owner) s.owner._render();
         } catch (error) {
@@ -742,8 +854,9 @@ export class Element {
             invalidateLayout(s);
             throw error;
         }
-        for (const child of old) state(child).parent = null;
-        for (const child of children) {
+        for (let i = 0; i < old.length; i++) state(old[i]).parent = null;
+        for (let i = 0; i < next.length; i++) {
+            const child = next[i];
             state(child).parent = this;
             if (s.owner) own(child, s.owner);
         }
@@ -770,7 +883,7 @@ export class Element {
             c.owner = null;
             c.bounds = null;
             c.viewport = null;
-            c.listeners.clear();
+            c.listeners?.clear();
         };
         release(this);
     }

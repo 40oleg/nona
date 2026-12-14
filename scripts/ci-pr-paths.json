@@ -25,6 +25,12 @@
         "tests/fixtures/gui/**",
         "package*.json",
         ".github/workflows/gui-bridge.yml",
+        "tests/gui-accessibility.test.ts",
+        "tests/gui-composite.test.ts",
+        "tests/gui-pointer.test.ts",
+        "tests/helpers/gui-accessibility-native.ts",
+        "tests/helpers/gui-composite-native.ts",
+        "tests/helpers/gui-pointer-native.ts",
         "!**/*.md"
     ],
     "gui-desktop": [
@@ -40,6 +46,12 @@
         "scripts/gui-*.sh",
         ".github/workflows/gui-desktop.yml",
         "!**/*.md"
+    ],
+    "gui-scene": [
+        "src/runtime/gui-pointer.ts",
+        "tests/fixtures/gui/drive-interaction.py",
+        "tests/fixtures/gui/interaction.mjs",
+        "tests/fixtures/gui/weston-input.c"
     ],
     "self-hosting": [
         "src/**",

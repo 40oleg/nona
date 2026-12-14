@@ -1,5 +1,11 @@
 import { RuntimeBuilder, slot } from "./abi.js";
-import { GuiControl as C, guiControlSlots, guiTextBytes } from "./gui-input.js";
+import {
+    GuiControl as C,
+    GuiEvent as E,
+    guiControlSlots,
+    guiTextBytes,
+    windowControl,
+} from "./gui-input.js";
 import { guiSystemCall } from "./gui-abi.js";
 import { renderCall as call } from "./gui-render-api.js";
 
@@ -43,6 +49,7 @@ const at = (base: "r10" | "r11", disp: number) => ({ base, disp });
 export function guiText(b: RuntimeBuilder) {
     for (const [lib, name, sig] of guiTextCalls)
         guiSystemCall(b, lib, name, sig);
+    textBuffers(b);
     // GtkTextIter is an opaque 80-byte public ABI struct on the x64 baseline.
     // Both iterators and the returned GLib allocation are native call-local.
     b.fn("gui.input.bufferText", 232, (a) => {
@@ -746,6 +753,145 @@ function append(b: RuntimeBuilder) {
         a.jmp(done);
         a.label(bad);
         a.mov("rax", -2);
+        a.label(done);
+    });
+}
+
+function textBuffers(b: RuntimeBuilder) {
+    const f = (offset: number) => at("r10", offset);
+    b.fn("gui.input.textChangedCallback", 88, (a) => {
+        a.store(slot(48), "rdi");
+        a.mov("rcx", "rsi");
+        a.store(slot(56), "rsi");
+        a.mov("rdx", 5);
+        a.call("gui.input.reserve");
+        const done = a.unique("done"),
+            failed = a.unique("failed");
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        a.store(slot(64), "rax");
+        a.load("rcx", slot(48));
+        a.call("gui.input.bufferText");
+        a.test("rax", "rax");
+        a.jcc("e", failed);
+        a.load("r10", slot(64));
+        a.store(f(E.text), "rax"); // transfer GLib ownership to the FIFO
+        a.jmp(done);
+        a.label(failed);
+        // Allocation failure must never masquerade as an empty edit.
+        a.load("r10", slot(64));
+        a.mov("rax", 0);
+        a.store(f(E.owner), "rax");
+        a.load("r10", slot(56));
+        a.load("r10", f(C.owner));
+        a.load("rax", f(96));
+        a.add("rax", 1);
+        a.store(f(96), "rax");
+        a.label(done);
+    });
+    b.fn("gui.input.insertTextCallback", 104, (a) => {
+        // SysV: buffer, location, text, length, control. Run before GTK's
+        // default insertion; an oversized paste is rejected as a whole.
+        a.store(slot(48), "rdi");
+        a.store(slot(56), "rdx");
+        a.store(slot(64), "rcx");
+        a.store(slot(72), "r8");
+        a.mov("r10", "r8");
+        a.load("rax", f(C.muted));
+        const done = a.unique("done"),
+            reject = a.unique("reject");
+        a.test("rax", "rax");
+        a.jcc("ne", done);
+        a.load("rcx", slot(56));
+        a.load("rdx", slot(64));
+        a.call("gui.input.textUnits");
+        a.cmp("rax", 65535);
+        a.jcc("a", reject);
+        a.store(slot(80), "rax");
+        a.load("rcx", slot(48));
+        a.call("gui.input.bufferText");
+        a.test("rax", "rax");
+        a.jcc("e", reject);
+        a.store(slot(88), "rax");
+        a.mov("rcx", "rax");
+        a.mov("rdx", -1);
+        a.call("gui.input.textUnits");
+        a.load("r11", slot(80));
+        a.add("rax", "r11");
+        a.store(slot(80), "rax");
+        call(a, "g_free", [slot(88)]);
+        a.load("rax", slot(80));
+        a.cmp("rax", 65535);
+        a.jcc("be", done);
+        a.label(reject);
+        a.lea("rdx", { rip: "gui.input.insert-text" });
+        call(a, "g_signal_stop_emission_by_name", [slot(48), "rdx"]);
+        a.label(done);
+    });
+    b.fn("gui.input.preeditCallback", 8, (a) => {
+        a.load("rax", { base: "rsi" }, 8);
+        a.mov("r10", "rdx");
+        a.store(f(C.preedit), "rax");
+    });
+    b.fn("gui.input.shortcutReleaseCallback", 8, (a) => {
+        a.mov("r10", "r8");
+        windowControl(a);
+        a.load("rax", f(C.shortcutHeld));
+        a.cmp("rax", "rsi");
+        const done = a.unique("done");
+        a.jcc("ne", done);
+        a.mov("rax", 0);
+        a.store(f(C.shortcutHeld), "rax");
+        a.label(done);
+    });
+    // Window capture must defer to the focused textview's active input method.
+    b.fn("gui.input.composing", 88, (a) => {
+        a.store(slot(48), "rcx");
+        a.load("rcx", { base: "rcx" });
+        call(a, "gtk_window_get_focus", ["rcx"]);
+        a.store(slot(56), "rax");
+        a.load("r10", slot(48));
+        a.load("r10", f(112));
+        a.store(slot(64), "r10");
+        a.mov("rax", guiControlSlots);
+        a.store(slot(72), "rax");
+        const loop = a.unique("loop"),
+            next = a.unique("next"),
+            done = a.unique("done");
+        a.label(loop);
+        a.load("r10", slot(64));
+        a.load("rax", f(C.kind));
+        a.cmp("rax", 13);
+        a.jcc("ne", next);
+        a.load("rax", f(C.widget));
+        a.test("rax", "rax");
+        a.jcc("e", next);
+        a.load("rdx", f(C.preedit));
+        a.test("rdx", "rdx");
+        a.jcc("e", next);
+        a.load("rcx", slot(56));
+        a.cmp("rcx", "rax");
+        const composing = a.unique("composing");
+        a.jcc("e", composing);
+        a.test("rcx", "rcx");
+        a.jcc("e", next);
+        call(a, "gtk_widget_is_ancestor", ["rcx", "rax"]);
+        a.shl("rax", 32);
+        a.shr("rax", 32);
+        a.test("rax", "rax");
+        a.jcc("e", next);
+        a.label(composing);
+        a.mov("rax", 1);
+        a.jmp(done);
+        a.label(next);
+        a.load("rax", slot(64));
+        a.add("rax", C.size);
+        a.store(slot(64), "rax");
+        a.load("rax", slot(72));
+        a.sub("rax", 1);
+        a.store(slot(72), "rax");
+        a.jcc("ne", loop);
+        a.mov("rax", 0);
         a.label(done);
     });
 }
