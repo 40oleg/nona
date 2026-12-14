@@ -29,6 +29,7 @@ export const GuiPointer = {
     crossingController: 152,
     enterSignal: 160,
     leaveSignal: 168,
+    refreshInputRegion: 176,
 } as const;
 export const GuiHit = {
     size: 128,
@@ -41,7 +42,7 @@ export const GuiHit = {
 const P = GuiPointer,
     H = GuiHit;
 const f = (offset: number) => ({ base: "r10" as const, disp: offset });
-export const guiPointerCalls: [string, string, string][] = [
+const gtkPointerCalls = [
     ["gtk_event_controller_legacy_new", ""],
     ["gtk_event_controller_motion_new", ""],
     ["gtk_widget_get_display", "p"],
@@ -51,7 +52,17 @@ export const guiPointerCalls: [string, string, string][] = [
     ["gdk_event_get_position", "ppp"],
     ["gdk_event_get_modifier_state", "p"],
     ["gdk_button_event_get_button", "p"],
-].map(([name, signature]) => ["libgtk-4.so.1", name!, signature!]);
+    ["gdk_surface_set_input_region", "pp"],
+    ["gtk_widget_queue_allocate", "p"],
+] as const;
+export const guiPointerCalls: [string, string, string][] = [
+    ...gtkPointerCalls.map(([name, signature]): [string, string, string] => [
+        "libgtk-4.so.1",
+        name,
+        signature,
+    ]),
+    ["libglib-2.0.so.0", "g_strcmp0", "pp"],
+];
 
 // RCX=GuiRecord -> R10=its pointer state; record size stays 128 bytes.
 function pointerState(a: Assembler) {
@@ -585,7 +596,11 @@ function pointerRouting(
 }
 
 function pointerCallbacks(b: RuntimeBuilder) {
-    b.fn("gui.pointer.hide", 56, (a) => {
+    b.data(
+        "gui.pointer.waylandDisplay",
+        new TextEncoder().encode("GdkWaylandDisplay\0"),
+    );
+    b.fn("gui.pointer.hide", 72, (a) => {
         a.store(slot(48), "rcx");
         pointerState(a);
         clear(a);
@@ -594,6 +609,29 @@ function pointerCallbacks(b: RuntimeBuilder) {
         a.load("r10", slot(48));
         a.load("rcx", f(0));
         call(a, "gtk_widget_set_visible", ["rcx", 0]);
+
+        // A remapped Wayland surface needs its input region committed again.
+        // Drop the cached region while hidden so GTK's next allocation writes
+        // its normal decoration-aware region, even at the same dimensions.
+        a.load("r10", slot(48));
+        call(a, "gtk_native_get_surface", [f(0)]);
+        const done = a.unique("done");
+        a.test("rax", "rax");
+        a.jcc("e", done);
+        a.store(slot(56), "rax");
+        call(a, "gdk_surface_get_display", ["rax"]);
+        call(a, "g_type_name_from_instance", ["rax"]);
+        a.lea("rdx", { rip: "gui.pointer.waylandDisplay" });
+        call(a, "g_strcmp0", ["rax", "rdx"]);
+        a.shl("rax", 32);
+        a.test("rax", "rax");
+        a.jcc("ne", done);
+        call(a, "gdk_surface_set_input_region", [slot(56), 0]);
+        a.load("rcx", slot(48));
+        pointerState(a);
+        a.mov("rax", 1);
+        a.store(f(P.refreshInputRegion), "rax");
+        a.label(done);
     });
     // RCX=GuiRecord, RDX=logical widget point, R8=canvas result (Graphene floats).
     b.fn("gui.pointer.canvasPoint", 40, (a) => {
@@ -769,12 +807,22 @@ function pointerCallbacks(b: RuntimeBuilder) {
         ["map", 1],
         ["unmap", 0],
     ] as const)
-        b.fn("gui.pointer." + signal + "Callback", 8, (a) => {
+        b.fn("gui.pointer." + signal + "Callback", visible ? 40 : 8, (a) => {
             a.mov("rcx", "rsi");
             pointerState(a);
             clear(a);
             a.mov("rax", visible);
             a.store(f(P.visible), "rax");
+            if (visible) {
+                const done = a.unique("done");
+                a.load("rax", f(P.refreshInputRegion));
+                a.test("rax", "rax");
+                a.jcc("e", done);
+                a.mov("rax", 0);
+                a.store(f(P.refreshInputRegion), "rax");
+                call(a, "gtk_widget_queue_allocate", [f(P.widget)]);
+                a.label(done);
+            }
         });
     b.fn("gui.pointer.initialize", 88, (a) => {
         a.store(slot(48), "rcx");
@@ -842,7 +890,14 @@ function pointerCallbacks(b: RuntimeBuilder) {
         a.load("rax", f(P.table));
         a.store(slot(64), "rax");
         a.mov("rax", 0);
-        for (const off of [P.owner, P.generation, P.table, P.count, P.visible])
+        for (const off of [
+            P.owner,
+            P.generation,
+            P.table,
+            P.count,
+            P.visible,
+            P.refreshInputRegion,
+        ])
             a.store(f(off), "rax");
         for (const [signal, widget] of [
             [P.eventSignal, P.controller],
