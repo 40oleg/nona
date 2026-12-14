@@ -64,8 +64,16 @@ test("timings distinguish a cancelled queue entry, job wait and first failure", 
 });
 test("domain selectors preserve eligibility and fail open on incomplete inventories", () => {
     const source = select(["src/runtime/gui-pointer.ts"], false);
+    assert.equal(source["gui-text-layout"], false);
+    const pango = select(["tests/fixtures/gui/text-layout-driver.mjs"], false);
+    assert.equal(pango["gui-text-layout"], true);
+    assert.equal(pango["gui-desktop"], true);
     assert.equal(select(["src/runtime/gui.ts"], false)["gui-scene"], false);
-    assert.ok(Object.values(source).every(Boolean));
+    assert.ok(
+        Object.entries(source)
+            .filter(([name]) => name !== "gui-text-layout")
+            .every(([, selected]) => selected),
+    );
     assert.ok(Object.values(select(null, false)).every(Boolean));
     assert.ok(
         !Object.values(
