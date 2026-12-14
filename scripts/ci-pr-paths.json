@@ -66,6 +66,11 @@
         "src/runtime/gui-text-layout.ts",
         "tests/fixtures/gui/text-layout*.mjs"
     ],
+    "gui-physical-scroll": [
+        "src/runtime/gui-scroll.ts",
+        "tests/fixtures/gui/scroll_desktop.py",
+        "site/samples/gui-scroll.linux.mjs"
+    ],
     "self-hosting": [
         "src/**",
         "scripts/bootstrap-selfhost.mjs",
