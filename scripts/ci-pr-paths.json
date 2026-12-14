@@ -61,6 +61,12 @@
         "src/runtime/gui-text-layout.ts",
         "tests/fixtures/gui/text-layout*.mjs"
     ],
+    "gui-selection": [
+        "src/runtime/gui-selection.ts",
+        "tests/fixtures/gui/selection.mjs",
+        "tests/fixtures/gui/selection.py",
+        "tests/fixtures/gui/test_desktop_selection.py"
+    ],
     "gui-physical-scroll": [
         "src/runtime/gui-scroll.ts",
         "tests/fixtures/gui/scroll_desktop.py",

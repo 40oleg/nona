@@ -1,9 +1,9 @@
 """Fail-closed selection matrix receipts; no display or simulated input."""
 import copy
+import json
 import unittest
-from types import SimpleNamespace
 from selection import validate_geometry, popup_row_visible
-from desktop import wayland_scrollbar_drag
+from desktop import wayland_popup_click, wayland_scrollbar_drag
 
 
 def geometry(backend="x11", scale=1, session=1):
@@ -90,21 +90,44 @@ class OverflowVisibility(unittest.TestCase):
             with self.subTest(viewport=viewport, row=row), self.assertRaises(AssertionError):
                 popup_row_visible(dict(popup_bounds=viewport), dict(popup_bounds=row))
 
-    def test_pointer_drag_uses_logical_track_coordinates_and_releases_on_failure(self):
+    @staticmethod
+    def popup_reply(command, *, pid=42):
+        verb, surface, x, y = command.split()
+        assert verb == "move-popup"
+        return "ok " + json.dumps(dict(popup=int(surface), pid=pid, surface_point=[float(x), float(y)]))
+
+    def test_pointer_click_uses_the_popup_resource_and_rejects_a_foreign_seat_target(self):
+        commands = []
+        def seat(command):
+            commands.append(command)
+            return self.popup_reply(command) if command.startswith("move-popup") else "ok"
+        result = wayland_popup_click([24, 12, 46, 22], 31, seat, pid=42)
+        self.assertEqual(result["popup_logical_point"], [47, 23])
+        self.assertEqual(commands, ["move-popup 31 47.000000 23.000000", "button 272 1", "button 272 0"])
+        commands.clear()
+        def foreign(command):
+            commands.append(command)
+            return self.popup_reply(command, pid=9)
+        with self.assertRaisesRegex(AssertionError, "foreign popup"):
+            wayland_popup_click([24, 12, 46, 22], 31, foreign, pid=42)
+        self.assertEqual(len(commands), 1, "a wrong popup received a button press")
+
+    def test_pointer_drag_uses_popup_track_coordinates_and_releases_on_failure(self):
         for fail_motion in [False, True]:
             commands = []
             def seat(command):
                 commands.append(command)
                 if fail_motion and len(commands) == 3:
                     raise RuntimeError("seat motion failed")
-                return "ok"
-            bounds = SimpleNamespace(x=300, y=60, width=14, height=320)
+                return self.popup_reply(command) if command.startswith("move-popup") else "ok"
+            bounds = [300, 60, 14, 320]
             if fail_motion:
-                with self.assertRaises(RuntimeError): wayland_scrollbar_drag(bounds, seat)
+                with self.assertRaises(RuntimeError): wayland_scrollbar_drag(bounds, 31, seat, pid=42)
             else:
-                receipt = wayland_scrollbar_drag(bounds, seat)
-                self.assertEqual(receipt["window_logical_start"], [307, 68])
-                self.assertEqual(receipt["window_logical_end"], [307, 379])
+                receipt = wayland_scrollbar_drag(bounds, 31, seat, pid=42)
+                self.assertEqual(receipt["popup_logical_start"], [307, 68])
+                self.assertEqual(receipt["popup_logical_end"], [307, 379])
+                self.assertEqual(commands[2], "move-popup 31 307.000000 379.000000")
             self.assertEqual(commands[-1], "button 272 0", "pointer button left held")
 
 
