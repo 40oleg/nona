@@ -51,10 +51,41 @@ const bounds = define(
     "gtk_widget_compute_bounds",
     "i32(ptr,ptr,buf)",
 );
+const getScrollbar = define(
+    "libgtk-4.so.1",
+    "gtk_scrolled_window_get_vscrollbar",
+    "ptr(ptr)",
+);
+const getSurface = define(
+    "libgtk-4.so.1",
+    "gtk_native_get_surface",
+    "ptr(ptr)",
+);
+const surfaceMapped = define(
+    "libgtk-4.so.1",
+    "gdk_surface_get_mapped",
+    "i32(ptr)",
+);
+const waylandSurface = define(
+    "libgtk-4.so.1",
+    "gdk_wayland_surface_get_wl_surface",
+    "ptr(ptr)",
+);
+const proxyId = define("libwayland-client.so.0", "wl_proxy_get_id", "u32(ptr)");
+const surfaceTransform = define(
+    "libgtk-4.so.1",
+    "gtk_native_get_surface_transform",
+    "void(ptr,buf,buf)",
+);
 const viewportBounds = new Float32Array(4);
 const rowBounds = new Float32Array(4);
+const scrollbarBounds = new Float32Array(4);
+const transformX = new Float64Array(1);
+const transformY = new Float64Array(1);
+const wayland = process.env.GDK_BACKEND === "wayland";
 let overflowActive = false,
-    lastOverflowGeometry = null;
+    lastOverflowGeometry = null,
+    lastPopupSeat = "";
 
 function findMenuButton(widget, type) {
     if (!mapped(widget)) return 0;
@@ -70,7 +101,46 @@ function sameBounds(a, b) {
     return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
 }
 
-function observeOverflowGeometry() {
+function popupSurfaceBounds(rect) {
+    return [rect[0] - transformX[0], rect[1] - transformY[0], rect[2], rect[3]];
+}
+
+function observePopupSeat(popup, scroller, viewport, list) {
+    const surface = getSurface(popup);
+    if (!surface || !surfaceMapped(surface)) return;
+    const native = waylandSurface(surface);
+    if (!native) return;
+    const surfaceId = proxyId(native);
+    const row = getRow(list, overflowActive ? 255 : 0);
+    const label = row && getLabel(row);
+    const name = overflowActive ? "Ветка 255" : "Alpha";
+    surfaceTransform(popup, transformX, transformY);
+    const rowTarget =
+        label &&
+        compare(getText(label), name) === 0 &&
+        bounds(row, popup, rowBounds)
+            ? popupSurfaceBounds(rowBounds)
+            : null;
+    const scrollbar = overflowActive && getScrollbar(scroller);
+    const scrollbarTarget =
+        scrollbar &&
+        mapped(scrollbar) &&
+        bounds(scrollbar, popup, scrollbarBounds)
+            ? popupSurfaceBounds(scrollbarBounds)
+            : null;
+    const data = {
+        surfaceId,
+        name,
+        row: rowTarget,
+        scrollbar: scrollbarTarget,
+    };
+    const fingerprint = JSON.stringify(data);
+    if (fingerprint === lastPopupSeat) return;
+    lastPopupSeat = fingerprint;
+    log("popup-seat", data);
+}
+
+function observePopupGeometry() {
     const model = toplevels();
     if (count(model) !== 1) return;
     const root = item(model, 0);
@@ -78,12 +148,21 @@ function observeOverflowGeometry() {
     try {
         const menu = findMenuButton(root, menuType());
         const popup = menu && getPopup(menu);
-        if (!popup || !mapped(popup)) return;
+        if (!popup || !mapped(popup)) {
+            if (lastPopupSeat) {
+                lastPopupSeat = "";
+                log("popup-seat", { surfaceId: 0 });
+            }
+            return;
+        }
         const scroller = getScroller(popup);
         const viewport = scroller && getViewport(scroller);
         if (!viewport || !mapped(viewport)) return;
         const list = getList(viewport);
-        const row = list && getRow(list, 255);
+        if (!list) return;
+        if (wayland) observePopupSeat(popup, scroller, viewport, list);
+        if (!overflowActive) return;
+        const row = getRow(list, 255);
         if (!row || !mapped(row)) return;
         // GTK bounds transforms stop at the popover's native surface.
         // Compare both rectangles in the same popup-local coordinates.
@@ -276,7 +355,7 @@ function hasAllocation(control) {
 // Requested GDK_SCALE/GDK_BACKEND values alone are not acceptance evidence.
 const observations = setInterval(() => {
     if (!window.isOpen) return;
-    if (overflowActive) observeOverflowGeometry();
+    if (wayland || overflowActive) observePopupGeometry();
     if (inspectedSession === session) return;
     const surface = window.inspectSurface();
     if (

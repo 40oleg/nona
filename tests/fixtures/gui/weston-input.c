@@ -65,6 +65,21 @@ static long view_client_pid(struct weston_view *view) {
     return (long)pid;
 }
 
+/* A fixture-reported wl_surface id is scoped to the current toplevel's
+ * Wayland client. A popup hit must also pass the compositor's real pick. */
+static struct weston_view *owned_popup(struct driver *d, struct weston_view *main, unsigned id) {
+    if (!main || !main->surface->resource) return NULL;
+    struct wl_client *owner = wl_resource_get_client(main->surface->resource);
+    struct weston_view *view;
+    wl_list_for_each(view, &d->compositor->view_list, link) {
+        struct wl_resource *resource = view->surface->resource;
+        if (view != main && resource && weston_view_is_mapped(view) &&
+            wl_resource_get_client(resource) == owner && wl_resource_get_id(resource) == id)
+            return view;
+    }
+    return NULL;
+}
+
 static unsigned view_layer_position(struct weston_view *view) {
     return view && view->layer_link.layer ? (unsigned)view->layer_link.layer->position : 0;
 }
@@ -191,6 +206,29 @@ static int command(int fd, uint32_t mask, void *data) {
         notify_axis_source(&d->seat, state == 0 ? WL_POINTER_AXIS_SOURCE_WHEEL : WL_POINTER_AXIS_SOURCE_FINGER);
         notify_axis(&d->seat, &now, &event);
         notify_pointer_frame(&d->seat);
+    } else if (sscanf(line, "popup-mapped %u", &code) == 1 && code > 0) {
+        snprintf(reply, sizeof(reply), "ok %s", owned_popup(d, v, code) ? "mapped" : "unmapped");
+    } else if (sscanf(line, "move-popup %u %lf %lf", &code, &x, &y) == 3 && code > 0) {
+        struct weston_view *popup = owned_popup(d, v, code);
+        if (!popup || !(x >= 0 && x < popup->surface->width && y >= 0 && y < popup->surface->height)) {
+            snprintf(reply, sizeof(reply), "error popup is not mapped or point is outside its surface");
+        } else {
+            struct weston_coord_surface local = weston_coord_surface(x, y, popup->surface);
+            struct weston_coord_global global = weston_coord_surface_to_global(popup, local);
+            if (weston_compositor_pick_view(d->compositor, global) != popup) {
+                snprintf(reply, sizeof(reply), "error popup is not the compositor hit target");
+            } else {
+                notify_motion_absolute(&d->seat, &now, global);
+                notify_pointer_frame(&d->seat);
+                struct weston_pointer *pointer = weston_seat_get_pointer(&d->seat);
+                if (pointer->focus != popup || !weston_pointer_has_focus_resource(pointer))
+                    snprintf(reply, sizeof(reply), "error popup did not receive pointer focus");
+                else
+                    snprintf(reply, sizeof(reply), "ok {\"popup\":%u,\"pid\":%ld,"
+                             "\"surface_point\":[%.6f,%.6f],\"global_point\":[%.6f,%.6f]}",
+                             code, view_client_pid(popup), x, y, global.c.x, global.c.y);
+            }
+        }
     } else if ((sscanf(line, "move %lf %lf", &x, &y) == 2 ||
                 sscanf(line, "move-title %lf %lf %255[^\n]", &x, &y, pointer_title) == 3) && v) {
         struct weston_geometry g = weston_desktop_surface_get_geometry(weston_surface_get_desktop_surface(v->surface));
