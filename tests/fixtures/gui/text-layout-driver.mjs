@@ -57,7 +57,15 @@ try {
         );
         assert.equal(s.scaleFactor, scale);
         assert.ok(s.mapped);
-        if (backend === "wayland") assert.ok(s.complete && s.frame > 0);
+        if (backend === "wayland") {
+            assert.ok(s.complete && s.presentationTime > 0);
+            assert.ok(Number.isSafeInteger(s.frame) && s.frame >= 0);
+            if (records.length) {
+                const first = records[0].surface;
+                assert.ok(s.frame > first.frame);
+                assert.ok(s.presentationTime > first.presentationTime);
+            }
+        }
         if (records.length) {
             assert.equal(s.surface, records[0].surface.surface);
             assert.equal(s.session, records[0].surface.session);

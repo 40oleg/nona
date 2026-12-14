@@ -55,6 +55,10 @@
         "tests/fixtures/gui/interaction.mjs",
         "tests/fixtures/gui/weston-input.c"
     ],
+    "gui-text-layout": [
+        "src/runtime/gui-text-layout.ts",
+        "tests/fixtures/gui/text-layout*.mjs"
+    ],
     "self-hosting": [
         "src/**",
         "scripts/bootstrap-selfhost.mjs",
