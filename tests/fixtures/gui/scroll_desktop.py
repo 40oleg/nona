@@ -32,7 +32,7 @@ def drive(args):
     assert image["build"] == "production" and image["allocation_fault"] is None
     assert type(compiler["gcStress"]) is bool
     forced = compiler["gcStress"]
-    sequence_seconds = 100 if forced else 60
+    sequence_seconds = 135 if forced else 60
     watchdog_ms = 160000 if forced else 80000
     event_path = destination / "scroll-events.jsonl"
     input_path = destination / "scroll-input-events.jsonl"
@@ -197,8 +197,14 @@ def drive(args):
                 key("Home", 102)
                 observe(lambda: current("table")["scrollY"] == 0, "focused Home")
                 for expected_lines in [40, 48]:
+                    previous = len(events())
                     action("Append to end")
-                    appended = observe(lambda: next((e for e in events() if e["type"] == "appended" and e["lines"] == expected_lines), None), "append-to-end")
+                    delivered = observe(lambda: next((i for i, e in enumerate(events()[previous:], previous)
+                                                      if e["type"] == "append-start" and e["lines"] == expected_lines), None),
+                                        "append-to-end handler delivery")
+                    appended = observe(lambda: next((e for e in events()[delivered+1:]
+                                                     if e["type"] == "appended" and e["lines"] == expected_lines), None),
+                                       "append-to-end completion", 20 if forced else 8)
                     v = appended["viewport"]
                     assert v["scrollY"] == v["maxScrollY"] and v["scrollY"] > 0, appended
                 previous = len(events())
