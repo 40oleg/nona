@@ -93,6 +93,7 @@ for (const [name, element] of [
         trace("viewport", { name, viewport: event.viewport }),
     );
 append.on("activate", () => {
+    trace("append-start", { lines: lines.length + 8 });
     for (let i = 0; i < 8; i++) lines.push("Appended line " + lines.length);
     logText.update({ text: lines.join("\n") });
     log.scrollToEnd();
