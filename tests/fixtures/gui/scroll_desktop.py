@@ -157,10 +157,13 @@ def drive(args):
                 action("Append native text")
                 observe(lambda: any(e["type"] == "native-appended" for e in events()), "native append acknowledgement")
                 canvas_point("table", 40, 40)
-                if args.backend == "wayland": weston("axis 0 12 0")
+                if args.backend == "wayland":
+                    record({"pointer": weston("pointer-state")})
+                    weston("axis 0 12 0")
                 else: run(["xdotool", "click", "5"])
                 record({"wheel": "vertical"})
-                observe(lambda: current("table")["scrollY"] > 0, "vertical wheel after native append")
+                observe(lambda: current("table")["scrollY"] > 0, "vertical wheel after native append",
+                        16 if forced else 8)
                 # Weston 13 sends axis_discrete. GTK 4.14 maps a negative
                 # horizontal detent to GDK_SCROLL_RIGHT for this protocol.
                 if args.backend == "wayland": weston("axis 1 -12 0")
