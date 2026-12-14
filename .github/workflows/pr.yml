@@ -65,6 +65,7 @@ jobs:
               if: fromJSON(steps.select.outputs.routes)['gui-selection']
               timeout-minutes: 8
               run: |
+                  python3 -B -m unittest discover -s tests/fixtures/gui -p 'test_desktop*.py'
                   for scale in 1 2; do
                     python3 -B tests/fixtures/gui/desktop.py launch --selection --backend wayland --scale "$scale" --module work/smoke/weston-input.so --binary work/smoke/scene-app/selection --output "work/smoke/receipt/wayland-selection-$scale"
                   done
