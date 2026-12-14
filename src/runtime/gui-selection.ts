@@ -45,7 +45,6 @@ export const guiSelectionCalls: [string, string, string][] = [
             ["libgtk-4.so.1", name!, sig!] as [string, string, string],
     ),
     ["libgobject-2.0.so.0", "g_object_ref", "p"],
-    ["libglib-2.0.so.0", "g_strcmp0", "pp"],
 ];
 
 export function emitPopupShortcuts(
