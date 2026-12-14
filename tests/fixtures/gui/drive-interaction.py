@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import time
 import traceback
 from types import SimpleNamespace
 
@@ -33,22 +34,38 @@ def wait_for_reopen(wait, seen, after, *, forced_gc):
                 seconds=30 if forced_gc else 12)
 
 
-def aim_wayland_splitter(weston, point, scale, last_sequence):
+def aim_wayland_splitter(weston, point, scale, last_sequence, wait, replies):
     command = "move %f %f" % tuple(point)
     before = last_sequence()
-    replies = [weston(command), weston("pointer-state")]
+    replies.extend([weston(command), weston("pointer-state")])
     routing = json.loads(replies[-1].removeprefix("ok "))
-    if not routing["target"]:
-        # The desktop shell can remap a shown window under a different
-        # view. Place it on its measured output before physically
-        # approaching the splitter again. No button has been sent.
-        assert routing["buttons"] == 0, "cannot reposition while a button is held"
-        replies.extend([weston("scale %d" % scale), weston("focus"),
-                        weston("move %f %f" % (point[0] - 24, point[1]))])
-        before = last_sequence()
-        replies.extend([weston(command), weston("pointer-state")])
-    return before, replies
+    if routing["target"]:
+        return before
 
+    # Weston can present a different client over the remapped view.
+    # Ask the compositor to place and focus this view, then retry actual
+    # motion as the desktop updates. Keep all compositor receipts.
+    assert routing["buttons"] == 0, "cannot reposition while a button is held"
+    replies.extend([weston("scale %d" % scale), weston("focus")])
+    approach = "move %f %f" % (point[0] - 24, point[1])
+    next_attempt = time.monotonic() + 0.2
+
+    def retry():
+        nonlocal next_attempt
+        now = time.monotonic()
+        if now < next_attempt:
+            return None
+        next_attempt = now + 0.2
+        replies.append(weston(approach))
+        after = last_sequence()
+        replies.extend([weston(command), weston("pointer-state")])
+        routed = json.loads(replies[-1].removeprefix("ok "))
+        if routed["target"] or (routed.get("target_pid", 0) > 0 and
+                                routed["target_pid"] == routed.get("focus_pid")):
+            return after
+        return None
+
+    return wait(retry, "compositor routes the physical pointer to Nona", seconds=6)
 
 def matching_scene_hover(events, after, point, origin):
     x, y = point[0] - origin["x"], point[1] - origin["y"]
@@ -151,17 +168,19 @@ def drive(args):
                 bounds = frame.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
                 if args.backend == "wayland":
                     wait(compositor_geometry, "scene compositor pointer target")
-                    if splitter:
-                        surface = wait(measured_surface, "mapped splitter canvas")
-                        before, replies = aim_wayland_splitter(
-                            weston, point, surface["scaleFactor"], lambda: events()[-1]["seq"])
-                    else:
-                        replies = [weston("move %f %f" % tuple(point))]
+                    replies = []
                     inputs.append(dict(transport="weston-seat",action=action,point=point,replies=replies))
                     if splitter:
-                        surface = wait(measured_surface, "splitter canvas after pointer routing")
-                        wait(lambda: matching_scene_hover(events(), before, point, surface["origin"]),
-                             "physical hover over splitter")
+                        with budget(12):
+                            surface = wait(measured_surface, "mapped splitter canvas")
+                            before = aim_wayland_splitter(
+                                weston, point, surface["scaleFactor"], lambda: events()[-1]["seq"],
+                                wait, replies)
+                            surface = wait(measured_surface, "splitter canvas after pointer routing")
+                            wait(lambda: matching_scene_hover(events(), before, point, surface["origin"]),
+                                 "physical hover over splitter")
+                    else:
+                        replies.append(weston("move %f %f" % tuple(point)))
                     if action != "move": replies.append(weston("button 272 %d" % (action == "down")))
                 else:
                     pointer_x11(wid(),point,bounds,action,inputs,pid=app.pid)

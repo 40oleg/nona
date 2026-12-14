@@ -128,6 +128,7 @@ class InteractionReceipts(unittest.TestCase):
             driver = runpy.run_path(str(Path(__file__).with_name("drive-interaction.py")))
         commands = []
         pointer_states = iter([dict(target=False, focus_resource=True, buttons=0),
+                               dict(target=False, focus_resource=True, buttons=0),
                                dict(target=True, focus_resource=True, buttons=0)])
 
         def weston(command):
@@ -136,11 +137,22 @@ class InteractionReceipts(unittest.TestCase):
                 return "ok " + json.dumps(next(pointer_states))
             return "ok"
 
-        now = iter([100, 140])
-        before, replies = driver["aim_wayland_splitter"](weston, [228, 172], 1, lambda: next(now))
+        sequence = iter([100, 130, 140])
+        replies = []
+
+        def wait(retry, description, seconds):
+            self.assertEqual(description, "compositor routes the physical pointer to Nona")
+            self.assertEqual(seconds, 6)
+            self.assertIsNone(retry())  # compositor has not had time to repaint
+            self.assertIsNone(retry())  # another client still owns the point
+            return retry()
+
+        with patch.object(driver["time"], "monotonic", side_effect=[0, 0.1, 0.3, 0.6]):
+            before = driver["aim_wayland_splitter"](
+                weston, [228, 172], 1, lambda: next(sequence), wait, replies)
+        movement = ["move 204.000000 172.000000", "move 228.000000 172.000000", "pointer-state"]
         self.assertEqual(commands, ["move 228.000000 172.000000", "pointer-state",
-                                   "scale 1", "focus", "move 204.000000 172.000000",
-                                   "move 228.000000 172.000000", "pointer-state"])
+                                    "scale 1", "focus", *movement, *movement])
         self.assertEqual(before, 140)
         self.assertTrue(json.loads(replies[-1].removeprefix("ok "))["target"])
 

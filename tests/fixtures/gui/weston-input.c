@@ -61,6 +61,10 @@ static long view_client_pid(struct weston_view *view) {
     return (long)pid;
 }
 
+static unsigned view_layer_position(struct weston_view *view) {
+    return view && view->layer_link.layer ? (unsigned)view->layer_link.layer->position : 0;
+}
+
 static int configure_scale_outputs(struct driver *d) {
     const struct weston_windowed_output_api *api = weston_windowed_output_get_api(d->compositor);
     if (!api || wl_list_length(&d->compositor->output_list) != 1) return -1;
@@ -142,16 +146,20 @@ static int command(int fd, uint32_t mask, void *data) {
     } else if (strcmp(line, "pointer-state") == 0) {
         struct weston_pointer *pointer = weston_seat_get_pointer(&d->seat);
         struct weston_view *picked = weston_compositor_pick_view(d->compositor, pointer->pos);
+        pixman_box32_t input = v ? v->surface->input.extents : (pixman_box32_t){0};
         snprintf(reply, sizeof(reply),
                  "ok {\"target\":%s,\"focus_resource\":%s,\"buttons\":%u,\"point\":[%.6f,%.6f],"
                  "\"default_grab\":%s,\"target_view\":\"%p\",\"focus_view\":\"%p\",\"picked_view\":\"%p\","
-                 "\"target_pid\":%ld,\"focus_pid\":%ld,\"picked_pid\":%ld}",
+                 "\"target_pid\":%ld,\"focus_pid\":%ld,\"picked_pid\":%ld,"
+                 "\"target_layer\":%u,\"picked_layer\":%u,\"target_input\":[%d,%d,%d,%d]}",
                  v && pointer->focus == v ? "true" : "false",
                  weston_pointer_has_focus_resource(pointer) ? "true" : "false",
                  pointer->button_count, pointer->pos.c.x, pointer->pos.c.y,
                  pointer->grab == &pointer->default_grab ? "true" : "false",
                  (void *)v, (void *)pointer->focus, (void *)picked,
-                 view_client_pid(v), view_client_pid(pointer->focus), view_client_pid(picked));
+                 view_client_pid(v), view_client_pid(pointer->focus), view_client_pid(picked),
+                 view_layer_position(v), view_layer_position(picked),
+                 input.x1, input.y1, input.x2, input.y2);
     } else if (sscanf(line, "button %u %u", &code, &state) == 2 && code == 272 && state < 2) {
         notify_button(&d->seat, &now, code, state);
         notify_pointer_frame(&d->seat);
