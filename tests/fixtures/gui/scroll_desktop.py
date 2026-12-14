@@ -32,7 +32,7 @@ def drive(args):
     assert image["build"] == "production" and image["allocation_fault"] is None
     assert type(compiler["gcStress"]) is bool
     forced = compiler["gcStress"]
-    sequence_seconds = 100 if forced else 60
+    sequence_seconds = 135 if forced else 60
     watchdog_ms = 160000 if forced else 80000
     event_path = destination / "scroll-events.jsonl"
     input_path = destination / "scroll-input-events.jsonl"
@@ -139,7 +139,13 @@ def drive(args):
 
             def reset():
                 previous = len(events()); action("Reset scroll")
-                observe(lambda: any(e["type"] == "reset" for e in events()[previous:]), "reset acknowledgement")
+                delivery = observe(lambda: next((i for i, e in enumerate(events()[previous:], previous)
+                                                 if e["type"] == "reset-start"), None),
+                                   "reset handler delivery")
+                reset_event = observe(lambda: next((e for e in events()[delivery+1:] if e["type"] == "reset"), None),
+                                      "reset acknowledgement", 20 if forced else 8)
+                for name in ("nativeActions", "table", "log"):
+                    assert reset_event[name]["scrollX"] == reset_event[name]["scrollY"] == 0, reset_event
 
             with budget(sequence_seconds):
                 move_to_button("Append native text")
@@ -151,10 +157,13 @@ def drive(args):
                 action("Append native text")
                 observe(lambda: any(e["type"] == "native-appended" for e in events()), "native append acknowledgement")
                 canvas_point("table", 40, 40)
-                if args.backend == "wayland": weston("axis 0 12 0")
+                if args.backend == "wayland":
+                    record({"pointer": weston("pointer-state")})
+                    weston("axis 0 12 0")
                 else: run(["xdotool", "click", "5"])
                 record({"wheel": "vertical"})
-                observe(lambda: current("table")["scrollY"] > 0, "vertical wheel after native append")
+                observe(lambda: current("table")["scrollY"] > 0, "vertical wheel after native append",
+                        16 if forced else 8)
                 # Weston 13 sends axis_discrete. GTK 4.14 maps a negative
                 # horizontal detent to GDK_SCROLL_RIGHT for this protocol.
                 if args.backend == "wayland": weston("axis 1 -12 0")
@@ -191,8 +200,14 @@ def drive(args):
                 key("Home", 102)
                 observe(lambda: current("table")["scrollY"] == 0, "focused Home")
                 for expected_lines in [40, 48]:
+                    previous = len(events())
                     action("Append to end")
-                    appended = observe(lambda: next((e for e in events() if e["type"] == "appended" and e["lines"] == expected_lines), None), "append-to-end")
+                    delivered = observe(lambda: next((i for i, e in enumerate(events()[previous:], previous)
+                                                      if e["type"] == "append-start" and e["lines"] == expected_lines), None),
+                                        "append-to-end handler delivery")
+                    appended = observe(lambda: next((e for e in events()[delivered+1:]
+                                                     if e["type"] == "appended" and e["lines"] == expected_lines), None),
+                                       "append-to-end completion", 20 if forced else 8)
                     v = appended["viewport"]
                     assert v["scrollY"] == v["maxScrollY"] and v["scrollY"] > 0, appended
                 previous = len(events())

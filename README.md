@@ -166,6 +166,9 @@ Scroll containers support two-axis wheel/touchpad input, draggable scrollbars,
 keyboard scrolling and [viewport notifications](docs/gui-elements.md#scroll-geometry-and-viewport-notifications).
 `Window.inspectControl` reads actual GTK control borders and clipping viewports
 independently of retained layout.
+`measureText` returns Pango bounds and baselines in logical pixels; text elements
+share wrapping, ellipsis, alignment and Unicode color spans. The
+[text sample](site/samples/gui-text.linux.mjs) measures labels and wraps values.
 The baseline is Ubuntu 24.04 x64 with GTK 4.14; GUI libraries are opt-in.
 The [service-console example](site/samples/gui.linux.mjs) includes service/log and
 settings screens, local assets, native input and a real stdout child. Its log

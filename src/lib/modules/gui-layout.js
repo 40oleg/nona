@@ -4,6 +4,7 @@ import {
     sceneClip,
     clipScrollViewport,
     sceneAssetBase,
+    measureTextProperties,
     writeSceneTextGeometry,
     copyScenePacket,
 } from "nona:internal/gui-scene";
@@ -52,7 +53,9 @@ export function scrollGeometry(frame, props, children, xs, ys) {
         maxScrollY,
     });
 }
-function extent(s, axis, available) {
+function extent(s, axis, available, availableWidth) {
+    if (s.advancedText && axis === 1)
+        return textTreeHeight(s, availableWidth, available);
     const plan = s.layout;
     if (plan && plan.props === s.props && plan.version === s.version) {
         const rule = axis === 0 ? plan.width : plan.height;
@@ -122,6 +125,58 @@ function extent(s, axis, available) {
         p[axis === 0 ? "minWidth" : "minHeight"],
         p[axis === 0 ? "maxWidth" : "maxHeight"],
     );
+}
+// Width-dependent text invalidates the old independent-axis sizing proof.
+// Resolve horizontal allocation first, including row fills and cross stretch.
+function textTreeHeight(s, width, available) {
+    const p = s.props;
+    if (typeof p.height === "number" || p.height === "fill")
+        return clamp(
+            p.height === "fill" ? available : p.height,
+            p.minHeight,
+            p.maxHeight,
+        );
+    const cw = Math.max(0, width - p.padding["1"] - p.padding["3"]),
+        vertical = p.padding["0"] + p.padding["2"];
+    if (s.kind === "text")
+        return clamp(
+            measureTextProperties(p, cw).lineCount * p.lineHeight + vertical,
+            p.minHeight,
+            p.maxHeight,
+        );
+    const widths = [],
+        row = s.kind === "row";
+    let used = Math.max(0, s.children.length - 1) * p.gap,
+        fills = 0;
+    for (const child of s.children) {
+        const c = state(child),
+            q = c.props;
+        const w =
+            row && q.width === "fill"
+                ? 0
+                : !row &&
+                    p.align === "stretch" &&
+                    (q.width === undefined || q.width === "auto")
+                  ? clamp(cw, q.minWidth, q.maxWidth)
+                  : extent(c, 0, cw);
+        widths.push(w);
+        if (row && q.width === "fill") fills++;
+        else used += w;
+    }
+    let height = 0;
+    for (let i = 0; i < s.children.length; i++) {
+        const c = state(s.children[i]),
+            q = c.props;
+        const w =
+            row && q.width === "fill"
+                ? clamp(Math.max(0, cw - used) / fills, q.minWidth, q.maxWidth)
+                : widths[i];
+        const h = extent(c, 1, Math.max(0, available - vertical), w);
+        height = s.kind === "column" ? height + h : Math.max(height, h);
+    }
+    if (s.kind === "column")
+        height += Math.max(0, s.children.length - 1) * p.gap;
+    return clamp(height + vertical, p.minHeight, p.maxHeight);
 }
 function rgba(value) {
     return [
@@ -791,9 +846,12 @@ export function scene(
     previous = null,
     writer = null,
 ) {
+    const rootState = root && state(root),
+        advancedText = rootState && rootState.advancedText;
     // Pointer regions are rebuilt from the same complete layout as their paint.
     // Existing geometry-only certificates describe draw/control records only.
-    if (retained && retained.pointerCount) return null;
+    if (retained && (advancedText || retained.pointerCount)) return null;
+    if (advancedText) writer = null;
     if (retained && retained.layoutPlan) {
         const result = plannedScene(root, width, height, retained, previous);
         if (result) return result;
@@ -1098,7 +1156,8 @@ export function scene(
                 });
                 count += record.count;
             } else {
-                const lines = p.text.split("\n"),
+                const advanced = s.advancedText,
+                    lines = advanced ? [p.text] : p.text.split("\n"),
                     color = rgba(p.color),
                     records = [];
                 textRecords.set(element, {
@@ -1109,6 +1168,7 @@ export function scene(
                     clip,
                     inheritedClip,
                     props: p,
+                    advanced,
                 });
                 // The packet seeds all records from the first complete line.
                 // Later entries need only their exact Y; keep per-line command
@@ -1235,7 +1295,7 @@ export function scene(
                                 p.align === "stretch" &&
                                 (q.height === undefined || q.height === "auto")
                               ? clamp(ch, q.minHeight, q.maxHeight)
-                              : extent(childState, 1, ch);
+                              : extent(childState, 1, ch, sw);
                 // One flat scratch array retains each validated state and size;
                 // later passes need neither a WeakMap lookup nor a pair per child.
                 sizes.push(childState, sw, sh);
@@ -1256,6 +1316,22 @@ export function scene(
                             q[row ? "maxWidth" : "maxHeight"],
                         );
                     }
+                }
+            if (s.advancedText && row && fills)
+                for (let i = 0; i < children.length; i++) {
+                    const c = sizes[i * 3],
+                        q = c.props;
+                    if (
+                        c.advancedText &&
+                        q.width === "fill" &&
+                        typeof q.height !== "number" &&
+                        q.height !== "fill" &&
+                        !(
+                            p.align === "stretch" &&
+                            (q.height === undefined || q.height === "auto")
+                        )
+                    )
+                        sizes[i * 3 + 2] = extent(c, 1, ch, sizes[i * 3 + 1]);
                 }
             let cursor = 0;
             if ((row || column) && p.justify !== "start") {
@@ -1377,9 +1453,8 @@ export function scene(
         );
     };
     try {
-        if (root) {
-            const s = state(root),
-                p = s.props;
+        if (rootState) {
+            const p = rootState.props;
             layoutPlan = visit(
                 root,
                 0,
@@ -1395,7 +1470,7 @@ export function scene(
                     p.maxHeight,
                 ),
                 { x: 0, y: 0, width, height },
-                s,
+                rootState,
             );
         }
         if (
@@ -1420,7 +1495,12 @@ export function scene(
         // The shared geometry interpreter proved the same committed topology
         // and draw count too. Preserve its immutable plan for subsequent full
         // transactions, just as plannedScene does; it owns no viewport bounds.
-        layoutPlan: retained ? retained.layoutPlan : layoutPlan,
+        layoutPlan: advancedText
+            ? null
+            : retained
+              ? retained.layoutPlan
+              : layoutPlan,
+        hasTextLayout: !!advancedText,
         writer,
         committedProps,
     };

@@ -527,6 +527,18 @@ def launch(args, *, driver_path=None):
                             if active_error is None: raise cleanup_error
                             active_error.desktop_cleanup_failed = True
             with (x11_window_manager(environment, destination) if args.backend == "x11" else contextlib.nullcontext()) as manager:
+                text_layout_only = getattr(args, "text_layout_only", False)
+                if (getattr(args, "text_layout", False) or text_layout_only) and not args.expect_allocation_failure:
+                    # Run before the canonical row moves a live Weston output.
+                    # The same owned display/process-group cleanup covers it.
+                    text_output = destination / "text-layout"
+                    text_output.mkdir(exist_ok=True)
+                    with (text_output / "driver.stdout.txt").open("w") as text_out, (text_output / "driver.stderr.txt").open("w") as text_err:
+                        command = ["dbus-run-session", "--", "node", str(ROOT / "tests/fixtures/gui/text-layout-driver.mjs"),
+                                   str(Path(args.binary).with_name("text-layout").resolve()), str(text_output), args.backend, str(args.scale)]
+                        with owned(command, env=environment, stdout=text_out, stderr=text_err) as probe:
+                            assert probe.wait(timeout=100) == 0, "mapped text geometry failed; see artifacts"
+                    if text_layout_only: return
                 drive_once(args.binary, destination, args.expect_allocation_failure)
     if args.allocation_negatives:
         # Production must pass completely, then release its display. In the
@@ -815,7 +827,16 @@ def drive(args):
                 resize_after = events()[-1]["seq"] if getattr(args, "service_diagnostic", False) else None
                 key("ctrl", "r"); observe(lambda: seen("resize", width=820, height=700), "resize to 820x700", after_seq=resize_after)
                 screenshot("services")
-                key("ctrl", "s"); observe(lambda: seen("shortcut") and seen("screen", screen="settings"), "consumed Control+s shortcut and settings page")
+                before_settings = events()[-1]["seq"]
+                key("ctrl", "s")
+                delivered = observe(lambda: next((e for e in events() if e["type"] == "shortcut"
+                                                 and e["seq"] > before_settings), None), "consumed Control+s shortcut")
+                # A delivered shortcut can run a larger scene replacement
+                # under forced GC. The canonical application cap still applies.
+                settings_seconds = 24 if selected["mode"] == "forced-canonical" else 8
+                observe(lambda: any(e["type"] == "screen" and e.get("screen") == "settings"
+                                    and e["seq"] > delivered["seq"] for e in events()),
+                        "settings page after Control+s", seconds=settings_seconds)
                 assert accessible("Start automatically").getRoleName() == "check box"
                 click("Start automatically"); observe(lambda: seen("toggle-state", checked=True), "checked Start automatically toggle")
                 screenshot("settings")
@@ -899,12 +920,18 @@ def main():
     parser.add_argument("--live-scale", action="store_true")
     parser.add_argument("--interaction", action="store_true", help="Synthetic scene interaction/AT-SPI fixture")
     parser.add_argument("--allocation-negatives", action="store_true")
+    parser.add_argument("--text-layout", action="store_true")
+    parser.add_argument("--text-layout-only", action="store_true")
     parser.add_argument("--scroll-acceptance", action="store_true")
     parser.add_argument("--service-diagnostic", action="store_true")
     parser.add_argument("--lifecycle-diagnostic", action="store_true")
     parser.add_argument("--canonical-output")
     parser.add_argument("--expect-allocation-failure", choices=["input-move", "input-shrink", "run-move", "run-shrink"])
     args = parser.parse_args()
+    if args.text_layout_only and (args.mode != "launch" or args.expect_allocation_failure or args.allocation_negatives
+                                  or args.live_scale or args.interaction or args.scroll_acceptance
+                                  or args.service_diagnostic or args.lifecycle_diagnostic):
+        parser.error("--text-layout-only requires a standalone launch")
     if args.lifecycle_diagnostic:
         assert args.canonical_output, "diagnostic requires canonical deadline evidence"
         lifecycle.check_invocation(args, os.environ)

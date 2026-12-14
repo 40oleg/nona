@@ -75,6 +75,7 @@ const numeric = [
     "scrollY",
 ];
 const strings = ["text", "fontFamily", "font", "src"];
+const emptyGuiArray = Object.freeze([]);
 // Copy validated immutable defaults in native object-spread code rather than
 // rebuilding this many-field literal at every element's forced-GC safepoints.
 // The private own-data bag uses the same native freeze leaf as publication.
@@ -103,8 +104,12 @@ const defaultProperties = freezeProperties({
     fontSize: 16,
     fontWeight: 400,
     lineHeight: 19.2,
+    wrap: "none",
+    ellipsis: "none",
+    textAlign: "start",
+    spans: emptyGuiArray,
     imageFit: "contain",
-    commands: Object.freeze([]),
+    commands: emptyGuiArray,
     checked: false,
     enabled: true,
     accessibleName: "",
@@ -172,6 +177,105 @@ function color(value) {
         )
             throw new TypeError("GUI color must be #RRGGBB or #RRGGBBAA");
     return value;
+}
+// LF-only text can use separate single-line records. Pango needs the complete
+// string to size and place other line and paragraph separators.
+export const hasPangoSeparators =
+    typeof __nonaGuiHasPangoSeparators === "function"
+        ? __nonaGuiHasPangoSeparators
+        : (text) =>
+              text.includes("\r") ||
+              text.includes("\u2028") ||
+              text.includes("\u2029");
+export function textLayoutOptions(p) {
+    return (
+        p.wrap !== "none" ||
+        p.ellipsis !== "none" ||
+        p.textAlign !== "start" ||
+        p.spans !== emptyGuiArray ||
+        hasPangoSeparators(p.text)
+    );
+}
+function validateSpans(text, spans) {
+    for (const span of spans) {
+        if (
+            !Number.isInteger(span.start) ||
+            !Number.isInteger(span.end) ||
+            span.start < 0 ||
+            span.start >= span.end ||
+            span.end > text.length
+        )
+            throw new RangeError("Invalid GUI text span range");
+        for (const at of [span.start, span.end]) {
+            const a = text.charCodeAt(at - 1),
+                b = text.charCodeAt(at);
+            if (a >= 0xd800 && a <= 0xdbff && b >= 0xdc00 && b <= 0xdfff)
+                throw new RangeError(
+                    "GUI span endpoint splits a surrogate pair",
+                );
+        }
+    }
+}
+export function textLayoutFlags(p) {
+    return (
+        1 +
+        ["none", "word", "char", "word-char"].indexOf(p.wrap) * 2 +
+        ["none", "start", "middle", "end"].indexOf(p.ellipsis) * 8 +
+        ["start", "center", "end"].indexOf(p.textAlign) * 32
+    );
+}
+export function textSpanBytes(p) {
+    const offsets = new Uint32Array(p.text.length + 1);
+    let bytes = 0;
+    for (let i = 0; i < p.text.length;) {
+        const point = p.text.codePointAt(i);
+        offsets[i] = bytes;
+        bytes += point < 128 ? 1 : point < 2048 ? 2 : point < 65536 ? 3 : 4;
+        i += point > 65535 ? 2 : 1;
+        offsets[i] = bytes;
+    }
+    const spans = new Uint32Array(p.spans.length * 4);
+    for (let i = 0; i < p.spans.length; i++) {
+        const span = p.spans[i],
+            c = span.color;
+        spans[i * 4] = offsets[span.start];
+        spans[i * 4 + 1] = offsets[span.end];
+        spans[i * 4 + 2] = parseInt(
+            c.slice(1, 7) + (c.length === 9 ? c.slice(7) : "ff"),
+            16,
+        );
+    }
+    return new Uint8Array(spans.buffer);
+}
+export function measureGuiText(text, options, measure) {
+    if (!options || typeof options !== "object" || Array.isArray(options))
+        throw new TypeError("Expected GUI text options");
+    for (const key of Object.keys(options))
+        if (
+            ![
+                "fontFamily",
+                "font",
+                "fontSize",
+                "fontWeight",
+                "lineHeight",
+                "width",
+                "wrap",
+                "ellipsis",
+                "textAlign",
+                "spans",
+                "color",
+            ].includes(key)
+        )
+            throw new TypeError("Unknown GUI text option: " + key);
+    const width = options.width;
+    if (width !== undefined) finite(width);
+    const p = properties("text", { ...options, text });
+    if (
+        width === undefined &&
+        (p.wrap !== "none" || p.ellipsis !== "none" || p.textAlign !== "start")
+    )
+        throw new RangeError("GUI text layout requires a width");
+    return measure(p, width);
 }
 function drawing(value) {
     if (!Array.isArray(value) || value.length > 4096)
@@ -248,6 +352,7 @@ function properties(kind, input, previous, keys) {
         keys[0] === "text"
     ) {
         out.text = string(input.text);
+        if (out.spans !== emptyGuiArray) validateSpans(out.text, out.spans);
         return out;
     }
     for (const key of keys || Object.keys(input)) {
@@ -357,6 +462,46 @@ function properties(kind, input, previous, keys) {
             )
                 throw new RangeError("GUI fontWeight must be 100..1000");
             out[key] = value;
+        } else if (
+            (key === "wrap" && kind !== "textview") ||
+            key === "ellipsis" ||
+            key === "textAlign"
+        ) {
+            const modes =
+                key === "wrap"
+                    ? ["none", "word", "char", "word-char"]
+                    : key === "ellipsis"
+                      ? ["none", "start", "middle", "end"]
+                      : ["start", "center", "end"];
+            if (kind !== "text" || !modes.includes(value))
+                throw new TypeError("Invalid GUI text layout mode: " + key);
+            out[key] = value;
+        } else if (key === "spans") {
+            if (kind !== "text" || !Array.isArray(value) || value.length > 4096)
+                throw new TypeError("Expected at most 4096 GUI text spans");
+            out.spans =
+                value.length === 0
+                    ? emptyGuiArray
+                    : Object.freeze(
+                          value.map((span) => {
+                              if (
+                                  !span ||
+                                  typeof span !== "object" ||
+                                  Object.keys(span).some(
+                                      (key) =>
+                                          !["start", "end", "color"].includes(
+                                              key,
+                                          ),
+                                  )
+                              )
+                                  throw new TypeError("Invalid GUI text span");
+                              return Object.freeze({
+                                  start: span.start,
+                                  end: span.end,
+                                  color: color(span.color),
+                              });
+                          }),
+                      );
         } else if (key === "imageFit") {
             if (
                 kind !== "image" ||
@@ -401,6 +546,11 @@ function properties(kind, input, previous, keys) {
         Array.from(out.text).length > 1024
     )
         throw new RangeError("GUI entry text exceeds 1024 Unicode characters");
+    if (kind === "text") {
+        if (out.wrap !== "none" && out.ellipsis !== "none")
+            throw new TypeError("GUI wrap and ellipsis cannot be combined");
+        if (out.spans !== emptyGuiArray) validateSpans(out.text, out.spans);
+    }
     // Constructor state and updated text stay private until the properties
     // getter publishes them. Avoid walking every field of unobserved snapshots.
     // Padding and copied drawing commands are already frozen independently.
@@ -461,12 +611,10 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
 }
 export function state(element) {
     const s = elementState.get(element);
-    if (!s) throw new TypeError("Expected GUI Element");
-    if (s.disposed) throw new Error("GUI Element is disposed");
-    return s;
+    if (s && !s.disposed) return s;
+    if (s) throw new Error("GUI Element is disposed");
+    throw new TypeError("Expected GUI Element");
 }
-// Invalidate the edited subtree and its private ancestor certificates. The
-// immutable sizing rules stay usable when their exact inputs still match.
 // Preorder is paint order: a later sibling or eligible descendant wins. Bounds
 // are candidate-owned; inherited clipping includes scrolling ancestor viewports.
 export function sceneInputBounds(result, clip, checkpoint) {
@@ -481,18 +629,18 @@ export function sceneInputBounds(result, clip, checkpoint) {
         const s = elementState.get(frame.element),
             p = s.props;
         if (s.kind === "text" || p.role) accessibleBounds.push(frame);
-        if (!p.pointerEvents) continue;
-        (pointers ||= []).push({
-            element: frame.element,
-            state: s,
-            clip: clip(
-                frame.inheritedClip,
-                frame.x,
-                frame.y,
-                frame.width,
-                frame.height,
-            ),
-        });
+        if (p.pointerEvents)
+            (pointers ||= []).push({
+                element: frame.element,
+                state: s,
+                clip: clip(
+                    frame.inheritedClip,
+                    frame.x,
+                    frame.y,
+                    frame.width,
+                    frame.height,
+                ),
+            });
     }
     return { pointers, accessibleBounds, viewportCount };
 }
@@ -521,7 +669,22 @@ export function publishBounds(result) {
     }
     return viewports;
 }
+function setAdvancedText(s, enabled) {
+    while (s.advancedText !== enabled) {
+        s.advancedText = enabled;
+        if (!s.parent) break;
+        s = state(s.parent);
+        enabled =
+            enabled || s.children.some((child) => state(child).advancedText);
+    }
+}
+// Invalidate the edited subtree and its private ancestor certificates. The
+// immutable sizing rules stay usable when their exact inputs still match.
 export function invalidateLayout(s) {
+    if (s.kind === "text") {
+        const advanced = textLayoutOptions(s.props);
+        if (s.advancedText !== advanced) setAdvancedText(s, advanced);
+    }
     for (;;) {
         s.version = s.version === Number.MAX_SAFE_INTEGER ? NaN : s.version + 1;
         if (!s.parent) break;
@@ -585,6 +748,8 @@ function inspect(element, owner, seen, depth, parent = null) {
 }
 function own(element, owner) {
     const s = state(element);
+    // Child replacement has already registered any newly attached descendants.
+    if (s.owner === owner) return;
     s.owner = owner;
     owner._elements.add(element);
     for (let i = 0; i < s.children.length; i++) own(s.children[i], owner);
@@ -628,15 +793,16 @@ export function disposeWindowElements(window) {
     window._root = null;
 }
 export class Element {
-    constructor(kind, props = {}, children = []) {
+    constructor(kind, props = {}, children = emptyGuiArray) {
         if (!kinds.includes(kind))
             throw new TypeError("Unknown GUI element kind");
         if (nextElementId > Number.MAX_SAFE_INTEGER)
             throw new RangeError("GUI element IDs exhausted");
+        const normalized = properties(kind, props);
         elementState.set(this, {
             id: nextElementId++,
             kind,
-            props: properties(kind, props),
+            props: normalized,
             propsFrozen: false,
             children: [],
             parent: null,
@@ -646,6 +812,7 @@ export class Element {
             bounds: null,
             viewport: null,
             layout: null,
+            advancedText: kind === "text" && textLayoutOptions(normalized),
             version: 0,
             listeners: null,
             epoch: 0,
@@ -830,16 +997,20 @@ export class Element {
         const s = state(this);
         if (!Array.isArray(children))
             throw new TypeError("Expected GUI children array");
-        if (!["row", "column", "stack"].includes(s.kind) && children.length)
+        const next = children.slice();
+        if (!["row", "column", "stack"].includes(s.kind) && next.length)
             throw new TypeError("GUI leaf cannot have children");
-        for (let i = 0; i < children.length; i++) {
-            const c = state(children[i]);
+        let advanced = false;
+        for (let i = 0; i < next.length; i++) {
+            const c = state(next[i]);
             if ((c.parent && c.parent !== this) || c.root)
                 throw new Error("GUI child is already attached");
+            if (c.advancedText) advanced = true;
         }
-        const old = s.children,
-            next = children.slice();
+        const old = s.children;
         s.children = next;
+        if (s.kind !== "text" && advanced !== s.advancedText)
+            setAdvancedText(s, advanced);
         invalidateLayout(s);
         try {
             // Validate the candidate once, including ancestors: this catches
@@ -851,6 +1022,11 @@ export class Element {
             if (s.owner) s.owner._render();
         } catch (error) {
             s.children = old;
+            if (s.kind !== "text")
+                setAdvancedText(
+                    s,
+                    old.some((child) => state(child).advancedText),
+                );
             invalidateLayout(s);
             throw error;
         }

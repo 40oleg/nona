@@ -21,6 +21,14 @@ and [hosted receipt requirements](gui.md#validation-and-acceptance-receipts).
 recent presentation timing for diagnostics; requested environment values are not
 substitutes for those observations.
 
+`measureText(text, options)` uses the same Pango font/layout contract as text
+elements and returns `{logical, ink, baseline, lineCount}` in logical pixels.
+It works before any window opens, with no GTK display initialization or scene
+commit. Options include wrapping to a width, ellipsis, `textAlign` and copied
+color spans with checked half-open UTF-16 ranges. See the
+[complete contract](gui-elements.md#text-measurement-and-layout) and
+[runnable text sample](../site/samples/gui-text.linux.mjs).
+
 Windows x64 programs can import `SettingsWindow` from `nona:win32/settings`
 for a modeless checkbox/seven-choice settings dialog. Windows belong to the
 main JavaScript thread, with native-only synchronous procedures and deferred

@@ -1,4 +1,11 @@
-import { state, sceneRole, scrollBars } from "nona:internal/gui-elements";
+import {
+    state,
+    sceneRole,
+    scrollBars,
+    hasPangoSeparators,
+    textLayoutFlags,
+    textSpanBytes,
+} from "nona:internal/gui-elements";
 // This packet is borrowed only while the runtime builds a Cairo recording.
 // Cairo owns all paths, glyphs and image references after the synchronous call.
 const sceneEncoder = new TextEncoder();
@@ -32,6 +39,57 @@ function assetPath(value, assets) {
     if (!value || value[0] === "/") return value;
     const executable = sceneAssetBase(assets);
     return executable.slice(0, executable.lastIndexOf("/") + 1) + value;
+}
+export function measureTextProperties(p, width) {
+    const text = sceneEncoder.encode(p.text),
+        family = sceneEncoder.encode(p.fontFamily);
+    let font = p.font || "";
+    if (font && font[0] !== "/") {
+        const executable = process.execPath;
+        font = executable.slice(0, executable.lastIndexOf("/") + 1) + font;
+    }
+    const path = sceneEncoder.encode(font),
+        spans = textSpanBytes(p);
+    const spanAt =
+        (768 + text.length + 1 + family.length + 1 + path.length + 1 + 3) & ~3;
+    const packet = new Uint32Array((spanAt + spans.length) / 4);
+    if (packet.byteLength > 1048576)
+        throw new RangeError("GUI measurement exceeds 1 MiB");
+    packet[0] = 20;
+    packet[11] = packet.byteLength;
+    packet[160] = 6;
+    packet[161] = 768;
+    packet[190] = 769 + text.length;
+    packet[191] = font ? 770 + text.length + family.length : 0;
+    const raw = new Uint8Array(packet.buffer);
+    raw.set(text, 768);
+    raw.set(family, packet[190]);
+    if (font) raw.set(path, packet[191]);
+    raw.set(spans, spanAt);
+    new Float64Array(packet.buffer, 648, 14).set([
+        0,
+        0,
+        width === undefined ? -1 : width,
+        0,
+        p.fontSize,
+        p.lineHeight,
+        p.fontWeight,
+        0,
+        0,
+        0,
+        1,
+        textLayoutFlags(p),
+        spans.length ? spanAt : 0,
+        p.spans.length,
+    ]);
+    if (sceneNative(packet) < 0) throw new Error("GUI text measurement failed");
+    const out = new Float64Array(packet.buffer, 64, 10);
+    return {
+        logical: { x: out[0], y: out[1], width: out[2], height: out[3] },
+        ink: { x: out[4], y: out[5], width: out[6], height: out[7] },
+        baseline: out[8],
+        lineCount: out[9],
+    };
 }
 // Logical clipping shared by full layout and retained scroll candidates.
 export function sceneClip(clip, x, y, width, height) {
@@ -392,6 +450,18 @@ export function scenePacket(result, session) {
             strings.push({ offset: fontAt, encoded: font });
             bytes += font.length + 1;
         }
+        const advanced = text.advanced;
+        if (advanced) {
+            const spans = textSpanBytes(text.props),
+                at = (bytes + 3) & ~3;
+            text.records[0].args.push(
+                textLayoutFlags(text.props),
+                spans.length ? at : 0,
+                text.props.spans.length,
+            );
+            strings.push({ offset: at, encoded: spans });
+            bytes = at + spans.length;
+        }
         let offset = 0;
         for (const c of text.records) {
             serviceScene();
@@ -400,7 +470,7 @@ export function scenePacket(result, session) {
                 family ? familyAt : 0,
                 font ? fontAt : 0,
             ];
-            const end = encoded.indexOf(10, offset);
+            const end = advanced ? -1 : encoded.indexOf(10, offset);
             if (end >= 0) encoded[end] = 0;
             offset = end + 1;
         }
@@ -536,6 +606,7 @@ export function scenePacket(result, session) {
             pointerCount: result.pointers ? result.pointers.length : 0,
             stringRanges,
             bytes,
+            hasTextLayout: result.hasTextLayout,
         },
     };
 }
@@ -575,6 +646,7 @@ export function createSceneWriter(
     spare = null,
     props = null,
 ) {
+    if (retained && retained.hasTextLayout) return null;
     const assets = { executable: null };
     let records = new Uint32Array(2048),
         scalars = new Float64Array(records.buffer),
@@ -1008,7 +1080,7 @@ export function reflowScenePacket(result, retained, previous, session) {
 // every control record stay byte-identical. Each translated leaf gets its full
 // paint range, new logical bounds and effective clip, including offscreen leaves.
 export function scrollScenePacket(result, previous, element, props) {
-    if (result.pointerCount) return null;
+    if (result.hasTextLayout || result.pointerCount) return null;
     const region = result.scrollRecords.get(element);
     if (!region) return null;
     const oldViewport = region.frame.viewport,
@@ -1199,6 +1271,9 @@ function repeatSceneRecords(raw, first, count) {
     serviceScene();
 }
 export function textScenePacket(result, previous, element, props) {
+    // The caller only changes text. An ordinary committed scene already
+    // rules out layout properties and spans on this element.
+    if (result.hasTextLayout || hasPangoSeparators(props.text)) return null;
     serviceScene();
     const record = result.textRecords.get(element),
         text = props.text;

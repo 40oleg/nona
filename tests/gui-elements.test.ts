@@ -213,7 +213,15 @@ for(const kind of ['entry','toggle','text','drawing']){
 }
 console.log(typeof __nonaGuiFreeze,Object.hasOwn(globalThis,'__nonaGuiFreeze'));
 `;
-        const result = runGuiProbe(probeProgram(source, false));
+        const program = probeProgram(source, false);
+        assert.equal(
+            program.imports.some(({ symbol }) =>
+                symbol.startsWith("gui.import."),
+            ),
+            false,
+            "Importing the element-only module must not load GTK",
+        );
+        const result = runGuiProbe(program);
         assert.equal(result.error, undefined);
         assert.equal(result.status, 0, result.stderr);
         assert.equal(

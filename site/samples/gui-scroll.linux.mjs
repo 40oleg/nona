@@ -73,9 +73,7 @@ const root = new Element("column", { padding: 16, gap: 12, width: "fill" }, [
     table,
     log,
 ]);
-let mapped = false,
-    interval,
-    watchdog;
+let interval, watchdog;
 const watchdogMs =
     process.env.NONA_GUI_SCROLL_WATCHDOG_MS === "160000" ? 160000 : 80000;
 const window = new Window({
@@ -95,6 +93,7 @@ for (const [name, element] of [
         trace("viewport", { name, viewport: event.viewport }),
     );
 append.on("activate", () => {
+    trace("append-start", { lines: lines.length + 8 });
     for (let i = 0; i < 8; i++) lines.push("Appended line " + lines.length);
     logText.update({ text: lines.join("\n") });
     log.scrollToEnd();
@@ -111,6 +110,7 @@ shrink.on("activate", () => {
     trace("shrunk", { viewport: log.viewport });
 });
 reset.on("activate", () => {
+    trace("reset-start");
     table.scrollTo(0, 0);
     log.scrollTo(0, 0);
     nativeActions.scrollTo(0, 0);
@@ -129,27 +129,26 @@ quit.on("activate", finish);
 window.setRoot(root).open();
 interval = setInterval(() => {
     const surface = window.inspectSurface();
-    if (!mapped && surface.mapped) {
-        const native = window.inspectControl(reset);
-        if (!native.content) return;
-        const appendControl = window.inspectControl(appendNative);
-        mapped = true;
-        trace("ready", {
-            surface,
-            watchdogMs,
-            table: table.bounds,
-            log: log.bounds,
-            nativeActions: nativeActions.bounds,
-            appendControl: {
-                border: appendControl.border,
-                viewport: appendControl.viewport,
-            },
-            tableViewport: table.viewport,
-            logViewport: log.viewport,
-            nativeActionsViewport: nativeActions.viewport,
-            canvas: native.content.canvasWindow,
-        });
-    }
+    if (!surface.mapped) return;
+    const native = window.inspectControl(reset);
+    if (!native.content) return;
+    const appendControl = window.inspectControl(appendNative);
+    clearInterval(interval);
+    trace("ready", {
+        surface,
+        watchdogMs,
+        table: table.bounds,
+        log: log.bounds,
+        nativeActions: nativeActions.bounds,
+        appendControl: {
+            border: appendControl.border,
+            viewport: appendControl.viewport,
+        },
+        tableViewport: table.viewport,
+        logViewport: log.viewport,
+        nativeActionsViewport: nativeActions.viewport,
+        canvas: native.content.canvasWindow,
+    });
 }, 100);
 watchdog = setTimeout(() => {
     trace("timeout");

@@ -42,6 +42,10 @@ requires the system packages. Console ELF dependencies remain unchanged.
 
 <<< ../../samples/gui.linux.mjs{js}
 
+## Pango text layout
+
+[Multilingual text sample](https://github.com/40oleg/nona/blob/main/site/samples/gui-text.linux.mjs): measured long labels, wrapped values and highlighted Unicode text. See the [text layout contract](../reference/gui-elements#text-measurement-and-layout).
+
 ## Composite buttons and accessible scene text
 
 An image and label can share one native button, one accessible name and one Tab
