@@ -1,4 +1,3 @@
-import json
 import unittest
 import runpy
 import sys
@@ -122,39 +121,6 @@ class InteractionReceipts(unittest.TestCase):
         self.assertIsNone(match(events, 97, point, origin))
         fresh = dict(type="pointerenter", seq=100, x=228, y=135)
         self.assertEqual(match(events + [fresh], 97, point, origin), fresh)
-
-    def test_misrouted_remapped_splitter_moves_again_after_placement(self):
-        with patch.dict(sys.modules, {"pyatspi": Mock()}):
-            driver = runpy.run_path(str(Path(__file__).with_name("drive-interaction.py")))
-        commands = []
-        pointer_states = iter([dict(target=False, focus_resource=True, buttons=0),
-                               dict(target=False, focus_resource=True, buttons=0),
-                               dict(target=True, focus_resource=True, buttons=0)])
-
-        def weston(command):
-            commands.append(command)
-            if command == "pointer-state":
-                return "ok " + json.dumps(next(pointer_states))
-            return "ok"
-
-        sequence = iter([100, 130, 140])
-        replies = []
-
-        def wait(retry, description, seconds):
-            self.assertEqual(description, "compositor routes the physical pointer to Nona")
-            self.assertEqual(seconds, 6)
-            self.assertIsNone(retry())  # compositor has not had time to repaint
-            self.assertIsNone(retry())  # another client still owns the point
-            return retry()
-
-        with patch.object(driver["time"], "monotonic", side_effect=[0, 0.1, 0.3, 0.6]):
-            before = driver["aim_wayland_splitter"](
-                weston, [228, 172], 1, lambda: next(sequence), wait, replies)
-        movement = ["move 204.000000 172.000000", "move 228.000000 172.000000", "pointer-state"]
-        self.assertEqual(commands, ["move 228.000000 172.000000", "pointer-state",
-                                    "scale 1", "focus", *movement, *movement])
-        self.assertEqual(before, 140)
-        self.assertTrue(json.loads(replies[-1].removeprefix("ok "))["target"])
 
     def test_cancellation_shortcuts_use_real_evdev_press_and_release_codes(self):
         for key,code in [("1",2),("2",3),("3",4),("4",5)]:

@@ -222,6 +222,9 @@ for editing, focus, accessibility and native propagation policies.
 Scene elements can opt into [pointer routing and drag capture](gui-elements.md#scene-pointer-routing-and-capture)
 with `pointerEvents: true` and `dragCapture: true`. Routing/capture decisions
 run synchronously during native dispatch, before deferred JavaScript listeners.
+Showing a hidden window restores pointer input to its retained scene. On
+Wayland the bridge invalidates the hidden surface's input region and asks
+GTK to recompute it on remap using the current window decorations.
 Native composite buttons provide image-and-label activation and ordinary GTK
 focus traversal. Passive text and supported scene roles, names and selection
 metadata are exposed through AT-SPI; see the

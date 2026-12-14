@@ -96,10 +96,6 @@ static int configure_scale_outputs(struct driver *d) {
 
 static int move_to_scale(struct driver *d, struct weston_view *v, int scale) {
     struct weston_output *output = d->outputs[scale];
-    /* A single-output fixture can place a remapped view on its current
-     * output as well. Keep the existing scale check for both cases. */
-    if (!output && wl_list_length(&d->compositor->output_list) == 1)
-        output = wl_container_of(d->compositor->output_list.next, output, link);
     if (!v || !output || !output->enabled || output->current_scale != scale) return -1;
     struct weston_surface *surface = v->surface;
     struct weston_coord_global position = output->pos;
