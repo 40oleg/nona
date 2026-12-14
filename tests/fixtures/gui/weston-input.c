@@ -213,6 +213,9 @@ static int command(int fd, uint32_t mask, void *data) {
         if (!popup || !(x >= 0 && x < popup->surface->width && y >= 0 && y < popup->surface->height)) {
             snprintf(reply, sizeof(reply), "error popup is not mapped or point is outside its surface");
         } else {
+            /* A scrollbar redraw can invalidate the view before the next
+             * repaint, even though the popup already has its new allocation. */
+            weston_view_update_transform(popup);
             struct weston_coord_surface local = weston_coord_surface(x, y, popup->surface);
             struct weston_coord_global global = weston_coord_surface_to_global(popup, local);
             if (weston_compositor_pick_view(d->compositor, global) != popup) {
