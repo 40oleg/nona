@@ -283,12 +283,13 @@ def drive(args):
                 baseline = next(e for e in reversed(events()) if observed_surface(e,"wayland"))
                 inputs.append(dict(action="scale",reply=weston("scale 2")))
                 wait(lambda: any(observed_surface(e,"wayland") and e["seq"] > baseline["seq"] and e["scaleFactor"] == 2 for e in events()),"first scaled presentation")
-                key("ctrl","4")  # ordinary physical input requests another scene/frame
+                # The previous drag already restored the splitter. A new
+                # physical drag changes the scene and produces another frame.
+                drag()
                 receipts.append(wait(lambda: live_scale_transition(events(),baseline,baseline["seq"]),"same-surface live scale 1 -> 2"))
                 passive("","status bar","Ready\nПривет 🐈")
                 clipped_peers(30,"live scale clip")
                 overflowing_peers("live scale overflow")
-                drag()
 
             click("Launch application")
             wait(lambda: seen("activate",actions=1),"pointer activation")
