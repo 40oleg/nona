@@ -239,19 +239,39 @@ def wayland_click(bounds, weston):
     return dict(window_logical_point=point, compositor_seat_reply=reply)
 
 
-def wayland_scrollbar_drag(bounds, weston):
-    # Start on the topmost thumb after Home, then drag to the bottom of its
-    # track. Like wayland_click, every coordinate is window-relative/logical.
-    assert bounds.width > 0 and bounds.height > 16, "unallocated scrollbar"
-    start = [bounds.x + bounds.width / 2, bounds.y + 8]
-    end = [start[0], bounds.y + bounds.height - 1]
-    replies = [weston("move %f %f" % tuple(start))]
+def wayland_popup_move(surface, point, weston, *, pid):
+    reply = weston("move-popup %d %f %f" % (surface, *point))
+    receipt = json.loads(reply.removeprefix("ok "))
+    assert receipt["popup"] == surface and receipt["pid"] == pid, "foreign popup pointer target"
+    assert all(abs(wanted - actual) <= 0.000001 for wanted, actual in
+               zip(point, receipt["surface_point"], strict=True)), "popup point was changed"
+    return receipt
+
+
+def wayland_popup_click(bounds, surface, weston, *, pid):
+    x, y, width, height = bounds
+    assert width > 0 and height > 0, "unallocated popup row"
+    point = [x + width / 2, y + height / 2]
+    receipt = wayland_popup_move(surface, point, weston, pid=pid)
+    weston("button 272 1")
+    weston("button 272 0")
+    return dict(popup_logical_point=point, compositor_seat_reply=receipt)
+
+
+def wayland_scrollbar_drag(bounds, surface, weston, *, pid):
+    # Start on the topmost thumb after Home, then drag to the bottom of the
+    # actual popup's track. Both points are logical coordinates of that surface.
+    x, y, width, height = bounds
+    assert width > 0 and height > 16, "unallocated scrollbar"
+    start = [x + width / 2, y + 8]
+    end = [start[0], y + height - 1]
+    replies = [wayland_popup_move(surface, start, weston, pid=pid)]
     weston("button 272 1")
     try:
-        replies.append(weston("move %f %f" % tuple(end)))
+        replies.append(wayland_popup_move(surface, end, weston, pid=pid))
     finally:
         weston("button 272 0")
-    return dict(window_logical_start=start, window_logical_end=end, compositor_seat_replies=replies)
+    return dict(popup_logical_start=start, popup_logical_end=end, compositor_seat_replies=replies)
 
 
 def physical_keys(backend, names, run, weston, inputs):
@@ -628,8 +648,10 @@ def drive(args):
                                event_path=trace_path, after_seq=after_seq, timing=timing)
     def find(name, role=None, within=None):
         return find_accessible(desktop_root, name, role, pid=app.pid, errors=accessibility_errors, trace=trace, within=within)
-    def accessible(name, role=None, within=None):
-        return observe(lambda: find(name, role, within), "accessible " + repr(name) + " role=" + str(role) + " in pid=" + str(app.pid))
+    def accessible(name, role=None, within=None, *, seconds=8):
+        return observe(lambda: find(name, role, within),
+                       "accessible " + repr(name) + " role=" + str(role) + " in pid=" + str(app.pid),
+                       seconds=seconds)
     def text(expected, stage, **state):
         try:
             return assert_edit_state(entry, expected, observation["text_observations"], stage,
@@ -643,13 +665,14 @@ def drive(args):
         inputs.append({"focus": name, "role": role, "atspi_focused": True, "application_focus": True})
     def key(*names):
         physical_keys(args.backend, names, run, weston, inputs)
-    def click(name, role=None, within=None):
-        node = accessible(name, role, within)
+    def click(name, role=None, within=None, *, activate=True, lookup_seconds=8):
+        node = accessible(name, role, within, seconds=lookup_seconds)
         receipt = component_receipt(node, pyatspi.WINDOW_COORDS, pid=app.pid)
         inputs.append({"atspi": receipt})
         bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], receipt["window_bounds"])))
         if args.backend == "wayland":
-            weston("focus")
+            if activate:
+                weston("focus")
             validate_input(node)
             inputs.append(wayland_click(bounds, weston))
         else:
@@ -669,13 +692,20 @@ def drive(args):
         dialog = accessible("Nona workspace", "dialog")
         assert accessible(name, "push button", within=(dialog, "Nona workspace", "dialog")).queryAction().doAction(0), name
         inputs.append({"accessibility_action": name})
-    def drag_scrollbar(node):
-        assert args.backend == "wayland", "popup drag requires the compositor seat"
+    def popup_mapped(surface):
+        return weston("popup-mapped %d" % surface) == "ok mapped"
+    def click_popup(node, geometry):
         receipt = component_receipt(node, pyatspi.WINDOW_COORDS, pid=app.pid)
-        bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], receipt["window_bounds"])))
+        assert receipt["live_name"] == geometry["name"] and receipt["live_role"] == "option pane"
+        validate_input(node)
+        inputs.append(dict(pointer=geometry["name"], transport="weston-seat", atspi=receipt,
+                           **wayland_popup_click(geometry["row"], geometry["surfaceId"], weston, pid=app.pid)))
+    def drag_scrollbar(node, geometry):
+        receipt = component_receipt(node, pyatspi.WINDOW_COORDS, pid=app.pid)
+        assert receipt["live_role"] == "scroll bar"
         validate_input(node)
         inputs.append(dict(pointer="dropdown scrollbar", transport="weston-seat", atspi=receipt,
-                           **wayland_scrollbar_drag(bounds, weston)))
+                           **wayland_scrollbar_drag(geometry["scrollbar"], geometry["surfaceId"], weston, pid=app.pid)))
     def screenshot(name):
         surface = next(e for e in reversed(events()) if observed_surface(e, args.backend))
         picture = destination / (name + ".png")
@@ -740,7 +770,8 @@ def drive(args):
                 if getattr(args, "selection", False):
                     from selection import exercise
                     exercise(destination, app, events, observe, accessible, key, click, inputs, trace,
-                             drag_scrollbar=drag_scrollbar, backend=args.backend, scale=args.scale,
+                             popup_mapped=popup_mapped, click_popup=click_popup, drag_scrollbar=drag_scrollbar,
+                             backend=args.backend, scale=args.scale,
                              overflow_seconds=selected["deadlines_seconds"]["overflow"],
                              overflow_snapshot_seconds=selected["deadlines_seconds"]["overflow_snapshot"])
                     return
@@ -871,7 +902,11 @@ def drive(args):
                 click("Start automatically"); observe(lambda: seen("toggle-state", checked=True), "checked Start automatically toggle")
                 screenshot("settings")
                 for request in range(1, 5):
-                    click("Choose folder")
+                    # The reopened forced-GC Wayland window publishes a cold
+                    # AT-SPI tree incrementally, after proving mapped progress.
+                    # Keep individual RPC and application deadlines intact.
+                    choose_lookup = 16 if request == 4 and args.backend == "wayland" and selected["mode"] == "forced-canonical" else 8
+                    click("Choose folder", "push button", lookup_seconds=choose_lookup)
                     observe(lambda: seen("chooser-open", request=request), "chooser request " + str(request))
                     observe(lambda: seen("chooser-progress", request=request, progress=True), "modal timer/Promise/stdout progress " + str(request))
                     if request < 3:

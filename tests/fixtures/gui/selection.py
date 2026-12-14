@@ -34,7 +34,7 @@ def popup_row_visible(viewport, row):
 
 
 def exercise(destination, app, events, observe, accessible, key, click, inputs, trace, *,
-             drag_scrollbar, backend, scale, overflow_seconds, overflow_snapshot_seconds):
+             popup_mapped, click_popup, drag_scrollbar, backend, scale, overflow_seconds, overflow_snapshot_seconds):
     import pyatspi
     receipts, geometry_receipts = [], []
 
@@ -84,6 +84,49 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         assert not row.getState().contains(pyatspi.STATE_SELECTED), "focus selected a choice"
         receipts.append(dict(stage="focused-unselected", label=label, reference=reference(row),
                              focused=True, selected=False))
+
+    active_popup = None
+
+    def newest_popup():
+        return next((event for event in reversed(events()) if event["type"] == "popup-seat"
+                     and event["pid"] == app.pid), None)
+
+    def wait_popup_closed():
+        repository = control("Repository", "combo box")
+        observe(lambda: not repository.getState().contains(pyatspi.STATE_EXPANDED),
+                "Repository popup dismissed")
+        if active_popup:
+            def unmapped():
+                state = newest_popup()
+                return (state and not state["surfaceId"] and state["seq"] > active_popup["seq"]
+                        and not popup_mapped(active_popup["surfaceId"]))
+            observe(unmapped, "Wayland popup unmapped in GTK and Weston")
+
+    def open_popup():
+        nonlocal active_popup
+        wait_popup_closed()
+        before = events()[-1]["seq"]
+        # Keep the live input seat after the first open. An explicit toplevel
+        # activation during a previous grab's teardown can dismiss the popup.
+        click("Repository", "combo box", activate=active_popup is None)
+        repository = control("Repository", "combo box")
+        observe(lambda: repository.getState().contains(pyatspi.STATE_EXPANDED), "Repository popup opened")
+        if backend == "wayland":
+            def mapped_popup():
+                state = newest_popup()
+                if state and state["seq"] > before and state["surfaceId"] and popup_mapped(state["surfaceId"]):
+                    return state
+                return None
+            active_popup = observe(mapped_popup, "Wayland popup mapped in GTK and Weston")
+
+    def popup_target(kind, name):
+        def target():
+            state = newest_popup()
+            if (state and state["surfaceId"] == active_popup["surfaceId"] and state["seq"] >= active_popup["seq"]
+                    and state["name"] == name and state[kind] and popup_mapped(state["surfaceId"])):
+                return state
+            return None
+        return observe(target, "Wayland popup " + kind + " allocation for " + name)
 
     def popup():
         combo = control("Repository", "combo box")
@@ -149,9 +192,8 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         return observed_state("overflow", started["seq"], seconds=overflow_seconds)
 
     geometry("initial", 1)
-    control("Repository", "combo box")
     control("Branch", "list box")
-    click("Repository", "combo box")
+    open_popup()
     key("Home")
     key("Down")
     key("Return")
@@ -188,18 +230,14 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
     focused_option("Alpha")
     snapshot("populated")
     # Popup navigation is provisional: Escape preserves the accepted ID.
-    repository = control("Repository", "combo box")
-    click("Repository", "combo box")
-    observe(lambda: repository.getState().contains(pyatspi.STATE_EXPANDED), "Repository popup opened")
+    open_popup()
     before = max(e["seq"] for e in events())
     key("Home")
     key("Down")
     popup_row("Бета")
     key("Escape")
-    observe(lambda: not repository.getState().contains(pyatspi.STATE_EXPANDED), "Repository popup dismissed")
-    # Reopen through the physical click so the next key has a live popup
-    # target after the keyboard grab changes hands.
-    click("Repository", "combo box")
+    # Reopen only after the prior surface is gone from the compositor.
+    open_popup()
     key("Home")
     key("Down")
     popup_identity = popup_row("Бета")
@@ -217,7 +255,7 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
     assert [e for e in events() if before < e["seq"] < accepted["seq"] and
             e["type"] == "state" and e["name"] == "reorder"] == [reorder], "duplicate popup shortcut dispatch"
     snapshot("popup-accepted")
-    click("Repository", "combo box")
+    open_popup()
     key("Home")
     key("Down")
     popup_row("Inserted")
@@ -227,26 +265,24 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
     before = max(e["seq"] for e in events())
     key("Return")
     changed("Repository", "a", before)
-    click("Repository", "combo box")
+    open_popup()
     shortcut("e", "empty")
     snapshot("open-popup-empty")
     key("Escape")
-    repository = control("Repository", "combo box")
-    observe(lambda: not repository.getState().contains(pyatspi.STATE_EXPANDED), "empty Repository popup dismissed")
+    wait_popup_closed()
     click("Other", "text")
     shortcut("p", "populate")
     if backend == "wayland":
         # The compositor seat can address a popup outside the toplevel's bounds.
         # X11 retains the existing strictly toplevel-owned XTest click contract.
-        click("Repository", "combo box")
-        box = popup()
+        open_popup()
         before = max(e["seq"] for e in events())
-        click("Alpha", "option pane", within=(box, "", "list box"))
+        click_popup(popup_option("Alpha"), popup_target("row", "Alpha"))
         changed("Repository", "a", before)
     # Exercise the maximum valid choice count, far taller than the screen.
     # End must reveal the last option before acceptance, in both GTK backends.
     overflowing = populate_overflow()
-    click("Repository", "combo box")
+    open_popup()
     key("Home")
     overflow_row("overflow-initial", False, overflowing)
     before = events()[-1]
@@ -261,15 +297,15 @@ def exercise(destination, app, events, observe, accessible, key, click, inputs, 
         # Independently start at the top and use physical pointer input only
         # to scroll to and accept the final option, at both compositor scales.
         overflowing = populate_overflow()
-        click("Repository", "combo box")
+        open_popup()
         key("Home")
         scrollbar = overflow_row("overflow-pointer-initial", False, overflowing)
         before = events()[-1]
-        drag_scrollbar(scrollbar)
+        drag_scrollbar(scrollbar, popup_target("scrollbar", "Ветка 255"))
         overflow_row("overflow-pointer", True, before)
         assert not [e for e in changes() if e["seq"] > before["seq"]], "scrollbar drag accepted a choice"
         snapshot("overflow-pointer", seconds=overflow_snapshot_seconds)
-        click("Ветка 255", within=(popup(), "", "list box"))
+        click_popup(popup_option("Ветка 255"), popup_target("row", "Ветка 255"))
         repository_branches_after(changed("Repository", "overflow-255", before["seq"]))
     shortcut("p", "populate")
     # Tab reaches another control. Replacement must not steal its live focus.
