@@ -56,6 +56,12 @@
         ".github/workflows/gui-desktop.yml",
         "!**/*.md"
     ],
+    "gui-scene": [
+        "src/runtime/gui-pointer.ts",
+        "tests/fixtures/gui/drive-interaction.py",
+        "tests/fixtures/gui/interaction.mjs",
+        "tests/fixtures/gui/weston-input.c"
+    ],
     "self-hosting": [
         "src/**",
         "scripts/bootstrap-selfhost.mjs",
