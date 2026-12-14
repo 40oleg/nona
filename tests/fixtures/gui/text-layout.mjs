@@ -11,7 +11,8 @@ const label = new Element("text", {
     textAlign: "center",
     spans: [{ start: 0, end: 6, color: "#b0206080" }],
 });
-let previousFrame = 0,
+let previousFrame = -1,
+    previousPresentation = 0,
     phase = 0,
     emitted = -1;
 const window = new Window({
@@ -46,11 +47,13 @@ const timer = setInterval(() => {
         label.bounds.width !== target ||
         (surface.backend === "GdkWaylandDisplay" &&
             (!surface.complete ||
-                (phase === 1 && surface.frame <= previousFrame)))
+                surface.frame <= previousFrame ||
+                surface.presentationTime <= previousPresentation))
     )
         return;
     emitted = phase;
     previousFrame = surface.frame;
+    previousPresentation = surface.presentationTime;
     console.log(
         JSON.stringify({
             phase,
