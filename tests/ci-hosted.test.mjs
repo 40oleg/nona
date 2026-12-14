@@ -66,6 +66,10 @@ test("domain selectors preserve eligibility and fail open on incomplete inventor
     const source = select(["src/runtime/gui-pointer.ts"], false);
     assert.equal(source["gui-text-layout"], false);
     assert.equal(source["gui-physical-scroll"], false);
+    assert.equal(source["gui-selection"], false);
+    const selection = select(["tests/fixtures/gui/selection.py"], false);
+    assert.equal(selection["gui-selection"], true);
+    assert.equal(selection["gui-desktop"], true);
     const scroll = select(["tests/fixtures/gui/scroll_desktop.py"], false);
     assert.equal(scroll["gui-physical-scroll"], true);
     assert.equal(scroll["gui-desktop"], true);
@@ -77,7 +81,11 @@ test("domain selectors preserve eligibility and fail open on incomplete inventor
         Object.entries(source)
             .filter(
                 ([name]) =>
-                    !["gui-text-layout", "gui-physical-scroll"].includes(name),
+                    ![
+                        "gui-text-layout",
+                        "gui-physical-scroll",
+                        "gui-selection",
+                    ].includes(name),
             )
             .every(([, selected]) => selected),
     );
