@@ -221,7 +221,7 @@ def weston(command):
         try:
             connection.bind(client)
             connection.sendto(command.encode(), os.environ["NONA_WESTON_INPUT"])
-            reply = connection.recv(256).decode()
+            reply = connection.recv(512).decode()
             assert reply.startswith("ok"), reply
             return reply
         finally:
