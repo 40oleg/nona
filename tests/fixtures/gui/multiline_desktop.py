@@ -330,6 +330,9 @@ class Driver:
         self.pointer("Question")
         self.capture("initial")
         self.initial_snapshot(self.node(TITLE, "frame"))
+        self.key("ctrl", "g")
+        self.observe(lambda: any(e["type"] == "redraw-enabled" for e in self.events()), "redraw shortcut delivery")
+        self.redraw()
         with self.case("paste-8000") as receipt:
             text = payload()
             assert utf16_length(text) == 8000
