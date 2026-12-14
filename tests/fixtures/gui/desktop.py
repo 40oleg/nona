@@ -815,7 +815,16 @@ def drive(args):
                 resize_after = events()[-1]["seq"] if getattr(args, "service_diagnostic", False) else None
                 key("ctrl", "r"); observe(lambda: seen("resize", width=820, height=700), "resize to 820x700", after_seq=resize_after)
                 screenshot("services")
-                key("ctrl", "s"); observe(lambda: seen("shortcut") and seen("screen", screen="settings"), "consumed Control+s shortcut and settings page")
+                before_settings = events()[-1]["seq"]
+                key("ctrl", "s")
+                delivered = observe(lambda: next((e for e in events() if e["type"] == "shortcut"
+                                                 and e["seq"] > before_settings), None), "consumed Control+s shortcut")
+                # A delivered shortcut can run a larger scene replacement
+                # under forced GC. The canonical application cap still applies.
+                settings_seconds = 24 if selected["mode"] == "forced-canonical" else 8
+                observe(lambda: any(e["type"] == "screen" and e.get("screen") == "settings"
+                                    and e["seq"] > delivered["seq"] for e in events()),
+                        "settings page after Control+s", seconds=settings_seconds)
                 assert accessible("Start automatically").getRoleName() == "check box"
                 click("Start automatically"); observe(lambda: seen("toggle-state", checked=True), "checked Start automatically toggle")
                 screenshot("settings")
