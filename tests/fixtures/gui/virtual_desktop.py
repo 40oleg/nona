@@ -40,9 +40,12 @@ def main(binary, destination):
             return control.getText(0, control.characterCount)
         try:
             frame = node("Nona virtual views", "frame")
-            # Give physical shortcut input the real application window.
-            wid = subprocess.check_output(["xdotool", "search", "--sync", "--pid", str(app.pid),
-                                           "--name", "^Nona virtual views$"], text=True, timeout=10).splitlines()[0]
+            # GTK may publish the accessibility frame before its X11 window is mapped.
+            wid = subprocess.check_output(
+                ["xdotool", "search", "--onlyvisible", "--all", "--sync",
+                 "--pid", str(app.pid), "--name", "^Nona virtual views$"],
+                text=True, timeout=10,
+            ).splitlines()[0]
             subprocess.run(["xdotool", "windowfocus", "--sync", wid], check=True, timeout=5)
             status = node("Last action", "text")
             focus(node("Open card 0", "push button"))
