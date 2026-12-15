@@ -63,6 +63,13 @@
                 "note": "Private scene provider added after this audit; not a public API."
             },
             {
+                "specifier": "nona:internal/gui-virtual",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 699,
+                "note": "Private managed provider for Linux x64 nona:gui virtual lists, log views and tables added after the audit baseline."
+            },
+            {
                 "specifier": "nona:win32/settings",
                 "aliases": [],
                 "visibility": "public",
