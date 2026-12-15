@@ -210,8 +210,18 @@ function string(value) {
         );
     return value;
 }
-export function unicodeText(value) {
-    string(value);
+export function unicodeText(value, maxUnits) {
+    if (maxUnits === undefined) string(value);
+    else if (
+        typeof value !== "string" ||
+        value.includes("\0") ||
+        value.length > maxUnits
+    )
+        throw new TypeError(
+            "Expected GUI string without NUL (max " +
+                maxUnits +
+                " UTF-16 units)",
+        );
     // Large UTF-16 inputs use the native UTF-8 encoder and decoder. A round
     // trip changes a lone surrogate but preserves literal U+FFFD and U+FEFF.
     if (value.length > 4096) {

@@ -26,7 +26,7 @@ test("scene interaction campaign requires all physical rows and keeps revision-b
         workflow,
         /if test '\$\{\{ matrix.backend \}\}-\$\{\{ matrix.scale \}\}' = wayland-1; then live=\(--live-scale\)/,
     );
-    assert.match(workflow, /const issueNumber = \[698, 697, 695, 664\]/);
+    assert.match(workflow, /const issueNumber = \[700, 698, 697, 695, 664\]/);
     assert.match(
         workflow,
         /\['enhancement', 'complex', 'full-ci', 'gc-stress'\]/,
