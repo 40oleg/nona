@@ -152,6 +152,7 @@ type Options = {
     failImage?: boolean;
     drawOnIteration?: boolean;
     surface?: boolean;
+    activeFromIterations?: boolean;
 };
 export const guiPangoForegroundAlphaStat = 23;
 
@@ -211,7 +212,7 @@ export function guiProbe(
     prependFunctionBuiltin(b, "gui", "guiNative", 1, "rt.globalObject");
     // Counts: creations, destructions, disconnects, iterations, sleep us,
     // clock us, initialization calls, signal connection attempts.
-    b.data("gui.test.stats", new Uint8Array(200), ".data");
+    b.data("gui.test.stats", new Uint8Array(256), ".data");
     b.data("gui.test.windows", new Uint8Array(1024), ".data");
     b.data("gui.test.fontOwners", new Uint8Array(65536), ".data");
     b.data("gui.test.textLayout", new Uint8Array(96), ".data");
@@ -306,7 +307,26 @@ export function guiProbe(
         }
     });
     stub("gtk_window_set_title", (a) => {
+        a.load("rax", { base: "rsi" }, 8);
+        a.store(stat(24), "rax");
         a.mov("rax", 0);
+    });
+    stub("gtk_window_set_icon_name", (a) => {
+        const cleared = a.unique("clearedIcon");
+        a.mov("rax", 0);
+        a.test("rsi", "rsi");
+        a.jcc("e", cleared);
+        a.load("rax", { base: "rsi" }, 8);
+        a.label(cleared);
+        a.store(stat(25), "rax");
+    });
+    stub("gtk_window_is_active", (a) => {
+        if (options.activeFromIterations) {
+            a.load("rax", stat(3));
+            a.and("rax", 1);
+            a.mov("r10", 0xfeedbeef00000000n);
+            a.or("rax", "r10");
+        } else a.mov("rax", 0xfeedbeef00000000n);
     });
     stub("gtk_window_set_default_size", (a) => {
         a.mov("rax", 0);
@@ -571,7 +591,7 @@ export function guiProbe(
                     bump(a, 21);
                     a.cmp("rdi", 0x4000); // probe-owned Pango object
                     a.jcc("ne", done);
-                    bump(a, 24);
+                    bump(a, 28);
                     a.label(done);
                 } else if (
                     ["pango_font_description_free", "FcConfigDestroy"].includes(
@@ -579,7 +599,7 @@ export function guiProbe(
                     )
                 ) {
                     bump(a, 21);
-                    bump(a, 24);
+                    bump(a, 28);
                 } else a.mov("rax", 0);
             },
             40,
@@ -588,6 +608,10 @@ export function guiProbe(
         stub(
             name,
             (a) => {
+                if (name === "gtk_widget_set_size_request") {
+                    a.store(stat(26), "rsi");
+                    a.store(stat(27), "rdx");
+                }
                 if (name === "g_object_new") {
                     a.mov("rax", guiProbeAccessibilityObject);
                 } else if (name === "g_object_ref_sink") {

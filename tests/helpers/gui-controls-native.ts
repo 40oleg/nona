@@ -178,6 +178,8 @@ export function guiControlProbe(
         "gtk_event_controller_key_new",
         "gtk_event_controller_focus_new",
         "gtk_gesture_click_new",
+        "gtk_file_filter_new",
+        "g_list_store_new",
         "gtk_file_dialog_new",
         "g_cancellable_new",
     ])
@@ -190,6 +192,7 @@ export function guiControlProbe(
             a.add("rax", "r10");
         });
     replace("g_object_ref_sink", (a) => a.mov("rax", "rdi"));
+    replace("g_utf8_validate", (a) => a.mov("rax", 1));
     replace("gtk_editable_get_text", (a) =>
         a.lea("rax", { rip: "gui.test.text" }),
     );
@@ -782,20 +785,51 @@ export function guiControlProbe(
         a.call("gui.input.activateCallback");
         a.mov("rax", 1);
     });
-    replace("gtk_file_dialog_select_folder", (a) => {
-        a.store(m(40), "r8");
+    b.data("gui.test.filePacket", new Uint8Array(32 * 16384), ".data");
+    b.data("gui.test.fileCopies", new Uint8Array(8), ".data");
+    replace("g_memdup2", (a) => {
+        a.load("rax", { rip: "gui.test.fileCopies" });
+        a.mov("r10", "rax");
+        a.add("rax", 1);
+        a.store({ rip: "gui.test.fileCopies" }, "rax");
+        a.cmp("r10", 32);
+        failIf(a, "ae");
+        a.shl("r10", 14);
+        a.lea("rax", { rip: "gui.test.filePacket" });
+        a.add("rax", "r10");
+        a.mov("r10", "rax");
+        const loop = a.unique("copy");
+        a.label(loop);
+        a.load("r11", { base: "rdi" }, 8);
+        a.store({ base: "r10" }, "r11", 8);
+        a.add("rdi", 1);
+        a.add("r10", 1);
+        a.sub("rsi", 1);
+        a.jcc("ne", loop);
     });
+    for (const name of [
+        "gtk_file_dialog_select_folder",
+        "gtk_file_dialog_open",
+    ])
+        replace(name, (a) => {
+            a.store(m(40), "r8");
+            a.store(m(120), "rcx");
+        });
     replace("g_cancellable_cancel", (a) => bump(a, 48));
-    replace("gtk_file_dialog_select_folder_finish", (a) => {
-        a.load("rax", m(56));
-        const done = a.unique("done");
-        a.cmp("rax", 2);
-        a.jcc("ne", done);
-        a.lea("r10", { rip: "gui.test.folderError" });
-        a.store({ base: "rdx" }, "r10");
-        a.mov("rax", 0);
-        a.label(done);
-    });
+    for (const name of [
+        "gtk_file_dialog_select_folder_finish",
+        "gtk_file_dialog_open_finish",
+    ])
+        replace(name, (a) => {
+            a.load("rax", m(56));
+            const done = a.unique("done");
+            a.cmp("rax", 2);
+            a.jcc("ne", done);
+            a.lea("r10", { rip: "gui.test.folderError" });
+            a.store({ base: "rdx" }, "r10");
+            a.mov("rax", 0);
+            a.label(done);
+        });
     replace("gtk_dialog_error_quark", (a) => a.mov("rax", 10));
     replace("g_io_error_quark", (a) => a.mov("rax", 20));
     replace("g_error_matches", (a) => {
@@ -1121,7 +1155,8 @@ export function guiControlProbe(
         a.load("rdx", m(40));
         a.mov("rdi", 0);
         a.mov("rsi", 0);
-        a.call("gui.folder.callback");
+        a.load("rax", m(120));
+        a.callRegister("rax");
         a.jmp(done);
         a.label(close);
         a.load("rsi", slot(72));

@@ -35,6 +35,11 @@
         "site/samples/gui-text.linux.mjs",
         "tests/gui-selection.test.ts",
         "site/samples/gui-selection.linux.mjs",
+        "tests/gui-metadata.test.ts",
+        "tests/gui-file-choice.test.ts",
+        "site/samples/gui*.linux.mjs",
+        "tests/helpers/gui-confirmation-native.ts",
+        "tests/helpers/gui-file-choice-native.ts",
         "!**/*.md"
     ],
     "gui-desktop": [

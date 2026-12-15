@@ -534,7 +534,7 @@ image.dispose();text.dispose();
 loop.poll(0);loop.run();
 console.log(id===text.id,text.disposed,image.disposed,art.bounds.width);
 w.close();w.open();w.dispose();
-console.log(root.disposed,art.disposed,globalThis.guiStat(8)===globalThis.guiStat(10),globalThis.guiStat(10)===globalThis.guiStat(11),globalThis.guiStat(9)===globalThis.guiStat(8)+globalThis.guiStat(19),globalThis.guiStat(13),globalThis.guiStat(12)>0,globalThis.guiStat(20)===globalThis.guiStat(24));
+console.log(root.disposed,art.disposed,globalThis.guiStat(8)===globalThis.guiStat(10),globalThis.guiStat(10)===globalThis.guiStat(11),globalThis.guiStat(9)===globalThis.guiStat(8)+globalThis.guiStat(19),globalThis.guiStat(13),globalThis.guiStat(12)>0,globalThis.guiStat(20)===globalThis.guiStat(28));
 `;
             const run = runGuiProbe(
                 guiProbe(source, gcStress, {
@@ -559,8 +559,8 @@ for (const gcStress of [false, true])
             const run = runGuiProbe(
                 guiProbe(
                     `
-const raw=globalThis.guiNative, p=new Uint32Array(256), bytes=new Uint8Array(p.buffer), view=new DataView(p.buffer);
-p[0]=1;p[3]=64;p[4]=64;console.log(raw(p));
+const raw=globalThis.guiNative, p=new Uint32Array(new ArrayBuffer(1152),0,256), bytes=new Uint8Array(p.buffer), view=new DataView(p.buffer);
+p[0]=1;p[3]=64;p[4]=64;p[10]=1;p[11]=1;console.log(raw(new Uint32Array(p.buffer)));
 p[0]=6;p[10]=16385;p[11]=p.byteLength;console.log(raw(p));
 p[10]=0;p[15]=4097;console.log(raw(p));p[15]=0;
 p[10]=2;p[160]=1;p[192]=2;view.setFloat64(648,Infinity,true);console.log(raw(p));

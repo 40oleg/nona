@@ -32,7 +32,7 @@ function managedText() {
                 p[1] = 0;
                 p[2] = ++generation;
             }
-            if (p[0] === 16) {
+            if (p[0] === 23) {
                 p[7] = anchor;
                 p[8] = caret;
                 const bytes = new TextEncoder().encode(text);
@@ -108,7 +108,7 @@ test("GUI append validates before mutation, uses native text and invalidates que
     assert.equal(v.properties.text, "\nЖ\n尾🐈");
     assert.equal(old.text, "stale");
     assert.equal(m.state(v).revision, revision + 1);
-    const operation = m.calls.findLast((p: Uint32Array) => p[0] === 17)!;
+    const operation = m.calls.findLast((p: Uint32Array) => p[0] === 24)!;
     assert.equal(operation[3], 3);
     assert.equal(operation[4], 1);
     m.deliverEvent({
@@ -140,7 +140,7 @@ test("GUI clipboard requires an open window and validates Unicode before borrowi
     assert.equal(w.writeClipboardText("https://example.invalid/Ж/🐈\n"), w);
     const first = m.calls.at(-1)!;
     w.writeClipboardText("");
-    assert.equal(first[0], 18);
+    assert.equal(first[0], 25);
     assert.equal(
         new TextDecoder().decode(new Uint8Array(first.buffer, 64, first[14])),
         "https://example.invalid/Ж/🐈\n",
@@ -215,7 +215,7 @@ globalThis.__nonaIoLoop=()=>{};
 const v=new Element('textview',{text:'🐈界'}),w=new Window().setRoot(v).open();
 globalThis.guiTextState(2,0,0,0);const before=v.properties,rev=state(v).revision;
 for(const operation of [()=>v.appendText('x',{trimStart:1}),()=>v.appendText('x',{trimStart:4}),()=>v.appendText('\\ud800'),()=>v.appendText('a\\0b')]){let failed=false;try{operation();}catch(e){failed=true;}if(!failed||v.properties!==before||state(v).revision!==rev)throw Error('atomic validation');}
-const p=new Uint32Array(49168);p[0]=17;p[1]=w._session.slot;p[2]=w._session.generation;p[9]=rev+1;p[10]=v.id;p[11]=state(v).epoch;
+const p=new Uint32Array(49168);p[0]=24;p[1]=w._session.slot;p[2]=w._session.generation;p[9]=rev+1;p[10]=v.id;p[11]=state(v).epoch;
 for(const trim of [1,4]){p[3]=trim;if(globalThis.guiNative(p)!==-2)throw Error('native trim rejection');}
 p[3]=0;p[4]=2;if(globalThis.guiNative(p)!==-2)throw Error('native follow validation');p[4]=0;
 p[14]=65535;const raw=new Uint8Array(p.buffer);raw.fill(65,64,64+65535);raw[64+65535]=0;
@@ -224,7 +224,7 @@ p[14]=196606;if(globalThis.guiNative(p)!==-2)throw Error('native payload ceiling
 p[14]=3;raw[64]=65;raw[65]=0;raw[66]=66;raw[67]=0;if(globalThis.guiNative(p)!==-2)throw Error('native NUL validation');
 p[14]=1;raw[64]=255;raw[65]=0;if(globalThis.guiNative(p)!==-2)throw Error('native Unicode validation');
 p[14]=0;raw[64]=0;p[9]=rev;if(globalThis.guiNative(p)!==-2)throw Error('native revision validation');
-const short=new Uint32Array(160);short[0]=16;short[1]=w._session.slot;short[2]=w._session.generation;short[10]=v.id;short[11]=state(v).epoch;
+const short=new Uint32Array(160);short[0]=23;short[1]=w._session.slot;short[2]=w._session.generation;short[10]=v.id;short[11]=state(v).epoch;
 short[11]++;if(globalThis.guiNative(short)>=0)throw Error('native epoch validation');
 v.appendText('界'.repeat(65532));if(v.properties.text.length!==65535||v.getSelection().text!=='🐈界')throw Error('capacity/supplementary');
 const sets=globalThis.guiTextStat(32);let failed=false;try{v.appendText('x');}catch(e){failed=true;}if(!failed||globalThis.guiTextStat(32)!==sets)throw Error('capacity rejection');

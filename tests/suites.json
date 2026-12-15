@@ -17,6 +17,8 @@
                 "gui-desktop",
                 "gui-desktop-diagnostic",
                 "gui-first-settings",
+                "gui-metadata",
+                "gui-file-choice",
                 "gui-input-trace",
                 "gui-multiline-acceptance",
                 "gui-packet",

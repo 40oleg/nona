@@ -64,6 +64,31 @@ export const GuiEvent = {
     dy: 96,
 } as const;
 
+// A transaction may replace every live control before retiring the old tree.
+// Keep all 256 slots for 128 live + 128 staged widgets; window shortcuts have
+// their own record and cannot consume a staging slot.
+export const guiControlSlots = 256;
+// 65535 UTF-16 units require at most three bytes per unit (all BMP triples).
+export const guiTextBytes = 65535 * 3;
+
+export const GuiChooser = {
+    size: 128,
+    state: 0,
+    request: 8,
+    owner: 16,
+    generation: 24,
+    dialog: 32,
+    cancellable: 40,
+    path: 48,
+    cancelled: 56,
+    error: 64,
+    invoker: 72,
+    epoch: 80,
+    result: 88,
+    filters: 96,
+    packet: 104,
+} as const;
+
 // R10: window record (128 bytes) -> its synthetic control (GuiControl.size bytes).
 export function windowControl(a: Assembler) {
     a.lea("r11", { rip: "gui.records" });

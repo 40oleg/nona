@@ -1,5 +1,13 @@
 # Host APIs
 
+`nona:gui` includes [asynchronous filtered single-file choice](gui.md#asynchronous-filtered-file-selection):
+`Window.chooseFile({title, initialFolder, filters})` resolves an absolute local path
+or `null`; `cancelFile()` cancels only file requests. Filters contain a name and
+basename `patterns` and/or `mimeTypes`. See the reference for bounds, errors,
+modal focus/lifetime guarantees and GTK portal/host chooser limits. Runnable
+[media](../site/samples/gui-media.linux.mjs) and [model](../site/samples/gui-model.linux.mjs)
+examples target Ubuntu x64 / GTK 4.14.
+
 Ubuntu x64 programs can opt into `Window` and `Element` from `nona:gui` for a
 retained native GTK scene. See the [window/lifecycle reference](gui.md) and
 [element, layout, asset, drawing and native control reference](gui-elements.md).

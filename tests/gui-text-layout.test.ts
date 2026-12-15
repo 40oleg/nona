@@ -35,7 +35,7 @@ function managed(dynamic = false) {
                 packet[1] = 0;
                 packet[2] = 1;
             }
-            if (packet[0] === 20) {
+            if (packet[0] === 27) {
                 const out = new Float64Array(packet.buffer, 64, 10);
                 if (dynamic) {
                     const raw = new Uint8Array(packet.buffer),
@@ -103,7 +103,7 @@ test("GUI measureText is window independent and returns logical pixel geometry",
     );
     assert.deepEqual(
         m.calls.map((p: Uint32Array) => p[0]),
-        [20],
+        [27],
     );
     m.fail();
     assert.throws(() => m.measureText("failure"), /measurement failed/);
@@ -355,7 +355,7 @@ for(const color of ['#ff000000','#ff000001','#ff000080','#ff0000ff']) {
  const m=measureText('Wi',{spans:[{start:0,end:2,color}]});
  console.log('alpha',globalThis.guiStat(${guiPangoForegroundAlphaStat}),m.logical.width);
 }
-const raw=new Uint32Array(200);raw[0]=20;raw[11]=800;raw[160]=6;raw[161]=900;
+const raw=new Uint32Array(200);raw[0]=27;raw[11]=800;raw[160]=6;raw[161]=900;
 console.log('invalid',globalThis.guiNative(raw));
 raw[161]=768;const values=new Float64Array(raw.buffer,648,14);values.set([0,0,30,0,16,20,400,0,0,0,1,1,796,4096]);
 console.log('table',globalThis.guiNative(raw));
