@@ -5,6 +5,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pyatspi
 import gi
@@ -18,7 +19,7 @@ def main(binary, destination):
         raise RuntimeError("Virtual desktop acceptance runs only on a GitHub-hosted runner")
     output = Path(destination)
     output.mkdir(parents=True, exist_ok=True)
-    receipt = {"cards": [], "pid": None, "passed": False}
+    receipt = {"cards": [], "focus_inputs": [], "pid": None, "passed": False}
     errors = []
     with (output / "application.jsonl").open("w") as log:
         app = subprocess.Popen([str(Path(binary).resolve())], stdout=log, stderr=subprocess.STDOUT,
@@ -34,7 +35,28 @@ def main(binary, destination):
         def key(value):
             subprocess.run(["xdotool", "key", "--clearmodifiers", value], check=True, timeout=5)
         def focus(control):
-            assert control.checked_call("org.a11y.atspi.Component", "GrabFocus", "(b)", None)
+            if control.getState().contains(pyatspi.STATE_FOCUSED):
+                return
+            # GTK 4.14 rejects AT-SPI GrabFocus. Use the same verified XTest
+            # path as the other hosted X11 controls, including clipped cells.
+            bounds = control.getExtents(pyatspi.WINDOW_COORDS)
+            frame_bounds = frame.getExtents(pyatspi.WINDOW_COORDS)
+            left = max(bounds.x, frame_bounds.x)
+            top = max(bounds.y, frame_bounds.y)
+            right = min(bounds.x + bounds.width, frame_bounds.x + frame_bounds.width)
+            bottom = min(bounds.y + bounds.height, frame_bounds.y + frame_bounds.height)
+            visible = SimpleNamespace(x=left, y=top, width=right - left, height=bottom - top)
+            geometry = dict(line.split("=", 1) for line in subprocess.check_output(
+                ["xdotool", "getwindowgeometry", "--shell", wid], text=True, timeout=3
+            ).splitlines())
+            size = SimpleNamespace(width=int(geometry["WIDTH"]), height=int(geometry["HEIGHT"]))
+            point = a11y.x11_point(visible, frame_bounds, size)
+            a11y.validate_input(frame, control)
+            pointer = a11y.x11_click(
+                wid, point, geometry, lambda args, **kwargs: subprocess.run(args, check=True, **kwargs),
+                pid=app.pid, title="Nona virtual views",
+            )
+            receipt["focus_inputs"].append({"target": a11y.reference(control), "pointer": pointer})
             wait(lambda: control.getState().contains(pyatspi.STATE_FOCUSED), "native focus")
         def text(control):
             return control.getText(0, control.characterCount)
