@@ -2,12 +2,13 @@
 
 ## Unreleased
 
+## v0.38.0 — 2026-12-16
+
 - Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units
   (3,145,728 UTF-8 payload bytes), independent of textview and scene limits.
   Add complete-payload native regressions, a 1,500-line model/excerpt sample and
   physical peer-paste receipts for replacement, empty content, boundaries,
-  rejection and writer lifetime. Hosted evidence for this revision remains pending
-  ([#700](https://github.com/40oleg/nona/issues/700)).
+  rejection and writer lifetime ([#700](https://github.com/40oleg/nona/issues/700)).
 
 - Add asynchronous single-file GUI selection with bounded named pattern/MIME
   filters, GTK list-model ownership, kind-scoped cancellation and session-safe
@@ -18,8 +19,7 @@
   receipts verify the requested compiler GC mode and lifecycle actions.
   Pending-owner cancellation uses application-driven close after observing the
   modal; document GTK compositor-close suppression and application-wide modality.
-  Desktop receipts and full validation remain required on the final revision
-  ([#698](https://github.com/40oleg/nona/issues/698), step 3).
+  See the hosted receipts for the final lifecycle checks ([#698](https://github.com/40oleg/nona/issues/698), step 3).
 
 - Add asynchronous modal GUI confirmation with safe default/dismissal, explicit
   accept/cancel results, dialog arbitration, native and managed input suppression,
@@ -61,8 +61,7 @@
 - Add accessible `nona:gui` dropdown and visible list controls with stable item
   IDs, scrolling dropdown popups, transactional dependent-option replacement,
   preserved keyboard focus and deferred selection events. Add a runnable dependent-selector example and
-  hosted physical-input/AT-SPI acceptance coverage; native matrix receipts remain
-  pending ([#697](https://github.com/40oleg/nona/issues/697)).
+  hosted physical-input and AT-SPI acceptance coverage ([#697](https://github.com/40oleg/nona/issues/697)).
 
 - Keep external control focus when removing a virtual row whose logical focus
   survived clipping blur ([#699](https://github.com/40oleg/nona/issues/699)).
@@ -70,15 +69,13 @@
 - Add bounded `nona:gui` virtual lists, log batches and SQL tables with stable
   keyed focus/selection, explicit follow mode, row/cell navigation, lifecycle
   cleanup and a runnable sample. Add focused managed/native regressions and
-  hosted GTK interaction/latency fixtures; hosted receipts remain pending
-  ([#699](https://github.com/40oleg/nona/issues/699)).
+  hosted GTK interaction and latency fixtures ([#699](https://github.com/40oleg/nona/issues/699)).
 
 - Add a production-compiled multiline/output GUI sample and dedicated physical
   desktop fixtures for X11/Wayland, scales 1/2 and GC off/on. Cover an 8,000-unit
   Unicode JSON paste, IME/focus/submission, live read-only accessibility,
   cross-window clipboard transfer and retained output updates, with source/image
-  and cleanup receipts plus rejection tests. Hosted acceptance of this revision
-  remains pending ([#692](https://github.com/40oleg/nona/issues/692), step 3).
+  and cleanup receipts plus rejection tests ([#692](https://github.com/40oleg/nona/issues/692), step 3).
 
 - Add UTF-16 selection snapshots, incremental textview append/front trimming
   with retained selection and viewport, and Unicode clipboard writing through

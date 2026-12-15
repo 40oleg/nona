@@ -1,6 +1,331 @@
 # Performance: Nona vs Node.js, Deno and Bun
 
+## Current release (v0.38.0) against Node.js, Deno and Bun
+
+Measured on 2026-12-15 with 4 vCPUs on an Intel(R) Xeon(R) 6975P-C, 15.3 GiB of RAM and linux 7.0.0-1018-aws x64. Built from the feature-complete source before the release version bump. [Measured source 3e7e241](https://github.com/40oleg/nona/commit/3e7e241763ff2467c4f87fc3302d918ff642fc21) · [Hosted benchmark](https://github.com/40oleg/nona/actions/runs/49651390669)
+
+Node.js v26.9.0, Deno 2.9.9, Bun 1.4.5, hyperfine 1.18.0 and Valgrind 3.22.0.
+
+The benchmark uses ten fresh-process runs for corpus, micro, real programs and the Benchmarks Game after warm-up. Startup uses 30 samples after five warm-ups, five RSS samples and three Nona builds. Are-We-Fast-Yet uses ten in-process iterations. The profiling suite records QEMU instruction counts and Node.js Callgrind measurements. Timing tables show the median and IQR. [Benchmark protocol](bench/README.md)
+
+The full artifact retains the suite reports, raw timing samples, both HTTP generator traces and all 432 HTTP sample records. The hosted validator recorded Deno’s documented lodash default-import limitation. Artifact `16936137731`, SHA-256 `c488a18c9271f48a89c12a21f6fc14627bde26cfeb063c9d6f27ff1b7341c2ea`. [Raw benchmark archive](https://github.com/40oleg/nona/actions/runs/49651390669/artifacts/16936137731)
+
+### Summary
+
+Ratios below 1 indicate a shorter time for Nona than for Node.js.
+
+| Category                               | Cases | Geomean Nona / Node | Nona faster (>×1.5) | Within noise | Node faster (>×1.5) |
+| -------------------------------------- | ----- | ------------------- | ------------------- | ------------ | ------------------- |
+| Start-up (hello world, lodash loaded)  | 12    | ×0.1                | 12                  | 0            | 0                   |
+| Compute (calls, numbers, typed arrays) | 17    | ×2.1                | 3                   | 3            | 11                  |
+| Allocation, objects and collections    | 10    | ×2.0                | 1                   | 3            | 6                   |
+| Strings, RegExp and JSON               | 26    | ×3.1                | 1                   | 8            | 17                  |
+| I/O and the event loop                 | 5     | ×2.4                | 0                   | 1            | 4                   |
+| Real programs                          | 9     | ×12                 | 0                   | 0            | 9                   |
+| Are-We-Fast-Yet (steady state)         | 14    | ×14                 | 0                   | 0            | 14                  |
+| Benchmarks Game (whole process)        | 9     | ×8.5                | 0                   | 0            | 9                   |
+
+### Start-up, executable size, build time, memory
+
+**Hello world**, start-up: median (IQR) of 30 runs after 5 warm-ups with hyperfine; peak RSS: median of 5 runs.
+
+| How the program runs       | Start-up, ms        | Executable, MB | Build, s | Peak RSS, MB |
+| -------------------------- | ------------------- | -------------- | -------- | ------------ |
+| Nona, compiled ELF         | 0.468 (0.454–0.484) | 1.24           | 0.280    | 1.32         |
+| Bun, `bun build --compile` | 2.34 (2.19–2.60)    | 104            | 0.138    | 23.5         |
+| Bun, `bun x.js`            | 2.44 (2.35–2.87)    | (the runtime)  | —        | 25.1         |
+| Deno, `deno run x.js`      | 14.0 (13.1–15.2)    | (the runtime)  | —        | 36.0         |
+| Node, `node x.js`          | 18.9 (18.2–19.9)    | (the runtime)  | —        | 47.5         |
+
+**lodash 4.17.21 loaded, one call (`bench/startup/lodash-hello.mjs`)**, start-up: median (IQR) of 30 runs after 5 warm-ups with hyperfine; peak RSS: median of 5 runs.
+
+| How the program runs       | Start-up, ms                                                                            | Executable, MB | Build, s | Peak RSS, MB |
+| -------------------------- | --------------------------------------------------------------------------------------- | -------------- | -------- | ------------ |
+| Nona, compiled ELF         | 6.85 (6.82–6.87)                                                                        | 9.24           | 3.02     | 14.8         |
+| Bun, `bun build --compile` | 10.5 (10.1–11.0)                                                                        | 104            | 0.150    | 38.7         |
+| Bun, `bun x.js`            | 13.0 (12.8–13.7)                                                                        | (the runtime)  | —        | 42.6         |
+| Deno, `deno run x.js`      | fails: error: Uncaught SyntaxError: The requested module '../real/vendor/lodash/lodash. | (the runtime)  | —        | —            |
+| Node, `node x.js`          | 30.9 (29.1–32.6)                                                                        | (the runtime)  | —        | 54.9         |
+
+### Program corpus sample
+
+`node bench/report.mjs --suite corpus --runs 10 --runtimes node,deno,bun,nona`: the first ten programs of the [program corpus](programs/README.md), whole-process wall time, median (IQR) of 10 runs, ms, and peak RSS, MB; stdout compared between runtimes.
+
+| Program                   | Node, ms         | Deno, ms         | Bun, ms          | Nona, ms         | Node RSS, MB | Deno RSS, MB | Bun RSS, MB | Nona RSS, MB | Nona / Node |
+| ------------------------- | ---------------- | ---------------- | ---------------- | ---------------- | ------------ | ------------ | ----------- | ------------ | ----------- |
+| `001-insertion-sort`      | 20.3 (20.1–21.2) | 15.1 (14.4–15.6) | 3.95 (3.82–4.10) | 1.80 (1.80–1.90) | 47.6         | 34.6         | 26.6        | 1.33         | ×0.1        |
+| `002-binary-search`       | 20.9 (20.6–22.0) | 14.0 (13.4–15.3) | 4.20 (3.80–4.70) | 1.90 (1.90–1.98) | 47.7         | 34.9         | 27.4        | 1.48         | ×0.1        |
+| `003-prime-sieve`         | 21.3 (20.4–21.9) | 14.7 (14.3–16.2) | 4.25 (3.63–4.50) | 1.85 (1.80–1.90) | 47.7         | 34.3         | 27.0        | 1.33         | ×0.1        |
+| `004-closure-accounts`    | 21.0 (20.2–21.5) | 14.4 (14.1–15.2) | 4.40 (4.00–4.98) | 1.90 (1.82–1.90) | 48.5         | 33.5         | 27.3        | 1.42         | ×0.1        |
+| `005-expression-parser`   | 21.4 (20.0–22.1) | 15.0 (13.6–15.4) | 4.25 (3.75–4.75) | 1.90 (1.80–1.98) | 48.5         | 34.7         | 27.5        | 1.40         | ×0.1        |
+| `006-tree-traversal`      | 20.6 (20.0–21.1) | 15.1 (14.2–15.6) | 4.60 (4.30–4.75) | 1.90 (1.90–1.90) | 47.7         | 34.3         | 29.9        | 1.45         | ×0.1        |
+| `007-shortest-path`       | 20.6 (20.1–21.9) | 14.3 (14.1–14.7) | 4.30 (4.05–4.50) | 1.90 (1.90–2.00) | 47.7         | 36.6         | 27.6        | 1.40         | ×0.1        |
+| `008-matrix-multiply`     | 20.5 (19.7–21.4) | 14.3 (13.1–15.4) | 3.95 (3.73–4.80) | 2.00 (2.00–2.10) | 47.7         | 33.8         | 27.5        | 1.76         | ×0.1        |
+| `009-run-length-encoding` | 20.8 (19.8–21.6) | 15.1 (14.0–16.6) | 4.25 (4.05–4.38) | 1.90 (1.82–1.90) | 48.6         | 35.6         | 28.1        | 1.40         | ×0.1        |
+| `010-exception-cleanup`   | 20.5 (19.9–21.6) | 14.6 (13.9–15.1) | 4.40 (4.05–4.47) | 1.90 (1.90–2.00) | 48.5         | 33.0         | 28.3        | 1.45         | ×0.1        |
+
+### Micro-benchmarks
+
+`node bench/report.mjs --suite micro --scale 0.1 --runs 10 --runtimes node,deno,bun,nona`: median (interquartile range) of 10 runs, ms, one process per run after a warm-up run. `--scale 0.1` is N = 100 000 of the array, object, call and class rows.
+
+| Operation                                            | Node                   | Deno                 | Bun                    | Nona                | Nona / Node |
+| ---------------------------------------------------- | ---------------------- | -------------------- | ---------------------- | ------------------- | ----------- |
+| `push` × N                                           | 5.29 (3.13–5.44)       | 3.31 (3.10–3.39)     | 2.07 (1.98–2.11)       | 2.70 (2.63–2.76)    | ×0.5        |
+| `Array.from({length: N})`                            | 3.13 (3.10–3.20)       | 4.17 (3.36–5.66)     | 1.45 (1.36–1.51)       | 19.6 (19.3–19.7)    | ×6.3        |
+| `new Array(N)` + fill                                | 0.901 (0.859–0.908)    | 0.778 (0.740–0.816)  | 0.759 (0.753–0.783)    | 1.90 (1.88–1.97)    | ×2.1        |
+| Sum with a `for` loop                                | 1.01 (0.979–1.03)      | 1.22 (1.19–1.24)     | 0.533 (0.517–0.548)    | 0.656 (0.648–0.666) | ×0.6        |
+| `map` → `filter` → `reduce`                          | 2.35 (2.27–2.49)       | 3.23 (2.41–3.53)     | 2.66 (2.56–2.83)       | 6.80 (6.76–6.92)    | ×2.9        |
+| `sort` N numbers with a comparator                   | 24.2 (24.2–24.3)       | 29.2 (28.8–30.0)     | 23.2 (23.0–23.3)       | 59.0 (58.9–59.2)    | ×2.4        |
+| Create N objects `{id, x, y, name}`                  | 9.40 (9.19–9.54)       | 10.9 (10.1–11.2)     | 2.70 (2.60–2.88)       | 13.1 (11.6–13.3)    | ≈×1.4       |
+| Read 3 properties × N                                | 4.51 (4.39–4.64)       | 2.95 (1.92–4.80)     | 1.03 (1.00–1.05)       | 1.55 (1.34–1.67)    | ×0.3        |
+| `Map.set` × N                                        | 8.29 (7.95–8.39)       | 7.93 (6.12–9.48)     | 9.18 (8.79–9.42)       | 11.6 (11.0–11.7)    | ≈×1.4       |
+| `Map.get` × N                                        | 3.25 (3.12–3.35)       | 3.35 (3.05–3.76)     | 2.59 (2.51–2.79)       | 4.73 (4.60–4.80)    | ≈×1.5       |
+| `Set.add` + `Set.has` × N                            | 7.18 (6.92–7.41)       | 6.52 (6.28–7.39)     | 11.0 (10.7–11.7)       | 21.0 (20.1–21.3)    | ×2.9        |
+| `s += "abc" + i` × 20 000                            | 5.30 (5.11–5.47)       | 2.74 (2.55–3.10)     | 2.13 (2.04–2.35)       | 2.43 (2.41–2.54)    | ×0.5        |
+| `split("1")` + `join("-")`                           | 1.03 (1.01–1.20)       | 1.42 (1.36–1.45)     | 2.10 (1.88–2.22)       | 3.18 (3.17–3.26)    | ×3.1        |
+| `indexOf` in a loop                                  | 0.163 (0.155–0.174)    | 0.180 (0.170–0.186)  | 0.0643 (0.0538–0.0711) | 0.130 (0.129–0.142) | ≈×0.8       |
+| `/abc(\d{3})-/g.exec` in a loop                      | 0.273 (0.256–0.285)    | 0.131 (0.129–0.148)  | 0.198 (0.186–0.202)    | 17.3 (17.3–17.4)    | ×64         |
+| `fib(32)` recursive                                  | 16.8 (16.7–16.9)       | 17.0 (16.6–18.5)     | 13.3 (13.2–16.5)       | 42.3 (42.2–42.4)    | ×2.5        |
+| 200×200 matrix multiply                              | 22.7 (22.4–23.0)       | 20.8 (20.6–21.1)     | 22.1 (21.7–22.3)       | 121 (121–122)       | ×5.3        |
+| BigInt factorial 3000!                               | 0.109 (0.101–0.121)    | 0.116 (0.0985–0.126) | 0.171 (0.159–0.188)    | 0.673 (0.658–0.678) | ×6.2        |
+| 5M short-lived objects                               | 11.6 (8.93–12.0)       | 8.55 (8.36–9.68)     | 11.2 (10.2–12.2)       | 36.6 (36.5–36.7)    | ×3.2        |
+| Promise chain, `.then` × 100 000                     | 19.8 (19.6–20.4)       | 31.9 (30.4–32.7)     | 5.50 (5.22–5.93)       | 54.6 (54.3–54.9)    | ×2.8        |
+| 10 000 sequential `setTimeout(fn, 0)`                | 1 081 (1 075–1 085)    | 2 106 (2 099–2 108)  | 1 065 (1 064–1 066)    | 1 071 (1 070–1 073) | ≈×1.0       |
+| `JSON.stringify`, 30 000 objects                     | 6.50 (6.48–6.52)       | 7.19 (7.15–7.32)     | 6.23 (5.82–7.91)       | 19.0 (18.8–19.4)    | ×2.9        |
+| `JSON.parse`, 2.9 MB                                 | 19.6 (19.4–19.7)       | 15.1 (15.0–15.3)     | 11.7 (10.5–12.6)       | 22.1 (22.0–22.3)    | ≈×1.1       |
+| `writeFileSync` × 10 of 1 MB chunks (SCALE × 100 MB) | 3.97 (3.79–4.03)       | 7.34 (7.25–7.60)     | 2.11 (2.04–2.33)       | 17.1 (16.8–17.5)    | ×4.3        |
+| `readFileSync` of the same file                      | 8.16 (7.83–8.37)       | 16.8 (16.6–17.0)     | 3.61 (3.55–4.00)       | 24.2 (24.0–24.4)    | ×3.0        |
+| `Float64Array`: fill, sum, map, 1M                   | 11.2 (11.0–13.8)       | 13.1 (11.6–14.5)     | 13.2 (12.8–13.7)       | 17.8 (17.7–18.2)    | ×1.6        |
+| Call `add(a, b)` × 10N                               | 5.46 (5.38–5.53)       | 4.29 (3.66–4.60)     | 4.85 (4.70–4.97)       | 19.1 (18.9–19.4)    | ×3.5        |
+| Create and call N closures                           | 15.5 (15.3–15.6)       | 16.2 (15.4–16.5)     | 10.2 (9.84–10.6)       | 35.0 (34.3–35.7)    | ×2.3        |
+| `call` + `apply` × 4N                                | 6.17 (5.61–7.03)       | 6.62 (6.13–7.64)     | 4.22 (4.17–4.52)       | 31.0 (30.8–31.6)    | ×5.0        |
+| Method through an inheritance chain                  | 1.43 (1.36–1.46)       | 2.32 (2.22–2.37)     | 3.33 (3.28–3.42)       | 18.7 (18.6–18.8)    | ×13         |
+| Polymorphic call, 3 classes                          | 3.03 (2.95–3.38)       | 3.52 (3.23–3.97)     | 7.57 (7.29–7.73)       | 28.0 (27.9–28.2)    | ×9.3        |
+| `new Square(i)` × N                                  | 10.3 (9.91–10.7)       | 7.39 (6.97–7.73)     | 4.62 (4.22–5.15)       | 20.0 (18.6–21.5)    | ×1.9        |
+| Long-string equality                                 | 0.705 (0.694–0.726)    | 0.263 (0.250–0.269)  | 0.454 (0.363–0.488)    | 0.578 (0.554–0.606) | ≈×0.8       |
+| Substring search                                     | 0.0835 (0.0832–0.0844) | 0.118 (0.111–0.127)  | 0.0640 (0.0491–0.0680) | 0.195 (0.192–0.200) | ×2.3        |
+| `split`/`replaceAll`                                 | 0.242 (0.232–0.249)    | 0.236 (0.228–0.271)  | 0.196 (0.182–0.213)    | 0.322 (0.313–0.333) | ≈×1.3       |
+| Long `Map` keys                                      | 2.60 (2.53–2.65)       | 2.29 (2.19–2.92)     | 3.21 (2.95–3.59)       | 5.49 (5.28–5.71)    | ×2.1        |
+| Global `match` with alternations over a log          | 0.433 (0.396–0.582)    | 2.33 (2.14–2.51)     | 0.323 (0.309–0.358)    | 2.89 (2.88–2.91)    | ×6.7        |
+| `replaceAll`/`replace`/`split` with many matches     | 8.57 (8.51–8.90)       | 9.23 (8.10–10.2)     | 7.95 (7.30–8.82)       | 89.8 (88.8–90.7)    | ×10         |
+| Typed array `fill`                                   | 0.533 (0.526–0.544)    | 0.610 (0.536–0.646)  | 0.611 (0.578–0.643)    | 0.529 (0.525–0.534) | ≈×1.0       |
+| Typed array `copyWithin`/`set`                       | 1.64 (1.62–1.66)       | 1.75 (1.68–2.12)     | 1.73 (1.60–1.87)       | 1.90 (1.87–1.97)    | ≈×1.2       |
+| Typed array searches                                 | 2.67 (2.65–2.68)       | 2.80 (2.70–3.07)     | 1.04 (1.01–1.06)       | 2.78 (2.76–2.79)    | ≈×1.0       |
+| Typed array loops                                    | 5.70 (5.07–6.01)       | 1.91 (1.85–2.05)     | 2.19 (2.19–2.26)       | 1.46 (1.45–1.48)    | ×0.3        |
+| `sort()` of N log lines                              | 2.32 (2.30–2.38)       | 1.78 (1.77–2.32)     | 1.47 (1.42–1.84)       | 2.68 (2.67–2.71)    | ≈×1.2       |
+| `sort` of N log lines with a comparator              | 1.64 (1.60–1.68)       | 1.73 (1.66–2.08)     | 1.60 (1.49–1.93)       | 3.16 (3.15–3.18)    | ×1.9        |
+| `toSorted()` of N log lines                          | 1.27 (1.26–1.28)       | 1.65 (1.45–1.75)     | 1.06 (0.924–1.17)      | 4.71 (4.69–4.73)    | ×3.7        |
+| `sort()` of N numbers (as strings)                   | 0.800 (0.791–0.804)    | 1.03 (0.852–1.24)    | 0.470 (0.371–0.503)    | 3.54 (3.51–3.56)    | ×4.4        |
+| `sort((a, b) => a - b)` of N numbers                 | 0.610 (0.604–0.676)    | 0.799 (0.761–0.961)  | 0.667 (0.551–0.702)    | 2.05 (2.01–2.06)    | ×3.4        |
+
+Whole scripts, wall time including start-up (median and IQR, s) and peak RSS (median, MB):
+
+| Script            | Node, s                | Deno, s                | Bun, s                    | Nona, s                | Node RSS, MB | Deno RSS, MB | Bun RSS, MB | Nona RSS, MB | Nona / Node |
+| ----------------- | ---------------------- | ---------------------- | ------------------------- | ---------------------- | ------------ | ------------ | ----------- | ------------ | ----------- |
+| `05_array`        | 0.0604 (0.0589–0.0624) | 0.0689 (0.0646–0.0736) | 0.0367 (0.0359–0.0379)    | 0.0959 (0.0954–0.0960) | 64.6         | 59.6         | 48.1        | 35.6         | ×1.6        |
+| `06_objects`      | 0.0565 (0.0554–0.0575) | 0.0590 (0.0570–0.0600) | 0.0342 (0.0326–0.0364)    | 0.0595 (0.0559–0.0600) | 81.1         | 71.6         | 61.8        | 49.1         | ≈×1.1       |
+| `07_strings`      | 0.0290 (0.0276–0.0300) | 0.0297 (0.0283–0.0313) | 0.00960 (0.00932–0.00995) | 0.0269 (0.0268–0.0272) | 58.3         | 49.6         | 42.9        | 13.6         | ≈×0.9       |
+| `08_numeric`      | 0.0635 (0.0627–0.0639) | 0.0652 (0.0622–0.0711) | 0.0421 (0.0414–0.0452)    | 0.171 (0.171–0.172)    | 57.8         | 51.6         | 43.2        | 10.2         | ×2.7        |
+| `09_gc`           | 0.0329 (0.0313–0.0335) | 0.0343 (0.0335–0.0356) | 0.0163 (0.0154–0.0171)    | 0.0407 (0.0405–0.0410) | 56.5         | 50.0         | 48.0        | 12.4         | ≈×1.2       |
+| `10_async`        | 1.13 (1.12–1.13)       | 2.17 (2.16–2.17)       | 1.08 (1.08–1.08)          | 1.14 (1.14–1.14)       | 74.4         | 79.8         | 45.4        | 76.9         | ≈×1.0       |
+| `11_json`         | 0.0600 (0.0593–0.0604) | 0.0597 (0.0581–0.0618) | 0.0297 (0.0278–0.0311)    | 0.0609 (0.0601–0.0615) | 80.3         | 70.3         | 57.1        | 58.3         | ≈×1.0       |
+| `12_fs`           | 0.0360 (0.0356–0.0368) | 0.0565 (0.0559–0.0613) | 0.0135 (0.0128–0.0139)    | 0.0479 (0.0472–0.0483) | 70.5         | 79.9         | 47.0        | 53.0         | ≈×1.3       |
+| `13_typed`        | 0.0362 (0.0349–0.0382) | 0.0403 (0.0383–0.0446) | 0.0184 (0.0178–0.0190)    | 0.0217 (0.0214–0.0221) | 71.1         | 64.8         | 54.4        | 20.2         | ×0.6        |
+| `14_calls`        | 0.0505 (0.0490–0.0525) | 0.0530 (0.0522–0.0555) | 0.0263 (0.0255–0.0274)    | 0.0983 (0.0962–0.0995) | 76.5         | 69.2         | 49.9        | 103          | ×1.9        |
+| `15_classes`      | 0.0388 (0.0387–0.0397) | 0.0387 (0.0383–0.0398) | 0.0209 (0.0204–0.0215)    | 0.0723 (0.0708–0.0735) | 63.9         | 55.7         | 47.7        | 26.2         | ×1.9        |
+| `16_string_scan`  | 0.0461 (0.0439–0.0481) | 0.0481 (0.0461–0.0507) | 0.0258 (0.0248–0.0265)    | 0.119 (0.118–0.120)    | 75.1         | 67.5         | 54.5        | 51.4         | ×2.6        |
+| `17_typed_arrays` | 0.0357 (0.0351–0.0362) | 0.0352 (0.0338–0.0392) | 0.0133 (0.0125–0.0137)    | 0.0110 (0.0108–0.0111) | 59.2         | 52.4         | 39.5        | 7.74         | ×0.3        |
+| `18_sort`         | 0.0321 (0.0299–0.0349) | 0.0353 (0.0336–0.0384) | 0.0120 (0.0111–0.0133)    | 0.0218 (0.0215–0.0219) | 56.9         | 48.1         | 38.7        | 12.3         | ≈×0.7       |
+
+### Real programs
+
+`node bench/report.mjs --suite real --runs 10 --runtimes node,deno,bun,nona`: median (IQR) of 10 runs, ms (libraries from `node bench/real/fetch.mjs`).
+
+| Operation                                             | Node             | Deno             | Bun              | Nona                   | Nona / Node |
+| ----------------------------------------------------- | ---------------- | ---------------- | ---------------- | ---------------------- | ----------- |
+| acorn 8.18.0: first parse of its own 230 KB           | 53.3 (51.4–54.4) | 53.4 (51.5–54.8) | 59.0 (58.6–60.0) | 410 (410–411)          | ×7.7        |
+| acorn: 10 more parses                                 | 161 (158–162)    | 134 (132–138)    | 181 (175–183)    | 2 936 (2 931–2 938)    | ×18         |
+| JSON: `stringify` 100 000 records (20 MB)             | 145 (105–147)    | 106 (106–107)    | 64.6 (63.9–64.9) | 207 (205–208)          | ≈×1.4       |
+| JSON: read the 20 MB file                             | 31.6 (31.3–32.4) | 62.9 (61.6–64.2) | 15.0 (14.9–15.1) | 71.6 (70.8–72.7)       | ×2.3        |
+| JSON: `parse` 20 MB                                   | 134 (133–137)    | 116 (116–119)    | 81.1 (80.1–82.9) | 245 (243–246)          | ×1.8        |
+| JSON: `stringify(…, null, 2)`                         | 132 (131–133)    | 139 (138–140)    | 79.4 (79.2–80.1) | 250 (248–251)          | ×1.9        |
+| lodash 4.17.21: groupBy/sortBy/uniqBy, 50 000 records | 47.1 (46.8–48.1) | —                | 54.9 (54.2–56.9) | 246 (245–256)          | ×5.2        |
+| lodash: chunk/sumBy/countBy/pick                      | 46.4 (46.1–46.7) | —                | 38.3 (36.8–39.4) | 1 110 (1 103–1 169)    | ×24         |
+| lodash: camelCase/kebabCase/capitalize × 150 000      | 61.8 (61.7–62.8) | —                | 73.6 (72.9–74.4) | 21 999 (21 892–22 167) | ×356        |
+| lodash: cloneDeep/isEqual/merge, 10 000 records       | 47.9 (47.7–48.2) | —                | 65.2 (61.5–68.8) | 333 (332–338)          | ×7.0        |
+| log-scan: `match` with an alternation, 11 MB (#389)   | 3.76 (3.72–3.78) | 5.04 (5.01–5.07) | 4.88 (4.77–5.00) | 34.6 (34.5–34.7)       | ×9.2        |
+| log-scan: `replaceAll`, 200 000 matches (#387)        | 17.2 (16.9–17.9) | 8.41 (8.36–8.49) | 13.4 (13.2–13.8) | 13.8 (13.6–13.9)       | ≈×0.8       |
+| log-scan: capturing `exec` loop over 200 000 lines    | 30.5 (30.3–30.8) | 17.4 (17.1–17.6) | 16.9 (16.3–17.6) | 611 (609–612)          | ×20         |
+| log-scan: `split` + `indexOf`/`includes` filters      | 18.0 (17.9–18.3) | 27.0 (26.3–27.6) | 22.3 (22.2–22.5) | 52.5 (52.2–53.1)       | ×2.9        |
+| log-scan: default `sort` of 50 000 strings (#388)     | 22.2 (22.0–22.5) | 22.0 (21.8–22.1) | 19.7 (19.5–20.0) | 36.2 (36.1–36.5)       | ×1.6        |
+| log-scan: `slice` keys into a `Map`                   | 21.0 (20.9–21.5) | 15.6 (15.2–16.0) | 19.2 (19.1–19.3) | 31.4 (31.3–31.5)       | ≈×1.5       |
+| marked 12.0.2: first render                           | 27.7 (27.4–28.0) | 16.8 (16.6–17.0) | 15.5 (14.9–16.0) | 454 (453–454)          | ×16         |
+| marked: 5 more renders                                | 25.4 (24.8–25.5) | 26.4 (25.2–27.6) | 34.6 (33.0–35.0) | 2 220 (2 218–2 224)    | ×88         |
+| Prettier 3.6.2: first format of 2 000 lines           | 183 (181–185)    | 168 (167–170)    | 242 (236–247)    | 834 (831–838)          | ×4.6        |
+| Prettier: 3 more formats                              | 297 (289–299)    | 269 (259–274)    | 320 (316–328)    | 2 373 (2 360–2 389)    | ×8.0        |
+
+Whole scripts, wall time (s) and peak RSS (MB):
+
+| Script     | Node, s                | Deno, s                | Bun, s                 | Nona, s             | Node RSS, MB | Deno RSS, MB | Bun RSS, MB | Nona RSS, MB | Nona / Node |
+| ---------- | ---------------------- | ---------------------- | ---------------------- | ------------------- | ------------ | ------------ | ----------- | ------------ | ----------- |
+| `acorn`    | 0.251 (0.249–0.253)    | 0.233 (0.230–0.234)    | 0.255 (0.249–0.259)    | 3.38 (3.38–3.39)    | 129          | 127          | 104         | 96.3         | ×13         |
+| `json-big` | 0.603 (0.599–0.604)    | 0.619 (0.617–0.621)    | 0.351 (0.350–0.354)    | 1.54 (1.53–1.55)    | 446          | 406          | 382         | 769          | ×2.6        |
+| `lodash`   | 0.277 (0.276–0.280)    | —                      | 0.283 (0.280–0.289)    | 23.8 (23.7–24.0)    | 139          | —            | 141         | 217          | ×86         |
+| `log-scan` | 0.253 (0.251–0.254)    | 0.275 (0.273–0.284)    | 0.169 (0.167–0.169)    | 0.992 (0.989–0.995) | 233          | 213          | 162         | 245          | ×3.9        |
+| `marked`   | 0.0804 (0.0800–0.0814) | 0.0701 (0.0676–0.0719) | 0.0582 (0.0563–0.0592) | 2.69 (2.69–2.70)    | 71.3         | 63.0         | 63.1        | 38.8         | ×33         |
+| `prettier` | 0.533 (0.528–0.538)    | 0.482 (0.477–0.487)    | 0.590 (0.583–0.597)    | 3.23 (3.22–3.25)    | 205          | 187          | 151         | 180          | ×6.1        |
+
+**Failures:**
+
+- lodash on deno: 1 run(s) failed: error: Uncaught SyntaxError: The requested module './vendor/lodash/lodash.js' does not provide an export named 'default'
+
+### Are-We-Fast-Yet
+
+`node bench/report.mjs --suite awfy --iterations 10 --runtimes node,deno,bun,nona`: the 14 benchmarks of [Are-We-Fast-Yet](https://github.com/smarr/are-we-fast-yet) (revision in `bench/awfy/fetch.mjs`) with the suite's standard inner-iteration counts, 10 timed iterations in one process per runtime. "First" is iteration 1 (cold: a JIT is still compiling), "steady" the median of iterations 4–10. Every iteration verified its result.
+
+| Benchmark (inner iterations) | Node first, ms | Deno first, ms | Bun first, ms | Nona first, ms | Node steady, ms | Deno steady, ms | Bun steady, ms | Nona steady, ms | Nona / Node steady | Nona / Node first |
+| ---------------------------- | -------------- | -------------- | ------------- | -------------- | --------------- | --------------- | -------------- | --------------- | ------------------ | ----------------- |
+| DeltaBlue (12000)            | 66.6           | 74.2           | 81.3          | 314            | 24.8            | 17.6            | 30.2           | 311             | ×13                | ×4.7              |
+| Richards (100)               | 88.6           | 98.3           | 90.1          | 1 568          | 81.5            | 83.5            | 74.4           | 1 555           | ×19                | ×18               |
+| Json (100)                   | 47.3           | 45.5           | 57.5          | 441            | 33.0            | 32.8            | 24.8           | 437             | ×13                | ×9.3              |
+| CD (250)                     | 104            | 95.3           | 103           | 724            | 58.2            | 56.0            | 59.9           | 719             | ×12                | ×7.0              |
+| Havlak (1500)                | 146            | 141            | 195           | 2 057          | 74.0            | 73.8            | 136            | 2 065           | ×28                | ×14               |
+| Bounce (1500)                | 37.8           | 32.4           | 34.0          | 598            | 30.2            | 29.9            | 26.7           | 593             | ×20                | ×16               |
+| List (1500)                  | 37.9           | 36.4           | 41.2          | 266            | 32.2            | 31.6            | 30.6           | 266             | ×8.2               | ×7.0              |
+| Mandelbrot (500)             | 37.7           | 32.7           | 34.0          | 81.8           | 31.0            | 30.8            | 31.0           | 81.7            | ×2.6               | ×2.2              |
+| NBody (250000)               | 21.2           | 20.1           | 29.7          | 964            | 15.3            | 15.6            | 22.3           | 492             | ×32                | ×45               |
+| Permute (1000)               | 31.2           | 32.5           | 35.1          | 460            | 29.4            | 29.4            | 32.5           | 460             | ×16                | ×15               |
+| Queens (1000)                | 32.4           | 29.8           | 27.4          | 303            | 25.0            | 24.8            | 20.8           | 295             | ×12                | ×9.3              |
+| Sieve (3000)                 | 57.5           | 56.0           | 57.7          | 578            | 45.1            | 45.5            | 47.4           | 574             | ×13                | ×10               |
+| Storage (1000)               | 71.4           | 66.2           | 76.3          | 930            | 46.5            | 47.0            | 66.7           | 927             | ×20                | ×13               |
+| Towers (600)                 | 36.3           | 37.3           | 32.9          | 387            | 34.4            | 34.1            | 24.8           | 385             | ×11                | ×11               |
+
+Warm-up curve, iterations 1–6, ms (Node.js then Nona):
+
+| Benchmark | Node 1 | Node 2 | Node 3 | Node 4 | Node 5 | Node 6 | Nona 1 | Nona 2 | Nona 3 | Nona 4 | Nona 5 | Nona 6 |
+| --------- | ------ | ------ | ------ | ------ | ------ | ------ | ------ | ------ | ------ | ------ | ------ | ------ |
+| DeltaBlue | 66.6   | 37.0   | 32.6   | 34.6   | 24.8   | 16.5   | 314    | 299    | 304    | 317    | 311    | 307    |
+| Richards  | 88.6   | 84.7   | 81.2   | 81.7   | 81.4   | 82.0   | 1 568  | 1 555  | 1 555  | 1 555  | 1 554  | 1 553  |
+| Json      | 47.3   | 34.2   | 33.6   | 36.3   | 33.0   | 33.0   | 441    | 436    | 436    | 436    | 437    | 437    |
+| Havlak    | 146    | 78.9   | 78.5   | 77.8   | 74.0   | 75.1   | 2 057  | 2 057  | 2 061  | 2 065  | 2 063  | 2 073  |
+| NBody     | 21.2   | 15.1   | 15.3   | 15.3   | 15.1   | 15.9   | 964    | 493    | 492    | 492    | 492    | 494    |
+
+The suite compiles to one 9.58 MB executable in 5.40 s.
+
+### Benchmarks Game
+
+`node bench/report.mjs --suite game --runs 10 --runtimes node,deno,bun,nona`: the nine programs in `bench/game/`, written after the problem descriptions of the [Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/) (single-threaded; sizes reduced from the game's), whole-process wall time including start-up as the game reports it, median (IQR) of 10 runs, s, and peak RSS, MB. The outputs of all runtimes were compared byte for byte.
+
+| Program (size)                           | Node, s                | Deno, s                | Bun, s                 | Nona, s             | Node RSS, MB | Deno RSS, MB | Bun RSS, MB | Nona RSS, MB | Nona / Node |
+| ---------------------------------------- | ---------------------- | ---------------------- | ---------------------- | ------------------- | ------------ | ------------ | ----------- | ------------ | ----------- |
+| binary-trees (N=16)                      | 0.249 (0.248–0.253)    | 0.216 (0.214–0.219)    | 0.157 (0.156–0.160)    | 0.890 (0.880–0.902) | 351          | 138          | 77.4        | 91.2         | ×3.6        |
+| fannkuch-redux (N=10)                    | 0.319 (0.318–0.320)    | 0.320 (0.319–0.329)    | 0.244 (0.243–0.244)    | 1.58 (1.57–1.58)    | 53.8         | 50.6         | 41.6        | 5.27         | ×4.9        |
+| fasta (N=1000000)                        | 0.281 (0.278–0.283)    | 0.297 (0.294–0.299)    | 0.265 (0.263–0.266)    | 0.689 (0.686–0.690) | 87.5         | 84.8         | 70.3        | 29.6         | ×2.5        |
+| k-nucleotide (INPUT=fasta 250 000)       | 0.798 (0.793–0.804)    | 0.835 (0.833–0.836)    | 0.624 (0.622–0.626)    | 7.16 (7.04–7.24)    | 125          | 117          | 111         | 120          | ×9.0        |
+| mandelbrot (N=2000)                      | 0.242 (0.241–0.244)    | 0.251 (0.249–0.255)    | 0.244 (0.243–0.246)    | 0.981 (0.979–0.981) | 55.9         | 54.7         | 44.5        | 8.75         | ×4.0        |
+| n-body (N=1000000)                       | 0.0889 (0.0870–0.0900) | 0.0950 (0.0943–0.0967) | 0.101 (0.0989–0.102)   | 3.87 (3.87–3.88)    | 56.0         | 54.2         | 40.3        | 12.7         | ×44         |
+| spectral-norm (N=2000)                   | 0.948 (0.946–0.951)    | 0.896 (0.893–0.897)    | 0.297 (0.295–0.299)    | 3.06 (3.06–3.07)    | 55.5         | 54.3         | 38.3        | 5.27         | ×3.2        |
+| reverse-complement (INPUT=fasta 250 000) | 0.0519 (0.0505–0.0531) | 0.0650 (0.0641–0.0664) | 0.0403 (0.0392–0.0419) | 0.770 (0.769–0.773) | 75.9         | 74.5         | 66.2        | 228          | ×15         |
+| regex-redux (INPUT=fasta 250 000)        | 0.135 (0.132–0.138)    | 0.126 (0.124–0.128)    | 0.0483 (0.0467–0.0501) | 9.08 (9.07–9.08)    | 103          | 98.6         | 60.4        | 298          | ×67         |
+
+### Instruction counts and profiles
+
+`node bench/report.mjs --suite profile`: instructions executed, millions. Nona: exact counts from QEMU's execution trace (`scripts/profile-runtime.mjs`), with the routine families and single routines that executed most of them; Node.js: `valgrind --tool=callgrind` of the whole process. The ratio subtracts each runtime's hello-world start-up (first row). Small scales keep the traces bounded, so Node.js is still mostly in its interpreter and baseline compiler here; the ratios are upper bounds for its optimized code.
+
+| Case                              | Node, M instr. | Nona, M instr. | Nona / Node (minus start-up) | Nona: families                                                                             | Nona: top routines                                                                                                 |
+| --------------------------------- | -------------- | -------------- | ---------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `01_hello` (SCALE 0.01)           | 106            | 1.17           | ×0.0                         | property access 38%, other runtime 41%, strings: hash 7%, allocation 5%                    | `rt.hasProperty` 7%, `rt.lookupProperty` 7%, `rt.shapeLookup` 6%, `rt.propIndexProbe` 6%, `rt.findOwnProperty` 6%  |
+| `07_strings` (SCALE 0.01)         | 110            | 30.7           | ×6.1                         | RegExp engine (JS) 29%, other runtime 30%, property access 14%, string builtins (other) 6% | `js.regexpVm.fn.43` 11%, `js.regexpVm.fn.40` 8%, `rt.elementGet` 8%, `rt.getPropertyCached` 3%, `rt.elementSet` 3% |
+| `09_gc` (SCALE 0.01)              | 241            | 47.9           | ×0.3                         | compiled program 28%, allocation 14%, gc: sweep 8%, other runtime 29%                      | `js.main` 28%, `rt.allocRaw` 8%, `rt.sweepChunk` 7%, `rt.icGet` 7%, `rt.getPropertyCached` 7%                      |
+| `14_calls` (SCALE 0.01)           | 282            | 82.2           | ×0.5                         | compiled program 31%, property access 21%, other runtime 29%, allocation 5%                | `js.main` 30%, `rt.getPropertyCached` 14%, `rt.Math.round.fn.code` 9%, `rt.propIndexProbe` 4%, `rt.alloc` 4%       |
+| `15_classes` (SCALE 0.01)         | 299            | 101            | ×0.5                         | compiled program 35%, property access 19%, other runtime 39%, calls 4%                     | `js.main` 22%, `rt.getPropertyCached` 14%, `rt.icGet` 11%, `rt.icMethod` 8%, `js.fn.2` 7%                          |
+| `awfy/awfy NBody` (SCALE 0.01)    | 284            | 140            | ≈×0.8                        | other runtime 52%, compiled program 17%, property access 19%, strings: compare 9%          | `rt.shapeLookup` 19%, `js.fn.433` 15%, `rt.getPropertyCached` 10%, `rt.compareStrings` 9%, `rt.icGet` 9%           |
+| `awfy/awfy Richards` (SCALE 0.01) | 498            | 333            | ≈×0.8                        | other runtime 52%, property access 13%, compiled program 21%, strings: compare 2%          | `rt.shapeLookup` 24%, `rt.icGet` 15%, `rt.getPropertyCached` 10%, `js.fn.506` 6%, `rt.icMethod` 4%                 |
+| `game/n-body N=1000` (SCALE 1)    | 167            | 57.8           | ≈×0.9                        | other runtime 51%, compiled program 17%, property access 19%, strings: compare 9%          | `rt.shapeLookup` 19%, `js.fn.2` 17%, `rt.getPropertyCached` 10%, `rt.compareStrings` 9%, `rt.icGet` 7%             |
+
+### Release HTTP server (v0.38.0)
+
+Each generator verified equivalent workloads before measuring throughput. A warm-up preceded five three-second runs per cell. Server and client occupied separate pinned vCPUs. The results include median throughput, min–max spread, p99 latency and peak RSS.
+
+#### load
+
+machine: Linux 7.0.0-1018-aws x86_64, 4 CPUs, Intel(R) Xeon(R) 6975P-C, governor n/a
+node: v26.9.0; nona: 3e7e241; generator: load; server on CPU 0, client on CPU 1; 5 runs of 3 s per cell
+
+##### 1 connection
+
+| Case      | Node.js req/s (median, min–max) | Nona req/s (median, min–max) | Nona / Node | p99 Node / Nona, ms | RSS Node / Nona, MB |
+| --------- | ------------------------------- | ---------------------------- | ----------- | ------------------- | ------------------- |
+| hello     | 76.6k (74.9k–78.2k)             | 86.8k (86.6k–87.3k)          | ×1.13       | 0.027 / 0.022       | 88 / 18             |
+| json      | 72.8k (71.1k–74.3k)             | 79.5k (78.5k–80.4k)          | ×1.09       | 0.029 / 0.022       | 90 / 18             |
+| headers   | 66.5k (65.8k–67.2k)             | 75.4k (74.9k–75.8k)          | ×1.13       | 0.033 / 0.023       | 82 / 24             |
+| close     | 14.4k (14.4k–14.4k)             | 14.3k (14.3k–14.3k)          | ×0.99       | 0.036 / 0.049       | 147 / 18            |
+| upload16k | 52.1k (52.1k–52.5k)             | 51.2k (50.9k–51.3k)          | ×0.98       | 0.035 / 0.037       | 93 / 18             |
+| big64k    | 30.7k (30.2k–30.9k)             | 37.6k (37.3k–37.9k)          | ×1.22       | 0.111 / 0.044       | 94 / 18             |
+
+##### 32 connections
+
+| Case      | Node.js req/s (median, min–max) | Nona req/s (median, min–max) | Nona / Node | p99 Node / Nona, ms | RSS Node / Nona, MB |
+| --------- | ------------------------------- | ---------------------------- | ----------- | ------------------- | ------------------- |
+| hello     | 125.5k (123.6k–126.1k)          | 161.4k (160.9k–161.6k)       | ×1.29       | 0.379 / 0.383       | 99 / 18             |
+| json      | 120.9k (119.3k–121.3k)          | 135.4k (134.7k–136.0k)       | ×1.12       | 0.388 / 0.540       | 98 / 18             |
+| headers   | 95.3k (94.5k–95.6k)             | 123.2k (122.8k–123.4k)       | ×1.29       | 0.459 / 0.588       | 93 / 24             |
+| close     | 44.0k (43.7k–44.4k)             | 49.8k (49.5k–50.0k)          | ×1.13       | 3.919 / 0.697       | 148 / 18            |
+| upload16k | 86.9k (79.0k–95.0k)             | 81.9k (77.5k–86.9k)          | ×0.94       | 0.702 / 0.711       | 112 / 18            |
+| big64k    | 43.8k (43.1k–44.1k)             | 64.7k (64.5k–64.9k)          | ×1.48       | 0.900 / 0.958       | 147 / 18            |
+
+##### 256 connections
+
+| Case      | Node.js req/s (median, min–max) | Nona req/s (median, min–max) | Nona / Node | p99 Node / Nona, ms | RSS Node / Nona, MB |
+| --------- | ------------------------------- | ---------------------------- | ----------- | ------------------- | ------------------- |
+| hello     | 118.5k (116.9k–120.7k)          | 162.2k (160.2k–162.4k)       | ×1.37       | 2.465 / 2.035       | 140 / 19            |
+| json      | 116.1k (114.0k–117.2k)          | 138.2k (137.8k–138.7k)       | ×1.19       | 2.447 / 2.261       | 139 / 19            |
+| headers   | 91.4k (89.1k–92.2k)             | 121.9k (120.7k–122.9k)       | ×1.33       | 3.057 / 2.546       | 140 / 26            |
+| close     | 50.4k (50.2k–50.6k)             | 53.7k (51.3k–55.2k)          | ×1.07       | 3.917 / 3.040       | 157 / 19            |
+| upload16k | 70.0k (65.8k–92.5k)             | 79.5k (77.5k–81.1k)          | ×1.14       | 9.421 / 3.465       | 198 / 19            |
+| big64k    | 42.5k (41.7k–43.1k)             | 67.1k (65.5k–68.7k)          | ×1.58       | 6.406 / 4.422       | 177 / 19            |
+
+#### wrk
+
+machine: Linux 7.0.0-1018-aws x86_64, 4 CPUs, Intel(R) Xeon(R) 6975P-C, governor n/a
+node: v26.9.0; nona: 3e7e241; generator: wrk; server on CPU 0, client on CPU 1; 5 runs of 3 s per cell
+
+##### 1 connection
+
+| Case      | Node.js req/s (median, min–max) | Nona req/s (median, min–max) | Nona / Node | p99 Node / Nona, ms | RSS Node / Nona, MB |
+| --------- | ------------------------------- | ---------------------------- | ----------- | ------------------- | ------------------- |
+| hello     | 25.0k (24.3k–25.1k)             | 25.6k (25.4k–26.1k)          | ×1.02       | 0.061 / 0.052       | 86 / 18             |
+| json      | 24.7k (23.8k–24.9k)             | 24.7k (24.6k–24.8k)          | ×1.00       | 0.062 / 0.055       | 88 / 18             |
+| headers   | 23.2k (22.6k–23.4k)             | 23.9k (23.8k–24.0k)          | ×1.03       | 0.098 / 0.063       | 85 / 24             |
+| close     | 17.6k (17.3k–17.6k)             | 17.3k (17.2k–17.3k)          | ×0.98       | 0.063 / 0.09        | 149 / 18            |
+| upload16k | 20.9k (20.2k–21.0k)             | 20.4k (20.3k–20.4k)          | ×0.98       | 0.075 / 0.259       | 88 / 18             |
+| big64k    | 13.5k (13.0k–13.7k)             | 14.7k (14.6k–14.8k)          | ×1.09       | 0.156 / 0.083       | 92 / 18             |
+
+##### 32 connections
+
+| Case      | Node.js req/s (median, min–max) | Nona req/s (median, min–max) | Nona / Node | p99 Node / Nona, ms | RSS Node / Nona, MB |
+| --------- | ------------------------------- | ---------------------------- | ----------- | ------------------- | ------------------- |
+| hello     | 116.8k (113.9k–117.1k)          | 159.3k (157.9k–160.1k)       | ×1.36       | 0.499 / 0.379       | 101 / 18            |
+| json      | 111.9k (108.7k–112.2k)          | 131.1k (130.4k–131.6k)       | ×1.17       | 0.448 / 0.548       | 101 / 18            |
+| headers   | 91.9k (90.4k–92.6k)             | 114.3k (113.6k–114.5k)       | ×1.24       | 0.487 / 0.627       | 92 / 24             |
+| close     | 45.7k (45.4k–46.2k)             | 45.2k (44.9k–45.6k)          | ×0.99       | 0.67 / 0.748        | 154 / 18            |
+| upload16k | 67.8k (66.0k–70.5k)             | 84.4k (84.2k–84.5k)          | ×1.24       | 0.99 / 0.708        | 117 / 18            |
+| big64k    | 42.7k (41.2k–42.8k)             | 64.3k (64.2k–64.4k)          | ×1.50       | 1.51 / 0.96         | 145 / 18            |
+
+##### 256 connections
+
+| Case      | Node.js req/s (median, min–max) | Nona req/s (median, min–max) | Nona / Node | p99 Node / Nona, ms | RSS Node / Nona, MB |
+| --------- | ------------------------------- | ---------------------------- | ----------- | ------------------- | ------------------- |
+| hello     | 115.4k (106.9k–115.6k)          | 160.0k (159.7k–160.5k)       | ×1.39       | 2.54 / 2.01         | 115 / 20            |
+| json      | 110.2k (105.5k–111.3k)          | 129.8k (129.6k–130.8k)       | ×1.18       | 2.72 / 2.38         | 122 / 19            |
+| headers   | 87.7k (82.1k–88.1k)             | 114.9k (114.7k–115.2k)       | ×1.31       | 3.22 / 2.65         | 115 / 26            |
+| close     | 48.2k (46.9k–48.5k)             | 49.1k (49.0k–49.2k)          | ×1.02       | 4.49 / 4.59         | 156 / 20            |
+| upload16k | 83.3k (73.8k–84.2k)             | 86.2k (86.0k–86.7k)          | ×1.03       | 8.75 / 3.14         | 195 / 19            |
+| big64k    | 43.1k (41.2k–44.1k)             | 65.9k (65.5k–66.3k)          | ×1.53       | 6.88 / 4.34         | 160 / 19            |
+
 ## Current release (v0.37.0) against Node.js, Deno and Bun
+
+_Superseded by [the v0.38.0 measurements](#current-release-v0380-against-nodejs-deno-and-bun)._
 
 Measured on 2026-12-03 at [`a0def6b`](https://github.com/40oleg/nona/commit/a0def6b58e8fd56a8bbe34d31076795541a024b1) in the [hosted release benchmark](https://github.com/40oleg/nona/actions/runs/47040776159). The runner had 4 vCPUs on an AMD EPYC 7763 64-Core Processor, 15.6 GiB of RAM and linux 7.0.0-1020-azure x64.
 
