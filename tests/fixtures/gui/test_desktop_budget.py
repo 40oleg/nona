@@ -60,7 +60,8 @@ class CanonicalBudget(unittest.TestCase):
         self.expire = timeout
         inherited = dict(NONA_GUI_LIFECYCLE_DIAGNOSTIC="x11-1-forced",
                          NONA_GUI_CANONICAL_GC="linux-x64-forced",
-                         NONA_GUI_SERVICE_LIFETIME="instrumented")
+                         NONA_GUI_SERVICE_LIFETIME="instrumented",
+                         NONA_GUI_SELECTION_GC="1")
         with patch.dict(desktop.os.environ, inherited, clear=True), \
              patch.object(desktop, "owned", owned), patch.object(desktop, "wait_display"), \
              patch.object(desktop, "x11_window_manager", return_value=nullcontext()), \
@@ -103,6 +104,26 @@ class CanonicalBudget(unittest.TestCase):
                     metadata = json.loads(Path(args.output, "environment.json").read_text())
                     self.assertEqual(metadata["deadlines_seconds"], dict(action=8, ready=60, application=application, outer=outer))
                     self.assertEqual(lifecycle.FORCED_TOKEN in self.environments[0], gc)
+
+    def test_only_the_verified_forced_selection_image_gets_overflow_headroom(self):
+        (desktop.ROOT / "work").mkdir(exist_ok=True)
+        for gc, tampered in [(False, False), (True, False), (True, True)]:
+            with self.subTest(gc=gc, tampered=tampered), tempfile.TemporaryDirectory(dir=desktop.ROOT / "work") as directory:
+                root = Path(directory)
+                binary = self.image(root, gc=gc, name="selection")
+                if tampered: binary.write_bytes(b"replaced image")
+                args = self.args(root, binary, backend="wayland", selection=True)
+                forced = gc and not tampered
+                self.expected_outer = 360 if forced else 180
+                self.launch(args)
+                metadata = json.loads(Path(args.output, "environment.json").read_text())
+                self.assertEqual(metadata["mode"], "forced-selection" if forced else "selection")
+                self.assertEqual(metadata["deadlines_seconds"], dict(action=8, ready=60, overflow=75 if forced else 45,
+                                 overflow_snapshot=40 if forced else 8,
+                                 application=300 if forced else 210, outer=self.expected_outer))
+                self.assertEqual(self.environments[0].get("NONA_GUI_SELECTION_GC"), "1" if forced else None)
+                self.assertNotIn(lifecycle.FORCED_TOKEN, self.environments[0])
+                self.assertIn("--selection", self.commands[0])
 
     def test_service_diagnostic_owns_its_outer_cap_and_mode(self):
         (desktop.ROOT / "work").mkdir(exist_ok=True)

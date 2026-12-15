@@ -1,4 +1,9 @@
-import { state, scrollBars } from "nona:internal/gui-elements";
+import {
+    state,
+    scrollBars,
+    advancedTextLayout,
+    selectionControlsLayout,
+} from "nona:internal/gui-elements";
 import {
     serviceScene,
     sceneClip,
@@ -54,7 +59,7 @@ export function scrollGeometry(frame, props, children, xs, ys) {
     });
 }
 function extent(s, axis, available, availableWidth) {
-    if (s.advancedText && axis === 1)
+    if (s.layoutFeatures & advancedTextLayout && axis === 1)
         return textTreeHeight(s, availableWidth, available);
     const plan = s.layout;
     if (plan && plan.props === s.props && plan.version === s.version) {
@@ -79,6 +84,8 @@ function extent(s, axis, available, availableWidth) {
         s.kind === "button" ||
         s.kind === "entry" ||
         s.kind === "toggle" ||
+        s.kind === "dropdown" ||
+        s.kind === "list" ||
         s.kind === "textview" ||
         s.kind === "password"
     )
@@ -88,15 +95,19 @@ function extent(s, axis, available, availableWidth) {
                       available,
                       s.kind === "entry" ||
                           s.kind === "textview" ||
-                          s.kind === "password"
+                          s.kind === "password" ||
+                          s.kind === "dropdown" ||
+                          s.kind === "list"
                           ? 240
                           : s.kind === "button" && p.src
                             ? 146
                             : 120,
                   )
-                : s.kind === "textview"
-                  ? 120
-                  : 36;
+                : s.kind === "list"
+                  ? 180
+                  : s.kind === "textview"
+                    ? 120
+                    : 36;
     else if (s.kind === "text")
         value =
             axis === 0
@@ -211,17 +222,24 @@ function measureRule(s, children, axis, lines) {
         s.kind === "button" ||
         s.kind === "entry" ||
         s.kind === "toggle" ||
+        s.kind === "dropdown" ||
+        s.kind === "list" ||
         s.kind === "textview" ||
         s.kind === "password"
     ) {
         if (axis === 1)
             return clamp(
-                (s.kind === "textview" ? 120 : 36) + (before + after),
+                (s.kind === "list" ? 180 : s.kind === "textview" ? 120 : 36) +
+                    (before + after),
                 min,
                 max,
             );
         return controlMeasureRule(
-            s.kind === "entry" || s.kind === "textview" || s.kind === "password"
+            s.kind === "entry" ||
+                s.kind === "textview" ||
+                s.kind === "password" ||
+                s.kind === "dropdown" ||
+                s.kind === "list"
                 ? 240
                 : s.kind === "button" && p.src
                   ? 146
@@ -601,6 +619,8 @@ function plannedScene(root, width, height, retained, previous) {
             kind === "button" ||
             kind === "entry" ||
             kind === "toggle" ||
+            kind === "dropdown" ||
+            kind === "list" ||
             kind === "textview" ||
             kind === "password"
         ) {
@@ -847,11 +867,15 @@ export function scene(
     writer = null,
 ) {
     const rootState = root && state(root),
-        advancedText = rootState && rootState.advancedText;
+        features = rootState ? rootState.layoutFeatures : 0;
     // Pointer regions are rebuilt from the same complete layout as their paint.
     // Existing geometry-only certificates describe draw/control records only.
-    if (retained && (advancedText || retained.pointerCount)) return null;
-    if (advancedText) writer = null;
+    if (
+        retained &&
+        (features || retained.pointerCount || retained.hasSelection)
+    )
+        return null;
+    if (features) writer = null;
     if (retained && retained.layoutPlan) {
         const result = plannedScene(root, width, height, retained, previous);
         if (result) return result;
@@ -1048,6 +1072,8 @@ export function scene(
             kind === "button" ||
             kind === "entry" ||
             kind === "toggle" ||
+            kind === "dropdown" ||
+            kind === "list" ||
             kind === "textview" ||
             kind === "password"
         ) {
@@ -1156,7 +1182,7 @@ export function scene(
                 });
                 count += record.count;
             } else {
-                const advanced = s.advancedText,
+                const advanced = s.layoutFeatures & advancedTextLayout,
                     lines = advanced ? [p.text] : p.text.split("\n"),
                     color = rgba(p.color),
                     records = [];
@@ -1317,12 +1343,12 @@ export function scene(
                         );
                     }
                 }
-            if (s.advancedText && row && fills)
+            if (s.layoutFeatures & advancedTextLayout && row && fills)
                 for (let i = 0; i < children.length; i++) {
                     const c = sizes[i * 3],
                         q = c.props;
                     if (
-                        c.advancedText &&
+                        c.layoutFeatures & advancedTextLayout &&
                         q.width === "fill" &&
                         typeof q.height !== "number" &&
                         q.height !== "fill" &&
@@ -1495,12 +1521,13 @@ export function scene(
         // The shared geometry interpreter proved the same committed topology
         // and draw count too. Preserve its immutable plan for subsequent full
         // transactions, just as plannedScene does; it owns no viewport bounds.
-        layoutPlan: advancedText
+        layoutPlan: features
             ? null
             : retained
               ? retained.layoutPlan
               : layoutPlan,
-        hasTextLayout: !!advancedText,
+        hasTextLayout: !!(features & advancedTextLayout),
+        hasSelection: !!(features & selectionControlsLayout),
         writer,
         committedProps,
     };

@@ -1,5 +1,6 @@
 """Display-free checks of the password probe's fail-closed evidence handling."""
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,6 +26,20 @@ class Contract(unittest.TestCase):
             binary.write_bytes(b"replaced")
             with self.assertRaisesRegex(RuntimeError, "verified"):
                 probe.password_watchdog(binary)
+
+    def test_slow_fixture_readiness_shares_one_deadline_across_diagnostics(self):
+        app = probe.Application.__new__(probe.Application)
+        app.evidence = Evidence()
+        app.selector = SimpleNamespace(select=lambda _: True)
+        app.process = SimpleNamespace(stdout=BytesIO(b'diagnostic\n{"type":"ready"}\n'))
+        with patch.object(probe, "wait") as wait, patch.object(
+            probe.time, "monotonic", side_effect=[100, 100, 106]
+        ):
+            self.assertEqual(app.receive(30, "password fixture readiness"), {"type": "ready"})
+        self.assertEqual([call.kwargs for call in wait.call_args_list], [
+            {"seconds": 30, "observation": "password fixture readiness"},
+            {"seconds": 24, "observation": "password fixture readiness"},
+        ])
 
     def test_raw_text_and_character_exports_fail_before_redaction(self):
         evidence = Evidence()

@@ -170,6 +170,8 @@ independently of retained layout.
 share wrapping, ellipsis, alignment and Unicode color spans. The
 [text sample](site/samples/gui-text.linux.mjs) measures labels and wraps values.
 The baseline is Ubuntu 24.04 x64 with GTK 4.14; GUI libraries are opt-in.
+[Dropdown and visible list controls](docs/gui-elements.md#dropdown-and-visible-list-selection)
+use stable item IDs for dependent selectors; see the [selection sample](site/samples/gui-selection.linux.mjs).
 The [service-console example](site/samples/gui.linux.mjs) includes service/log and
 settings screens, local assets, native input and a real stdout child. Its log
 retains the latest 28 logical lines; identical-font setup is shared within each

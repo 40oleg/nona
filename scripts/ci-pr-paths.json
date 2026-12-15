@@ -33,6 +33,8 @@
         "tests/helpers/gui-pointer-native.ts",
         "tests/gui-text-layout.test.ts",
         "site/samples/gui-text.linux.mjs",
+        "tests/gui-selection.test.ts",
+        "site/samples/gui-selection.linux.mjs",
         "!**/*.md"
     ],
     "gui-desktop": [
@@ -58,6 +60,12 @@
     "gui-text-layout": [
         "src/runtime/gui-text-layout.ts",
         "tests/fixtures/gui/text-layout*.mjs"
+    ],
+    "gui-selection": [
+        "src/runtime/gui-selection.ts",
+        "tests/fixtures/gui/selection.mjs",
+        "tests/fixtures/gui/selection.py",
+        "tests/fixtures/gui/test_desktop_selection.py"
     ],
     "gui-physical-scroll": [
         "src/runtime/gui-scroll.ts",

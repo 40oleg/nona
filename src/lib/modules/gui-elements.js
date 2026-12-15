@@ -15,6 +15,8 @@ const kinds = [
     "button",
     "entry",
     "toggle",
+    "dropdown",
+    "list",
     "textview",
     "password",
 ];
@@ -22,6 +24,8 @@ const controlRoles = {
     button: "button",
     entry: "textbox",
     toggle: "checkbox",
+    dropdown: "combobox",
+    list: "listbox",
     textview: "textbox",
     password: "password",
 };
@@ -42,6 +46,67 @@ const sceneRoles = {
 };
 export function sceneRole(role) {
     return sceneRoles[role || "label"];
+}
+export const advancedTextLayout = 1,
+    selectionControlsLayout = 2;
+export function selectionKind(kind) {
+    return kind === "dropdown" || kind === "list";
+}
+export function selectionOrdinal(props) {
+    return props.items.findIndex((item) => item.id === props.selectedId) + 1;
+}
+// The private UTF-8 wire format reserves these two separators. IDs and labels
+// are Unicode scalar strings, so distinct IDs cannot collapse during encoding.
+function selectionString(value, limit) {
+    string(value);
+    let bytes = 0;
+    for (let i = 0; i < value.length; i++) {
+        const c = value.charCodeAt(i);
+        if (c === 30 || c === 31)
+            throw new TypeError("Invalid GUI selection separator");
+        if (c >= 0xd800 && c <= 0xdbff) {
+            const low = value.charCodeAt(++i);
+            if (!(low >= 0xdc00 && low <= 0xdfff))
+                throw new TypeError("Invalid GUI selection Unicode");
+            bytes += 4;
+        } else {
+            if (c >= 0xdc00 && c <= 0xdfff)
+                throw new TypeError("Invalid GUI selection Unicode");
+            bytes += c < 128 ? 1 : c < 2048 ? 2 : 3;
+        }
+    }
+    if (bytes > limit)
+        throw new RangeError("GUI selection string exceeds UTF-8 limit");
+    return value;
+}
+function selectionItems(items) {
+    if (!Array.isArray(items))
+        throw new TypeError("Expected GUI choices array");
+    const length = items.length;
+    if (!Number.isInteger(length) || length < 0 || length > 256)
+        throw new RangeError("Expected at most 256 GUI choices");
+    const copy = [],
+        ids = new Set();
+    // Capture the indexed array extent before getters can grow it. Custom
+    // iterators cannot bypass the bound or run an unbounded copy loop.
+    for (let i = 0; i < length; i++) {
+        const item = items[i];
+        if (!item || typeof item !== "object")
+            throw new TypeError("Expected GUI choice");
+        const id = selectionString(item.id, 255),
+            label = selectionString(item.label, 1024);
+        if (!id || ids.has(id))
+            throw new TypeError("GUI choice IDs must be unique and nonempty");
+        ids.add(id);
+        copy.push(Object.freeze({ id, label }));
+    }
+    return Object.freeze(copy);
+}
+export function selectionPayload(props) {
+    let result = "";
+    for (const item of props.items)
+        result += item.id + "\x1f" + item.label + "\x1e";
+    return result;
 }
 const elementEvents = [
     "activate",
@@ -341,7 +406,14 @@ function properties(kind, input, previous, keys) {
                 editable: true,
                 wrap: true,
             }
-          : { ...defaultProperties, role: controlRoles[kind] || "" };
+          : kind === "dropdown" || kind === "list"
+            ? {
+                  ...defaultProperties,
+                  role: controlRoles[kind],
+                  items: emptyGuiArray,
+                  selectedId: null,
+              }
+            : { ...defaultProperties, role: controlRoles[kind] || "" };
     // A text-only patch cannot change the already validated sizing fields.
     // Copy before reading text: its getter can publish the old snapshot or
     // reenter rendering. Never mutate that object, even on native failure.
@@ -519,6 +591,17 @@ function properties(kind, input, previous, keys) {
                     "editable and wrap require a textview boolean",
                 );
             out[key] = value;
+        } else if (key === "items") {
+            if (!selectionKind(kind))
+                throw new TypeError("items requires a selection control");
+            out.items = selectionItems(value);
+        } else if (key === "selectedId") {
+            if (
+                !selectionKind(kind) ||
+                (value !== null && typeof value !== "string")
+            )
+                throw new TypeError("Invalid GUI selectedId");
+            out.selectedId = value;
         } else throw new TypeError("Unknown GUI property: " + key);
     }
     if (
@@ -550,6 +633,14 @@ function properties(kind, input, previous, keys) {
         if (out.wrap !== "none" && out.ellipsis !== "none")
             throw new TypeError("GUI wrap and ellipsis cannot be combined");
         if (out.spans !== emptyGuiArray) validateSpans(out.text, out.spans);
+    } else if (
+        (kind === "dropdown" || kind === "list") &&
+        out.selectedId !== null &&
+        selectionOrdinal(out) === 0
+    ) {
+        if ((keys || Object.keys(input)).includes("selectedId"))
+            throw new RangeError("Unknown GUI selectedId");
+        out.selectedId = null;
     }
     // Constructor state and updated text stay private until the properties
     // getter publishes them. Avoid walking every field of unobserved snapshots.
@@ -559,6 +650,8 @@ function properties(kind, input, previous, keys) {
 export function acceptControlState(element, event, s = state(element)) {
     if (event.code === 5) s.props = { ...s.props, text: event.text };
     if (event.code === 6) s.props = { ...s.props, checked: !!event.value };
+    if (event.code === 25)
+        s.props = { ...s.props, selectedId: event.selectedId };
     // Native state is private until properties publishes an immutable snapshot,
     // just like constructor/text-update state. Always copy: published older
     // snapshots must retain their original committed text/checked value.
@@ -571,32 +664,38 @@ export function deliverElementEvent(element, type, event, s = state(element)) {
     const registered = s.listeners?.get(type);
     if (!registered || (!registered.first && !registered.many?.size)) return;
     const detail =
-        type === "viewportchange"
-            ? {
+        event.code === 25
+            ? freezeProperties({
                   type,
                   target: element,
-                  viewport: event.viewport ? { ...event.viewport } : null,
-              }
-            : type.startsWith("pointer")
+                  selectedId: event.selectedId,
+              })
+            : type === "viewportchange"
               ? {
                     type,
                     target: element,
-                    button: event.value,
-                    modifiers: event.modifiers,
-                    x: event.x,
-                    y: event.y,
+                    viewport: event.viewport ? { ...event.viewport } : null,
                 }
-              : {
-                    type,
-                    target: element,
-                    text: event.text,
-                    checked: !!event.value,
-                    keyval: event.value,
-                    button: event.value,
-                    modifiers: event.modifiers,
-                    x: event.x,
-                    y: event.y,
-                };
+              : type.startsWith("pointer")
+                ? {
+                      type,
+                      target: element,
+                      button: event.value,
+                      modifiers: event.modifiers,
+                      x: event.x,
+                      y: event.y,
+                  }
+                : {
+                      type,
+                      target: element,
+                      text: event.text,
+                      checked: !!event.value,
+                      keyval: event.value,
+                      button: event.value,
+                      modifiers: event.modifiers,
+                      x: event.x,
+                      y: event.y,
+                  };
     if (registered.first) {
         registered.first.call(element, detail);
         return;
@@ -618,29 +717,34 @@ export function state(element) {
 // Preorder is paint order: a later sibling or eligible descendant wins. Bounds
 // are candidate-owned; inherited clipping includes scrolling ancestor viewports.
 export function sceneInputBounds(result, clip, checkpoint) {
-    const accessibleBounds = [];
+    const accessibleBounds = [],
+        bounds = result.bounds;
     let pointers = null,
         viewportCount = 0;
-    for (let i = 0; i < result.bounds.length; i++) {
-        if ((i & 3) === 0) checkpoint();
-        const frame = result.bounds[i];
-        if (frame.viewport) viewportCount++;
-        if (frame.control) continue;
-        const s = elementState.get(frame.element),
-            p = s.props;
-        if (s.kind === "text" || p.role) accessibleBounds.push(frame);
-        if (p.pointerEvents)
-            (pointers ||= []).push({
-                element: frame.element,
-                state: s,
-                clip: clip(
-                    frame.inheritedClip,
-                    frame.x,
-                    frame.y,
-                    frame.width,
-                    frame.height,
-                ),
-            });
+    for (let start = 0; start < bounds.length; start += 4) {
+        const end = Math.min(start + 4, bounds.length);
+        checkpoint();
+        for (let i = start; i < end; i++) {
+            const frame = bounds[i];
+            viewportCount += frame.viewport ? 1 : 0;
+            if (!frame.control) {
+                const s = elementState.get(frame.element),
+                    p = s.props;
+                if (s.kind === "text" || p.role) accessibleBounds.push(frame);
+                if (p.pointerEvents)
+                    (pointers ||= []).push({
+                        element: frame.element,
+                        state: s,
+                        clip: clip(
+                            frame.inheritedClip,
+                            frame.x,
+                            frame.y,
+                            frame.width,
+                            frame.height,
+                        ),
+                    });
+            }
+        }
     }
     return { pointers, accessibleBounds, viewportCount };
 }
@@ -669,21 +773,26 @@ export function publishBounds(result) {
     }
     return viewports;
 }
-function setAdvancedText(s, enabled) {
-    while (s.advancedText !== enabled) {
-        s.advancedText = enabled;
+function childLayoutFeatures(children) {
+    let features = 0;
+    for (let i = 0; i < children.length; i++)
+        features |= state(children[i]).layoutFeatures;
+    return features;
+}
+function setLayoutFeatures(s, features) {
+    while (s.layoutFeatures !== features) {
+        s.layoutFeatures = features;
         if (!s.parent) break;
         s = state(s.parent);
-        enabled =
-            enabled || s.children.some((child) => state(child).advancedText);
+        features = childLayoutFeatures(s.children);
     }
 }
 // Invalidate the edited subtree and its private ancestor certificates. The
 // immutable sizing rules stay usable when their exact inputs still match.
 export function invalidateLayout(s) {
     if (s.kind === "text") {
-        const advanced = textLayoutOptions(s.props);
-        if (s.advancedText !== advanced) setAdvancedText(s, advanced);
+        const features = textLayoutOptions(s.props) ? advancedTextLayout : 0;
+        if (s.layoutFeatures !== features) setLayoutFeatures(s, features);
     }
     for (;;) {
         s.version = s.version === Number.MAX_SAFE_INTEGER ? NaN : s.version + 1;
@@ -804,7 +913,7 @@ export class Element {
             kind,
             props: normalized,
             propsFrozen: false,
-            children: [],
+            children: emptyGuiArray,
             parent: null,
             owner: null,
             root: null,
@@ -812,7 +921,12 @@ export class Element {
             bounds: null,
             viewport: null,
             layout: null,
-            advancedText: kind === "text" && textLayoutOptions(normalized),
+            layoutFeatures:
+                kind === "text" && textLayoutOptions(normalized)
+                    ? advancedTextLayout
+                    : kind === "dropdown" || kind === "list"
+                      ? selectionControlsLayout
+                      : 0,
             version: 0,
             listeners: null,
             epoch: 0,
@@ -880,7 +994,9 @@ export class Element {
                 s.kind === "textview" ||
                 s.kind === "password") &&
                 patch.text !== undefined) ||
-            (s.kind === "toggle" && patch.checked !== undefined)
+            (s.kind === "toggle" && patch.checked !== undefined) ||
+            (selectionKind(s.kind) &&
+                (keys.includes("items") || keys.includes("selectedId")))
         )
             s.revision++;
         try {
@@ -1000,17 +1116,20 @@ export class Element {
         const next = children.slice();
         if (!["row", "column", "stack"].includes(s.kind) && next.length)
             throw new TypeError("GUI leaf cannot have children");
-        let advanced = false;
+        let features = 0;
         for (let i = 0; i < next.length; i++) {
             const c = state(next[i]);
             if ((c.parent && c.parent !== this) || c.root)
                 throw new Error("GUI child is already attached");
-            if (c.advancedText) advanced = true;
+            features |= c.layoutFeatures;
         }
         const old = s.children;
         s.children = next;
-        if (s.kind !== "text" && advanced !== s.advancedText)
-            setAdvancedText(s, advanced);
+        if (
+            (s.kind === "row" || s.kind === "column" || s.kind === "stack") &&
+            features !== s.layoutFeatures
+        )
+            setLayoutFeatures(s, features);
         invalidateLayout(s);
         try {
             // Validate the candidate once, including ancestors: this catches
@@ -1022,11 +1141,8 @@ export class Element {
             if (s.owner) s.owner._render();
         } catch (error) {
             s.children = old;
-            if (s.kind !== "text")
-                setAdvancedText(
-                    s,
-                    old.some((child) => state(child).advancedText),
-                );
+            if (s.kind === "row" || s.kind === "column" || s.kind === "stack")
+                setLayoutFeatures(s, childLayoutFeatures(old));
             invalidateLayout(s);
             throw error;
         }

@@ -13,12 +13,17 @@ from desktop_receipts import observed_surface, validate
 TOKEN = "NONA_GUI_LIFECYCLE_DIAGNOSTIC"
 FORCED_TOKEN = "NONA_GUI_CANONICAL_GC"
 SERVICE_TOKEN = "NONA_GUI_SERVICE_LIFETIME"
-MODE_TOKENS = (TOKEN, FORCED_TOKEN, SERVICE_TOKEN)
+SELECTION_TOKEN = "NONA_GUI_SELECTION_GC"
+MODE_TOKENS = (TOKEN, FORCED_TOKEN, SERVICE_TOKEN, SELECTION_TOKEN)
 ORIGINAL = dict(action=8, ready=60, application=80, outer=180)
 CANONICAL = dict(action=8, ready=60, application=180, outer=255)
 MULTILINE_CANONICAL = dict(action=8, ready=60, application=300, outer=375)
 SERVICE = dict(action=8, ready=60, application=240, outer=330)
 DIAGNOSTIC = dict(action=24, ready=60, application=240, outer=360)
+SELECTION = dict(action=8, ready=60, overflow=45, overflow_snapshot=8, application=210, outer=180)
+# A complete 256-option popup publishes over 2,700 live AT-SPI replies.
+# The stress runner served 912 requests in the original eight seconds.
+FORCED_SELECTION = dict(action=8, ready=60, overflow=75, overflow_snapshot=40, application=300, outer=360)
 
 
 def forced_production(binary, *, image="desktop"):
@@ -39,6 +44,10 @@ def contract(args):
         return dict(mode="lifecycle-diagnostic", deadlines_seconds=DIAGNOSTIC)
     if getattr(args, "service_diagnostic", False):
         return dict(mode="service-diagnostic", deadlines_seconds=SERVICE)
+    if getattr(args, "selection", False):
+        forced = not args.expect_allocation_failure and forced_production(args.binary, image="selection")
+        return dict(mode="forced-selection" if forced else "selection",
+                    deadlines_seconds=FORCED_SELECTION if forced else SELECTION)
     forced = not args.expect_allocation_failure and forced_production(args.binary)
     if forced and getattr(args, "multiline", False):
         return dict(mode="forced-canonical", deadlines_seconds=MULTILINE_CANONICAL)
@@ -47,8 +56,10 @@ def contract(args):
 
 def run_environment(args, inherited):
     mode = contract(args)["mode"]
-    return environment(args.lifecycle_diagnostic, inherited,
-                       forced=mode == "forced-canonical", service=mode == "service-diagnostic")
+    result = environment(args.lifecycle_diagnostic, inherited,
+                         forced=mode == "forced-canonical", service=mode == "service-diagnostic")
+    if mode == "forced-selection": result[SELECTION_TOKEN] = "1"
+    return result
 
 
 def require_ready_contract(events, pid, selected):

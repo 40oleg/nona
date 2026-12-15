@@ -7,6 +7,7 @@
         "gui-text-layout",
         "gui-controls",
         "gui-pointer",
+        "gui-selection",
         "gui-desktop",
         "events",
         "gc",

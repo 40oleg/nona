@@ -170,12 +170,12 @@ function nativeInspection(
     put(8192 + 40, 1);
     put(8192 + 16, fault === "owner" ? 300 : 256);
     put(8192 + 24, fault === "generation" ? 8 : 7);
-    put(8192 + 256, 4608);
-    put(8192 + 264, 4864);
-    put(8192 + 288, 3);
-    put(8192 + 296, 1);
-    put(8192 + 272, 256);
-    put(8192 + 280, 7);
+    put(8192 + GuiControl.size, 4608);
+    put(8192 + GuiControl.size + 8, 4864);
+    put(8192 + GuiControl.size + 32, 3);
+    put(8192 + GuiControl.size + 40, 1);
+    put(8192 + GuiControl.size + 16, 256);
+    put(8192 + GuiControl.size + 24, 7);
     memory.setUint32(packet + 40, id, true);
     memory.setUint32(packet + 44, epoch, true);
     memory.setUint32(packet, extended ? 15 : 13, true);

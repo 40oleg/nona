@@ -30,6 +30,7 @@ const images = {};
 for (const [source, name] of [
     ["site/samples/gui.linux.mjs", "desktop"],
     ["site/samples/gui-scroll.linux.mjs", "scroll"],
+    ["tests/fixtures/gui/selection.mjs", "selection"],
     ["tests/fixtures/gui/no-display.mjs", "no-display"],
     ["tests/fixtures/gui/text-layout.mjs", "text-layout"],
     ["tests/fixtures/gui/interaction.mjs", "interaction"],

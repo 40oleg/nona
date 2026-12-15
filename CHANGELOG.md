@@ -26,6 +26,13 @@
   `Window.hide()` to `nona:gui`, preserving transactional scene replacement and
   native-control overlay precedence
   ([#695](https://github.com/40oleg/nona/issues/695), pointer-routing step).
+
+- Add accessible `nona:gui` dropdown and visible list controls with stable item
+  IDs, scrolling dropdown popups, transactional dependent-option replacement,
+  preserved keyboard focus and deferred selection events. Add a runnable dependent-selector example and
+  hosted physical-input/AT-SPI acceptance coverage; native matrix receipts remain
+  pending ([#697](https://github.com/40oleg/nona/issues/697)).
+
 - Add a production-compiled multiline/output GUI sample and dedicated physical
   desktop fixtures for X11/Wayland, scales 1/2 and GC off/on. Cover an 8,000-unit
   Unicode JSON paste, IME/focus/submission, live read-only accessibility,
