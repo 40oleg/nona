@@ -225,6 +225,7 @@ test("hosted GUI installers share authenticated Ubuntu archive failover without 
             "libgtk-4-1 libpangoft2-1.0-0 python3-gi gir1.2-gtk-4.0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils build-essential pkg-config",
             "libgtk-4-1 libpangoft2-1.0-0 python3-gi gir1.2-gtk-4.0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils build-essential pkg-config",
             "libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-dbus gir1.2-atspi-2.0 at-spi2-core xvfb xdotool dbus-x11",
+            "libgtk-4-1 libpangoft2-1.0-0 xvfb xauth dbus-x11 python3-gi gir1.2-gtk-4.0 python3-pyatspi at-spi2-core xdotool",
             "libgtk-4-1 gir1.2-gtk-4.0 python3-gi python3-xlib xvfb xdotool openbox wmctrl dbus-x11",
             "libgtk-4-1 gir1.2-gtk-4.0 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core weston libweston-13-dev libwayland-dev wayland-utils imagemagick build-essential pkg-config",
             "libgtk-4-1 libpangoft2-1.0-0 xvfb x11-utils xdotool openbox wmctrl dbus-x11 python3-pyatspi python3-xlib at-spi2-core imagemagick weston",
@@ -395,6 +396,7 @@ test("owned controls PR keeps the full bridge suite and separate replay; only ex
     assert.ok(full);
     const files = full[1]!.split(" ");
     assert.deepEqual(files, [
+        "dist/tests/gui-virtual.test.js",
         "dist/tests/gui-accessibility.test.js",
         "dist/tests/gui-composite.test.js",
         "dist/tests/gui-pointer.test.js",

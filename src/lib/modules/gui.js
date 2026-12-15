@@ -849,7 +849,6 @@ export class Window {
         return this;
     }
     _render(geometryOnly = false, fresh = false) {
-        if (this._deferGuiRender) return;
         try {
             return this._renderCandidate(geometryOnly, fresh);
         } catch (error) {
@@ -859,7 +858,7 @@ export class Window {
         }
     }
     _renderCandidate(geometryOnly, fresh) {
-        if (!this._session) return;
+        if (this._deferGuiRender || !this._session) return;
         // Empty windows need no drawing widget until their first root.
         if (!this._root && !this._hasScene) return;
         geometryOnly = geometryOnly && this._scenePacket !== null;

@@ -1030,9 +1030,8 @@ export class Element {
         )
             s.revision++;
         try {
-            if (s.owner) {
-                if (s.owner._deferGuiRender) invalidateLayout(s);
-                else if (
+            if (s.owner && !s.owner._deferGuiRender) {
+                if (
                     s.kind === "text" &&
                     keys.length === 1 &&
                     keys[0] === "text" &&
