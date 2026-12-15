@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pyatspi
 import gi
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk, Gdk, GLib
+from gi.repository import Gtk, Gdk, GLib, GObject
 import desktop_accessibility as a11y
 
 
@@ -101,14 +101,36 @@ def main(binary, destination):
             assert (bounds.x, bounds.y, bounds.width, bounds.height) == (after.x, after.y, after.width, after.height)
             receipt["paused"] = {"selection": selection, "reference": first_ref,
                                  "bounds": [after.x, after.y, after.width, after.height], "focus": True}
-            action("Copy selection")
             Gtk.init()
-            display = Gdk.Display.get_default()
-            clipboard = []
-            display.get_clipboard().read_text_async(None, lambda source, result: clipboard.append(source.read_text_finish(result)))
-            wait(lambda: (GLib.MainContext.default().iteration(False), clipboard)[1], "external clipboard read")
-            assert clipboard[0] == expected
-            receipt["copied"] = clipboard[0]
+            context = GLib.MainContext.default()
+            clipboard = Gdk.Display.get_default().get_clipboard()
+            action("Copy selection")
+            wait(lambda: text(status) == "Selection copied", "application clipboard write")
+
+            def remote_text_offered():
+                context.iteration(False)
+                formats = clipboard.get_formats()
+                return not clipboard.is_local() and (
+                    formats.contain_gtype(GObject.TYPE_STRING)
+                    or formats.contain_mime_type("text/plain;charset=utf-8")
+                    or formats.contain_mime_type("text/plain")
+                )
+
+            wait(remote_text_offered, "remote text clipboard offer")
+            result = []
+
+            def read_clipboard(source, pending):
+                try:
+                    result.append((source.read_text_finish(pending), None))
+                except GLib.Error as error:
+                    result.append((None, error.message))
+
+            clipboard.read_text_async(None, read_clipboard)
+            wait(lambda: (context.iteration(False), result)[1], "external clipboard read")
+            copied, error = result[0]
+            assert error is None, error
+            assert copied == expected and not clipboard.is_local()
+            receipt["copied"] = copied
             focus(status)
             key("ctrl+f")
             tail = node("Log 5000", "text")

@@ -163,7 +163,10 @@ logs.on("activate", showLog);
 sql.on("activate", showTable);
 burst.on("activate", appendBurst);
 follow.on("activate", () => view.setFollow(!view.follow));
-copy.on("activate", () => view.copySelection(window));
+copy.on("activate", () => {
+    view.copySelection(window);
+    status.update({ text: "Selection copied" });
+});
 quit.on("activate", finish);
 window.addShortcut(98, 4, appendBurst);
 window.addShortcut(102, 4, () => view.setFollow(!view.follow));
