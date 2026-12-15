@@ -8,6 +8,9 @@ modal focus/lifetime guarantees and GTK portal/host chooser limits. Runnable
 [media](../site/samples/gui-media.linux.mjs) and [model](../site/samples/gui-model.linux.mjs)
 examples target Ubuntu x64 / GTK 4.14.
 
+`nona:gui` also exports `VirtualList`, `createVirtualLog` and `createVirtualTable`
+for [bounded rows, stable identity, selection and navigation](gui-virtual.md).
+
 Ubuntu x64 programs can opt into `Window` and `Element` from `nona:gui` for a
 retained native GTK scene. See the [window/lifecycle reference](gui.md) and
 [element, layout, asset, drawing and native control reference](gui-elements.md).

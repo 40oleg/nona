@@ -100,6 +100,7 @@ function sidebar(d: Dictionary): DefaultTheme.SidebarItem[] {
                     link: "/reference/win32-settings",
                 },
                 { text: "Ubuntu GUI (x64)", link: "/reference/gui" },
+                { text: "Virtual GUI views", link: "/reference/gui-virtual" },
                 {
                     text: "GUI retained elements",
                     link: "/reference/gui-elements",

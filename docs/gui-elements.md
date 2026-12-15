@@ -48,6 +48,9 @@ window.dispose();
 
 ## Trees and transactions
 
+For bounded long lists, log streams and wide SQL results, use the
+[virtual view components](gui-virtual.md) and their runnable sample (#699).
+
 ### Scroll geometry and viewport notifications
 
 `scroll: true` establishes a two-axis viewport. `scrollX` and `scrollY` are

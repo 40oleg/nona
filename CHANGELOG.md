@@ -64,6 +64,15 @@
   hosted physical-input/AT-SPI acceptance coverage; native matrix receipts remain
   pending ([#697](https://github.com/40oleg/nona/issues/697)).
 
+- Keep external control focus when removing a virtual row whose logical focus
+  survived clipping blur ([#699](https://github.com/40oleg/nona/issues/699)).
+
+- Add bounded `nona:gui` virtual lists, log batches and SQL tables with stable
+  keyed focus/selection, explicit follow mode, row/cell navigation, lifecycle
+  cleanup and a runnable sample. Add focused managed/native regressions and
+  hosted GTK interaction/latency fixtures; hosted receipts remain pending
+  ([#699](https://github.com/40oleg/nona/issues/699)).
+
 - Add a production-compiled multiline/output GUI sample and dedicated physical
   desktop fixtures for X11/Wayland, scales 1/2 and GC off/on. Cover an 8,000-unit
   Unicode JSON paste, IME/focus/submission, live read-only accessibility,

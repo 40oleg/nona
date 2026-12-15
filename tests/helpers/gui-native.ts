@@ -42,45 +42,54 @@ export const guiProbeFont =
     "/home/runner/work/nona/nona/work/gui-probe-FIXED0/gui-assets/Abel-Regular.ttf";
 export const guiProbeImage =
     "/home/runner/work/nona/nona/work/gui-probe-FIXED0/gui-assets/pixels.png";
-export const guiManagedSource = [
-    "gui-elements",
-    "gui-layout",
-    "gui-scene",
-    "gui",
-]
-    .map((name) =>
-        readFileSync(
-            (process.env.NONA_GUI_RENDER_SOURCE || "src/lib/modules") +
-                "/" +
-                name +
-                ".js",
-            "utf8",
-        )
-            .replace(/^import [\s\S]*?;\r?\n/gm, "")
-            .replace(/^export \{ Element \};\r?\n/gm, "")
-            .replace(/export (class|const|function) /g, "$1 "),
+function readGuiModule(name: string): string {
+    return readFileSync(
+        (process.env.NONA_GUI_RENDER_SOURCE || "src/lib/modules") +
+            "/" +
+            name +
+            ".js",
+        "utf8",
     )
-    .join("\n");
-export const guiWrapper = guiManagedSource
-    .replace(
-        "const sceneNative = __nonaGui;",
-        "const sceneNative = globalThis.guiNative;",
-    )
-    .replace(
-        "const native = __nonaGui;",
-        "const native = globalThis.guiNative;",
-    )
-    // Flattened CPU probes do not have linker-owned builtin module bodies.
-    // Supply their native primitives explicitly, like the other GTK test hooks.
-    .replaceAll("__nonaGuiFreeze", "globalThis.guiFreezeProperties")
-    .replaceAll(
-        "__nonaGuiHasPangoSeparators",
-        "globalThis.guiHasPangoSeparators",
-    )
-    .replaceAll("__nonaGuiCopy", "globalThis.guiCopySceneBytes")
-    .replaceAll("__nonaGuiPackLines", "globalThis.guiPackLines")
-    .replaceAll("__nonaGuiWriteRecord", "globalThis.guiWriteRecord")
-    .replace("export class Window", "class Window");
+        .replace(/^import [\s\S]*?;\r?\n/gm, "")
+        .replace(/^export \{[^}]+\};\r?\n/gm, "")
+        .replace(/export (class|const|function) /g, "$1 ");
+}
+const guiModules = ["gui-elements", "gui-layout", "gui-scene"].map(
+    readGuiModule,
+);
+const windowModule = readGuiModule("gui");
+// Match named Window and Element imports in the ordinary GUI probes.
+export const guiManagedSource = [...guiModules, windowModule].join("\n");
+export function virtualGuiManagedSource(): string {
+    return [...guiModules, readGuiModule("gui-virtual"), windowModule].join(
+        "\n",
+    );
+}
+export function guiNativeWrapper(source: string): string {
+    return (
+        source
+            .replace(
+                "const sceneNative = __nonaGui;",
+                "const sceneNative = globalThis.guiNative;",
+            )
+            .replace(
+                "const native = __nonaGui;",
+                "const native = globalThis.guiNative;",
+            )
+            // Flattened CPU probes do not have linker-owned builtin module bodies.
+            // Supply their native primitives explicitly, like the other GTK test hooks.
+            .replaceAll("__nonaGuiFreeze", "globalThis.guiFreezeProperties")
+            .replaceAll(
+                "__nonaGuiHasPangoSeparators",
+                "globalThis.guiHasPangoSeparators",
+            )
+            .replaceAll("__nonaGuiCopy", "globalThis.guiCopySceneBytes")
+            .replaceAll("__nonaGuiPackLines", "globalThis.guiPackLines")
+            .replaceAll("__nonaGuiWriteRecord", "globalThis.guiWriteRecord")
+            .replace("export class Window", "class Window")
+    );
+}
+export const guiWrapper = guiNativeWrapper(guiManagedSource);
 
 export function probeProgram(
     source: string,

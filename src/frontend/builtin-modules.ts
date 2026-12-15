@@ -6,6 +6,7 @@ import {
     guiElementsSource,
     guiLayoutSource,
     guiSceneSource,
+    guiVirtualSource,
 } from "./gui-module.js";
 import { fsModuleSource, fsPromisesModuleSource } from "./fs-module.js";
 import { constantsModuleSource } from "./constants-module.js";
@@ -140,6 +141,7 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:win32/settings", win32SettingsModuleSource],
     ["nona:gui", guiModuleSource],
     ["nona:internal/gui-elements", () => guiElementsSource],
+    ["nona:internal/gui-virtual", () => guiVirtualSource],
     ["nona:internal/gui-layout", () => guiLayoutSource],
     ["nona:internal/gui-scene", () => guiSceneSource],
     ["nona:fs", fsModuleSource],

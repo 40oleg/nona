@@ -181,6 +181,10 @@ independently of retained layout.
 `measureText` returns Pango bounds and baselines in logical pixels; text elements
 share wrapping, ellipsis, alignment and Unicode color spans. The
 [text sample](site/samples/gui-text.linux.mjs) measures labels and wraps values.
+
+[`VirtualList`, log and SQL adapters](docs/gui-virtual.md) keep long views bounded
+by the viewport with stable keyed focus/selection and row/cell navigation;
+the [runnable sample](site/samples/gui-virtual.linux.mjs) includes 99 cards.
 The baseline is Ubuntu 24.04 x64 with GTK 4.14; GUI libraries are opt-in.
 [Dropdown and visible list controls](docs/gui-elements.md#dropdown-and-visible-list-selection)
 use stable item IDs for dependent selectors; see the [selection sample](site/samples/gui-selection.linux.mjs).

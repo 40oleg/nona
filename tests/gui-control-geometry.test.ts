@@ -12,7 +12,7 @@ function managed() {
         .map((name) =>
             readFileSync("src/lib/modules/" + name + ".js", "utf8")
                 .replace(/^import [\s\S]*?;\r?\n/gm, "")
-                .replace(/^export \{ Element \};\r?\n/gm, "")
+                .replace(/^export \{[^}]+\};\r?\n/gm, "")
                 .replace(/export (class|const|function) /g, "$1 "),
         )
         .join("\n");

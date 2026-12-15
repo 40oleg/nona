@@ -29,7 +29,12 @@ import {
     sceneClip,
     measureTextProperties,
 } from "nona:internal/gui-scene";
-export { Element };
+import {
+    VirtualList,
+    createVirtualLog,
+    createVirtualTable,
+} from "nona:internal/gui-virtual";
+export { Element, VirtualList, createVirtualLog, createVirtualTable };
 export function measureText(text, options = {}) {
     return measureGuiText(text, options, measureTextProperties);
 }
@@ -853,7 +858,7 @@ export class Window {
         }
     }
     _renderCandidate(geometryOnly, fresh) {
-        if (!this._session) return;
+        if (this._deferGuiRender || !this._session) return;
         // Empty windows need no drawing widget until their first root.
         if (!this._root && !this._hasScene) return;
         geometryOnly = geometryOnly && this._scenePacket !== null;

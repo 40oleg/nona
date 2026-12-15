@@ -4,11 +4,13 @@ import {
     modulesGuiElements,
     modulesGuiLayout,
     modulesGuiScene,
+    modulesGuiVirtual,
 } from "../lib/sources.generated.js";
 
 export const guiElementsSource = modulesGuiElements;
 export const guiLayoutSource = modulesGuiLayout;
 export const guiSceneSource = modulesGuiScene;
+export const guiVirtualSource = modulesGuiVirtual;
 
 export function guiModuleSource(target: string): string {
     if (target !== "linux-x64")

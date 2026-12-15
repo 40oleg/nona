@@ -176,6 +176,8 @@ Unicode в буфер обмена — 1 048 576 единиц UTF-16; некор
 
 Контейнеры поддерживают прокрутку по двум осям колесом и тачпадом, перетаскивание
 полос прокрутки, клавиатуру и [уведомления об области просмотра](docs/gui-elements.md#scroll-geometry-and-viewport-notifications).
+[`VirtualList`, log and SQL adapters](docs/gui-virtual.md) bound attached rows
+with stable keyed focus/selection; see the [99-card sample](site/samples/gui-virtual.linux.mjs).
 `Window.inspectControl` читает реальные границы нативного элемента GTK и его
 области обрезки независимо от сохраняемой раскладки.
 `measureText` возвращает границы текста Pango и базовую линию в логических

@@ -8,6 +8,7 @@
         "gui-controls",
         "gui-pointer",
         "gui-selection",
+        "gui-virtual",
         "gui-desktop",
         "events",
         "gc",

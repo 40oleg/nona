@@ -913,6 +913,7 @@ export function setWindowRoot(window, element) {
 export function disposeWindowElements(window) {
     for (const element of window._elements) {
         const s = elementState.get(element);
+        if (s.releaseVirtual) s.releaseVirtual();
         s.disposed = true;
         s.children = [];
         s.props = null;
@@ -1029,7 +1030,7 @@ export class Element {
         )
             s.revision++;
         try {
-            if (s.owner) {
+            if (s.owner && !s.owner._deferGuiRender) {
                 if (
                     s.kind === "text" &&
                     keys.length === 1 &&
@@ -1198,6 +1199,7 @@ export class Element {
         else if (s.root) setWindowRoot(s.root, null);
         const release = (element) => {
             const c = elementState.get(element);
+            if (c.releaseVirtual) c.releaseVirtual();
             for (const child of c.children) release(child);
             if (c.owner) c.owner._elements.delete(element);
             c.disposed = true;
