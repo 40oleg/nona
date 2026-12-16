@@ -18,6 +18,8 @@ import {
 } from "./string-builder.js";
 import type { Assembler } from "../backend/machine/context.js";
 
+const byteBuilderArrayThreshold = 4096;
+
 export const jsonRoots = [
     "rt.JSON",
     "rt.JSON.parse.fn",
@@ -798,6 +800,7 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.store(slot(48), "rdx");
                 a.store(slot(56), "r8");
                 a.mov("rax", 0);
+                if (!utf8) a.store(slot(240), "rax");
                 for (
                     let offset = 160;
                     offset < 160 + JsonBuilderLayout.size;
@@ -849,6 +852,39 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.label(spaceReady);
                 a.lea("rcx", slot(128));
                 a.call("rt.jsonNormalizeGap");
+                if (!utf8) {
+                    // Large pretty arrays can accumulate bytes and decode once.
+                    // An ASCII gap keeps every append valid UTF-8, since quoted
+                    // strings escape unpaired surrogates.
+                    const wide = a.unique("wide"),
+                        scanGap = a.unique("scanGap");
+                    a.load("rax", slot(64));
+                    a.cmp("rax", 5);
+                    a.jcc("ne", wide);
+                    a.load("rax", slot(72));
+                    a.load("r10", { base: "rax", disp: O.kind });
+                    a.cmp("r10", 1);
+                    a.jcc("ne", wide);
+                    a.load("r10", { base: "rax", disp: O.length });
+                    a.cmp("r10", byteBuilderArrayThreshold);
+                    a.jcc("b", wide);
+                    a.load("rax", slot(136));
+                    a.load("r10", { base: "rax" });
+                    a.test("r10", "r10");
+                    a.jcc("e", wide);
+                    a.lea("rax", { base: "rax", disp: 8 });
+                    a.label(scanGap);
+                    a.load("r11", { base: "rax" }, 16);
+                    a.cmp("r11", 0x7f);
+                    a.jcc("a", wide);
+                    a.add("rax", 2);
+                    a.sub("r10", 1);
+                    a.jcc("ne", scanGap);
+                    a.mov("rax", 1);
+                    a.store(slot(240), "rax");
+                    a.store(slot(160 + BuilderLayout.utf8), "rax");
+                    a.label(wide);
+                }
                 a.mov("rax", 4);
                 a.store(slot(144), "rax");
                 a.lea("rax", { rip: "rt.str.empty" });
@@ -894,6 +930,25 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.load("rax", { base: "rcx" });
                 a.test("rax", "rax");
                 a.jcc("e", omitted);
+                if (!utf8) {
+                    const wide = a.unique("wideResult");
+                    a.load("rax", slot(240));
+                    a.test("rax", "rax");
+                    a.jcc("e", wide);
+                    a.lea("rcx", slot(160));
+                    a.lea("rdx", slot(64));
+                    a.call(
+                        segmented
+                            ? "rt.jsonBuilderFinishBytes"
+                            : "rt.builderFinishBytes",
+                    );
+                    a.load("rcx", slot(40));
+                    a.mov("rdx", 1);
+                    a.lea("r8", slot(64));
+                    a.call("rt.utf8Decode.code");
+                    a.jmp(omitted);
+                    a.label(wide);
+                }
                 a.lea("rcx", slot(160));
                 a.load("rdx", slot(40));
                 a.call(

@@ -56,6 +56,12 @@ and releases native buffers. `rt.throw` processes entries only as far as the
 selected handler's saved boundary. A nested callback that catches its own
 exception therefore keeps the outer serializer's storage and guards intact.
 Disposal does not allocate managed objects, call JS or reach a safepoint.
+
+Pretty printing large arrays with a nonempty ASCII gap can collect UTF-8
+bytes and decode them once into the returned string. Quoted data escapes
+unpaired surrogates. Other gaps use the UTF-16 builder, which preserves
+arbitrary indentation code units. Builder diagnostics count the temporary
+byte consolidation; the decoded result is part of managed storage.
 The exception transfer preserves the selected handler and its saved nonvolatile
 register state across native disposal; the
 [register regression](../tests/exception-registers.test.ts) throws from a

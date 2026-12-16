@@ -131,6 +131,22 @@ test("JSON memory snapshots respect the destination view bounds", () => {
     }
 });
 
+test("large pretty arrays preserve Unicode and arbitrary indentation", () => {
+    const source = `
+        const array = [];
+        array.length = 4096;
+        array[0] = "é😀\\ud800";
+        array[1] = { value: 'a"b' };
+        array[4095] = "\\ufeff";
+        const numeric = JSON.stringify(array, null, 2);
+        const unusual = JSON.stringify(array, null, "\\ud800");
+        console.log(JSON.stringify([numeric, unusual]));
+    `;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
 test("instrumented JSON preserves Unicode, numeric edges, replacers, revivers, indentation and errors", () => {
     const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
     process.env.NONA_MEMORY_DIAGNOSTICS = "1";
