@@ -110,6 +110,28 @@ test("adaptive own reads stop three-shape capacity churn and report attribution"
     assert.equal(count(adaptive.report, "epochChanges"), 0);
 });
 
+test("a displaced hot shape returns to the first inline slot", () => {
+    const run = diagnostic(
+        "adaptive",
+        `
+        function read(o) { return o.value; }
+        const objects = [
+            {value:7,a:1}, {value:7,b:1}, {value:7,c:1},
+            {value:7,d:1}, {value:7,e:1}
+        ];
+        let sum = 0;
+        for (let i = 0; i < 517; i++) sum += read(objects[i < 5 ? i : 2]);
+        console.log(sum);
+    `,
+        { gcStress: true },
+    );
+    assert.equal(run.stdout, "3619\n");
+    assert.equal(count(run.report, "extensionAllocations"), 1);
+    assert.equal(count(run.report, "shapeLookup"), 5);
+    assert.ok(count(run.report, "hit2") > 0);
+    assert.ok(count(run.report, "hit0") > 450);
+});
+
 test("fixed capacities and bounded adaptive eviction preserve eight-shape reads", () => {
     const source = `
 function read(o) { return o.value; }

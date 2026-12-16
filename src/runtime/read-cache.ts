@@ -1,6 +1,5 @@
 import type { Assembler } from "../backend/machine/context.js";
 import { slot } from "./abi.js";
-import { ShapeLayout } from "./shapes.js";
 import { ObjectLayout as O } from "./object-layout.js";
 import {
     readCacheEvents,
@@ -9,6 +8,9 @@ import {
     extensionThreshold,
     type ReadCacheLayout,
 } from "./read-cache-layout.js";
+
+const extensionEntriesBytes = 16 * extensionEntries;
+const extensionPromotionInterval = 32;
 
 export function beginReadDiagnostics(
     a: Assembler,
@@ -37,17 +39,40 @@ export function extensionHit(
     diagnostics: boolean,
     inherited: string,
     copy: string,
+    miss: string,
 ): void {
+    const promote = a.unique("promoteReadShape"),
+        decode = a.unique("decodeReadShape"),
+        noOffset = a.unique("readShapeNoOffset");
     probeExtension(a, l, diagnostics, (entry) => {
-        a.loadSigned32("r11", { base: "r11", disp: entry + 8 });
-        a.test("r11", "r11");
-        a.jcc("s", inherited);
-        a.cmpMemory("r11", { base: "rax", disp: ShapeLayout.capacity });
-        a.jcc("ae", copy + ".outOfLine");
-        a.shl("r11", 4);
-        a.add("r11", O.size);
-        a.jmp(copy + ".inline");
+        a.incrementMemory({ base: "r11", disp: extensionEntriesBytes });
+        a.lea("r11", { base: "r11", disp: entry });
+        a.jcc("e", promote);
+        a.jmp(decode);
     });
+    a.jmp(miss);
+    a.label(promote);
+    // Swap complete entries periodically so a previously displaced hot
+    // shape can return to the first inline slot without dropping a shape.
+    const first = { base: "r9", disp: l.shape } as const;
+    a.loadXmm128("xmm0", { base: "r11" });
+    a.loadXmm128("xmm1", first);
+    a.storeXmm128(first, "xmm0");
+    a.storeXmm128({ base: "r11" }, "xmm1");
+    a.load("r11", { base: "r9", disp: l.extension });
+    a.mov("rax", -extensionPromotionInterval);
+    a.store({ base: "r11", disp: extensionEntriesBytes }, "rax");
+    a.lea("r11", first);
+    a.label(decode);
+    a.load("rax", { base: "r11", disp: 12 }, 32);
+    a.test("rax", "rax");
+    a.jcc("e", noOffset);
+    a.mov("r11", "rax");
+    a.jmp(copy + ".inline");
+    a.label(noOffset);
+    a.loadSigned32("r11", { base: "r11", disp: 8 });
+    a.load("rax", { base: "r10", disp: O.shape });
+    a.jmp(inherited);
 }
 
 export function cacheEvent(
@@ -148,7 +173,7 @@ export function extendReadCache(
     a.store(slot(80), "rax");
     a.load("rcx", { rip: "rt.heap" });
     a.mov("rdx", 8);
-    a.mov("r8", 16 * extensionEntries);
+    a.mov("r8", extensionEntriesBytes + 8);
     a.callImport("HeapAlloc");
     a.test("rax", "rax");
     const ok = a.unique("extensionAllocated");
@@ -158,6 +183,8 @@ export function extendReadCache(
     a.load("r9", slot(64));
     a.store({ base: "r9", disp: l.extension }, "rax");
     a.mov("r11", "rax");
+    a.mov("rcx", -extensionPromotionInterval);
+    a.store({ base: "r11", disp: extensionEntriesBytes }, "rcx");
     cacheEvent(a, l, diagnostics, "extensionAllocations");
     a.load("rax", slot(80));
     a.load("r10", slot(72));

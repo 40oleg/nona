@@ -2,8 +2,9 @@
 
 The production strategy keeps the first two shape probes and promotes a
 populated read site to eight-entry capacity after three further shape
-misses. Promotion adds six entries outside the managed heap. Fixed two,
-four and eight entries remain diagnostic controls, not user language modes.
+misses. The extension adds six entries outside the managed heap. Every
+32 extension hits, the hot entry swaps with the first inline slot.
+Fixed two, four and eight entries are available as measurement controls.
 The [object-model reference](object-model.md#read-cache-invalidation-guarantees)
 defines producer/consumer and invalidation guarantees.
 
@@ -112,17 +113,19 @@ All shape and return-to-two/one phases and isolated runs verified the sum.
 Adaptive increases this executable by 29,696 bytes (0.61%), versus 113,664
 bytes for fixed four and 340,480 for fixed eight. At 10,000 read sites,
 fixed two needs 1,440,000 bytes, fixed four 1,760,000 and fixed eight
-2,400,000. Adaptive uses 1,520,000 plus 96 per promoted site, at most
-2,480,000 bytes. These are payload/static record costs before any host
-allocation bookkeeping; records and tail entries are already 8-byte aligned.
+2,400,000. The measured adaptive build in the table used 96 extra bytes
+per promoted site. The current layout uses 1,520,000 plus 104 per promoted
+site, at most 2,560,000 bytes before host allocator bookkeeping. Records
+and tail entries are aligned to eight bytes.
 
 Adaptive is selected because mono/bimorphic sites allocate nothing, a hot
 three-shape site stops churn after five lookups, and five/eight-shape sites
 avoid fixed-four churn without charging every read site for eight entries.
-It uses less payload than fixed four when fewer than 25% of sites promote,
-and less than fixed eight below about 91.7%. Fully polymorphic programs pay
-eight extra bytes/site over fixed eight plus allocator overhead. The scheme
-does not reclaim tail storage before process exit or adapt beyond eight.
+It uses less payload than fixed four when fewer than 23.1% of sites
+allocate an extension, and less than fixed eight below about 84.6%.
+At full capacity, each adaptive site uses 16 more bytes than fixed eight
+before allocator overhead. Storage persists for the lifetime of the process,
+with capacity capped at eight shapes.
 
 ## Validation boundary
 

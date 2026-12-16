@@ -167,10 +167,12 @@ plain name has a record in the data section.
   the property advances the epoch.
   A 152-byte read record adds one tagged word: values 0 through 2 count
   misses after both inline entries were populated; the third such miss
-  replaces it with a pointer to a zeroed 96-byte, six-entry extension.
-  The runtime allocates at most one extension per site. Misses shift entries
-  through the two inline slots into the extension; extension hits do not
-  promote, so one- and two-shape hits retain the original two probes.
+  replaces it with a pointer to a 104-byte extension holding six entries
+  and a counter. The runtime allocates at most one extension per site.
+  Misses shift entries through the two inline slots into the extension.
+  Every 32 extension hits, the hit entry swaps with the first inline slot.
+  The swap retains both shape and slot data, and inline hits leave the
+  counter untouched.
   Total capacity is eight, with bounded oldest-entry eviction after that.
   See the [diagnostics and measurements](own-read-cache.md).
 - Method calls (`MethodCacheLayout`, #47): the read of `object.name` whose
@@ -241,7 +243,8 @@ key to one slot, including its inline capacity. `property-cache.ts` and
   metadata. `HeapAlloc` with zero initialization allocates it outside the
   managed heap and cannot collect or run JavaScript. It needs no new roots,
   contributes no managed `liveBytes`, and lasts until process exit, like
-  shapes. The 96-byte payload excludes the host allocator's bookkeeping.
+  shapes. The 104-byte payload includes the counter and excludes host
+  allocator bookkeeping.
 - `super.name` uses the same shape entries for its lookup base and preserves
   its separate getter receiver. `Reflect.get` retains the generic receiver
   path. Getters can mutate receivers or chains: no getter result or

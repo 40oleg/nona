@@ -610,8 +610,14 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         // Only sites missing both inline entries take the adaptive probe.
         if (L.adaptive) {
             a.label(extension);
-            extensionHit(a, L, !!b.propertyCache.diagnostics, inherited, copy);
-            a.jmp(miss);
+            extensionHit(
+                a,
+                L,
+                !!b.propertyCache.diagnostics,
+                inherited,
+                copy,
+                miss,
+            );
         }
     });
     // The callee read of `object.name(...)`: RCX..R9 as for rt.icGet, R9 a
