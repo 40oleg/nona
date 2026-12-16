@@ -147,6 +147,77 @@ test("profile compares candidate timing, checksums, RSS and allocations on the s
             })),
         ),
     );
+    assert.throws(
+        () => compareSummaries(summary, counters.slice(0, 1)),
+        /Missing candidate allocation counters: lodash-original/,
+    );
+    assert.throws(
+        () => compareSummaries(summary, [...counters, counters[0]]),
+        /Duplicate baseline allocation counters: lodash-original/,
+    );
+    for (const value of [NaN, -1])
+        assert.throws(
+            () =>
+                compareSummaries(
+                    summary,
+                    counters.map((row) => ({
+                        ...row,
+                        counts: {
+                            delta: {
+                                native: {
+                                    allocCalls: value,
+                                    allocPayloadBytes: 1000,
+                                },
+                            },
+                        },
+                    })),
+                ),
+            /Invalid baseline allocCalls: lodash-original/,
+        );
+});
+
+test("original diagnostic entries count the module body without changing workload output", async (t) => {
+    const { diagnosticEntry } = await load("scripts/string-profile.mjs");
+    mkdirSync(resolve("work"), { recursive: true });
+    const dir = mkdtempSync(resolve("work/string-profile-entry-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const generated = resolve(dir, "generated");
+    mkdirSync(generated);
+    writeFileSync(
+        resolve(dir, "input.mjs"),
+        'console.log("imported");export const inputs=["One", "TWO", ""];',
+    );
+    const file = resolve(dir, "original.mjs");
+    const source = `import {inputs} from "./input.mjs";
+const strings=inputs.map(s=>s.toLowerCase());
+console.log(JSON.stringify({check:strings.join("-")}));`;
+    writeFileSync(file, source);
+    writeFileSync(
+        resolve(generated, "hooks.mjs"),
+        'globalThis.__stringProfileStart=()=>console.log("start");globalThis.__stringProfileEnd=()=>console.log("end");',
+    );
+    const entry = resolve(generated, "original.mjs");
+    writeFileSync(
+        entry,
+        diagnosticEntry({ id: "fixture-original", file }, generated),
+    );
+    const run = spawnSync(process.execPath, [entry], {
+        encoding: "utf8",
+        timeout: 10000,
+    });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.deepEqual(run.stdout.trim().split(/\r?\n/), [
+        "imported",
+        "start",
+        "end",
+        '{"check":"one-two-"}',
+    ]);
+    assert.equal(readFileSync(file, "utf8"), source);
+    writeFileSync(file, source.replace("console.log(", "console.info("));
+    assert.throws(
+        () => diagnosticEntry({ id: "fixture-original", file }, generated),
+        /anchor/,
+    );
 });
 
 test("diagnostic transforms fail closed on source drift and leave their input untouched", async () => {
@@ -198,6 +269,7 @@ test(
         const { diagnosticCompiler, hookSource } = await load(
             "scripts/string-profile-instrument.mjs",
         );
+        const { diagnosticEntry } = await load("scripts/string-profile.mjs");
         mkdirSync(resolve("work"), { recursive: true });
         const dir = mkdtempSync(resolve("work/string-profile-test-"));
         t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -275,5 +347,65 @@ globalThis.__stringProfileEnd();console.log(JSON.stringify(strings));console.log
             "bench/diagnostics/string-receipts.mjs",
         );
         assert.deepEqual(receipt, replacementReceipts());
+
+        // Original workloads have no hooks or VERIFY branch. Exercise the same
+        // generated-entry path with a tiny workload, keeping full runs hosted.
+        const original = resolve(dir, "original.mjs");
+        writeFileSync(
+            resolve(dir, "original-inputs.mjs"),
+            `export const inputs=['a1 a2','ΟΣ İ ß 😀'];
+'i1'.replace(/(\\d)/g,m=>m);`,
+        );
+        writeFileSync(
+            original,
+            `import {inputs} from './original-inputs.mjs';
+const strings=inputs.map(s=>s.replace(/a(\\d)/g,(m,d)=>d+'!').toUpperCase());
+console.log(JSON.stringify({strings,check:strings.join('|').length}));`,
+        );
+        const entry = resolve(dir, "original-diagnostic.mjs");
+        writeFileSync(
+            entry,
+            diagnosticEntry({ id: "smoke-original", file: original }, dir),
+        );
+        const diagnosticBuild = spawnSync(
+            process.execPath,
+            [
+                cli,
+                "build",
+                entry,
+                "--target",
+                process.platform === "win32" ? "win32-x64" : "linux-x64",
+                "-o",
+                executable,
+            ],
+            { encoding: "utf8", timeout: 60000 },
+        );
+        assert.equal(
+            diagnosticBuild.status,
+            0,
+            diagnosticBuild.stdout + diagnosticBuild.stderr,
+        );
+        const originalRun = spawnSync(process.execPath, [original], {
+            encoding: "utf8",
+            timeout: 10000,
+        });
+        assert.equal(originalRun.status, 0, originalRun.stderr);
+        const diagnosticRun = spawnSync(executable, [], {
+            encoding: "utf8",
+            timeout: 60000,
+        });
+        assert.equal(
+            diagnosticRun.status,
+            0,
+            diagnosticRun.stdout + diagnosticRun.stderr,
+        );
+        const [originalStats, originalOutput] = diagnosticRun.stdout
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line));
+        assert.deepEqual(originalOutput, JSON.parse(originalRun.stdout));
+        assert.equal(originalStats.diagnostic.delta.source.callbacks, 2);
+        assert.ok(originalStats.diagnostic.delta.native.allocCalls > 0);
+        assert.ok(originalStats.diagnostic.delta.native.allocPayloadBytes > 0);
     },
 );

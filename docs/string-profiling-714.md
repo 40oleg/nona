@@ -16,6 +16,15 @@ here before selecting further workload optimizations. Step 2 evaluates a narrow
 ASCII casing candidate with a small local probe, documented below. That probe
 does not establish the dominant Lodash cost or satisfy hosted acceptance.
 
+The review revision checked GitHub on 2026-12-16: the remote branch still points
+to `e027028903b7a333eb90119d6271b25f3e649377`, its Actions run list is empty,
+and there is no PR for the branch. No exact-candidate measurements or artifact
+links are available to publish. The blocking request for hosted before/after
+helper timings, original workload results, RSS and allocation deltas therefore
+remains open. Publishing the revised harness and running it is required; local
+checks cannot substitute for that evidence. No further production optimization
+is selected without those measurements.
+
 The preceding release gate was checked on 2026-12-16: the non-draft
 [v0.38.0 release](https://github.com/40oleg/nona/releases/tag/v0.38.0) is published,
 [release run 49733587336](https://github.com/40oleg/nona/actions/runs/49733587336)
@@ -129,6 +138,23 @@ snapshot precedes formatting. Counter objects initialize outside the interval.
 Instrumentation can change GC scheduling, heap shape and time. Allocation counts
 are diagnostic observations; RSS acceptance uses production timing processes.
 
+Every timing case gets separate baseline and candidate diagnostic executions,
+including all three original scripts. For those scripts the runner generates a
+copy of the module body with rebased imports and snapshots before input
+construction and before the final result logging. Static library imports finish
+before the start snapshot. The originals remain byte-for-byte unchanged and are
+still the direct inputs to production timing builds. Original allocation totals
+cover input construction and all phases together (`module-body`); isolated
+helper/stage totals cover only their existing operation interval
+(`timed-operation`). These scopes are recorded with each counter row. Diagnostic
+checksums must match the uninstrumented Node, baseline and candidate runs.
+
+`counters.md` includes both compilers' absolute request/payload totals and all
+production phase medians; `comparison.md` includes their signed allocation
+deltas for every case. Comparison rejects missing, duplicate or invalid native
+allocation counters instead of silently publishing absent deltas. These are
+collection/reporting guarantees, not evidence that measurements have run.
+
 [`profile-runtime.mjs`](../scripts/profile-runtime.mjs) independently counts
 executed **production** instructions by routine/family under QEMU, default
 `SCALE=0.00002`. Marked's QEMU-only input uses **one original section**, since
@@ -150,8 +176,9 @@ artifact URL in its job summary. Contents:
   process/phase/RSS distributions and original checksums.
 - `raw/`: build logs, every sample/warm-up stdout/stderr/GNU time record and
   complete Node/Nona receipts.
-- `diagnostic/<runtime>/`: hooks/entries, full receipts and `SCALE=1` per-helper/stage
-  native/source counters, both interval deltas and cumulative snapshots.
+- `diagnostic/<runtime>/`: hooks/entries, full receipts for the isolated cases and
+  `SCALE=1` native/source counters for every case, including the original workloads;
+  both interval deltas and cumulative snapshots.
 - `counters.json`, `counters.md`: production phase medians beside separate
   diagnostic operation/allocation counts for correlation, with full copy and
   concatenation counters in JSON.
@@ -283,15 +310,30 @@ tests. Changed-file Prettier, `git diff --check` and `npm run check:doc-links`
 passed (2,276 links). An independent read-only review found no critical or
 important code defects.
 
-Two coverage limits remain explicit: allocation deltas are collected for isolated
-helpers/stages/replaceAll, while original-workload rows currently show `—` for
-allocations and retain timing/RSS/checksum results. The hosted focused native
-oracles request GC stress; Test262 and `compare` retain their ordinary compiler
-mode (`NONA_GC_STRESS=on` only prevents the `off` override). Those runs are not
-additional GC-stress evidence. Full original-workload allocation accounting and
-any broader stress coverage require follow-up evidence before acceptance.
+The review revision removes the original-workload allocation coverage gap:
+diagnostics now run for every timing case, and incomplete counter coverage fails
+comparison. Actual baseline/candidate counts and deltas remain pending the
+hosted run. The hosted focused native oracles request GC stress; Test262 and
+`compare` retain their ordinary compiler mode (`NONA_GC_STRESS=on` only prevents
+the `off` override). Those runs are not additional GC-stress evidence.
 
-The step 2 commit attempt failed before staging: the sandbox denied creating
+The preceding step 2 commit attempt failed before staging: the sandbox denied creating
 `clone/.git/worktrees/issue-714/index.lock`, outside this checkout's writable
-directory. The implementation and checks remain in this working tree for the
-harness to commit and publish. No push or PR was attempted.
+directory. The harness subsequently committed that step as `e0270289`. No push
+or PR was attempted by that implementation step.
+
+Review revision local validation on 2026-12-16: `npm run build` and all eight
+tests in `string-profile.test.js` and `suites.test.js` passed serially, including
+the native instrumented smoke for an original-style module without hooks. The
+smoke compares its complete output with Node, confirms allocation requests and
+payload bytes are present, and excludes an imported module's callback from the
+measured body. The entry test also verifies import rebasing, snapshot order,
+unchanged source and rejection of a missing logging anchor. Comparison tests
+reject missing, duplicate, negative and nonfinite allocation counts. The three
+original workload files still match the pinned baseline. Changed-file Prettier,
+`git diff --check` and `npm run check:doc-links` passed (2,276 links). Full workload
+measurements remain hosted and have not run for this revision.
+
+The review revision's staging attempt was also denied: Git could not create
+`clone/.git/worktrees/issue-714/index.lock` outside this checkout. The checked
+changes remain uncommitted for the harness; no push or PR was attempted.

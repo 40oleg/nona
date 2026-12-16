@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
     diagnosticCompiler,
     hookSource,
+    replaceOnce,
 } from "./string-profile-instrument.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -61,9 +62,22 @@ export function compareSummaries(summary, counters = []) {
             node = row("node");
         assert.equal(candidate.check, baseline.check);
         assert.equal(candidate.check, node.check);
-        const native = (runtime) =>
-            counters.find((s) => s.case === id && s.runtime === runtime)?.counts
-                .delta.native;
+        const native = (runtime) => {
+            const found = counters.filter(
+                (s) => s.case === id && s.runtime === runtime,
+            );
+            if (found.length !== 1)
+                throw new Error(
+                    `${found.length ? "Duplicate" : "Missing"} ${runtime} allocation counters: ${id}`,
+                );
+            const counts = found[0].counts.delta.native;
+            for (const field of ["allocCalls", "allocPayloadBytes"])
+                assert.ok(
+                    Number.isFinite(counts[field]) && counts[field] >= 0,
+                    `Invalid ${runtime} ${field}: ${id}`,
+                );
+            return counts;
+        };
         const before = native("baseline"),
             after = native("candidate");
         comparisons.push({
@@ -87,16 +101,11 @@ export function compareSummaries(summary, counters = []) {
                     },
                 ]),
             ),
-            ...(before && after
-                ? {
-                      allocationDelta: {
-                          calls: after.allocCalls - before.allocCalls,
-                          payloadBytes:
-                              after.allocPayloadBytes -
-                              before.allocPayloadBytes,
-                      },
-                  }
-                : {}),
+            allocationDelta: {
+                calls: after.allocCalls - before.allocCalls,
+                payloadBytes:
+                    after.allocPayloadBytes - before.allocPayloadBytes,
+            },
         });
     }
     return comparisons;
@@ -139,6 +148,33 @@ export const cases = [
     { id: "marked-original", file: "bench/real/marked.mjs", env: {} },
     { id: "log-scan-original", file: "bench/real/log-scan.js", env: {} },
 ];
+
+// Only diagnostic entries bracket original module bodies. Timing builds always
+// consume c.file directly. Static imports finish before the start snapshot;
+// input construction is counted, while result serialization/logging is not.
+export function diagnosticEntry(c, diagnosticDir) {
+    const workload = resolve(root, c.file);
+    const specifier = (file) =>
+        "./" + relative(diagnosticDir, file).replaceAll("\\", "/");
+    const hooks = "import './hooks.mjs';\n";
+    if (c.verify)
+        return hooks + `import ${JSON.stringify(specifier(workload))};\n`;
+    const source = readFileSync(workload, "utf8").replace(
+        /\bfrom\s+(["'])(\.[^"']+)\1/g,
+        (_, quote, dependency) =>
+            "from " +
+            JSON.stringify(specifier(resolve(dirname(workload), dependency))),
+    );
+    return (
+        hooks +
+        "globalThis.__stringProfileStart();\n" +
+        replaceOnce(
+            source,
+            "console.log(",
+            "globalThis.__stringProfileEnd();\nconsole.log(",
+        )
+    );
+}
 
 export async function run(options) {
     if (platform() !== "linux" || process.arch !== "x64")
@@ -479,18 +515,9 @@ export async function run(options) {
         const diagnosticDir = join(out, "diagnostic", compiler.runtime);
         mkdirSync(diagnosticDir, { recursive: true });
         writeFileSync(join(diagnosticDir, "hooks.mjs"), hookSource);
-        for (const c of cases.filter((c) => c.verify)) {
+        for (const c of cases) {
             const entry = join(diagnosticDir, c.id + ".mjs");
-            const workloadImport =
-                "./" +
-                relative(diagnosticDir, join(root, c.file)).replaceAll(
-                    "\\",
-                    "/",
-                );
-            writeFileSync(
-                entry,
-                `import './hooks.mjs';\nimport ${JSON.stringify(workloadImport)};\n`,
-            );
+            writeFileSync(entry, diagnosticEntry(c, diagnosticDir));
             const executable = join(
                 binaries,
                 compiler.runtime + "." + c.id + ".instrumented",
@@ -516,23 +543,33 @@ export async function run(options) {
             observations.push({
                 case: c.id,
                 runtime: compiler.runtime,
-                productionPhaseMs: timing.phasesMs.elapsed,
+                scope: c.verify ? "timed-operation" : "module-body",
+                productionPhasesMs: timing.phasesMs,
                 counts,
             });
             save(join(out, "counters.json"), observations);
             writeFileSync(
                 join(out, "counters.md"),
-                "# Production phase time beside separate diagnostic counters\n\nSCALE=1; timing median comes from the uninstrumented ten-run distribution. Counts come from one independent diagnostic execution. Source construction operations and cumulative native allocation requests are different measures; allocator blocks are an end snapshot, not total allocations. See the reference report for copy-site coverage and overlapping byte categories.\n\n| Case | Runtime | Production median ms | Searches / candidates / VM runs | Result / capture arrays | Callbacks | Case units / points | Managed requests / payload bytes | Current blocks |\n|---|---|---:|---|---|---:|---|---|---:|\n" +
+                "# Production phase time beside separate diagnostic counters\n\nSCALE=1; timing medians come from the uninstrumented ten-run distribution. Counts come from one independent diagnostic execution. timed-operation brackets the isolated helper/stage; module-body includes original input construction and every original phase, excluding imports and result logging. Source construction operations and cumulative native allocation requests are different measures; allocator blocks are an end snapshot, not total allocations. See the reference report for copy-site coverage and overlapping byte categories.\n\n| Case | Runtime | Counter scope | Production phase medians ms | Searches / candidates / VM runs | Result / capture arrays | Callbacks | Case units / points | Managed requests / payload bytes | Current blocks |\n|---|---|---|---|---|---|---:|---|---|---:|\n" +
                     observations
                         .map((row) => {
                             const n = row.counts.delta.native,
                                 s = row.counts.delta.source;
-                            return `| ${row.case} | ${row.runtime} | ${row.productionPhaseMs.median} | ${s.searchCalls || 0} / ${s.candidates || 0} / ${s.engineRuns || 0} | ${s.resultArrays || 0} / ${s.captureArrays || 0} | ${s.callbacks || 0} | ${n.caseInputUnits} / ${n.caseCodePoints} | ${n.allocCalls} / ${n.allocPayloadBytes} | ${row.counts.after.native.survivingBlocks} |`;
+                            const phases = Object.entries(
+                                row.productionPhasesMs,
+                            )
+                                .map(
+                                    ([name, value]) =>
+                                        name + ": " + value.median,
+                                )
+                                .join("; ");
+                            return `| ${row.case} | ${row.runtime} | ${row.scope} | ${phases} | ${s.searchCalls || 0} / ${s.candidates || 0} / ${s.engineRuns || 0} | ${s.resultArrays || 0} / ${s.captureArrays || 0} | ${s.callbacks || 0} | ${n.caseInputUnits} / ${n.caseCodePoints} | ${n.allocCalls} / ${n.allocPayloadBytes} | ${row.counts.after.native.survivingBlocks} |`;
                         })
                         .join("\n") +
                     "\n\nComplete copied-unit, concatenation, OS allocation and replacement-construction counts are in counters.json.\n",
             );
             // Full values must agree for the instrumented compiler as well.
+            if (!c.verify) continue;
             const receipt = execute(executable, [], {
                 ...c.env,
                 SCALE: "1",
@@ -569,7 +606,7 @@ export async function run(options) {
             comparisons
                 .map(
                     (row) =>
-                        `| ${row.case} | ${row.candidateOverBaseline} | ${row.candidateOverNode} | ${row.peakRssDeltaKiB} | ${row.allocationDelta?.calls ?? "—"} | ${row.allocationDelta?.payloadBytes ?? "—"} |`,
+                        `| ${row.case} | ${row.candidateOverBaseline} | ${row.candidateOverNode} | ${row.peakRssDeltaKiB} | ${row.allocationDelta.calls} | ${row.allocationDelta.payloadBytes} |`,
                 )
                 .join("\n") +
             `\n\nUnchanged Lodash strings phase: baseline ${strings.baselineMs} ms; candidate ${strings.candidateMs} ms; Node ${strings.nodeMs} ms. Candidate / Node: ${strings.candidateOverNode}. Within 10× target: ${acceptance.stringsWithinTenTimesNode}.\n`,
