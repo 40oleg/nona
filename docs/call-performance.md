@@ -24,6 +24,26 @@ nonempty, its milestone is closed with no open issues, and
 succeeded on its tag commit `f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c`.
 #716 is claimed by the existing harness for v0.39.0; no state labels were reset.
 
+## Hosted correctness validation
+
+[Run 49813518706](https://github.com/40oleg/nona/actions/runs/49813518706)
+validated candidate `6bece93ce03f29e4c0acca21fbd83111c78fd04a` on 2026-12-16
+with Node v26.9.0. Both hosts passed all 56 tests in `inlining`, `method-calls`,
+`direct-calls`, `call-overhead` and `prologue-stub`, serially, in each mode:
+
+| Host / job | GC stress enabled | GC stress disabled |
+| --- | --- | --- |
+| [Linux x64](https://github.com/40oleg/nona/actions/runs/49813518706/job/153476611217) | 56 passed, 0 failed | 56 passed, 0 failed |
+| [Windows x64](https://github.com/40oleg/nona/actions/runs/49813518706/job/153476610490) | 56 passed, 0 failed | 56 passed, 0 failed |
+
+The native Node-oracle cases include allocation across inline hits and fallback
+calls, saved callee/receiver/argument rooting, catch/finally unwinding, recursive
+stack overflow and subsequent recovery, method mutation and getters, arities
+0/1/2/4/8 and the 15/16/17-argument wrapper boundary. Both jobs also passed the
+documentation link check. These successful correctness runs do not establish a
+performance improvement; the separate measurement receipts below supply that
+evidence when complete.
+
 ## Published acceptance baseline
 
 [Hosted run 49651390669](https://github.com/40oleg/nona/actions/runs/49651390669)
