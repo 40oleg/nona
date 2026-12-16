@@ -8,6 +8,7 @@
   var ByteArray=intrinsic?intrinsic.byteArrayConstructor:Uint8Array;
   var byteFill=intrinsic?intrinsic.byteArrayFill:Uint8Array.prototype.fill;
   var nativeScan=intrinsic&&intrinsic.regexpScan?intrinsic.regexpScan:null;
+  var nativeDigitExec=intrinsic&&intrinsic.regexpDigitExec?intrinsic.regexpDigitExec:null;
   /*@@DIAGNOSTICS{*/
   // Direct bench cores are outside the private prelude scope. The diagnostic
   // image builder exposes aliases of the SAME native helpers, never substitutes.
@@ -1918,6 +1919,11 @@
   function exec(re,subject,start,sticky,pattern,flags){
     var compiled=compile(pattern,flags);
     var fast=usesDigitCapture(compiled);
+    if(fast&&nativeDigitExec!==null&&!compiled.hasIndices&&compiled.names.length===0){
+      var digitShape=compiled.digitCapture;
+      var nativeResult=nativeDigitExec(subject,start,sticky,digitShape.prefix,digitShape.suffix,re,compiled.updatesLastIndex);
+      if(nativeResult!==undefined)return nativeResult
+    }
     var matched=fast?digitCaptureSearch(compiled.digitCapture,subject,start,sticky):execute(compiled,subject,start,sticky);
     if(matched===null){
       if(compiled.updatesLastIndex)re.lastIndex=0;

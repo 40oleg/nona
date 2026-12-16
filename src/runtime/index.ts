@@ -16,6 +16,7 @@ import { emitHttpNative } from "./http-native.js";
 import { emitHttpHeadersNative } from "./http-headers-native.js";
 import { emitHttpFieldCache } from "./http-field-cache.js";
 import { emitRegExpScan } from "./regexp-scan.js";
+import { emitRegExpDigitExec } from "./regexp-digit-exec.js";
 import { emitSuperProperties } from "./super-properties.js";
 import { emitLiteralAccessor } from "./literal-accessor.js";
 import { emitObjectIntegrity } from "./object-integrity.js";
@@ -264,6 +265,7 @@ export function emitRuntime(
     emitHttpHeadersNative(b);
     emitHttpFieldCache(b);
     emitRegExpScan(b);
+    emitRegExpDigitExec(b);
     emitArrayBuiltins(b);
     emitArraySplice(b);
     emitArrayOf(b);

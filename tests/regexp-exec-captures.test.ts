@@ -34,6 +34,9 @@ const cases = [
   [/aba(\d+)x/dg, 'ababa12x aba3y ababa004x aba9'],
   [/11a(\d+)x/dg, '11a111a22x'],
   [/1(\d+)x/dg, '11111111!12x'],
+  [/111(\d+)x/g, '11111111111111111111111111111111111!1112x'],
+  [/aba(\d+)x/g, 'ababa12x aba3y ababa004x aba9'],
+  [/😀(\d+)終/g, '😀12x 😀0終 😀004終 😀9'],
   [/took (\d+)ms/g, '😀 took ١ms took ９ms took 42ms'],
   [/took (\d+)1/dg, 'took 121 took 1 took 991'],
   [/took (\d+?)ms/dg, 'took 12mx took 345ms'],
@@ -114,7 +117,7 @@ test("capturing exec preserves earlier results across reentrant coercion under G
     expectOracle(
         shape +
             String.raw`
-const re = /took (\d+)ms/dg;
+const re = /took (\d+)ms/g;
 let inner, calls = 0;
 re.lastIndex = {valueOf() {
   calls++;

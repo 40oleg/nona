@@ -497,8 +497,8 @@ successful capture bounds in an independently owned `Uint32Array`. The general
 matcher copies registers; the digit-capture specialization writes its scalar
 bounds directly into a fresh array. Internal consumers may retain that result
 across another successful or failed `execute` call; the new search must not
-overwrite its bounds. Slots 0/1 are
-unused, and `4294967295` marks a group that did not participate. This guarantee
+overwrite its bounds. Slots 0/1 are unused, and `4294967295` marks a group that
+did not participate. This guarantee
 concerns results with captures, not identity of the shared empty capture buffer.
 
 The public `RegExp.exec` consumer materializes strings and, for `d`, index arrays
@@ -509,11 +509,14 @@ lookarounds, backreferences, lazy/bounded/optional captures and missing literals
 The non-digit suffix makes backing up through digits unnecessary. After a rejected
 run, search skips prefix starts whose captures would reach the same suffix or start
 at the non-digit boundary. Prefixes that cross the boundary into a later run remain
-eligible. The specialized public path consumes per-call scalar bounds without an intermediate capture array
-or VM register preparation. Named captures, `d`, global and sticky matches use the
-same result materialization and lastIndex behavior as the general path; unsupported
-patterns retain the general matcher and its Pike fallback. Non-capturing matches
-retain their existing path.
+eligible. The specialized public path consumes per-call scalar bounds without
+an intermediate capture array or VM register preparation. The
+[native implementation](../src/runtime/regexp-digit-exec.ts) handles unnamed
+captures without `d`. It updates `lastIndex` before copying either string and
+creates every match property as an own data property, even when a prototype
+defines a setter. The subject, receiver, copied strings and result are rooted
+across allocation. Named captures and `d` use the VM's result materialization.
+Unsupported patterns retain the general matcher and its Pike fallback.
 
 Retained public results must remain stable across later calls,
 collection and input/`lastIndex` coercion that reenters `exec`. Private buffer reuse

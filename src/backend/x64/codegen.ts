@@ -846,9 +846,11 @@ function generateImage(
         functions.push(...helpers.functions);
         hostGlobal("__nonaGcCount", "rt.gcCountValue.code", 0);
     }
-    if (hasPrelude && regexpLink.regexp)
+    if (hasPrelude && regexpLink.regexp) {
         // First-unit scan of the RegExp engine (#258), captured and removed by the prelude.
         hostGlobal("__nonaRegexpScan", "rt.regexpScan.code", 3);
+        hostGlobal("__nonaRegexpDigitExec", "rt.regexpDigitExec.code", 7);
+    }
     if (hasPrelude && (regexpLink.regexp || linked.includes("regexpProtocol")))
         // Literal replaceAll (#387), captured and removed by the RegExp protocol prelude.
         hostGlobal("__nonaReplaceAllInternal", "rt.replaceAllUnits.code", 3);
