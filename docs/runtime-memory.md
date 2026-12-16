@@ -42,13 +42,10 @@ still require explicit realm roots; arbitrary/interior pointers, including typed
 storage, retain the general lookup. See [property tracing](object-model.md#property-tracing)
 and the explicit-collection weak-key/storage checks in [GC tests](../tests/gc.test.ts).
 
-The Promise runner (#721) retains its fixed frame and precise local roots while
-delivering native reactions. Its lazily initialized exception record reuses the
-nonvolatile-register snapshot, stack, catch destination, error-slot pointer and
-handler kind across callbacks. The runner must use only volatile registers;
-callees preserve the nonvolatile ones, and `rt.throw` restores the snapshot
-without modifying it. The outer handler, current roots and cleanup chain are
-still refreshed per callback. The snapshot is not a replacement for Value roots.
+The Promise diagnostics in #721 retain the existing allocation and delivery
+paths. The native runner initializes its exception record, including the
+nonvolatile-register snapshot, outer handler, current roots and cleanup chain,
+before each native callback. The snapshot is not a replacement for Value roots.
 GC continues tracing all nine Promise slots with the existing layout, including
 queued sources and capabilities. Native delivery clears handlers, context and source; prelude
 delivery releases slots 5 through 9 before invoking user code. List removal
@@ -56,8 +53,8 @@ clears the link, and settlement clears pending-list endpoints. No queue roots,
 collection safepoints or finalization checkpoints change. The bounded
 [reaction reuse and ordering tests](../tests/promise-reactions.test.ts) exercise
 these paths under GC stress; [performance evidence](promise-performance.md)
-distinguishes structural savings from measured timing. An attempted raw reaction
-allocator was rejected; production reaction allocation still uses `rt.alloc`.
+records the rejected optimization attempts and remaining acceptance gates.
+Production reaction allocation still uses `rt.alloc`.
 
 Tagged Object (5) and Symbol (6) Values also contain exact payload starts, or
 static image addresses. Object/function/box/view allocators publish the payload

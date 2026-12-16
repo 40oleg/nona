@@ -1,6 +1,11 @@
 name: promise-validation
 on:
     workflow_dispatch:
+        inputs:
+            compare_candidate:
+                description: "Measure an optimization candidate and require repeatable chain improvement"
+                type: boolean
+                default: false
     pull_request:
         types: [opened, synchronize, reopened, ready_for_review]
         paths:
@@ -100,6 +105,9 @@ jobs:
                   path: work/promise-validation/
                   if-no-files-found: error
     comparison:
+        # This branch is diagnostics-only partial work. Run the performance
+        # acceptance gate explicitly when a future optimization is ready.
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare_candidate }}
         # Full-size measurements stay hosted. Both revisions run sequentially
         # on this one runner, reversing order in the second block (A B B A).
         needs: promises

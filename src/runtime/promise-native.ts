@@ -736,8 +736,6 @@ function emitPromiseRunner(b: RuntimeBuilder): void {
                 objectResult = a.unique("objectResult"),
                 done = a.unique("done");
             a.store(slot(40), "rcx");
-            a.mov("rax", 0);
-            a.store(slot(record + EH.stack), "rax");
             a.label(loop);
             popList(a, Q.queue, empty);
             a.countEvent("promise.queue.dequeue");
@@ -769,20 +767,19 @@ function emitPromiseRunner(b: RuntimeBuilder): void {
             a.load("rax", { base: "r11", disp: O.kind });
             a.cmp("rax", FunctionKind);
             a.jcc("ne", hand);
-            // The runner changes only volatile registers and uses one fixed
-            // frame. Callees preserve nonvolatile registers on return; rt.throw
-            // restores this snapshot without modifying it. Initialize it lazily
-            // once per drain, avoiding work for context/foreign-only queues.
-            const snapshotReady = a.unique("snapshotReady");
-            a.load("rax", slot(record + EH.stack));
-            a.test("rax", "rax");
-            a.jcc("ne", snapshotReady);
+            // handler(value) with an exception handler record around it.
+            a.load("rax", { rip: "rt.exceptionHandler" });
+            a.store(slot(record + EH.next), "rax");
             a.mov("rax", "rsp");
             a.store(slot(record + EH.stack), "rax");
             a.lea("rax", { rip: caught });
             a.store(slot(record + EH.target), "rax");
+            a.load("rax", { rip: "rt.gcRoots" });
+            a.store(slot(record + EH.roots), "rax");
             a.lea("rax", slot(error));
             a.store(slot(record + EH.value), "rax");
+            a.load("rax", { rip: "rt.cleanupHead" });
+            a.store(slot(record + EH.cleanup), "rax");
             preservedGp.forEach((reg, i) =>
                 a.store(slot(record + EH.gp + 8 * i), reg),
             );
@@ -791,14 +788,6 @@ function emitPromiseRunner(b: RuntimeBuilder): void {
             );
             a.mov("rax", 0);
             a.store(slot(record + EH.kind), "rax");
-            a.label(snapshotReady);
-            // handler(value) with an exception handler record around it.
-            a.load("rax", { rip: "rt.exceptionHandler" });
-            a.store(slot(record + EH.next), "rax");
-            a.load("rax", { rip: "rt.gcRoots" });
-            a.store(slot(record + EH.roots), "rax");
-            a.load("rax", { rip: "rt.cleanupHead" });
-            a.store(slot(record + EH.cleanup), "rax");
             a.lea("rax", slot(record));
             a.store({ rip: "rt.exceptionHandler" }, "rax");
             a.lea("rax", { rip: "rt.undefinedValue" });

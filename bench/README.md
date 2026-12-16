@@ -45,7 +45,9 @@ node bench/promise.mjs --smoke --cases settled-plain,pending-plain,await-context
 
 [promise-validation](../.github/workflows/promise-validation.yml) runs on the
 implementation PR or by manual dispatch for hosted Windows/Linux GC-stress
-validation and the paired Linux comparison. Before a CI-triggering push, the coordinator must apply
+validation. This branch is partial diagnostic work; the paired Linux performance
+gate runs only on manual dispatch with `compare_candidate=true`, once a future
+optimization is ready. Before a CI-triggering push, the coordinator must apply
 and read back `gc-stress` and `full-ci` on the implementation PR; this step's
 worker does not push or open a PR. The serial release gate still applies.
 The individual baseline command on hosted Linux is:
@@ -54,7 +56,7 @@ The individual baseline command on hosted Linux is:
 node bench/promise.mjs --samples 5 --out work/promise-baseline
 ```
 
-The comparison job builds the diagnostic baseline at
+When explicitly requested, the comparison job builds the diagnostic baseline at
 `770c677174723c28bfd04390463c7b1f4b1d30ff` and the exact candidate head. It runs
 the baseline with only the identical x64 conditional-counter repair applied;
 the retained `instrumentation.patch` and `source.patch` must match exactly.
@@ -74,6 +76,9 @@ outputs, diagnostic counts, source patches and metadata remain in the
 `promise-comparison-linux` artifact. Smoke reports can exercise the comparator
 but cannot produce a performance conclusion. See the
 [scoped report](../docs/promise-performance.md) for current evidence and limits.
+The retained local candidate reports describe removed experiments, not the
+current branch. This partial work does not resolve #721; use `Part of #721` in
+its PR description and keep the issue open until all acceptance gates pass.
 
 The full driver requires `CI=true` on Linux with GNU `/usr/bin/time`. It runs
 the **unchanged** `10_async.js` at `SCALE=0.1`: 100,000 `.then()` links followed

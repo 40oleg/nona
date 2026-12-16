@@ -2,17 +2,18 @@
 
 ## Unreleased
 
-- Reuse the native Promise runner's invariant exception snapshot across handler
-  deliveries, preserving derived promise identity and deferred delivery. Avoid
-  redundant source-fallback slot writes, add bounded delivery coverage and a hosted
-  same-runner baseline/candidate comparison. Hosted timing/RSS and full
-  validation remain pending; see the [scoped report](docs/promise-performance.md)
-  ([#721](https://github.com/40oleg/nona/issues/721), step 2).
+- Correct conditional call-statistics instrumentation so it preserves branch
+  flags and counts only executed calls. Retain Promise measurement tools and
+  delivery regressions as partial work; remove the unproven runner and source
+  initialization optimizations. Performance improvement, hosted timing/RSS and
+  Windows/Linux GC-stress acceptance remain pending; see the
+  [scoped report](docs/promise-performance.md)
+  (part of [#721](https://github.com/40oleg/nona/issues/721)).
 
 - Add an opt-in Promise allocation and scheduling baseline driver, diagnostic
-  call-statistics events, bounded Node-oracle scheduling regressions and hosted
-  Windows/Linux GC-stress Promise validation, including a separate Promise.any
-  group ([#721](https://github.com/40oleg/nona/issues/721), step 1).
+  call-statistics events, bounded Node-oracle scheduling regressions and a hosted
+  Windows/Linux GC-stress Promise validation workflow, including a separate
+  Promise.any group ([#721](https://github.com/40oleg/nona/issues/721), step 1).
 
 ## v0.38.0 — 2026-12-16
 

@@ -373,13 +373,13 @@ Native CI runs original pipeline, queue, identity, operator, Web cancellation
 and construction/destruction fixtures under GC stress on all eight targets.
 The asynchronous-context bridge initializes on the first async-hooks module access. Programs that do not use it allocate no resource/storage maps. Reactions registered before initialization retain root storage when the API is later activated; callback scope changes are restored on success and failure.
 
-The Promise delivery change in #721 preserves that context boundary: each
+The Promise diagnostics and regressions in #721 preserve that context boundary: each
 reaction retains its captured record until delivery and still uses the prelude
 when context tracking is active. A callback that activates tracking lazily must
 restore root storage before the next sibling runs, including after a throw.
 Allocation counters remain internal diagnostics. See the
 [source-context tests](../tests/async-hooks-source.test.ts) and
-[measurement record](promise-performance.md); this change adds no Promise hook
+[measurement record](promise-performance.md); this partial work adds no Promise hook
 events or new scheduling checkpoints.
 
 See the [runnable Stream sample](../site/samples/stream.mjs).
