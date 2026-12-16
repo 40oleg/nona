@@ -350,11 +350,25 @@ Windows RSS remains null under the existing protocol rather than substituting
 an unrelated process metric. Raw IR, receipts, samples and comparison JSON are
 retained as Actions artifacts for 90 days, including on failure.
 
-**Hosted results are pending.** This step is restricted to committing without
-pushing or opening a PR. The workflow cannot run the new compiler until the
-harness publishes it. Consequently there are no new full-workload allocation
-counts, timing/RSS distributions or successful Linux-hosted results to report
-yet; #717's hosted acceptance criteria remain open. The harness must add
+**Hosted results are pending; the blocking review finding remains unresolved.**
+On review revalidation, GitHub's `nona/issue-717` ref already pointed to compiler
+revision `00d3a8a755998e3ed954deb58ee8f4004df85b01`. Publication of that branch
+alone did not enable the new workflow: it was absent from the registered Actions
+workflow list, and dispatching `object-allocation-investigation.yml` on that ref
+returned HTTP 404. Listing Actions runs for the exact revision returned zero
+runs. The [raw dispatch and source-run receipts](investigations/717/review-validation.json)
+record these checks. No hosted job was started by the failed dispatch.
+
+The review task forbids pushing or opening a PR. With no registered dispatchable
+comparison workflow or existing run for this source, this checkout cannot
+produce the missing hosted evidence within those constraints. Consequently there
+are no new full-workload allocation counts, timing/RSS distributions or successful
+Linux-hosted results to report; local validation below does not resolve the
+finding. The harness must publish the final revision and trigger the comparison
+through its PR event (or a registered hosted entry point), then retain the
+successful Linux and Windows runs and report their measured source SHA, raw
+artifacts, allocation counts, timing/RSS distributions and Node agreement in
+both GC modes. The harness must add
 `gc-stress` and `full-ci` to the PR before its validation-triggering push (shared
 IR/inlining affects all native targets), verify the inherited `enhancement`,
 `complex` and v0.39.0 milestone, and retain successful full/comparison/benchmark
@@ -383,3 +397,21 @@ counter also caught the invalid zero-row-only attribution assumption before its
 first-use control was added. Both were corrected and the affected tests rerun.
 `npm run format:check` and `npm run check:doc-links` passed. No full `check`,
 comparison suite or long benchmark was run locally.
+
+### Review revalidation (2026-12-16)
+
+Rebuilt compiler revision `00d3a8a755998e3ed954deb58ee8f4004df85b01` with
+`npm run build`. The compiler, inputs and tests were unchanged. On Windows x64
+with Node v26.9.0, 23 focused tests passed with test concurrency 1: the scalar
+replacement cases, diagnostics and completed-allocation controls, followed by
+the six `inlined record:` regressions. Native semantic cases matched Node with
+ordinary GC and GC stress, including getter/effect ordering, throwing fallback,
+alias generations and managed fields across allocating calls. Temporary files
+for these completed runs stayed under `work/review-717/tmp`.
+
+The [raw local output](investigations/717/review-local-tests.txt) retains both
+commands, test results and allocation diagnostics; the
+[validation receipt](investigations/717/review-validation.json) records the
+environment and statuses. These tiny tests do not supply full-workload timing,
+peak RSS, a before/after application measurement or Linux correctness evidence.
+The hosted review finding above remains open.
