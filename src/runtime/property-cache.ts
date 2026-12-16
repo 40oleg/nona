@@ -599,6 +599,7 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.lea("r10", { rip: "rt.stringPrototype" });
         emitOwnEntryHit(a, done);
         a.label(miss);
+        a.label("rt.icGet.callbenchSlow");
         a.jmp("rt.getPropertyCached");
         a.label(done);
         a.ret();
@@ -644,6 +645,7 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.test("r11", "r11");
         a.jcc("s", miss);
         a.label(other);
+        a.label("rt.icMethod.callbenchBypass");
         a.add("rsp", 72);
         a.tailJump("rt.icGet");
         // R11 = the entry for the receiver's shape and prototype.
@@ -664,6 +666,7 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.store({ base: "rcx", disp: 8 }, "rax");
         a.jmp(done);
         a.label(miss);
+        a.label("rt.icMethod.callbenchMiss");
         a.store(slot(32), "rdx");
         a.store(slot(40), "r9");
         a.call("rt.icGet");

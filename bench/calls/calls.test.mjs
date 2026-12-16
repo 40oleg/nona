@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import vm from "node:vm";
+import { cases, sourceFor } from "./matrix.mjs";
+import { traceReader } from "./trace-reader.mjs";
+import { textSize } from "./image-size.mjs";
+
+test("each focused workload has an independently checked Node result", () => {
+    for (const entry of cases) {
+        let output;
+        const execute = (env) =>
+            vm.runInNewContext(sourceFor(entry, 30), {
+                process: { env },
+                performance: { now: () => 0 },
+                console: { log: (line) => (output = JSON.parse(line)) },
+            });
+        execute({});
+        assert.equal(output.check, entry.expected(30), entry.id);
+        assert.equal(output.iterations, 30, entry.id);
+        if (entry.getter) assert.equal(output.reads, 30, entry.id);
+        execute({ CALL_TARGET: "other" });
+        assert.equal(output.check, entry.expected(30), entry.id + "/other");
+    }
+});
+
+test("code identity misses are separate from lookup and method eligibility misses", () => {
+    const reader = traceReader({
+        "js.main$callbench.guard.enter$1": 0x100,
+        "js.main$callbench.guard.hit$1": 0x110,
+        "js.main$callbench.guard.enter$2": 0x200,
+        "js.main$callbench.guard.hit$2": 0x210,
+    });
+    for (const address of [0x100, 0x110, 0x200]) {
+        reader.line("IN: ");
+        reader.line(`0x${address.toString(16)}: nop`);
+        reader.line(`Trace 0: 0 [0/${address.toString(16)}/0/0]`);
+    }
+    const counts = reader.result();
+    assert.deepEqual(
+        counts.guards.map((site) => site.misses),
+        [0, 1],
+    );
+    assert.equal(counts.lookups.length, 0);
+    assert.equal(counts.methods.length, 0);
+});
+
+test("text sizes distinguish PE padding and ELF non-executable segments", () => {
+    const pe = Buffer.alloc(256);
+    pe.write("MZ");
+    pe.writeUInt32LE(64, 0x3c);
+    pe.writeUInt16LE(1, 70);
+    pe.writeUInt16LE(0, 84);
+    pe.write(".text", 88);
+    pe.writeUInt32LE(123, 96);
+    pe.writeUInt32LE(512, 104);
+    assert.deepEqual(textSize(pe), {
+        definition: "PE .text virtual bytes",
+        bytes: 123,
+        fileBytes: 512,
+    });
+    const elf = Buffer.alloc(256);
+    Buffer.from([0x7f, 69, 76, 70]).copy(elf);
+    elf.writeBigUInt64LE(64n, 0x20);
+    elf.writeUInt16LE(56, 0x36);
+    elf.writeUInt16LE(2, 0x38);
+    elf.writeUInt32LE(1, 64);
+    elf.writeUInt32LE(5, 68);
+    elf.writeBigUInt64LE(321n, 96);
+    elf.writeUInt32LE(1, 120);
+    elf.writeUInt32LE(6, 124);
+    elf.writeBigUInt64LE(999n, 152);
+    assert.equal(textSize(elf).bytes, 321);
+    assert.throws(() => textSize(Buffer.alloc(256)), /unsupported/);
+});
+
+test("trace attributes nested lookup misses and method fallbacks to their own sites", () => {
+    const reader = traceReader({
+        "js.main$callbench.lookup.scaled$1": 0x100,
+        "js.scaled$callbench.lookup.area$2": 0x200,
+        "js.main$callbench.method.enter$3": 0x110,
+        "js.main$callbench.method.fallback$3": 0x120,
+        "js.scaled$callbench.method.enter$4": 0x210,
+        "js.scaled$callbench.method.fast$4": 0x220,
+        "rt.icMethod.callbenchMiss": 0x300,
+        "rt.icGet.callbenchSlow": 0x400,
+    });
+    const block = (at, addresses) => {
+        reader.line("IN: ");
+        for (const address of addresses)
+            reader.line(`0x${address.toString(16)}: nop`);
+        reader.line(`Trace 0: 0 [0000/${at.toString(16)}/0000/0000]`);
+    };
+    block(0x100, [0x100]);
+    block(0x300, [0x300, 0x400]);
+    block(0x110, [0x110, 0x120]);
+    block(0x200, [0x200]);
+    block(0x300, [0x300, 0x400]);
+    block(0x210, [0x210, 0x220]);
+    reader.line("Trace 0: 0 [0000/210/0000/0000]");
+    const result = reader.result();
+    assert.equal(result.lookups[0].methodMisses, 1);
+    assert.equal(result.lookups[1].slowLookups, 1);
+    assert.equal(result.methods[0].fallback, 1);
+    assert.equal(result.methods[1].fast, 2);
+    assert.equal(result.methods[1].entries, 2);
+});
+
+test("trace rejects missing translation blocks and uncompleted method guards", () => {
+    assert.throws(() => traceReader({}).line("Trace 0: 0 [0/123/0/0]"));
+    const reader = traceReader({ "js.main$callbench.method.enter$1": 0x100 });
+    reader.line("IN: ");
+    reader.line("0x100: nop");
+    reader.line("Trace 0: 0 [0/100/0/0]");
+    assert.throws(() => reader.result(), /incomplete/);
+    assert.throws(() => traceReader({}).line("0x123:"), /disassembling QEMU/);
+    assert.throws(
+        () => traceReader({}).line("OBJD-T: 90c3"),
+        /disassembling QEMU/,
+    );
+});
+
+test("method lookup bypasses are counted separately from cache-fill misses", () => {
+    const reader = traceReader({
+        "js.main$callbench.lookup.bound$1": 0x100,
+        "rt.icMethod": 0x200,
+        "rt.icMethod.callbenchBypass": 0x210,
+        "rt.icGet.callbenchSlow": 0x220,
+    });
+    reader.line("IN: ");
+    for (const address of [0x100, 0x200, 0x210, 0x220])
+        reader.line(`0x${address.toString(16)}: nop`);
+    reader.line("Trace 0: 0 [0/100/0/0]");
+    const [site] = reader.result().lookups;
+    assert.equal(site.entries, 1);
+    assert.equal(site.methodEntries, 1);
+    assert.equal(site.methodBypasses, 1);
+    assert.equal(site.methodMisses, 0);
+    assert.equal(site.slowLookups, 1);
+});

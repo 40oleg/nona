@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add focused call-cost benchmarks, serial hosted measurement jobs and bounded
+  source-site lookup/guard traces, preserving the existing acceptance workloads.
+  Record the published baseline and pending focused attribution evidence
+  ([#716](https://github.com/40oleg/nona/issues/716), step 1).
+
 ## v0.38.0 — 2026-12-16
 
 - Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units

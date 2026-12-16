@@ -30,6 +30,81 @@ It exercises package exports/self-reference, shared JSON, subpath imports,
 optional resolution misses and a CommonJS cycle; it has no third-party dependency.
 The larger size is not yet calibrated against VI Toolkit's unavailable graph.
 
+## Focused call-cost matrix (#716)
+
+[`calls/`](calls/) generates independent, checksum-checked programs to separate
+inherited lookup, nested method dispatch, caller argument staging, receiver setup
+and frame costs. The [investigation record](../docs/call-performance.md) explains
+the matrix, baseline and attribution limits. The acceptance workloads
+`14_calls.js` and `15_classes.js` are reused without modification.
+
+```sh
+npm ci
+npm run build
+node --test --test-concurrency=1 bench/calls/calls.test.mjs
+# Small local correctness check; no performance claim:
+node bench/calls/run.mjs --smoke --only shared-1,nested-3,getter-call --out work/calls-smoke
+# Substantial measurements belong on a GitHub-hosted runner:
+node bench/calls/run.mjs --out work/calls-baseline --runs 10 --builds 5 --iterations 1000000 --scale 0.1
+# Separate Linux-only diagnostic pass; requires disassembling qemu-x86_64:
+node bench/calls/trace.mjs --out work/calls-trace --iterations 30
+```
+
+Use a new output directory each time. The timing runner accepts `--only` with
+comma-separated matrix IDs (or `14_calls,15_classes`) and `--node-only` for an
+oracle-only run. `--iterations` controls focused cases; `--scale` controls only
+the unchanged acceptance workloads. `--smoke` uses 30 focused iterations,
+`SCALE=0.00003`, one retained run and one retained build per cache condition.
+It still compiles ordinary executables; select only a few cases on the owner's PC.
+Every process and build runs sequentially, with no harness worker pool.
+
+The default protocol takes ten samples per runtime after a discarded pair,
+alternating the Node/Nona order between pairs. It checks every exit status,
+numeric checksum and observable getter count against Node and an independent
+expected value. It retains all loop metrics plus whole-process wall time and RSS
+where supported by `bench/lib/measure.mjs`, using `bench/lib/stats.mjs` for
+medians and interpolated quartiles. Each new process has a fresh JIT; this is a
+fresh-process loop measurement, not a warmed long-lived Node server.
+
+Compile measurements use five fresh Node processes per cache condition after an
+excluded build. `disabled` sets `NONA_CACHE=0` (runtime generation included);
+`warm` uses a fresh per-case `NONA_CACHE_DIR`, seeded by its excluded build.
+Every build includes Node startup, compilation, linking and writing the binary.
+There is no source/optimized-module cache here. OS page caches are uncontrolled;
+“disabled” does not mean a cold disk or reboot. Compiler options are only
+`--target <host-x64>`; the runner clears `NONA_NO_INLINE`, diagnostic map variables
+and `NODE_OPTIONS`, and never enables call statistics, coverage or GC stress for
+timings. Runtime `CALL_TARGET` is fixed to the primary indirect body; the unit
+oracle also checks the alternate selection.
+
+`environment.json`, `samples.jsonl` and `summary.json` retain the full source
+commit, dirty status/diff, machine/runtime versions, compiler/source checksums,
+effective protocol, each raw run/build sample including discarded warm-ups,
+per-input SHA-256 and repeated compile summaries. Each case retains its generated
+input (or a copy of the acceptance input) and executable with size and SHA-256.
+Text size means executable `PT_LOAD` file bytes on ELF; on PE the report gives
+`.text` virtual bytes and padded file bytes separately. Compare like definitions
+within each host. A failed or interrupted run must not be reported as complete.
+
+`trace.mjs` uses separate, cache-disabled builds with zero-byte map labels and
+ordinary inlining, never `--call-stats`. It records lookup misses and bypasses, method
+eligibility fallbacks and existing code-identity guard misses **per source site**,
+with raw QEMU logs, executable/input/map hashes, source-function offsets,
+assembly, commands, versions and results. The default selection includes nested
+dispatch at one/two/three/five targets, a shared-body control, getter controls and
+a bound-method fallback. `--only` selects other matrix cases. Each run is limited
+to 30 seconds and approximately 64 MiB of trace (checked every 100 ms); iteration
+count is restricted to 1..300. QEMU wall time is never a baseline metric. This
+reader requires QEMU instruction disassembly; byte-only traces fail explicitly.
+It is a bounded fixture diagnostic, independent of profiler #743.
+
+The [`call-benchmark` workflow](../.github/workflows/call-benchmark.yml) runs the
+matrix on GitHub-hosted Ubuntu x64 and Windows x64, with `max-parallel: 1` and
+Node 26.9.0. Linux additionally collects traces. It uploads raw evidence for
+90 days even on failure. After the harness pushes the commit, use its PR trigger
+or manual dispatch, then retain the run URL and artifact digest in the
+investigation record. This unpushed checkout cannot provide that hosted receipt.
+
 ## The report (`report.mjs`)
 
 ```
