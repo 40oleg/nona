@@ -4,6 +4,7 @@ import type { FfiDeclarationIR, ModuleIR } from "./model.js";
 import { internalError } from "../diagnostics.js";
 import { annotateDirectCalls } from "./calls.js";
 import { inlineDirectCalls } from "./inline.js";
+import { fuseArrayPipelines } from "./array-pipelines.js";
 import { optimizeFunction } from "./optimize.js";
 import { initializedCaptures } from "./initialization.js";
 import { EntryLowerer } from "./lower/entry.js";
@@ -12,6 +13,8 @@ export { importMetaFields } from "./lower/expressions.js";
 export interface LowerOptions {
     /** Inline small known callees (src/ir/inline.ts); off for coverage and call statistics, which count calls. */
     inline?: boolean;
+    /** Fuse proven numeric array pipelines; disabled when calls are observed. */
+    arrayPipelines?: boolean;
 }
 
 export function lower(
@@ -137,7 +140,12 @@ export function lower(
             .filter((b) => !b.lexical && !b.module)
             .map(({ name, index }) => ({ name, index })),
     });
-    return options.inline ? inlineDirectCalls(module, { captures }) : module;
+    const inlined = options.inline
+        ? inlineDirectCalls(module, { captures })
+        : module;
+    return options.arrayPipelines === false
+        ? inlined
+        : fuseArrayPipelines(inlined);
 }
 
 /** Expression dispatch; the final class of the lowering chain. */

@@ -54,6 +54,51 @@ Every program prints or produces something that is compared between runtimes (th
 
 Third-party code is not kept in the repository: `real/fetch.mjs` unpacks pinned npm packages into `real/vendor/`, `awfy/fetch.mjs` makes a sparse, shallow clone of [smarr/are-we-fast-yet](https://github.com/smarr/are-we-fast-yet) at a pinned commit into `awfy/vendor/` together with its `LICENSE.md` (MIT for the SOM-derived benchmarks, Sun's terms for Richards and DeltaBlue, Apache 2.0 for Havlak). The `game/` programs were written for this repository after the problem descriptions of the [Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/) and are MIT like the rest of Nona; their outputs match the game's expected outputs for the sizes it publishes (n-body 1000, fannkuch-redux 7, spectral-norm 100, binary-trees 10, k-nucleotide and regex-redux on fasta 1000). N and INPUT come from the environment because Nona's `process.argv` has no script path.
 
+## Numeric array pipelines
+
+The [#719 fusion contract](../docs/architecture.md#numeric-array-pipelines)
+has a dedicated hosted experiment:
+
+```sh
+npm ci
+npm run build
+node bench/array-pipelines.mjs work/array-pipeline-benchmark
+```
+
+Run it on a clean committed checkout on a GitHub-hosted runner, through
+[`array-pipelines.yml`](../.github/workflows/array-pipelines.yml) (PR trigger or
+manual dispatch). It runs serially and refuses local/self-hosted repeated
+measurements. It keeps `05_array.js` unchanged and measures its `mfr` phase
+at `SCALE=0.1` (100,000 elements), plus `19_array_pipeline.js`'s `mfrIndexed`
+phase. The second case uses map/filter source indices and reduce compacted
+indices. Both are also available through `report.mjs --suite micro --only 05,19`.
+
+The baseline and optimized compiler use the same source SHA, differing only in
+`NONA_NO_ARRAY_PIPELINES=1`. Both uninstrumented Nona images and Node execute
+the same source on the same machine, with one untimed warm-up process and ten
+sample processes per variant. `receipt.json` retains the exact source SHA,
+workflow URL, machine/OS, Nona/Node/V8 versions, script/Node/image SHA256s,
+stdout/stderr for every warm-up and raw sample, median, quartiles and IQR.
+Timing acceptance requires matching checksums of program results and lower
+optimized medians on both cases. Timing assertions are confined to this hosted
+experiment; unit tests have no elapsed-time threshold.
+
+Separate post-generation instrumented executions report actual intermediate
+array count, completed backing allocation count and requested backing bytes.
+Acceptance requires two baseline intermediate arrays and none on the admitted
+path, with zero fast-path backing allocations/bytes. These allocation receipts
+are independent of timing and live heap size. Rejected inputs retain generic
+allocation behavior, asserted in `tests/array-pipelines.test.ts`.
+
+The workflow also runs portable native regressions on hosted Linux and Windows
+with normal and GC-stress builds, retaining execution evidence. Add `full-ci`
+and `gc-stress` to the implementation PR before its CI-triggering push; the
+ordinary required workflows still own full `npm run check`, platform suites
+and `npm run compare`. Local work uses only the focused file with
+`node --test --test-concurrency=1 dist/tests/array-pipelines.test.js` after build.
+Publication of this protocol alone is not performance or hosted acceptance
+evidence: review the successful exact-commit runs and retained receipts.
+
 ## Running the older scripts (`run.mjs`)
 
 ```

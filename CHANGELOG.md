@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
+  bounded callback-effect proof and inert intrinsic/storage guards. Keep the
+  original stages for observable callbacks, intermediate identity and exotic
+  arrays. Add independent allocation counters, Node/native regressions and a
+  hosted baseline/optimized benchmark protocol
+  ([#719](https://github.com/40oleg/nona/issues/719)).
+
 ## v0.38.0 — 2026-12-16
 
 - Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units
