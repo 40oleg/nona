@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Return a `Buffer` from binary `fs.promises.readFile()` and `node:fs/promises`
+  reads. Its `subarray()` retains Buffer methods such as `equals()`
+  ([#690](https://github.com/40oleg/nona/issues/690)).
+
 ## v0.38.0 — 2026-12-16
 
 - Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units

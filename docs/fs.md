@@ -110,6 +110,10 @@ synchronous operation when called and only defer the callback to a later tick or
 settle the promise: they do not overlap file system work with other code. A wrong
 argument type (including a missing callback) throws synchronously, as in Node.js.
 
+Binary `fs.promises.readFile()` and `node:fs/promises` reads return a `Buffer`
+when no encoding is supplied. The result’s `subarray()` shares its bytes and
+retains Buffer methods. UTF-8 reads return a string.
+
 ## TextEncoder and TextDecoder
 
 `TextEncoder` and `TextDecoder` are global and implement UTF-8 as specified
