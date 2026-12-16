@@ -35,6 +35,17 @@ their scheduling and overhead are not production measurements.
 censuses, sharing, cycles and unchanged JSON behavior. The protocol documents
 units, unsupported graphs, host allocator residuals and current hosted evidence.
 
+## Module evaluation roots
+
+Lowering gives an immutable private module binding a frame slot when all its
+uses occur in the same synchronous module evaluation. The slot starts in
+the dead zone. The backend roots it through its last live use, so a large
+object or string can become collectible during the rest of evaluation.
+An export getter, closure or another module that accesses the binding
+requires its persistent slot. Modules using top-level `await` keep their
+persistent slots. [Module tests](../tests/modules.test.ts) cover the frame
+storage, dead-zone checks and later access through exports and closures.
+
 ## JSON output ownership and reservation
 
 `JSON.stringify` and `nona:json` byte serialization own their native output
