@@ -158,6 +158,10 @@ integrated validation from the PR's `full-ci` and `gc-stress` labels. The
 JSON comparison runs on pushes to the existing issue branch, with the push
 and PR workflow runs serialized for that branch.
 
+The shared-builder regression suite runs the portable string tests on both
+hosts. The separate `strings.test.ts` file invokes compiled PE images and
+runs on the Windows host.
+
 The original local validation covers tooling unit tests, the smoke diagnostic
 runner, the four-way smoke controls and two focused native diagnostic checks.
 The review follow-up reruns the tooling and native diagnostic test files with

@@ -121,7 +121,18 @@ jobs:
               run: |
                   set -o pipefail
                   mkdir -p work/json-regressions
-                  node --test --test-concurrency=1 bench/json-memory.test.mjs dist/tests/json-memory.test.js dist/tests/json.test.js dist/tests/json-bytes.test.js dist/tests/http-json-bytes.test.js dist/tests/strings.test.js dist/tests/string-builtins.test.js dist/tests/well-formed-strings.test.js dist/tests/number-to-string.test.js dist/tests/buffer.test.js dist/tests/fs.test.js dist/tests/exceptions.test.js 2>&1 | tee work/json-regressions/tests.log
+                  pe_strings=()
+                  # This test file invokes a Windows executable directly.
+                  if [[ '${{ matrix.os }}' == windows-latest ]]; then
+                      pe_strings+=(dist/tests/strings.test.js)
+                  fi
+                  node --test --test-concurrency=1 bench/json-memory.test.mjs \
+                      dist/tests/json-memory.test.js dist/tests/json.test.js \
+                      dist/tests/json-bytes.test.js dist/tests/http-json-bytes.test.js \
+                      dist/tests/string-builtins.test.js dist/tests/well-formed-strings.test.js \
+                      dist/tests/number-to-string.test.js dist/tests/buffer.test.js \
+                      dist/tests/fs.test.js dist/tests/exceptions.test.js \
+                      "${pe_strings[@]}" 2>&1 | tee work/json-regressions/tests.log
             - uses: actions/upload-artifact@v4
               if: always()
               with:
