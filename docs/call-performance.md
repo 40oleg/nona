@@ -6,16 +6,17 @@ This records the baseline, measurement tools and guarded method inlining for
 
 ## Evidence and remaining measurement gate
 
-The existing hosted baseline below is measured. The new focused matrix and
-per-source-site trace jobs are prepared, **but their hosted results are pending**.
-The blocking performance review finding remains unresolved until both hosted x64
-receipts exist and their results have been investigated. Windows local smoke
-results establish correctness, not performance. WSL is not installed, so real QEMU
-traces were not collected locally. Synthetic reader tests do not establish real
-cache or guard miss counts.
-Do not treat step 1's attribution gate or step 2's performance acceptance as
-complete until those artifacts exist. Step 2 implements the selected candidate
-for review and paired hosted evaluation; it does not claim a demonstrated speedup.
+The paired hosted Linux measurements below demonstrate lower inherited and
+polymorphic method overhead, including both unchanged acceptance programs. Hosted
+correctness validation passed on both x64 hosts with and without GC stress.
+**The blocking review finding remains open:** Windows measurement is running, and
+the Linux trace pass stopped on its first baseline case because the reader
+rejected QEMU's byte-only output. The repaired reader recovers that retained case,
+but the other baseline cases and all candidate traces were never collected.
+Do not mark #716 resolved until those remaining receipts exist and have been
+investigated. The reader/workflow repair in this follow-up has not been pushed;
+its synthetic tests and single real-trace replay do not replace a complete hosted
+per-site matrix.
 
 The release gate was checked on 2026-12-16 before implementation: v0.38.0 is a
 published non-draft release, its eight native archives and `SHA256SUMS` are
@@ -31,9 +32,9 @@ validated candidate `6bece93ce03f29e4c0acca21fbd83111c78fd04a` on 2026-12-16
 with Node v26.9.0. Both hosts passed all 56 tests in `inlining`, `method-calls`,
 `direct-calls`, `call-overhead` and `prologue-stub`, serially, in each mode:
 
-| Host / job | GC stress enabled | GC stress disabled |
-| --- | --- | --- |
-| [Linux x64](https://github.com/40oleg/nona/actions/runs/49813518706/job/153476611217) | 56 passed, 0 failed | 56 passed, 0 failed |
+| Host / job                                                                              | GC stress enabled   | GC stress disabled  |
+| --------------------------------------------------------------------------------------- | ------------------- | ------------------- |
+| [Linux x64](https://github.com/40oleg/nona/actions/runs/49813518706/job/153476611217)   | 56 passed, 0 failed | 56 passed, 0 failed |
 | [Windows x64](https://github.com/40oleg/nona/actions/runs/49813518706/job/153476610490) | 56 passed, 0 failed | 56 passed, 0 failed |
 
 The native Node-oracle cases include allocation across inline hits and fallback
@@ -43,6 +44,155 @@ stack overflow and subsequent recovery, method mutation and getters, arities
 documentation link check. These successful correctness runs do not establish a
 performance improvement; the separate measurement receipts below supply that
 evidence when complete.
+
+## Paired hosted Linux measurements (2026-12-16)
+
+[Measurement job](https://github.com/40oleg/nona/actions/runs/49813518706/job/153487159055)
+completed both uninstrumented timing passes. Both summaries say `complete: true`,
+with all 57 workloads, identical input hashes/checksums and protocol, and one
+shared hosted machine. Before: `05872ef80771172f4718b19b01c900ec89f21d6f`.
+After: `6bece93ce03f29e4c0acca21fbd83111c78fd04a`. This follow-up changes measurement tools and
+documentation; the candidate compiler sources remain identical to that measured
+commit. Machine: Ubuntu 24.04, Linux 7.0.0-1018-aws x64, Intel Xeon 6975P-C,
+4 vCPUs, 15.3 GiB RAM; Node v26.9.0. Frequency/governor and OS file caches are
+uncontrolled.
+
+Raw [artifact 17011652711](https://github.com/40oleg/nona/actions/runs/49813518706/artifacts/17011652711)
+is 300,511,722 bytes, with verified ZIP SHA-256
+`9004579568b0ea6b161a7def77f09e08a9a85e25f3137554bbee1839c0b4f22e`.
+It contains every sample, environment, input/hash, command and executable.
+The trace failure skipped the original comparison step; running the unchanged
+`compare.mjs` on those retained receipts recovered the
+[full paired report](../bench/calls/results/49813518706-linux-x64.md) without
+rerunning benchmarks locally. That report retains all Node/Nona wall and loop
+metrics, exact/missing/extra arities, compile costs, sizes and regression flags.
+
+Values below are milliseconds, median (Q1–Q3), ten retained fresh-process
+samples after one discarded pair. Focused loops use one million iterations;
+the unchanged acceptance programs use `SCALE=0.1`. The Node and Nona rows use
+the same inputs and agree on every checksum. Acceptance input SHA-256:
+
+- `14_calls`: `375bbf3ef89af856392e5eefcfdcc71e1fc94909c9bee3b8399b154f247ec310`.
+- `15_classes`: `41f81c260f76f20bec4e34ac59892e5a27b01a4004ded962bddb009dda91a5fb`.
+
+| Acceptance phase       | Nona before            | Nona after             | Change | Node before            | Node after             |
+| ---------------------- | ---------------------- | ---------------------- | ------ | ---------------------- | ---------------------- |
+| `14_calls/calls10M`    | 19.260 (19.121–19.361) | 19.250 (18.985–19.325) | -0.1%  | 5.570 (5.404–5.673)    | 5.411 (5.386–5.455)    |
+| `14_calls/closures1M`  | 37.880 (37.355–38.114) | 34.813 (32.326–35.576) | -8.1%  | 15.615 (15.359–15.961) | 14.618 (14.459–14.914) |
+| `14_calls/callApply4M` | 32.018 (31.869–32.236) | 30.196 (29.668–30.956) | -5.7%  | 5.886 (5.787–6.850)    | 5.871 (5.423–6.451)    |
+| `15_classes/mono5M`    | 19.057 (18.973–19.108) | 16.982 (16.890–17.065) | -10.9% | 1.473 (1.444–1.524)    | 1.442 (1.410–1.613)    |
+| `15_classes/poly5M`    | 28.238 (28.105–28.481) | 27.766 (27.649–28.062) | -1.7%  | 2.939 (2.887–3.370)    | 2.917 (2.809–3.278)    |
+| `15_classes/new1M`     | 21.900 (21.699–21.997) | 18.650 (18.316–19.741) | -14.8% | 10.629 (10.482–10.808) | 8.993 (8.893–9.295)    |
+
+All eight isolated shared/nested cases also improve with separated IQRs:
+
+| Focused case | Nona before            | Nona after             | Change |
+| ------------ | ---------------------- | ---------------------- | ------ |
+| `shared-1`   | 18.473 (18.377–18.565) | 15.220 (15.116–15.268) | -17.6% |
+| `nested-1`   | 27.683 (27.641–27.898) | 23.363 (23.258–23.590) | -15.6% |
+| `shared-2`   | 19.500 (19.461–19.538) | 16.554 (16.505–16.622) | -15.1% |
+| `nested-2`   | 30.078 (30.009–30.185) | 26.369 (26.303–26.456) | -12.3% |
+| `shared-3`   | 28.007 (27.717–28.138) | 25.977 (25.871–26.019) | -7.2%  |
+| `nested-3`   | 39.405 (39.348–39.517) | 35.043 (34.969–35.206) | -11.1% |
+| `shared-5`   | 55.435 (55.242–55.992) | 53.283 (52.872–53.770) | -3.9%  |
+| `nested-5`   | 77.336 (77.119–77.471) | 74.808 (74.477–74.924) | -3.3%  |
+
+The shared cases have one body and no inner dispatch, with one/two/three/five
+receiver classes. The nested cases have one outer body and that many inner
+targets. Their joint lookup/guard/frame costs improve; these timings alone do
+not attribute the improvement to individual instructions or supply miss counts.
+The five-target cases retain the general fallback beyond three inline targets.
+
+Direct calls with matching supplied/declared arity retain overlapping IQRs and
+byte-identical executables at all five arities:
+
+| Supplied/declared arguments | Nona before            | Nona after             | Change |
+| --------------------------- | ---------------------- | ---------------------- | ------ |
+| 0                           | 4.826 (4.808–4.871)    | 4.816 (4.801–4.846)    | -0.2%  |
+| 1                           | 6.507 (6.455–6.547)    | 6.502 (6.464–6.537)    | -0.1%  |
+| 2                           | 6.615 (6.607–6.618)    | 6.608 (6.602–6.627)    | -0.1%  |
+| 4                           | 13.527 (13.471–13.565) | 13.565 (13.502–13.605) | 0.3%   |
+| 8                           | 20.914 (20.882–20.941) | 20.934 (20.912–20.964) | 0.1%   |
+
+`14_calls` is also byte-identical before/after (SHA-256
+`54877e60cf9c0e559efb12c671b3650491ca2f9bc0163b5a7d7473e988eaf80b`).
+Its closure and call/apply timing differences therefore cannot be credited to
+this optimization. Compile measurements use five retained fresh-process builds
+per cache condition after one discarded build: disabled Nona disk cache, or a
+separately preseeded per-case cache. OS caches remain uncontrolled; these are
+whole compiler-process medians, not isolated inliner times.
+
+| Workload                 | Disk cache | Compile before, ms           | Compile after, ms            | Change |
+| ------------------------ | ---------- | ---------------------------- | ---------------------------- | ------ |
+| `14_calls`               | disabled   | 2854.200 (2848.600–2862.900) | 2689.000 (2688.700–2723.700) | -5.8%  |
+| `14_calls`               | warm       | 576.600 (572.600–584.900)    | 548.200 (546.000–550.500)    | -4.9%  |
+| `15_classes`             | disabled   | 2876.200 (2846.600–2877.200) | 2734.100 (2708.500–2748.900) | -4.9%  |
+| `15_classes`             | warm       | 587.500 (586.600–604.400)    | 570.100 (562.700–576.900)    | -3.0%  |
+| `shared-1`               | disabled   | 878.000 (874.100–886.600)    | 900.600 (900.500–906.700)    | 2.6%   |
+| `shared-1`               | warm       | 322.100 (319.000–323.900)    | 342.600 (336.100–343.300)    | 6.4%   |
+| `nested-3`               | disabled   | 928.800 (928.600–937.000)    | 883.400 (863.700–891.400)    | -4.9%  |
+| `nested-3`               | warm       | 361.900 (361.100–365.300)    | 344.300 (343.800–345.200)    | -4.9%  |
+| `direct-args-2-params-2` | disabled   | 2778.200 (2762.000–2788.200) | 2726.700 (2724.900–2752.800) | -1.9%  |
+| `direct-args-2-params-2` | warm       | 546.100 (538.300–546.200)    | 537.500 (534.800–561.900)    | -1.6%  |
+
+| Workload                 | Executable before/after, bytes | Executable PT_LOAD before/after, bytes |
+| ------------------------ | ------------------------------ | -------------------------------------- |
+| `shared-1`               | 1515520 / 1519616              | 908866 / 909762                        |
+| `nested-3`               | 1523712 / 1523712              | 913730 / 915330                        |
+| `direct-args-2-params-2` | 4804608 / 4804608              | 2924498 / 2924498                      |
+| `14_calls`               | 4820992 / 4820992              | 2934050 / 2934050                      |
+| `15_classes`             | 4833280 / 4837376              | 2941586 / 2943586                      |
+
+`15_classes` adds 2,000 executable-segment bytes and 4,096 file bytes. The full
+report lists the sizes and compile distributions for every workload. No Nona
+runtime or compile metric exceeds the report's 10% regression threshold with
+separated IQRs. The comparison still returns exit status 1 for two unchanged
+Node controls: `shared-1/node/elapsedMs` (+11.6%, 2.036 to 2.273 ms), and
+`shared-2/node/wallMs` (+12.5%, 23.550 to 26.500 ms). Both invoke identical
+JavaScript directly under the same Node binary, independently of Nona. These
+are control variation in the sequential pair, not generated-code regressions;
+the flags remain visible. They limit attribution of small timing differences,
+including the 1.7% acceptance polymorphic gain. Do not infer a universal speedup
+or relax the comparison gate from this single runner allocation.
+
+## Hosted trace failure and reader repair (2026-12-16)
+
+Ubuntu's QEMU 8.2.2 emitted `0xADDRESS:` plus consecutive `OBJD-T` hex-byte
+payloads rather than instruction disassembly. The old reader rejected the first
+block of the first baseline case. This is QEMU's
+[documented-in-source byte fallback](https://github.com/qemu/qemu/blob/v8.2.2/disas/disas.c),
+also consumed by its
+[objdump adapter](https://github.com/qemu/qemu/blob/v8.2.2/scripts/disas-objdump.pl).
+The repaired reader maps zero-byte labels in each block's half-open address
+range, in address order, without estimating instruction lengths. It still rejects
+missing blocks and empty/malformed/mixed payloads. The two new regression tests
+failed against the old reader and now pass alongside the seven existing tests.
+
+Replaying the retained real `shared-1` log and map succeeds: 402,318 translation
+block executions, program exit 0, checksum 258 for 30 iterations, no time/size
+limit reached. The [recovered per-site receipt](../bench/calls/results/49813518706-shared-1-recovered.json)
+records the input-build commit, log/map/reader digests and all user-program sites;
+prelude sites are excluded from that view. The loop's method lookup
+`js.main$14049$callbench.lookup.shared$14155` has 30 entries, 30 method-cache
+entries, one cache-fill miss, 29 bypasses to `icGet`, and one slow lookup.
+Its method eligibility site `js.main$14049$14158` has 30 fast dispatches and
+zero fallbacks. The separate `w` data-property site
+`js.fn.0$14199$callbench.lookup.w$14202` has 30 entries and one slow lookup.
+Setup lookups, including `scaled`, remain separate rows. The unused inner
+`area` site has zero entries. This baseline has no new code-identity guards.
+Do not generalize these counts to other receiver/target populations or frames.
+
+The workflow repair compares completed timings before tracing, runs both trace
+passes independently of comparison/trace failures, and uses the repaired reader
+and trace runner for both compilers. Compiler sources and emitted instructions
+are unchanged; new trace summaries record the reader hash. It still fails on
+regressions or diagnostic errors and retains the raw artifacts.
+
+The rest of the baseline matrix and the entire candidate trace matrix do not
+exist in this artifact. They require hosted execution of the repaired workflow
+after the harness publishes this commit. Local review instructions prohibit
+pushing or opening a PR. Windows measurement has started but has no completed
+receipt yet; neither incomplete evidence nor this workflow repair resolves #716.
 
 ## Published acceptance baseline
 
@@ -73,7 +223,8 @@ Every retained Node and Nona checksum agrees: `544999950000` for calls and
 the report's single compile observations were 0.57 and 0.58 seconds. These are
 **not repeated compile medians**; text size and precise disk-cache conditions are
 unavailable in that historical micro report. The new runner supplies those fields.
-There are no after-optimization numbers in this change.
+The paired Linux results above supply the after-optimization comparison; this
+historical run is context from a different runner allocation.
 
 Raw records, including Deno and Bun, are retained in
 [`release-v0.38.0.json`](../bench/calls/baselines/release-v0.38.0.json), selected
@@ -214,14 +365,14 @@ compile medians and IQRs, executable/text sizes, and changes in a Markdown/JSON
 report. Required inherited/polymorphic cases must improve with separated IQRs;
 regressions over 10% with separated IQRs fail the job for investigation.
 
-**Paired results and raw artifact links are pending.** The artifact's
-`comparison.md` will contain
+The paired Linux results and raw artifact reference are recorded above. Windows
+timings and the complete per-site trace matrix remain pending. The artifact's
+`comparison.md` contains, when the comparison step is reached,
 the six acceptance phases (`calls10M`, `closures1M`, `callApply4M`, `mono5M`,
 `poly5M`, `new1M`) and every isolated method/direct-call row; the step summary
-records its raw archive URL and SHA-256. Copy these measured tables, machine,
-source commit, run URL, artifact ID/digest and source-site miss counts here after
-the run, investigate regressions, and only then complete #716. Historical numbers
-above and local semantic smoke runs cannot supply the missing after measurements.
+records its raw archive URL and SHA-256. Record the outstanding Windows receipt and
+source-site miss counts here, investigate regressions, and only then complete
+#716. Historical numbers and local semantic smoke runs cannot supply that evidence.
 
 ## Review follow-up: hosted startup blocker (2026-12-16)
 
@@ -241,8 +392,9 @@ without waiting for a PR or default-branch workflow registration. The measuremen
 matrix also keeps the second host running when the first reports a regression.
 This is a startup fix, not performance evidence: after that push, collect both
 artifacts, record the measured tables and per-site traces above, and investigate
-every reported regression before completing #716. No hosted job was started by
-this follow-up, and no after medians or real per-site counts are available yet.
+every reported regression before completing #716. This was the startup state at
+the first follow-up; the subsequent hosted run and recovered Linux results are
+recorded above.
 
 Local follow-up validation used Windows x64 and Node v26.9.0, with every command
 and test file run serially:
@@ -313,5 +465,6 @@ receipts. The deterministic Windows images give the following size check:
 `a17d66175d55a54ffcd3cb26c785a53892d17bc1fb5bd40c0cf5198b29823fa5`).
 `15_classes` adds 2,000 text bytes and 3,584 whole-file bytes. These local images
 are separate from the historical release build above; compare their sizes only
-with this local pair. Repeated compile medians and all after-optimization phase
-medians/IQRs remain pending the paired hosted artifacts.
+with this local pair. Repeated compile medians and after-optimization phase
+medians/IQRs are now recorded for the paired hosted Linux build above; Windows
+timings remain pending.

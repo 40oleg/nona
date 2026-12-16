@@ -107,22 +107,30 @@ jobs:
               working-directory: work/calls-before-source
             - run: node --test --test-concurrency=1 bench/calls/calls.test.mjs
             - name: Measure baseline without instrumentation on this runner
+              id: before
               working-directory: work/calls-before-source
               run: node bench/calls/run.mjs --out ../calls-before --runs 10 --builds 5 --iterations 1000000 --scale 0.1
             - name: Measure candidate with identical inputs and protocol
+              id: after
               run: node bench/calls/run.mjs --out work/calls-after --runs 10 --builds 5 --iterations 1000000 --scale 0.1
-            - name: Install QEMU for bounded source-site traces
-              if: runner.os == 'Linux'
-              run: sudo apt-get update && sudo apt-get install -y qemu-user
-            - name: Count baseline lookup and guard misses independently
-              if: runner.os == 'Linux'
-              working-directory: work/calls-before-source
-              run: node bench/calls/trace.mjs --out ../calls-trace-before --iterations 30
-            - name: Count candidate lookup and guard misses independently
-              if: runner.os == 'Linux'
-              run: node bench/calls/trace.mjs --out work/calls-trace-after --iterations 30
+            # A diagnostic failure must not hide completed timing receipts.
             - name: Report all phases, compile costs and sizes; require improvements
               run: node bench/calls/compare.mjs work/calls-before work/calls-after work/calls-comparison
+            - name: Install QEMU for bounded source-site traces
+              id: qemu
+              if: ${{ !cancelled() && runner.os == 'Linux' && steps.before.outcome == 'success' && steps.after.outcome == 'success' }}
+              run: sudo apt-get update && sudo apt-get install -y qemu-user
+            - name: Count baseline lookup and guard misses independently
+              if: ${{ !cancelled() && runner.os == 'Linux' && steps.qemu.outcome == 'success' }}
+              working-directory: work/calls-before-source
+              # Use the compatible reader on both compilers, leaving baseline
+              # compiler sources and generated instructions unchanged.
+              run: |
+                  node -e "for (const file of ['trace-reader.mjs', 'trace.mjs']) require('node:fs').copyFileSync('../../bench/calls/' + file, 'bench/calls/' + file)"
+                  node bench/calls/trace.mjs --out ../calls-trace-before --iterations 30
+            - name: Count candidate lookup and guard misses independently
+              if: ${{ !cancelled() && runner.os == 'Linux' && steps.qemu.outcome == 'success' }}
+              run: node bench/calls/trace.mjs --out work/calls-trace-after --iterations 30
             - uses: actions/upload-artifact@v4
               id: receipt
               if: always()

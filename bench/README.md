@@ -46,7 +46,7 @@ node --test --test-concurrency=1 bench/calls/calls.test.mjs
 node bench/calls/run.mjs --smoke --only shared-1,nested-3,getter-call --out work/calls-smoke
 # Substantial measurements belong on a GitHub-hosted runner:
 node bench/calls/run.mjs --out work/calls-baseline --runs 10 --builds 5 --iterations 1000000 --scale 0.1
-# Separate Linux-only diagnostic pass; requires disassembling qemu-x86_64:
+# Separate Linux-only diagnostic pass; requires qemu-x86_64:
 node bench/calls/trace.mjs --out work/calls-trace --iterations 30
 ```
 
@@ -95,12 +95,20 @@ dispatch at one/two/three/five targets, a shared-body control, getter controls a
 a bound-method fallback. `--only` selects other matrix cases. Each run is limited
 to 30 seconds and approximately 64 MiB of trace (checked every 100 ms); iteration
 count is restricted to 1..300. QEMU wall time is never a baseline metric. This
-reader requires QEMU instruction disassembly; byte-only traces fail explicitly.
+reader accepts instruction disassembly and QEMU's `OBJD-T` byte fallback. The
+fallback supplies the consecutive bytes of each translation block; the reader
+counts mapped instruction-boundary labels within its half-open address range in
+execution order. Missing blocks, empty/malformed byte payloads and mixed formats
+fail explicitly. Trace summaries record the reader's SHA-256. A replay can recover
+counts from an already retained byte trace without running the program again.
 It is a bounded fixture diagnostic, independent of profiler #743.
 
 The [`call-benchmark` workflow](../.github/workflows/call-benchmark.yml) runs the
 matrix on GitHub-hosted Ubuntu x64 and Windows x64, with `max-parallel: 1` and
-Node 26.9.0. Linux additionally collects traces. It uploads raw evidence for
+Node 26.9.0. Linux additionally collects traces using the current reader and trace
+runner for both compilers, leaving baseline compiler sources unchanged. Timing
+comparison runs before tracing, and both diagnostic passes run independently even
+when the comparison or the other pass fails. It uploads raw evidence for
 90 days even on failure. The harness's next relevant push to `nona/issue-716`
 starts this workflow, including before a PR exists. PR triggers remain enabled;
 manual dispatch requires the workflow to be registered on the default branch.

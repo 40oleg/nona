@@ -43,34 +43,62 @@ export function traceReader(symbols) {
             event = { kind: "slowLookup" };
         if (event) events.set(address, [...(events.get(address) ?? []), event]);
     }
+    const addresses = [...events.keys()].sort((a, b) => a - b);
     const blocks = new Map();
-    let building, currentLookup;
+    let building, blockStart, bytePC, currentLookup;
     let executions = 0;
+    const checkBytes = () => {
+        if (bytePC !== undefined && bytePC === blockStart)
+            throw new Error("empty byte trace translation block");
+    };
     return {
         line(line) {
-            if (/^OBJD-T:|^0x[0-9a-f]+:\s*$/i.test(line))
-                throw new Error(
-                    "disassembling QEMU required; byte-only trace rejected",
-                );
             if (line.startsWith("IN:")) {
+                checkBytes();
                 building = [];
+                blockStart = bytePC = undefined;
+                return;
+            }
+            const byteStart = /^0x([0-9a-f]+):\s*$/i.exec(line);
+            if (byteStart) {
+                if (!building || blockStart !== undefined)
+                    throw new Error("unexpected byte trace translation block");
+                blockStart = bytePC = parseInt(byteStart[1], 16);
+                return;
+            }
+            if (line.startsWith("OBJD-T:")) {
+                const bytes = /^OBJD-T: ([0-9a-f]+)\s*$/i.exec(line)?.[1];
+                if (bytePC === undefined || !bytes || bytes.length % 2)
+                    throw new Error("invalid byte trace payload");
+                // QEMU's fallback prints all TB bytes in consecutive 32-byte
+                // chunks. Every mapped label is an instruction boundary; only
+                // its presence in this half-open TB range matters, not decoding.
+                const end = bytePC + bytes.length / 2;
+                for (const pc of addresses) {
+                    if (pc >= end) break;
+                    if (pc >= bytePC) building.push(pc);
+                }
+                bytePC = end;
+                blocks.set(blockStart, building);
                 return;
             }
             const instruction = /^0x([0-9a-f]+):/i.exec(line);
             if (instruction && building) {
+                if (bytePC !== undefined)
+                    throw new Error("mixed disassembly and byte trace payload");
                 const address = parseInt(instruction[1], 16);
+                blockStart ??= address;
                 building.push(address);
-                blocks.set(building[0], building);
+                blocks.set(blockStart, building);
                 return;
             }
             const trace = /^Trace \d+:.*\[[^/]+\/([0-9a-f]+)\//i.exec(line);
             if (!trace) return;
+            checkBytes();
             const address = parseInt(trace[1], 16);
             const block = blocks.get(address);
             if (!block)
-                throw new Error(
-                    `missing translation block ${trace[1]}; disassembling QEMU required`,
-                );
+                throw new Error(`missing translation block ${trace[1]}`);
             executions++;
             for (const pc of block)
                 for (const event of events.get(pc) ?? []) {
@@ -96,6 +124,7 @@ export function traceReader(symbols) {
                 }
         },
         result() {
+            checkBytes();
             for (const entry of methods.values()) {
                 if (entry.entries !== entry.fast + entry.fallback)
                     throw new Error(

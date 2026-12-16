@@ -209,11 +209,72 @@ test("trace rejects missing translation blocks and uncompleted method guards", (
     reader.line("0x100: nop");
     reader.line("Trace 0: 0 [0/100/0/0]");
     assert.throws(() => reader.result(), /incomplete/);
-    assert.throws(() => traceReader({}).line("0x123:"), /disassembling QEMU/);
-    assert.throws(
-        () => traceReader({}).line("OBJD-T: 90c3"),
-        /disassembling QEMU/,
+    assert.throws(() => traceReader({}).line("0x123:"), /translation block/);
+    assert.throws(() => traceReader({}).line("OBJD-T: 90c3"), /byte trace/);
+});
+
+test("byte-only QEMU blocks count every site in execution order across payload lines", () => {
+    const reader = traceReader({
+        // Deliberately unordered map: execution follows addresses, not map order.
+        "rt.icMethod": 0x101,
+        "js.main$callbench.lookup.scaled$1": 0x100,
+        "rt.icGet.callbenchSlow": 0x121,
+        "rt.icMethod.callbenchMiss": 0x120,
+        "js.main$callbench.guard.enter$2": 0x122,
+        "js.main$callbench.guard.hit$2": 0x123,
+    });
+    reader.line("IN: ");
+    reader.line("0x00000100:  ");
+    reader.line("OBJD-T: " + "90".repeat(32));
+    reader.line("OBJD-T: 9090");
+    reader.line("");
+    reader.line("Trace 0: 0 [0000/100/0000/0000]");
+    reader.line("Trace 0: 0 [0000/100/0000/0000]");
+    let counts = reader.result();
+    assert.deepEqual(
+        counts.lookups.map(
+            ({ entries, methodEntries, methodMisses, slowLookups }) => [
+                entries,
+                methodEntries,
+                methodMisses,
+                slowLookups,
+            ],
+        ),
+        [[2, 2, 2, 2]],
     );
+    // The label at the exclusive end belongs to the following block.
+    assert.equal(counts.guards[0].entries, 0);
+    reader.line("IN: ");
+    reader.line("0x00000122:");
+    reader.line("OBJD-T: 9090");
+    reader.line("");
+    reader.line("Trace 0: 0 [0000/122/0000/0000]");
+    counts = reader.result();
+    assert.deepEqual(
+        counts.guards.map(({ entries, hits, misses }) => [
+            entries,
+            hits,
+            misses,
+        ]),
+        [[1, 1, 0]],
+    );
+});
+
+test("byte-only QEMU blocks reject missing, malformed or mixed payloads", () => {
+    for (const payload of ["OBJD-T: 9", "OBJD-T: xx", "0x100: nop"]) {
+        const reader = traceReader({});
+        reader.line("IN: ");
+        reader.line("0x100:");
+        assert.throws(() => reader.line(payload), /byte trace/);
+    }
+    const empty = traceReader({});
+    empty.line("IN: ");
+    empty.line("0x100:");
+    assert.throws(
+        () => empty.line("Trace 0: 0 [0/100/0/0]"),
+        /empty byte trace/,
+    );
+    assert.throws(() => empty.result(), /empty byte trace/);
 });
 
 test("method lookup bypasses are counted separately from cache-fill misses", () => {

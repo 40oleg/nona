@@ -16,9 +16,7 @@ import { measure, root, machine, versions } from "../lib/measure.mjs";
 import { lastJson } from "../lib/stats.mjs";
 
 if (process.platform !== "linux" || process.arch !== "x64")
-    throw new Error(
-        "trace.mjs requires a Linux x64 host with disassembling qemu-x86_64",
-    );
+    throw new Error("trace.mjs requires a Linux x64 host with qemu-x86_64");
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
     const at = args.indexOf(name);
@@ -63,6 +61,9 @@ const save = (complete, error) =>
                 qemu: execFileSync("qemu-x86_64", ["--version"], {
                     encoding: "utf8",
                 }).trim(),
+                readerSha256: hash(
+                    readFileSync(resolve(root, "bench/calls/trace-reader.mjs")),
+                ),
                 attribution:
                     "per-build source-site labels; method cache first-level misses, icGet slow path, method eligibility fallback, and code-identity guard misses are distinct",
                 cases: results,
