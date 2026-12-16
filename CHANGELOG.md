@@ -12,6 +12,9 @@
   x64 assembly, focused invalidation tests and a reproducible inspection command
   ([#720](https://github.com/40oleg/nona/issues/720), step 1).
 
+- Keep the BSD cross-compilation check aligned with the GC-stressed numeric
+  loop probe's timeout ([#764](https://github.com/40oleg/nona/issues/764)).
+
 ## v0.38.0 — 2026-12-16
 
 - Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units
