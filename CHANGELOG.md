@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Extend guarded typed-array loop specialization to numeric header constants,
+  preserving the original loop on guard failure and bounding repeated
+  versioning after inlining. Add wide production bounds fixtures, arithmetic
+  proof statements and hosted paired numeric/typed-array validation
+  ([#720](https://github.com/40oleg/nona/issues/720), step 2).
+
 - Characterize numeric matrix and typed-array loop proof boundaries with IR,
   x64 assembly, focused invalidation tests and a reproducible inspection command
   ([#720](https://github.com/40oleg/nona/issues/720), step 1).

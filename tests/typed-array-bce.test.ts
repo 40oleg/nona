@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compile, compileToIR } from "../src/compiler.js";
+import { readFileSync } from "node:fs";
+import { naturalLoops, versionTypedLoops } from "../src/ir/typed-loops.js";
+import { runTypedBoundsFixture } from "./helpers/typed-loop-bounds.js";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
 import {
@@ -65,12 +68,12 @@ test("which loops are versioned", () => {
     );
 });
 
-test("720: stable flat receivers version, nested rows, header constants and calls do not", () => {
+test("720: header constants version with stable receivers; rows and calls do not", () => {
     assert.equal(versioned(flatTypedLoop), 1);
     assert.equal(
         versioned(flatTypedLoop.replace("i<n", "i<8")),
-        0,
-        "the bound source recognizer rejects a constant defined in the header",
+        1,
+        "the guard materializes the header's bound before the first test",
     );
     assert.equal(
         versioned(nestedMatrix),
@@ -86,6 +89,157 @@ test("720: stable flat receivers version, nested rows, header constants and call
         versioned(flatTypedLoop.replace("a[i]*a[i]", "a[i+1]*a[i]")),
         0,
     );
+});
+
+test("720: constant materialization preserves the guard argument and generic loop", () => {
+    for (const value of ["8", "2.5", "Infinity", "2147483648", "4294967296"]) {
+        const ir = compileToIR(flatTypedLoop.replace("i<n", `i<${value}`));
+        const f = ir.functions.find((f) => f.name === "f")!;
+        const guard = f.blocks.find((b) =>
+            b.operations.some(
+                (op) => op.kind === "call" && op.target === "rt.typedLoopGuard",
+            ),
+        )!;
+        const call = guard.operations.find((op) => op.kind === "call")!;
+        assert.ok(call.kind === "call");
+        const bound = guard.operations.find(
+            (op) => op.kind === "constant" && op.dest === call.arguments[2],
+        );
+        assert.ok(bound?.kind === "constant");
+        assert.ok(Object.is(bound.value, Number(value)));
+        const reads = f.blocks
+            .flatMap((b) => b.operations)
+            .filter((op) => op.kind === "property");
+        assert.equal(reads.filter((op) => op.unchecked).length, 2);
+        assert.equal(reads.filter((op) => !op.unchecked).length, 2);
+    }
+    for (const value of ["-0", "NaN"])
+        assert.equal(
+            versioned(flatTypedLoop.replace("i<n", `i<${value}`)),
+            0,
+            "a statically empty loop needs no version",
+        );
+    // The real workload is read unchanged, including the nested outer loop.
+    const source = readFileSync("bench/17_typed_arrays.js", "utf8");
+    const ir = compileToIR(source);
+    const main = ir.functions.find((f) => f.name === "<main>")!;
+    const byId = new Map(main.blocks.map((b) => [b.id, b]));
+    const update = naturalLoops(main, byId).find(({ header, blocks }) => {
+        const ops = [...blocks].flatMap((id) => byId.get(id)!.operations);
+        return (
+            blocks.size === 2 &&
+            main.representations?.some(
+                (loop) =>
+                    loop.header === header &&
+                    loop.induction.some((iv) => iv.boundValue === 4096),
+            ) &&
+            ops.filter(
+                (op) =>
+                    (op.kind === "property" || op.kind === "setProperty") &&
+                    op.unchecked,
+            ).length === 3
+        );
+    });
+    assert.ok(
+        update,
+        "the unchanged y[i] = y[i] * .5 + x[i] loop has three unchecked sites",
+    );
+    const result = compile(source, {
+        fileName: "/app.js",
+        target: "linux-x64",
+        printAsm: true,
+    });
+    assert.ok(result.ok);
+    const label = `${main.id}.block.${update.header}.r`;
+    const start = result.assembly!.indexOf(label + ":");
+    const end = result.assembly!.indexOf("jmp " + label + "\n", start);
+    assert.ok(start >= 0 && end > start);
+    assert.doesNotMatch(
+        result.assembly!.slice(start, end),
+        /cmp rax, 0xd\n|cmp rax, r9\n|cvttsd2si/,
+        "no receiver, bounds or index conversion checks in the real guarded update",
+    );
+});
+
+test("720: versioning limits bound duplication and rejects a bound changed in the body", () => {
+    for (const source of [flatTypedLoop, flatTypedLoop.replace("i<n", "i<8")]) {
+        const f = compileToIR(source).functions.find((f) => f.name === "f")!;
+        assert.equal(
+            versionTypedLoops(f),
+            f,
+            "repeated optimization must not duplicate either existing version",
+        );
+        assert.equal(
+            f.blocks
+                .flatMap((b) => b.operations)
+                .filter(
+                    (op) =>
+                        op.kind === "call" && op.target === "rt.typedLoopGuard",
+                ).length,
+            1,
+        );
+    }
+    assert.equal(
+        versioned(
+            "function f(a){let s=0,n=4;for(let i=0;i<n;i++){n--;s+=a[i]}return s}",
+        ),
+        0,
+    );
+    assert.equal(
+        versioned(
+            "function f(a){let s=0;for(let i=0;i<4;i++){s+=a[i];a.length=0}return s}",
+        ),
+        0,
+    );
+    assert.equal(
+        versioned(
+            `function f(a){let s=0;${"for(let i=0;i<4;i++)s+=a[i];".repeat(10)}return s}`,
+        ),
+        8,
+        "existing guards count toward the budget after reoptimization",
+    );
+    const f = compileToIR(
+        "function f(a,n,g){let s=0;for(let i=0;i<n;i++){s+=a[i];g()}return s}",
+    ).functions.find((f) => f.name === "f")!;
+    const enlarged = {
+        ...f,
+        blocks: f.blocks.map((b) => ({
+            ...b,
+            operations: b.operations.flatMap((op) =>
+                op.kind === "invoke"
+                    ? Array.from({ length: 601 }, () => ({
+                          kind: "constant" as const,
+                          dest: op.dest,
+                          value: 0,
+                      }))
+                    : [op],
+            ),
+        })),
+    };
+    assert.equal(
+        versionTypedLoops(enlarged),
+        enlarged,
+        "large regions are never cloned",
+    );
+});
+
+test("720: literal bounds retain fallback for aliases, holes, accessors and invalidation", () => {
+    expectOracle(`
+function sum(a,start){let s=0;for(let i=+start;i<4;i++)s+=a[i];return s}
+function copy(a,b){for(let i=0;i<4;i++)b[i]=a[i]+1;return b.join()}
+for(const start of [-0,-1,0.5,NaN,Infinity,2**31,2**32])console.log(sum(new Float64Array([1,2,3,4]),start));
+console.log(sum([1,2,3,4],0),sum([1,2],0),sum([,2,3,4],0));
+const arr=[1,2,3,4],alias=arr;
+Object.defineProperty(arr,0,{get(){alias.length=1;return 7}});console.log(sum(arr,0));
+const holes=[,2,3,4];Object.setPrototypeOf(holes,Object.create(Array.prototype,{0:{get(){return 9}}}));console.log(sum(holes,0));
+const base=new Float64Array([1,2,3,4,5]);console.log(copy(base.subarray(0,4),base.subarray(1)));
+const t=new Float64Array([1,2,3,4]);t.buffer.transfer();console.log(sum(t,0));
+const rab=new ArrayBuffer(64,{maxByteLength:128}),tracking=new Float64Array(rab,8),fixed=new Float64Array(rab,8,4);
+tracking.fill(2);console.log(sum(tracking,0),sum(fixed,0));rab.resize(16);console.log(sum(tracking,0),sum(fixed,0));
+const c=new Float64Array([1,2,3,4]),coerce={valueOf(){if(c.length)c.buffer.transfer();return 0}};console.log(sum(c,coerce),c.length);
+function changed(a,g){let s=0;for(let i=0;i<4;i++){s+=a[i];g()}return s}
+const d=new Float64Array([1,2,3,4]);console.log(changed(d,()=>{if(d.length)d.buffer.transfer()}));
+`);
 });
 
 test("720: aliasing, changed lengths and buffer-invalidating calls keep observable checks", () => {
@@ -126,6 +280,66 @@ console.log(Object.is(a[1],-0),Number.isNaN(a[2]));
 function last(start,end){let s=0;for(let i=start;i<end;i++)s+=i;return s}
 console.log(last(2**31-2,2**31+2),last(2**32-2,2**32+2),last(0.5,3),last(NaN,3));
 `);
+});
+
+test("720: production guard and view arithmetic keep wide lengths, offsets and scaling", () => {
+    const reference = `
+function reference(bytes,offset,fixed,type){
+ const width=type===1?1n:type===4?2n:type===7?4n:8n;
+ const b=BigInt(bytes),o=BigInt(offset),f=BigInt(fixed);
+ return o>b||f>=0n&&o+f>b?-1:Number((f<0n?b-o:f)/width);
+}
+const a=new Uint8Array(4);
+`;
+    let body = "";
+    // These are synthetic metadata records, never multi-GiB allocations.
+    for (const n of [
+        2 ** 31 - 1,
+        2 ** 31,
+        2 ** 31 + 1,
+        2 ** 32 - 1,
+        2 ** 32,
+        2 ** 32 + 1,
+    ]) {
+        for (const [type, width] of [
+            [1, 1],
+            [4, 2],
+            [7, 4],
+            [9, 8],
+        ] as const) {
+            for (const offset of [8, n - 1]) {
+                for (const fixed of [
+                    -1,
+                    0,
+                    width,
+                    n * width,
+                    n * width + width,
+                ])
+                    body += `console.log(probeViewBounds(${n * width + 8},${offset},${fixed},${type}));\n`;
+            }
+        }
+        for (const start of [
+            "-0",
+            "-1",
+            "0.5",
+            "NaN",
+            "Infinity",
+            String(n - 1),
+            String(n),
+        ])
+            for (const bound of [n - 0.5, n, n + 1])
+                body += `console.log(probeLoopGuard(a,${start},${bound},${n}));\n`;
+    }
+    const result = runTypedBoundsFixture(reference + body);
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stderr.toString());
+    const oracle =
+        reference +
+        body
+            .replaceAll("probeViewBounds", "reference")
+            .replaceAll("probeLoopGuard(a,", "guard(") +
+        "\nfunction guard(start,bound,length){return Number.isInteger(start)&&start>=0&&!Number.isNaN(bound)&&bound<=length}";
+    assert.equal(result.stdout.toString(), runOracle(oracle).stdout);
 });
 
 const helpers = `

@@ -1,9 +1,10 @@
-# Numeric loop proof diagnosis (#720, step 1)
+# Numeric loop proof diagnosis and guarded extension (#720)
 
 Base: `f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c` (v0.38.0).
-This step adds characterization and an inspection command; it changes no
-optimizer, runtime, benchmark algorithm or Lean rule. Step 2 must demonstrate
-an eliminated operation and measure its effects against this base.
+Step 1 adds characterization and an inspection command without changing the
+optimizer. The baseline sections below retain that investigation; the
+[step-2 section](#implemented-extension-step-2) records the implementation,
+removed checks and outstanding hosted evidence against the same base.
 
 The release gate was checked before investigation: the non-draft v0.38.0
 release has eight nonempty native archives and `SHA256SUMS`, its
@@ -265,3 +266,146 @@ matrix value/shape test passing separately (29 targeted tests total). The
 inspection command completed for all four workloads and three fixtures on both
 x64 targets. Prettier checked every changed file, and `npm run check:doc-links`
 passed. No local benchmarks, full suites or Lean build were run.
+
+## Implemented extension (step 2)
+
+The selected extension is deliberately confined to constant-bound typed BCE.
+`typed-loops.analyzeLoop` accepts a bound whose sole loop definition is a
+Number constant in the header before the comparison, with no incoming live
+value. `version` materializes that constant in a fresh entry-guard slot. It
+does not read the header temporary before its first definition. Original,
+clone and guard constants have separate slots. The existing induction and
+register consumers already handle this shape, so `numbers.ts`,
+`representations.ts`, `model.ts` and the backend/runtime interfaces need no
+new annotation or weaker admission rule.
+
+Reoptimization after inlining previously versioned both the original and
+guarded loops again. The pass now recognizes both successors of existing
+`rt.typedLoopGuard` calls and counts their guards toward its eight-guard
+budget. It rejects functions over 4,000 blocks and regions over 64 blocks or
+600 operations. This bounds new analysis/duplication without sharing register
+regions or changing exception, suspension, write-back or stack-map contracts.
+
+### Removed checks in an unchanged hot loop
+
+The exact `bench/17_typed_arrays.js` source still contains:
+
+```js
+for (let i = 0; i < 4096; i++) y[i] = y[i] * 0.5 + x[i];
+```
+
+Its header-constant bound now reaches `rt.typedLoopGuard`. On success, three
+element sites become `unchecked`; on failure, the original checked body runs.
+The int32 counter and its compare/update were already proven. In the saved
+Linux and Windows x64 assembly, the guarded inner update body has:
+
+```text
+cmp r12, 0x1000
+...
+mov rax, r12                  ; direct index, no double conversion
+...
+shl rax, 3                    ; full-width Float64 element scaling
+add r11, rax
+movsd xmm0, [r11]
+...
+add r12, 1
+```
+
+| Inner loop       | Base → head receiver tests | Base → head bounds tests | `cvttsd2si` | Number tag tests | Frame stores |
+| ---------------- | -------------------------- | ------------------------ | ----------- | ---------------- | ------------ |
+| Float64 update   | 3 → 0                      | 3 → 0                    | 0 → 0       | 5 → 5            | 16 → 16      |
+| Masked Int32 sum | 1 → 0                      | 1 → 0                    | 1 → 1       | 1 → 1            | 8 → 8        |
+| Numeric matrix   | 4 → 4                      | 4 → 4                    | 4 → 4       | 7 → 7            | 24 → 24      |
+| Corpus matrix    | 4 → 4                      | 4 → 4                    | 4 → 4       | 7 → 7            | 18 → 18      |
+
+These are static counts through the back edge, including poll write-backs and
+excluding cold stubs, on both x64 OS targets. The remaining masked-load
+conversion is not the counter conversion. No matrix speedup, eliminated
+matrix boxing, numeric typed-result proof or nested register allocation is
+claimed. The matrix's global/length bounds and ordinary row identity/content
+proofs remain missing. BigInt views still pass the old typed guard, so marking
+all unchecked results as Number would be incorrect.
+
+### Step-2 statement, guard and regression map
+
+All new statements live in `Nona.TypedLoops` and are imported through both
+`Nona.lean` and `Nona/Audit.lean`. Their pinned hosted kernel/audit receipt is
+pending; local checks do not claim kernel verification.
+
+| Statement                 | Actual production precondition                                                                                                                                                                                                                                  | Positive / negative regression                                                                                                                                                                                                   | Remaining obligation                                                                                                                                   |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tested_index`            | Header `i < bound` dominates every access with unchanged index; entry guard checks integral nonnegative start and Number bound ≤ every view length; increments preserve nonnegativity. The theorem uses scaled naturals for fractional bounds.                  | `typed-array-bce`: exact constant guard argument, fractional bound, short receiver, fractional/negative/NaN start, changed bound and different key.                                                                              | Recognizer dominance, binary64/scaled-value correspondence and step semantics.                                                                         |
+| `unit_step_int32`         | Existing representation proof requires int32 start and bound ≤ 2^31−1 for unit `<` steps, including the last update. BCE does not establish this on its own.                                                                                                    | `representations`: both 8-bound versions have int32 counters; a 2^32 bound does not; `unboxed-numbers`: overflow, nested exits and IEEE values.                                                                                  | Representation analysis and shared register emitter correspondence, hardware update/conversion execution.                                              |
+| `byte_span`               | View construction establishes offset + length × width ≤ buffer bytes. Guard admits only fixed, attached, non-shared buffers; whitelist rejects user callbacks, receiver writes and invalidating calls. Element emission adds byte offset and uses wide scaling. | Production guard/view fixture compares high metadata fields and nonzero offsets at element widths 1/2/4/8 with BigInt; overlapping views, detached buffers, tracking/fixed resizable views, getters and holes exercise fallback. | View-construction invariant, pointer base/addition, no-wrap and buffer lifetime correspondence; fixture does not dereference synthetic high addresses. |
+| `length_not_last_address` | Length fields and guard conversions use 64-bit values, not signed/unsigned 32-bit masks. A byte length of 2^32 differs from its last address 2^32−1.                                                                                                            | Production guard fixture checks lengths on both sides of 2^31/2^32 against an independent reference, including the end index.                                                                                                    | Conversion flags and exact full-width arithmetic on every target.                                                                                      |
+| `negative_zero_index`     | Guard admits -0 as numerical index zero; register representation continues to exclude -0. Reuses `Numeric.integerValue`.                                                                                                                                        | `typed-array-bce`: -0 start; `unboxed-numbers`: signed-zero loads/products; `ir-number-facts`: no numeric element/cell assumption; captured-counter same-cell mutation stays generic.                                            | Hardware zero-sign and register write-back behavior; no fast-math assumption.                                                                          |
+
+The synthetic fixture installs test-only builtins. One passes stack metadata
+records to the actual `rt.typedArrayBounds`; the other temporarily substitutes
+only a small real view's length while calling the actual `rt.typedLoopGuard`,
+restoring it before returning. Neither routine allocates or calls user code,
+and no fake backing pointer is accessed. This tests production arithmetic,
+rather than merely compiling a JavaScript formula. BigInt arithmetic in the
+Node oracle is the independent reference. The normal oracle cases separately
+exercise real nonzero-offset and overlapping views under GC stress.
+The length/last-address distinction follows the
+[V8 background](https://v8.dev/blog/4gb-wasm-memory): a memory spanning 2^32
+bytes needs a wider length representation than its highest byte index.
+
+### Local emission effects and hosted handoff
+
+The inspection command retains IR, complete x64 assembly and raw single-build
+times under `work/issue-720/base` and `work/issue-720/head`. A compact checked-in
+receipt is `docs/evidence/numeric-loop-720-local.json`. The head was measured
+from the functional working tree before committing; its compiler-source hash
+identifies that code. Base production sources are f7839e01; the step-1 compiler
+build was retained for the baseline inspection. No workload was edited.
+
+| Workload      | ELF bytes base → head | PE bytes base → head  | Compile ms ELF base → head | Compile ms PE base → head |
+| ------------- | --------------------- | --------------------- | -------------------------- | ------------------------- |
+| Numeric       | 4,820,992 → 4,825,088 | 4,894,720 → 4,896,256 | 1948.08 → 2001.88          | 1785.94 → 2059.96         |
+| Corpus matrix | 1,687,552 → 1,691,648 | 1,717,248 → 1,717,760 | 452.68 → 430.39            | 349.84 → 377.85           |
+| Typed         | 4,820,992 → 4,816,896 | 4,894,208 → 4,887,040 | 195.26 → 124.93            | 193.68 → 131.05           |
+| Typed arrays  | 4,853,760 → 4,853,760 | 4,924,928 → 4,925,952 | 278.77 → 156.32            | 308.55 → 157.98           |
+
+These compile times are one sample per target on a shared Windows machine,
+with warm-up/order noise; they do not establish a compile-time improvement or
+regression. Code growth includes newly eligible loops in linked preludes even
+where the program's matrix body is unchanged. Preventing repeated versioning
+offsets growth in the typed suites. The largest observed image increase here
+is 4,096 bytes. The first numeric compile sample is slower and requires the
+hosted paired distribution before drawing a conclusion.
+
+The new `numeric-loop-validation` workflow builds the exact pinned base and
+candidate on one hosted Ubuntu machine, then runs
+`scripts/compare-numeric-loops.mjs` serially. It hashes the unchanged inputs,
+records machine/Node versions, retains five alternating compile samples and
+images/assembly per revision, and compares two warm-ups plus ten fresh runs
+of base/head/Node with `SCALE=0.1`. Checksums and corpus stdout must match.
+Raw stdout/stderr/status/timings are saved before assertions. It reports
+compile/size deltas and fails for measured medians regressing by more than
+10% and 0.2 ms, requiring inspection before acceptance. This workflow has not
+run on the unpushed candidate.
+
+The portable `numeric-loops-720` runtime probe is included in hosted loader
+and BSD VM execution, with GC stress; the Windows x64 targeted test runs the
+same probe and verifies its hand-derived output against Node. Local tests
+also successfully compile the guarded loop for all eight supported targets.
+Only Windows x64 execution is verified locally. ARM64 listings are not
+supported by `printAsm`; successful ARM64 image generation is compilation
+evidence only.
+
+The harness must add **full-ci** and **gc-stress** to the eventual PR before
+its CI-triggering push. There is no PR yet, and this step is explicitly not
+authorized to push or open one, so new hosted comparison results, eight-target
+execution receipts and pinned Lake/audit results cannot be obtained here.
+The separate exact-base release benchmark run 49849783814 was still running
+when rechecked; it is not paired candidate evidence. Full validation and
+benchmarks remain hosted. This handoff does not mark those acceptance items
+complete.
+
+Local validation: the TypeScript build passed, and the five requested test
+files passed all 47 tests with `--test-concurrency=1`, including Node/native
+comparisons with GC stress. Changed Markdown, TypeScript, scripts, JSON and
+workflow files were formatted; documentation links and script syntax were
+checked. No full suite, local benchmark, Lake build or audit was run.

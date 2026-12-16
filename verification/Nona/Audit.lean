@@ -3,6 +3,7 @@ import Nona.MoveRules
 import Nona.ProductionMoves
 import Nona.Examples
 import Nona.Numeric
+import Nona.TypedLoops
 import Nona.FractionIdentity
 import Nona.SwitchIndex
 import Nona.SwitchEquality
@@ -44,6 +45,9 @@ run_cmd do
       `Nona.Numeric.static_guard_exact, `Nona.Numeric.number_static_guard_exact,
       `Nona.Numeric.static_mask_remainder, `Nona.Numeric.static_mask_number,
       `Nona.Numeric.static_fast_path_correct,
+      `Nona.TypedLoops.tested_index, `Nona.TypedLoops.unit_step_int32,
+      `Nona.TypedLoops.byte_span, `Nona.TypedLoops.length_not_last_address,
+      `Nona.TypedLoops.negative_zero_index,
       `Nona.Numeric.fraction_identity, `Nona.Numeric.numberEq_fraction_iff,
       `Nona.Switch.strict_number_correct, `Nona.Switch.strict_equality_correct,
       `Nona.Switch.first_key_correct, `Nona.Switch.constructed_lookup,

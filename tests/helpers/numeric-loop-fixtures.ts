@@ -20,3 +20,21 @@ export const capturedCounter = `function f(){
 export const flatTypedLoop = `function f(a,n){
     let s=0;for(let i=0;i<n;i++)s+=a[i]*a[i];return s;
 }`;
+
+// Portable execution probe shared by Windows tests and the hosted loaders,
+// including BSD VMs. Hand-derived output is also checked against Node.
+export const constantBoundProbe = `
+function sum4(a){let s=0;for(let i=0;i<4;i++)s+=a[i]*a[i];return s}
+function from4(a,start){let s=0;for(let i=start;i<4;i++)s+=a[i];return s}
+function nested4(a){let s=0;for(let r=0;r<3;r++)for(let i=0;i<4;i++){if(i===r)continue;s+=a[i]}return s}
+function shift4(a,b){for(let i=0;i<4;i++)b[i]=a[i]+1}
+function zero4(a){let s=-0;for(let i=0;i<4;i++)s*=a[i];return Object.is(s,-0)}
+const a=new Float64Array([1,2,3,4]);
+console.log(sum4(a),sum4([1,2,3,4]),sum4(new Float64Array(2)));
+console.log(from4(a,-0),from4(a,0.5),from4(a,NaN),nested4(a));
+const b=new Float64Array([5,1,1,1,1]);shift4(b.subarray(0,4),b.subarray(1));console.log(b.join());
+console.log(zero4(new Float64Array([1,1,1,1])));
+try{sum4(new BigInt64Array([1n,2n,3n,4n]))}catch(e){console.log(e.name)}
+`;
+export const constantBoundProbeOutput =
+    "30 30 NaN\n10 NaN 0 24\n5,6,7,8,9\ntrue\nTypeError\n";

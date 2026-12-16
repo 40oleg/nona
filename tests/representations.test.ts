@@ -265,6 +265,27 @@ test("720: unchecked typed elements do not feed Number facts back into arithmeti
     assert.ok(loops(f).every((l) => l.unboxed.length === 1));
 });
 
+test("720: both constant-bound versions retain their int32 counter proof", () => {
+    const f = fn(flatTypedLoop.replace("i<n", "i<8"));
+    assert.equal(loops(f).length, 2);
+    for (const loop of loops(f)) {
+        assert.equal(loop.induction.length, 1);
+        assert.equal(loop.induction[0]!.boundValue, 8);
+        assert.equal(loop.induction[0]!.int32, true);
+        assert.equal(loop.induction[0]!.entryCheck, undefined);
+        assert.ok(
+            loop.unboxed.some(
+                (u) => u.slot === loop.induction[0]!.slot && u.int32,
+            ),
+        );
+    }
+    const wide = fn(flatTypedLoop.replace("i<n", "i<4294967296"));
+    assert.ok(
+        loops(wide).every((loop) => loop.induction.length === 0),
+        "BCE does not turn a length into a signed int32 counter proof",
+    );
+});
+
 test("720: a closure writing the counter cell prevents a slot induction proof", () => {
     const ir = compileToIR(capturedCounter);
     const f = ir.functions.find((f) => f.name === "f")!;

@@ -1,11 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compile } from "../src/compiler.js";
+import { supportedNativeTargets } from "../src/target.js";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
 import {
     capturedCounter,
     nestedMatrix,
+    constantBoundProbe,
+    constantBoundProbeOutput,
 } from "./helpers/numeric-loop-fixtures.js";
 
 // Register loops (#424, src/backend/x64/register-loops.ts): int32 counters in
@@ -140,4 +143,39 @@ show(left,right,2);
     const run = runOnHost(source);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, runOracle(source).stdout);
+});
+
+test("720: constant-bound guarded register loops omit receiver, bounds and index conversions", () => {
+    const source =
+        "function f(a){let s=0;for(let i=0;i<8;i++)s+=a[i]*a[i];return s}";
+    const loop = registerCopy(source);
+    assert.match(loop, /cmp r12, 8\n/);
+    assert.match(loop, /add r12, 1\n/);
+    assert.doesNotMatch(loop, /cmp rax, 0xd\n|cmp rax, r9\n|cvttsd2si/);
+    // Compile the shared emitter for all targets. Execution is runOnHost below
+    // and the hosted platform probes, not inferred from successful linking.
+    for (const target of supportedNativeTargets) {
+        const result = compile(source, {
+            fileName: "/app.js",
+            target,
+            printAsm: target.endsWith("x64"),
+        });
+        assert.ok(
+            result.ok,
+            `${target}: ${JSON.stringify(result.ok ? [] : result.diagnostics)}`,
+        );
+        assert.ok(result.image.length > 0);
+        if (target.endsWith("x64"))
+            assert.match(result.assembly!, /rt\.typedLoopGuard/);
+    }
+});
+
+test("720: portable constant-bound execution probe agrees with Node under GC stress", () => {
+    assert.equal(
+        runOracle(constantBoundProbe).stdout,
+        constantBoundProbeOutput,
+    );
+    const result = runOnHost(constantBoundProbe);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, constantBoundProbeOutput);
 });

@@ -1,10 +1,9 @@
 // Reproduce the #720 baseline without executing or changing the workloads.
 // Run after npm run build; all output stays under the supplied directory.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
-import { compile, compileToIR } from "../dist/src/compiler.js";
-import { naturalLoops } from "../dist/src/ir/typed-loops.js";
 import {
     capturedCounter,
     flatTypedLoop,
@@ -12,6 +11,15 @@ import {
 } from "../dist/tests/helpers/numeric-loop-fixtures.js";
 
 const out = process.argv[2] ?? "work/issue-720/inspection";
+// The caller's checkout supplies the compiler as well as the workloads. This
+// also lets the hosted paired job inspect the base using the candidate script.
+const compilerRoot = resolve(process.argv[3] ?? ".");
+const { compile, compileToIR } = await import(
+    pathToFileURL(join(compilerRoot, "dist/src/compiler.js"))
+);
+const { naturalLoops } = await import(
+    pathToFileURL(join(compilerRoot, "dist/src/ir/typed-loops.js"))
+);
 const json = (value) =>
     JSON.stringify(value, (_, v) => (typeof v === "bigint" ? `${v}n` : v), 2);
 function loopAssembly(assembly, functions) {
@@ -52,6 +60,7 @@ const summary = {
         encoding: "utf8",
     }).trim(),
     node: process.version,
+    compilerRoot,
     registerLoops: process.env.NONA_REGISTER_LOOPS ?? "on",
     cases: [],
 };
