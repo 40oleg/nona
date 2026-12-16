@@ -136,11 +136,6 @@ getters, method calls, out-of-line storage and both GC modes. Tests also
 exercise nine-shape eviction, diagnostic-set overflow and composition with
 call statistics. Every 2/4/8/adaptive diagnostic layout links as PE and ELF.
 
-**Linux native execution and Linux timing remain unverified; #715 is not
-complete.** WSL is not installed on this machine. Cross-linking ELF is not
-Linux runtime evidence. No Linux measurements are inferred from the Windows
-archive.
-
 The [Own-read cache validation workflow](../.github/workflows/own-read-cache.yml)
 runs on relevant pull request changes and supports manual dispatch once
 available on the default branch. It checks out the exact candidate SHA on
@@ -170,12 +165,35 @@ pair's samples.
 still requires review of the raw samples, the monomorphic result and any
 Richards regression.
 
-The review follow-up adds this execution path but contains **no hosted run
-receipt**: the session permits a local commit and forbids pushing or opening
-a PR. After the harness pushes, inspect the successful Linux and Windows
-jobs and their exact source SHA, retain the reports under `docs/measurements/`
-with their run/artifact links, and add Linux timing, cache-counter and Richards
-tables here before approving the cross-platform criterion. A missing, failed
-or partial run leaves acceptance open. Future CI pushes need `gc-stress` and
-`full-ci` labels because the underlying change affects native runtime code
-shared by target backends. No long/full local suites were run.
+## Hosted results after hot tail promotion
+
+[Run 49865890056](https://github.com/40oleg/nona/actions/runs/49865890056)
+measured `85d1abe4e203b169b610fe0000f7984fdae9431b` on both x64 hosts
+using Node.js 26.9.0. Both native regression jobs passed the mutation,
+prototype, accessor, out-of-line storage and GC-stress cases. Each read
+workload returned 8,400,000 and every Richards checksum passed.
+
+| Workload              | Linux fixed two | Linux adaptive | Windows fixed two | Windows adaptive |
+| --------------------- | --------------: | -------------: | ----------------: | ---------------: |
+| Isolated single shape |        7.271 ms |       7.266 ms |          9.381 ms |         9.028 ms |
+| Isolated three shapes |       13.873 ms |       7.722 ms |         17.772 ms |         9.683 ms |
+| Return to one shape   |        7.288 ms |       7.614 ms |          9.268 ms |         9.063 ms |
+| Richards              |       25.057 ms |      24.925 ms |         29.124 ms |        27.776 ms |
+| Executable bytes      |       4,812,800 |      4,837,376 |         4,882,432 |        4,912,128 |
+
+The three-shape median fell 44.3% on Linux and 45.5% on Windows. On both
+hosts the isolated three-shape diagnostic recorded five misses and shape
+lookups on 1.2 million reads, down from 1.2 million of each. After the
+polymorphic history, returning to one shape was 4.5% slower on Linux and
+2.2% faster on Windows. The hot extension entry swap recovered Richards
+performance in the paired comparisons. Each allocated tail now occupies
+104 bytes and remains bounded at six entries alongside the two inline
+entries.
+
+The [Linux artifact](https://github.com/40oleg/nona/actions/runs/49865890056/artifacts/17031379219)
+has SHA-256 `efe50278e3d7f368870e3135303d9d4ea629db9e47cb69edec3d239083ae2cd3`.
+The [Windows artifact](https://github.com/40oleg/nona/actions/runs/49865890056/artifacts/17034227241)
+has SHA-256 `c72851770263a1842b6b248bcd693205acde5402b136b611327c9764a7da808a`.
+They retain the complete shape history, isolated rows, diagnostic counters
+and paired Richards timings. The `full-ci` and `gc-stress` labels are
+required for the integrated runtime validation.
