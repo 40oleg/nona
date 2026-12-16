@@ -1,9 +1,87 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { expectProgram } from "./helpers/program.js";
-import { regexpVmSource } from "../src/runtime/regexp-vm-source.js";
+import {
+    regexpVmSource,
+    regexpVmDiagnosticSource,
+} from "../src/runtime/regexp-vm-source.js";
+import { runOnHost } from "./helpers/host.js";
 import { lex, setRegExpValidator } from "../src/frontend/lexer.js";
 import { validateRegExp } from "../src/regexp-validator.js";
+
+// Diagnostics are an explicit bench/test source, never a runtime option.
+test("capture diagnostics are absent from ordinary RegExp sources", () => {
+    assert.doesNotMatch(regexpVmSource, /diagnostic|@@DIAGNOSTICS/);
+    assert.match(regexpVmDiagnosticSource, /diagnosticCounts/);
+});
+
+const diagnosticCases: [string, string, string, number][] = [
+    [String.raw`took (\d+)ms`, "g", "x took 12ms took 0ms", 0],
+    [String.raw`(?<n>\d+)(x)?|(z)`, "dg", "12 3x z", 0],
+    ["(a)?()", "g", "b", 0],
+    ["(.)", "gu", "😀x", 1],
+    ["(a)?b", "dy", "ab", 1],
+    ["(a)", "g", "a", 9],
+    ["(a)", "", "a", 8],
+];
+
+function diagnosticChecks(source: string) {
+    return `const vm=${source};
+const cases=${JSON.stringify(diagnosticCases)};
+function shape(m){return m===null?null:{values:Array.from(m),index:m.index,input:m.input,groups:m.groups,indices:m.indices,indexGroups:m.indices&&m.indices.groups};}
+const all=[];
+for(const [p,f,s,at] of cases){
+  const re=new RegExp(p,f);re.lastIndex=at;
+  const first=vm.exec(re,s,f.includes('g')||f.includes('y')?at:0,f.includes('y'),p,f);
+  const retained=JSON.stringify(shape(first));const nextAt=re.lastIndex;
+  const second=vm.exec(re,s,f.includes('g')||f.includes('y')?nextAt:0,f.includes('y'),p,f);
+  if(retained!==JSON.stringify(shape(first)))throw new Error('Retained result changed');
+  all.push([shape(first),nextAt,shape(second),re.lastIndex]);
+}
+console.log(JSON.stringify(all));`;
+}
+
+test("capture diagnostics preserve groups, indices, lastIndex and retained results under GC stress", () => {
+    const source = diagnosticChecks(regexpVmDiagnosticSource);
+    const expected = diagnosticChecks("{exec:(re,s)=>re.exec(s)}");
+    // Node oracle and the ordinary VM independently agree on values. Pair
+    // identity is intentionally left to #742, outside this profiling step.
+    const capture = (program: string) => {
+        let output = "";
+        const execute = new Function("console", program);
+        execute({ log: (value: string) => (output += value + "\n") });
+        return output;
+    };
+    const oracle = capture(expected);
+    assert.equal(capture(source), oracle);
+    assert.equal(capture(diagnosticChecks(regexpVmSource)), oracle);
+    const native = runOnHost(source, { gcStress: true });
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(native.stdout, oracle);
+});
+
+test("diagnostics count capture work and prove actual and forced Pike entry", () => {
+    const pattern = JSON.stringify(String.raw`took (\d+)ms`);
+    const program = `const vm=${regexpVmDiagnosticSource};
+const compiled=vm.compile(${pattern},'g');
+vm.execute(compiled,'took 12ms',0,false);vm.diagnostics.reset();
+const re={lastIndex:0};vm.exec(re,'took 12ms',0,false,${pattern},'g');
+const counts=vm.diagnostics.snapshot().counts;
+console.log(counts.candidatePositions,counts.captureCopies,counts.captureBounds,counts.substrings,counts.publicResults);
+const pathological=vm.compile('(a+)+b','');vm.setBacktrackBudget(0);vm.diagnostics.reset();
+const result=vm.execute(pathological,'aaaaaaaa!',0,false),switched=vm.diagnostics.snapshot();
+const forced=vm.diagnostics.forcePike(pathological,'aaaaaaaa!',0,false);
+console.log(result===null,forced===null,switched.counts.pikeSwitches>0,switched.counts.switchBacktracks,switched.counts.pikeActivePeak>0);
+vm.diagnostics.reset();vm.execute(compiled,'took 12ms',0,false);
+console.log(vm.diagnostics.snapshot().counts.pikeEntries);
+console.log(vm.diagnostics.pikeEligible(vm.compile(${JSON.stringify(String.raw`(a)\1`)},'')),vm.diagnostics.pikeEligible(vm.compile('(?=a)a','')));`;
+    const expected = "1 1 2 2 1\ntrue true true 1 true\n0\nfalse false\n";
+    let output = "";
+    new Function("console", program)({
+        log: (...values: unknown[]) => (output += values.join(" ") + "\n"),
+    });
+    assert.equal(output, expected);
+});
 
 test("RegExp literals use the Nona grammar during lexing", () => {
     setRegExpValidator(validateRegExp);

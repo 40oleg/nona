@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add hosted, pinned RegExp capture-cost profiling with separate VM diagnostics,
+  completed native allocation counts and explicit Pike fallback witnesses
+  ([#713](https://github.com/40oleg/nona/issues/713), step 1).
+
 ## v0.38.0 — 2026-12-16
 
 - Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units

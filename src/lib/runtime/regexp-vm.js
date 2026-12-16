@@ -8,10 +8,42 @@
   var ByteArray=intrinsic?intrinsic.byteArrayConstructor:Uint8Array;
   var byteFill=intrinsic?intrinsic.byteArrayFill:Uint8Array.prototype.fill;
   var nativeScan=intrinsic&&intrinsic.regexpScan?intrinsic.regexpScan:null;
+  /*@@DIAGNOSTICS{*/
+  // Direct bench cores are outside the private prelude scope. The diagnostic
+  // image builder exposes aliases of the SAME native helpers, never substitutes.
+  if(nativeScan===null&&typeof globalThis.regexpCaptureFirstUnitScan==='function')nativeScan=globalThis.regexpCaptureFirstUnitScan;
+  // This entire region and every call site are removed by vmCore in ordinary builds.
+  // Timings are exclusive: nested phases are subtracted from their parent.
+  var diagnosticCounts,diagnosticTimes,diagnosticCalls,diagnosticStack=[],diagnosticMode='production';
+  function diagnosticReset(){
+    diagnosticCounts={candidatePositions:0,prefixSearches:0,firstUnitSearches:0,captureCopies:0,captureBounds:0,substrings:0,substringUnits:0,publicResults:0,indexPairs:0,
+      pikeEligible:0,pikeIneligible:0,pikeEntries:0,pikeSwitches:0,switchBacktracks:0,pikeActiveSamples:0,pikeActiveTotal:0,pikeActivePeak:0,pikeRegisterCopies:0,pikeRegisterSlots:0};
+    diagnosticTimes={};diagnosticCalls={}
+  }
+  function diagnosticEnter(name){var frame={name:name,start:performance.now(),child:0};append(diagnosticStack,frame);return frame}
+  function diagnosticLeave(frame){
+    var elapsed=performance.now()-frame.start;diagnosticStack.pop();
+    diagnosticTimes[frame.name]=(diagnosticTimes[frame.name]||0)+elapsed-frame.child;
+    diagnosticCalls[frame.name]=(diagnosticCalls[frame.name]||0)+1;
+    if(diagnosticStack.length)diagnosticStack[diagnosticStack.length-1].child+=elapsed
+  }
+  function diagnosticWrap(fn,name){return function(){var frame=diagnosticEnter(name);try{return fn.apply(this,arguments)}finally{diagnosticLeave(frame)}}}
+  function diagnosticSnapshot(){
+    function copy(record){var result=objectCreate(null);for(var key in record)result[key]=record[key];return result}
+    return {counts:copy(diagnosticCounts),exclusiveMs:copy(diagnosticTimes),calls:copy(diagnosticCalls)}
+  }
+  function diagnosticFirstUnit(subject,start,units){
+    if(nativeScan!==null)return nativeScan(subject,start,units);
+    for(var at=start;at<subject.length;at++)if(safeIndexOf.call(units,subject[at])>=0)return at;
+    return -1
+  }
+  diagnosticReset();
+  /*}@@DIAGNOSTICS*/
   // CreateDataProperty at the end: natively in Nona (captured below as
   // __nonaRegexpVm.append), through a reused descriptor elsewhere.
   var appendDescriptor={value:undefined,writable:true,enumerable:true,configurable:true};
   var nativeAppend=intrinsic&&intrinsic.append?intrinsic.append:function(array,value){appendDescriptor.value=value;Object.defineProperty(array,array.length,appendDescriptor);appendDescriptor.value=undefined};
+  /*@@DIAGNOSTICS{*/if(intrinsic===null&&typeof globalThis.regexpCaptureAppend==='function')nativeAppend=globalThis.regexpCaptureAppend;/*}@@DIAGNOSTICS*/
   function append(array,value){nativeAppend(array,value)}
   // Array.prototype.slice captured before user code runs: CreateDataProperty
   // semantics (no setters on Array.prototype can interfere), one native
@@ -37,7 +69,10 @@
     if(getPrototypeOf(arrayPrototype)!==objectPrototype)return false;
     return !('index' in arrayPrototype)&&!('input' in arrayPrototype)&&!('groups' in arrayPrototype)
   }
-  function slice(string,start,end){return safeSlice.call(string,start,end)}
+  function slice(string,start,end){
+    /*@@DIAGNOSTICS{*/diagnosticCounts.substrings++;diagnosticCounts.substringUnits+=Math.max(0,(end===undefined?string.length:end)-start);/*}@@DIAGNOSTICS*/
+    return safeSlice.call(string,start,end)
+  }
   function indexOf(string,value){return safeIndexOf.call(string,value)}
   function charCodeAt(string,index){return safeCharCodeAt.call(string,index)}
   var unicodeData=@@UNICODE_DATA@@;
@@ -1492,7 +1527,7 @@
   function pikeCompile(compiled){
     var flags=compiled.flags,ignore=indexOf(flags,'i')>=0;
     // Per-instruction flags (modifier groups) are not supported here.
-    if(isUnicode(flags)||compiled.modifiers)return null;
+    if(isUnicode(flags)||compiled.modifiers){/*@@DIAGNOSTICS{*/diagnosticCounts.pikeIneligible++;/*}@@DIAGNOSTICS*/return null}
     var code=[],pdata=[],registers=compiled.groups*2+2,limit=20000,ineligible=false;
     function emit(value){append(code,value)}
     function datum(value){append(pdata,value);return pdata.length-1}
@@ -1567,11 +1602,13 @@
       ineligible=true
     }
     gen(compiled.tree);emit(0);
-    if(ineligible)return null;
+    if(ineligible){/*@@DIAGNOSTICS{*/diagnosticCounts.pikeIneligible++;/*}@@DIAGNOSTICS*/return null}
+    /*@@DIAGNOSTICS{*/diagnosticCounts.pikeEligible++;/*}@@DIAGNOSTICS*/
     return {code:code,data:pdata,registers:registers}
   }
   // Runs the Pike program from start; returns the backtracker's result shape.
   function pikeSearch(compiled,pike,start,sticky){
+    /*@@DIAGNOSTICS{*/diagnosticCounts.pikeEntries++;/*}@@DIAGNOSTICS*/
     var pcode=pike.code,count=pike.registers,size=pcode.length;
     var savedData=data;data=pike.data;
     // Thread lists: program counters and register arrays, in priority order.
@@ -1590,9 +1627,9 @@
       var op=pcode[pc];
       if(op===9){add(pcs,regsList,pcode[pc+1],regs,pos);return}
       if(op===8){add(pcs,regsList,pcode[pc+1],regs,pos);add(pcs,regsList,pcode[pc+2],regs,pos);return}
-      if(op===10||op===24){var saved=arraySlice.call(regs);saved[pcode[pc+1]]=pos;add(pcs,regsList,pc+2,saved,pos);return}
-      if(op===11){var ended=arraySlice.call(regs),group=pcode[pc+1];ended[group*2]=regs[pcode[pc+2]];ended[group*2+1]=pos;add(pcs,regsList,pc+3,ended,pos);return}
-      if(op===23){var cleared=arraySlice.call(regs);for(var g=pcode[pc+1];g<=pcode[pc+2];g++){cleared[g*2]=NONE;cleared[g*2+1]=NONE}add(pcs,regsList,pc+3,cleared,pos);return}
+      if(op===10||op===24){/*@@DIAGNOSTICS{*/diagnosticCounts.pikeRegisterCopies++;diagnosticCounts.pikeRegisterSlots+=regs.length;/*}@@DIAGNOSTICS*/var saved=arraySlice.call(regs);saved[pcode[pc+1]]=pos;add(pcs,regsList,pc+2,saved,pos);return}
+      if(op===11){/*@@DIAGNOSTICS{*/diagnosticCounts.pikeRegisterCopies++;diagnosticCounts.pikeRegisterSlots+=regs.length;/*}@@DIAGNOSTICS*/var ended=arraySlice.call(regs),group=pcode[pc+1];ended[group*2]=regs[pcode[pc+2]];ended[group*2+1]=pos;add(pcs,regsList,pc+3,ended,pos);return}
+      if(op===23){/*@@DIAGNOSTICS{*/diagnosticCounts.pikeRegisterCopies++;diagnosticCounts.pikeRegisterSlots+=regs.length;/*}@@DIAGNOSTICS*/var cleared=arraySlice.call(regs);for(var g=pcode[pc+1];g<=pcode[pc+2];g++){cleared[g*2]=NONE;cleared[g*2+1]=NONE}add(pcs,regsList,pc+3,cleared,pos);return}
       if(op===25){if(regs[pcode[pc+1]]!==pos)add(pcs,regsList,pc+2,regs,pos);return}
       if(op>=12&&op<=15){if(assertion(op,pos))add(pcs,regsList,pc+1,regs,pos);return}
       append(pcs,pc);append(regsList,regs)
@@ -1601,6 +1638,7 @@
     function initial(at){var regs=[];for(var r=0;r<count;r++)append(regs,NONE);regs[0]=at;return regs}
     generation++;add(cpc,cregs,0,initial(start),start);
     for(var pos=start;;pos++){
+      /*@@DIAGNOSTICS{*/diagnosticCounts.pikeActiveSamples++;diagnosticCounts.pikeActiveTotal+=cpc.length;if(cpc.length>diagnosticCounts.pikeActivePeak)diagnosticCounts.pikeActivePeak=cpc.length;/*}@@DIAGNOSTICS*/
       generation++;
       for(var t=0;t<cpc.length;t++){
         var pc=cpc[t],op=pcode[pc];
@@ -1616,8 +1654,10 @@
     }
     data=savedData;
     if(matched===null)return null;
+    /*@@DIAGNOSTICS{*/var copyFrame=diagnosticEnter('captureCopy');diagnosticCounts.captureCopies++;diagnosticCounts.captureBounds+=compiled.groups*2;/*}@@DIAGNOSTICS*/
     var captures=new PositionArray(compiled.groups*2+2);
     for(var c=2;c<captures.length;c++)captures[c]=matched[c];
+    /*@@DIAGNOSTICS{*/diagnosticLeave(copyFrame);/*}@@DIAGNOSTICS*/
     return {end:matchEnd,captures:captures,start:matched[0]}
   }
   // Past the budget: use the Pike VM if the pattern allows it (compiled once).
@@ -1625,6 +1665,7 @@
     var program=current.program;
     if(program.pike===undefined)program.pike=pikeCompile(current);
     if(program.pike===null){backtracks=-Infinity;return false}
+    /*@@DIAGNOSTICS{*/diagnosticCounts.pikeSwitches++;diagnosticCounts.switchBacktracks=backtracks;/*}@@DIAGNOSTICS*/
     return true
   }
   // Sets the matcher up for compiled on subject; returns the register count.
@@ -1720,6 +1761,9 @@
     return matchRecord(best,best+searchLiterals[which].length,noCaptures)
   }
   function search(compiled,stateSize,start,sticky){
+    /*@@DIAGNOSTICS{*/
+    if(diagnosticMode==='digits')return diagnosticDigitSearch(compiled,start,sticky);
+    /*}@@DIAGNOSTICS*/
     if(unicode&&start>0&&start<length){
       var low=charCodeAt(input,start),high=charCodeAt(input,start-1);
       if(low>=0xdc00&&low<=0xdfff&&high>=0xd800&&high<=0xdbff)start--
@@ -1727,6 +1771,9 @@
     var prefix=sticky?null:searchPrefix;
     var anchored=searchAnchored;
     var scan=sticky?undefined:searchScan;
+    /*@@DIAGNOSTICS{*/
+    if(!sticky&&diagnosticMode==='first-unit'&&compiled.prefix){prefix=null;scan=compiled.prefix[0]}
+    /*}@@DIAGNOSTICS*/
     var literals=searchLiterals,count=searchCount;
     var literalUnits=searchUnits,literalLast=searchLast;
     if(searchWhole&&collecting&&!sticky)return literalSearch(start);
@@ -1737,14 +1784,21 @@
     for(var candidate=start;candidate<=length;candidate++){
       if(anchored&&candidate>0)return null;
       if(prefix!==null){
+        /*@@DIAGNOSTICS{*/var prefixFrame=diagnosticEnter('prefixSearch');diagnosticCounts.prefixSearches++;/*}@@DIAGNOSTICS*/
         var found=safeIndexOf.call(input,prefix,candidate);
+        /*@@DIAGNOSTICS{*/diagnosticLeave(prefixFrame);/*}@@DIAGNOSTICS*/
         if(found<0)return null;
         candidate=found
       }else if(scan!==undefined){
-        var next=nativeScan(input,candidate,scan);
+        /*@@DIAGNOSTICS{*/var scanFrame=diagnosticEnter('firstUnitSearch');diagnosticCounts.firstUnitSearches++;/*}@@DIAGNOSTICS*/
+        var next;
+        /*@@DIAGNOSTICS{*/if(diagnosticMode==='first-unit')next=diagnosticFirstUnit(input,candidate,scan);else/*}@@DIAGNOSTICS*/
+        next=nativeScan(input,candidate,scan);
+        /*@@DIAGNOSTICS{*/diagnosticLeave(scanFrame);/*}@@DIAGNOSTICS*/
         if(next===-1)return null;
         if(typeof next==='number')candidate=next
       }
+      /*@@DIAGNOSTICS{*/diagnosticCounts.candidatePositions++;/*}@@DIAGNOSTICS*/
       if(count>0){
         var hit=0;
         if(literalUnits!==undefined){
@@ -1762,8 +1816,10 @@
         // participate (slots 0 and 1 are unused).
         var captures=noCaptures;
         if(searchGroups>0){
+          /*@@DIAGNOSTICS{*/var copyFrame=diagnosticEnter('captureCopy');diagnosticCounts.captureCopies++;diagnosticCounts.captureBounds+=searchGroups*2;/*}@@DIAGNOSTICS*/
           captures=new PositionArray(searchGroups*2+2);
           for(var c=2;c<captures.length;c++)captures[c]=state[c]
+          /*@@DIAGNOSTICS{*/;diagnosticLeave(copyFrame);/*}@@DIAGNOSTICS*/
         }
         return matchRecord(candidate,end,captures)
       }
@@ -1780,6 +1836,7 @@
   // and a groups object (or undefined).
   function indices(result,compiled,matched){
     if(!compiled.hasIndices)return;
+    /*@@DIAGNOSTICS{*/diagnosticCounts.indexPairs++;for(var pair=1;pair<=compiled.groups;pair++)if(matched.captures[pair*2]!==NONE)diagnosticCounts.indexPairs++;for(var namedPair=0;namedPair<compiled.names.length;namedPair++)if(matched.captures[compiled.names[namedPair].index*2]!==NONE)diagnosticCounts.indexPairs++;/*}@@DIAGNOSTICS*/
     var captures=matched.captures,pairs=[],groups=undefined;
     append(pairs,[matched.start,matched.end]);
     for(var i=1;i<=compiled.groups;i++)append(pairs,captures[i*2]===4294967295?undefined:[captures[i*2],captures[i*2+1]]);
@@ -1806,6 +1863,7 @@
       return null
     }
     if(compiled.updatesLastIndex)re.lastIndex=matched.end;
+    /*@@DIAGNOSTICS{*/diagnosticCounts.publicResults++;/*}@@DIAGNOSTICS*/
     var result=[slice(subject,matched.start,matched.end)],captures=matched.captures;
     // The captures go at the end of the fresh array: CreateDataProperty
     // natively, without a descriptor per element.
@@ -1834,6 +1892,61 @@
     indices(result,compiled,matched);
     return result
   }
+  /*@@DIAGNOSTICS{*/
+  // A deliberately narrow benchmark experiment, never linked into production.
+  // Mandatory literal prefix + one captured greedy ASCII digit run + literal
+  // suffix beginning with a non-digit. No flags that alter character matching.
+  function diagnosticDigits(compiled){
+    if(compiled.groups!==1||indexOf(compiled.flags,'i')>=0||indexOf(compiled.flags,'m')>=0||indexOf(compiled.flags,'s')>=0||isUnicode(compiled.flags)||compiled.tree.kind!=='sequence')return null;
+    var nodes=compiled.tree.value,prefix='',suffix='',found=false;
+    for(var i=0;i<nodes.length;i++){
+      var node=nodes[i];
+      if(node.kind==='char'){if(found)suffix+=node.value;else prefix+=node.value;continue}
+      if(found||node.kind!=='group'||node.capture!==1)return null;
+      var inner=node.value;
+      if(inner.kind==='sequence'&&inner.value.length===1)inner=inner.value[0];
+      if(inner.kind!=='repeat'||inner.min!==1||inner.max!==Infinity||inner.lazy||inner.value.kind!=='classEscape'||inner.value.value!=='d')return null;
+      found=true
+    }
+    if(!found||!prefix||!suffix||suffix[0]>='0'&&suffix[0]<='9')return null;
+    return {prefix:prefix,suffix:suffix}
+  }
+  function diagnosticDigitSearch(compiled,start,sticky){
+    var shape=compiled.diagnosticDigitShape;
+    if(shape===undefined){shape=diagnosticDigits(compiled);compiled.diagnosticDigitShape=shape}
+    if(shape===null)throw new Error('Ineligible diagnostic digit pattern');
+    for(var at=start;at<=length;at++){
+      var frame=diagnosticEnter('prefixSearch');diagnosticCounts.prefixSearches++;
+      var begin=sticky?(safeStartsWith.call(input,shape.prefix,at)?at:-1):safeIndexOf.call(input,shape.prefix,at);
+      diagnosticLeave(frame);if(begin<0)return null;at=begin;diagnosticCounts.candidatePositions++;
+      frame=diagnosticEnter('digitRun');
+      var from=at+shape.prefix.length,end=from;
+      while(end<length){var unit=charCodeAt(input,end);if(unit<48||unit>57)break;end++}
+      var hit=end>from&&safeStartsWith.call(input,shape.suffix,end);diagnosticLeave(frame);
+      if(hit){
+        frame=diagnosticEnter('captureCopy');diagnosticCounts.captureCopies++;diagnosticCounts.captureBounds+=2;
+        var captures=new PositionArray(4);captures[2]=from;captures[3]=end;diagnosticLeave(frame);
+        return matchRecord(at,end+shape.suffix.length,captures)
+      }
+      if(sticky)return null
+    }
+    return null
+  }
+  function diagnosticForcePike(compiled,subject,start,sticky){
+    prepare(compiled,subject);
+    try{
+      var pike=pikeCompile(compiled);
+      if(pike===null)throw new Error('Ineligible forced Pike pattern');
+      return pikeSearch(compiled,pike,start,sticky)
+    }finally{input=undefined;current=null}
+  }
+  compile=diagnosticWrap(compile,'compile');prepare=diagnosticWrap(prepare,'prepare');
+  search=diagnosticWrap(search,'search');run=diagnosticWrap(run,'run');
+  exec=diagnosticWrap(exec,'exec');indices=diagnosticWrap(indices,'indices');slice=diagnosticWrap(slice,'substring');
+  pikeCompile=diagnosticWrap(pikeCompile,'pikeCompile');pikeSearch=diagnosticWrap(pikeSearch,'pikeSearch');
+  /*}@@DIAGNOSTICS*/
   // setBacktrackBudget is for tests: 0 switches to the Pike VM at the first backtrack.
-  return {compile:compile,execute:execute,exec:exec,matchStrings:matchStrings,indices:indices,setBacktrackBudget:function(steps){backtrackBudget=steps}}
+  return {compile:compile,execute:execute,exec:exec,matchStrings:matchStrings,indices:indices,setBacktrackBudget:function(steps){backtrackBudget=steps}
+    /*@@DIAGNOSTICS{*/,diagnostics:{reset:diagnosticReset,snapshot:diagnosticSnapshot,setSearchMode:function(mode){if(mode!=='production'&&mode!=='first-unit'&&mode!=='digits')throw new Error('Unknown diagnostic mode');diagnosticMode=mode},digitEligible:function(compiled){return diagnosticDigits(compiled)!==null},pikeEligible:function(compiled){return pikeCompile(compiled)!==null},forcePike:diagnosticForcePike,nativeFirstUnit:nativeScan!==null,nativeAppend:intrinsic!==null||typeof globalThis.regexpCaptureAppend==='function'}/*}@@DIAGNOSTICS*/
+  }
 })()

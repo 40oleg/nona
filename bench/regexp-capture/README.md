@@ -1,0 +1,177 @@
+# Capturing RegExp cost profile (#713, step 1)
+
+This is profiling infrastructure. The experimental digit matcher is diagnostic
+only; it does not optimize ordinary executables. No hosted performance result is
+claimed by this step. The first hosted run must establish the measured bottleneck
+before step 2 changes successful captures.
+
+## Reproduce and retain evidence
+
+Use the **RegExp capture cost profile** manual workflow
+([workflow source](../../.github/workflows/regexp-capture-profile.yml)). Supply two
+full 40-character commit SHAs: use this step's committed profiling revision as
+`baseline`, and the revision to compare as `candidate`. Both must contain the
+diagnostic export; older historical revisions fail explicitly rather than being
+silently replaced by the candidate's engine. To establish the initial baseline,
+use the same profiling SHA twice. The issue's historical v0.37.0 observations are
+motivation, not measurements reproduced by this driver.
+
+```sh
+gh workflow run regexp-capture-profile.yml --ref <profiling-workflow-ref> \
+  -f baseline=<full-profiling-sha> -f candidate=<full-candidate-sha> -f runs=10
+```
+
+The workflow builds both pinned compilers sequentially, then runs all variants
+on **one GitHub-hosted Ubuntu 24.04 x64 runner**, Node.js **26.9.0**, `SCALE=1`.
+Nothing is dispatched automatically on ordinary pushes. The hosted equivalent
+after checking out/building both revisions is:
+
+```sh
+SCALE=1 node bench/regexp-capture/run.mjs baseline candidate \
+  bench/results/regexp-capture 10
+```
+
+The driver refuses long local runs, dirty tracked sources, fewer than ten runs,
+different log-scan sources, checksum mismatches, missing native allocator counts
+and a Pike corpus without a witnessed switch. It uses
+[`measure.mjs`](../lib/measure.mjs) and [`stats.mjs`](../lib/stats.mjs).
+Each variant gets an excluded process warm-up. End-to-end and focused programs
+also execute an untimed warm-up **inside each measured process**. Processes run
+serially with their order rotated on every pass. Wall/RSS include warm-up and
+startup; compare the second invocation's `execLoop`, not process wall time.
+
+The original [`log-scan.js`](../real/log-scan.js) is unchanged. Its exact body is
+wrapped in a function called twice; the first JSON line is excluded and the last
+must have **check=124766569** on every run. Subject generation for focused probes
+is extracted from the same source, before `let check = log.length`. Every focused
+mode must find 200,000 matches, sum **99480900** and reset `lastIndex` to zero.
+The non-capturing control uses `/took \d+ms/g` on the identical subject, summing
+the digits sliced from the full match.
+
+Download the `regexp-capture-<run>-<attempt>` artifact. It contains:
+
+- `metadata.json`: full source and driver commits, package/runtime versions,
+  machine/kernel/CPU/governor, run/attempt, scale and original-source SHA256.
+- `raw.json`: stdout and the measurement helper's stderr tails, statuses, wall/RSS, excluded warm-ups and measured
+  samples, including complete Pike evidence. Written after every process, before
+  validation; partial runs retain their failure evidence.
+- Generated probe sources, native executables, per-build receipts and
+  `builds.json` with serial compiler process wall time, peak RSS and image bytes.
+  Build time includes compiler startup. Sizes are the corresponding probe image,
+  not an application-wide or stripped-text estimate.
+- `summary.json` and `report.md`: n, median, Q1/Q3, IQR and min/max for every
+  measured metric; candidate/Node and baseline/Node `execLoop` ratios against the
+  issue's 5× target, non-capturing controls, native allocations, diagnostic phases
+  and the largest measured diagnostic phase. No percentile is inferred from a
+  single sample. Link the hosted run and artifact in the follow-up result report.
+
+## Counting and attribution boundaries
+
+There are three separate builds per focused native experiment:
+
+1. **Uninstrumented**: public `RegExp.exec` timings, including the failed terminal
+   call, numeric accumulation and checksum validation outside the timed loop.
+2. **Allocation-only**: the same public loop, with post-return wrappers for
+   `rt.alloc` and `rt.allocRaw`, following
+   [`gui-allocation-counter.ts`](../../tests/helpers/gui-allocation-counter.ts).
+   Calls from `rt.allocRawSlow` to `rt.alloc` are excluded: the outer wrapper
+   counts that completed allocation once. Wrappers preserve RAX and introduce no
+   safepoint or allocation. This is cumulative completed calls, independent of GC
+   resetting `rt.blocks`, not live objects, bytes or malloc calls.
+3. **VM diagnostics**: a separate source export with nested exclusive phase timers
+   and counters. Its timings and allocations never enter performance ratios.
+
+The allocation snapshot begins immediately before the timer/scan call and ends
+immediately after the end timer. It excludes subject generation, runtime startup,
+warm-up and reporting/JSON serialization; includes RegExp construction inside
+`scan`, every successful and terminal failed exec, accumulation, timer calls and
+the returned checksum record. The getter itself is an allocation-free native leaf.
+Instrumentation is applied after code generation only to the allocation image.
+Node runs have **null allocations**: V8's internal allocations are not exposed by
+this probe. Heap deltas, GC events and semantic result counts are not substitutes
+for completed allocator calls, so no Nona/Node allocation ratio is reported.
+
+The diagnostic VM wraps `compile`, `prepare`, `search`, `run`, `exec`, `indices`,
+`pikeCompile` and `pikeSearch`. Nested elapsed time is subtracted from the parent;
+separate timers cover prefix/first-unit search, capture-bound copying and string
+slicing. `exec`'s residual is public materialization plus lastIndex/property work;
+`search`'s residual includes register reset, candidate filtering and match-record
+allocation. `run` is matching, including backtracking. `prepare` includes assembly
+and pool growth when cold; the measured warm loop normally reuses them. Compile
+cache hits are included. `substring` counts every VM slice, including parsing or
+matching slices if any occur, not only captured strings. Named groups can request
+an additional slice. `substringUnits` counts requested UTF-16 units, not copied
+bytes: engines may share storage. Phase timer dispatch and diagnostic record
+allocations bias these numbers; the report calls the largest phase an instrumented
+estimate, not an uninstrumented percentage.
+
+Direct diagnostic cores run outside the prelude's private scope. Their image
+builder installs diagnostic-only aliases that tail-jump to the existing
+`rt.regexpScan.code` and `rt.arrayAppendInternal.fn.code` helpers. Thus search and
+result appending use the production native operations. The driver requires both
+native-helper receipts; it rejects a scalar/generic substitute. Other captured
+intrinsics are the pristine built-ins at probe startup. The native public exec
+dispatcher/coercion path is covered by uninstrumented timings, outside the direct
+core's phase attribution. Snapshots copy counters/timings so later warm-ups cannot
+mutate earlier records.
+
+`candidatePositions` counts positions actually presented to the literal filter
+or matcher after prefix/first-unit scanning, including rejected positions. It
+does not count SIMD lanes or skipped input units. `captureCopies` counts successful
+match-bound buffers, and `captureBounds` the assigned capture slots (two per
+group, including unmatched sentinels; unused slots 0/1 excluded). Pike per-thread
+array copies and copied slots have separate counters. `publicResults` counts
+successful public match arrays, not internal match records or auxiliary objects;
+`indexPairs` counts actual allocated pairs, including the existing separate named
+pairs. Pair identity (#742) and cache churn (#744) remain separate work.
+
+Every diagnostic statement in the runtime template has `@@DIAGNOSTICS` markers.
+`vmCore` strips these regions for ordinary compiler validation and native
+preludes; no environment variable or runtime branch enables them. Only the
+explicit `regexpVmDiagnosticSource` export retains them. Tests assert this
+exclusion and compare ordinary, diagnostic and Node results, including native
+GC-stress execution. This is a bench/test contract, not a public RegExp API.
+
+## Search and fallback experiments
+
+All three diagnostic capture modes run the identical subject and public result
+materialization:
+
+- `production`: existing literal-prefix search and general matcher.
+- `first-unit`: scan for the literal prefix's first unit, then use the same
+  matcher/filter. Native runs use the actual allocation-free first-unit scanner
+  in [`regexp-scan.ts`](../../src/runtime/regexp-scan.ts); a scalar host substitute
+  exists for direct test cores without diagnostic aliases. The benchmark requires
+  `nativeFirstUnit` and `nativeAppend` to be true.
+- `digits`: benchmark-only literal-prefix search plus a mandatory captured greedy
+  `\d+` and a literal suffix beginning with a non-digit. Eligibility requires
+  exactly one capture, nonempty literal prefix/suffix, and no `i/m/s/u/v` flags,
+  lookarounds, alternatives, optional groups or backreferences. Unsupported shapes
+  throw, never silently take an experimental path. Sticky starts are respected.
+
+The Pike corpus separately includes ordinary success, pathological failure,
+ambiguous success and ineligible backreferences/lookaround/nullable repeats/Unicode.
+It records ordinary-budget and zero-budget results, eligibility, actual `pikeEntries`, actual `pikeSwitches`, backtracks at
+the last switch, active-state samples/total/peak, register-copy counts and result
+bounds. Every eligible case is also run through **explicit `forcePike`**, after
+prepare and eligibility compilation, independently of any backtrack budget. Its
+full bounds must equal both results and the generated Node `d`-indices oracle. Setting the budget to zero alone does
+not establish fallback entry; an ordinary successful digit match can have zero
+entries. Active states are consuming/MATCH threads at each input position, not
+epsilon visits. This separates pathological fallback cost from capture success.
+
+Hosted regression jobs run the two changed RegExp test files on Linux and Windows
+with concurrency 1; diagnostic native cases explicitly enable GC stress. Further
+optimization acceptance, including wider RegExp suites and measured improvement,
+belongs to step 2.
+
+For a small local correctness check after `npm run build` (three matches, no
+performance conclusion), run:
+
+```sh
+node --test --test-concurrency=1 bench/regexp-capture/smoke.test.mjs
+```
+
+This checks generated public/diagnostic/Pike programs against Node, allocator
+snapshots and native helper aliases. The diagnostic native probe uses GC stress.
+It writes only ignored files under `bench/results/regexp-capture-smoke`.

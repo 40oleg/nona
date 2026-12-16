@@ -2,7 +2,57 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
-import { regexpVmSource } from "../src/runtime/regexp-vm-source.js";
+import {
+    regexpVmSource,
+    regexpVmDiagnosticSource,
+} from "../src/runtime/regexp-vm-source.js";
+
+test("diagnostic first-unit, prefix and digit searches agree under GC stress", () => {
+    const pattern = JSON.stringify(String.raw`took (\d+)ms`);
+    const eligibility = JSON.stringify([
+        String.raw`took (\d+)ms`,
+        String.raw`(\d+)ms`,
+        String.raw`took (\d+)?ms`,
+        String.raw`took (\d+)1`,
+        String.raw`took (\d+)ms(x)`,
+        String.raw`took (\d+?)ms`,
+    ]);
+    const source = `const vm=${regexpVmDiagnosticSource};
+const subject='t wrong took xms took 12mx took 345ms 😀 took 0ms';
+const p=${pattern};
+for(const mode of ['production','first-unit','digits']){
+  vm.diagnostics.setSearchMode(mode);vm.diagnostics.reset();
+  const re={lastIndex:0},values=[];let m;
+  while((m=vm.exec(re,subject,re.lastIndex,false,p,'dg'))!==null)values.push([m[0],m[1],m.index,m.indices]);
+  console.log(mode,JSON.stringify(values),re.lastIndex);
+  const c=vm.diagnostics.snapshot().counts;
+  console.log(c.captureCopies,c.captureBounds,c.substrings,c.publicResults,c.candidatePositions>2);
+}
+for(const p of ${eligibility})console.log(vm.diagnostics.digitEligible(vm.compile(p,'')));
+console.log(vm.diagnostics.digitEligible(vm.compile(${pattern},'i')));
+vm.diagnostics.setSearchMode('digits');const sticky={lastIndex:0};
+console.log(vm.exec(sticky,subject,0,true,${pattern},'y')===null,sticky.lastIndex);`;
+    const values = JSON.stringify(
+        [
+            ..."t wrong took xms took 12mx took 345ms 😀 took 0ms".matchAll(
+                /took (\d+)ms/dg,
+            ),
+        ].map((m) => [m[0], m[1], m.index, m.indices]),
+    );
+    const expected =
+        ["production", "first-unit", "digits"]
+            .map((mode) => `${mode} ${values} 0\n2 4 4 2 true\n`)
+            .join("") +
+        "true\nfalse\nfalse\nfalse\nfalse\nfalse\nfalse\ntrue 0\n";
+    let output = "";
+    new Function("console", source)({
+        log: (...args: unknown[]) => (output += args.join(" ") + "\n"),
+    });
+    assert.equal(output, expected);
+    const native = runOnHost(source, { gcStress: true });
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(native.stdout, expected);
+});
 
 // The first-unit scan of the RegExp engine (#258): patterns whose matches can
 // only start with one of up to eight code units skip ahead with

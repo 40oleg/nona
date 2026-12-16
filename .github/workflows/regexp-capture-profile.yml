@@ -1,0 +1,97 @@
+name: RegExp capture cost profile
+on:
+    workflow_dispatch:
+        inputs:
+            baseline:
+                description: Full baseline commit SHA including step 1 profiling hooks
+                required: true
+                type: string
+            candidate:
+                description: Full candidate commit SHA including the same diagnostic API
+                required: true
+                type: string
+            runs:
+                description: Measured runs per variant (minimum 10)
+                default: "10"
+                required: true
+                type: string
+permissions:
+    contents: read
+concurrency:
+    group: regexp-capture-profile
+    cancel-in-progress: false
+jobs:
+    profile:
+        if: github.repository == '40oleg/nona'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 60
+        env:
+            SCALE: "1"
+            BASELINE: ${{ inputs.baseline }}
+            CANDIDATE: ${{ inputs.candidate }}
+            RUNS: ${{ inputs.runs }}
+        steps:
+            - name: Require pinned commits and sufficient samples
+              shell: bash
+              run: |
+                  [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]]
+                  [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+                  [[ "$RUNS" =~ ^[0-9]+$ ]] && (( RUNS >= 10 && RUNS <= 100 ))
+            - uses: actions/checkout@v4
+              with:
+                  path: driver
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.baseline }}
+                  path: baseline
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.candidate }}
+                  path: candidate
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - name: Build pinned compilers sequentially
+              shell: bash
+              run: |
+                  for variant in baseline candidate; do
+                    (cd "$variant" && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+                  done
+            - name: Compare on one hosted Linux x64 runner
+              run: node driver/bench/regexp-capture/run.mjs baseline candidate driver/bench/results/regexp-capture "$RUNS"
+            - name: Publish report in job summary
+              if: success()
+              shell: bash
+              run: cat driver/bench/results/regexp-capture/report.md >> "$GITHUB_STEP_SUMMARY"
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: regexp-capture-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: driver/bench/results/regexp-capture/
+                  if-no-files-found: error
+                  retention-days: 90
+    regression:
+        if: github.repository == '40oleg/nona'
+        strategy:
+            max-parallel: 1
+            fail-fast: false
+            matrix:
+                os: [ubuntu-24.04, windows-latest]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 30
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.candidate }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - run: npm ci --ignore-scripts --no-audit --no-fund
+            - run: npm run build
+            # The new diagnostic native regressions explicitly use gcStress:true.
+            - run: node --test --test-concurrency=1 dist/tests/regexp-vm.test.js dist/tests/regexp-scan.test.js
+            - run: node --test --test-concurrency=1 bench/regexp-capture/smoke.test.mjs
