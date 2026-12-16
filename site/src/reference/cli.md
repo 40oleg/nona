@@ -108,7 +108,8 @@ DLL FFI declarations compile only for Windows targets; raw system-call declarati
 `--gc-profile path` embeds an output path for bounded native GC events, written
 once at program exit. The parent directory must exist. Analyze the file with
 `node scripts/gc-profile-report.mjs path`; it reports collection phases,
-per-collection bytes, pause percentiles and delayed chunk sweeps separately.
+per-collection bytes, pause percentiles, allocation kinds/sites and survival,
+storage ownership, and inclusive allocation latency with delayed sweep cost.
 Zero collections produce null pause statistics. Overflow and incomplete output
 are explicit. See the [versioned GC profiling contract](https://github.com/40oleg/nona/blob/main/docs/gc-profiling.md)
-for timing boundaries, byte definitions, exit behavior and measurement limits.
+for timing boundaries, byte definitions, sample/drop limits and exit behavior.

@@ -88,6 +88,7 @@ export function generate(
         baseCache?: BaseImageCache;
         callStats?: boolean;
         gcProfile?: string;
+        gcProfileSource?: string;
         coverage?: CoverageOptions;
         listing?: boolean;
     } = {},
@@ -179,6 +180,7 @@ function generateImage(
         baseCache?: BaseImageCache;
         callStats?: boolean;
         gcProfile?: string;
+        gcProfileSource?: string;
         coverage?: CoverageOptions;
         listing?: boolean;
     } = {},
@@ -488,6 +490,7 @@ function generateImage(
     }
     function emitFunction(fn: FunctionIR): void {
         recordName(fn);
+        const profileIndex = module.functions.indexOf(fn);
         // Only the linker-owned builtin module body captures these primitives.
         // Load the original callable directly: no global property exists before
         // evaluation, after evaluation, or in programs without these modules.
@@ -499,6 +502,12 @@ function generateImage(
                 literal,
                 constantValue,
                 sourceRange,
+                gcProfileSite:
+                    options.gcProfile !== undefined
+                        ? profileIndex >= 0 && profileIndex < 2048
+                            ? 2048 + profileIndex
+                            : 0
+                        : undefined,
                 finish,
                 options,
                 globalProperties,
@@ -1164,6 +1173,41 @@ function generateImage(
         entry.add("rsp", entryFrame);
         entry.ret();
         finish(entry, "entry", entryFrame, p);
+    }
+    if (options.gcProfile !== undefined) {
+        const sites = module.functions.slice(0, 2048).map((fn, index) => ({
+            id: 2048 + index,
+            function: fn.id,
+            source: fn.source
+                ? {
+                      ...fn.source,
+                      path:
+                          module.scripts?.[fn.source.script] ||
+                          (fn.source.script === 0
+                              ? options.gcProfileSource
+                              : null) ||
+                          null,
+                  }
+                : null,
+        }));
+        const json = new TextEncoder().encode(JSON.stringify(sites));
+        const record = new Uint8Array(8 + json.length);
+        new DataView(record.buffer).setBigUint64(0, BigInt(json.length), true);
+        record.set(json, 8);
+        const metadata = fragments.find(
+            (f) => f.name === "rt.gcProfileSources",
+        )!;
+        metadata.bytes = record;
+        const size = fragments
+            .filter(
+                (f) =>
+                    f.section !== ".text" && f.name.startsWith("rt.gcProfile"),
+            )
+            .reduce((n, f) => n + f.bytes.length, 0);
+        new DataView(
+            fragments.find((f) => f.name === "rt.gcProfileMetadataBytes")!.bytes
+                .buffer,
+        ).setBigUint64(0, BigInt(size), true);
     }
     return {
         fragments,

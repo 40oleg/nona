@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Attribute GC profiles to final allocation kinds and bounded function/site IDs;
+  report survival by epoch, inclusive allocation latency and delayed sweep cost,
+  occupied/surviving bytes, mapping caches, side tables, generator stacks and
+  ordinary/shared backing ownership ([#722](https://github.com/40oleg/nona/issues/722), step 2).
+
 - Add opt-in `--gc-profile <path>` collection diagnostics, bounded native event
   capture, separate collector phases and delayed chunk sweeping, and an offline
   JSON pause/byte reporter. Compose with coverage and preserve exit status on

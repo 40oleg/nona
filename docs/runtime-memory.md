@@ -8,7 +8,7 @@
 16 байт: tag и payload. Только String/Object payload считается pointer root;
 числа с похожими битами не удерживают память. Адреса живых объектов не меняются.
 
-The opt-in collection timing and byte-accounting contract is documented in
+The opt-in collection/allocation timing, survival and storage-ownership contract is documented in
 [GC profiling](gc-profiling.md) (English).
 
 ## Аллокации и обход графа

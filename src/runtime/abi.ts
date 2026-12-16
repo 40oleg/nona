@@ -25,8 +25,23 @@ export class RuntimeBuilder {
     /** The float16 part is linked: Float16Array (element type 12) exists. */
     float16 = true;
     gcProfile = false;
+    readonly gcProfileSites = new Map<string, number>();
+    private profileAssembler(a: Assembler, name: string): void {
+        if (!this.gcProfile) return;
+        a.allocationProfileSite = () => {
+            const previous = this.gcProfileSites.get(name);
+            if (previous !== undefined) return previous;
+            const id =
+                this.gcProfileSites.size < 2047
+                    ? this.gcProfileSites.size + 1
+                    : 0;
+            this.gcProfileSites.set(name, id);
+            return id;
+        };
+    }
     fn(name: string, size: number, body: (a: Assembler) => void): void {
         const a = createAssembler(name);
+        this.profileAssembler(a, name);
         a.sub("rsp", size);
         const p = a.offset;
         body(a);
@@ -45,6 +60,7 @@ export class RuntimeBuilder {
     /** A function without a frame of its own (a stub that works on its caller's stack); body ends with a jump. */
     raw(name: string, body: (a: Assembler) => void): void {
         const a = createAssembler(name);
+        this.profileAssembler(a, name);
         body(a);
         a.label(name + ".end");
         this.bundle.fragments.push({ ...a.finish(), name, section: ".text" });

@@ -1,9 +1,17 @@
+import {
+    emitGcStorageProfile,
+    gcStorageCapacity,
+    gcStorageRecordBytes,
+} from "./gc-profile-storage.js";
+import {
+    emitGcAllocationProfile,
+    gcAttribution,
+    attribution,
+} from "./gc-profile-allocation.js";
 import { RuntimeBuilder, appendExitHook, slot } from "./abi.js";
 import type { Assembler } from "../backend/machine/context.js";
-import { ChunkLayout as C, LargeLayout as L, FreeKind } from "./memory.js";
-import { HeapLayout as H } from "./heap-layout.js";
 
-// Version 1: little-endian uint64 words. See docs/gc-profiling.md.
+// Version 2: little-endian uint64 words. See docs/gc-profiling.md.
 export const gcProfileCapacity = 4096;
 export const gcProfileRecordBytes = 80;
 const headerBytes = 80;
@@ -38,8 +46,26 @@ export function emitGcProfile(b: RuntimeBuilder, path: string): void {
     ])
         if (!b.bundle.imports.some((i) => i.symbol === name))
             b.bundle.imports.push({ dll: "KERNEL32.dll", name, symbol: name });
+    emitGcAllocationProfile(b);
+    emitGcStorageProfile(b);
+    const jsonRecord = (value: unknown) => {
+        const json = new TextEncoder().encode(JSON.stringify(value));
+        const record = new Uint8Array(8 + json.length);
+        new DataView(record.buffer).setBigUint64(0, BigInt(json.length), true);
+        record.set(json, 8);
+        return record;
+    };
+    b.data(
+        "rt.gcProfileSites",
+        jsonRecord(
+            [...b.gcProfileSites]
+                .filter(([, id]) => id)
+                .map(([name, id]) => ({ id, function: name, source: null })),
+        ),
+    );
+    b.data("rt.gcProfileSources", jsonRecord([]));
     const bytes = new Uint8Array(headerBytes);
-    bytes.set(new TextEncoder().encode("NONAGCP1"));
+    bytes.set(new TextEncoder().encode("NONAGCP2"));
     const view = new DataView(bytes.buffer);
     view.setBigUint64(56, BigInt(gcProfileCapacity), true);
     view.setBigUint64(64, BigInt(gcProfileRecordBytes), true);
@@ -64,7 +90,7 @@ export function emitGcProfile(b: RuntimeBuilder, path: string): void {
             true,
         );
     b.data("rt.gcProfilePath", pathBytes);
-    b.data("rt.gcProfileFooter", new TextEncoder().encode("GCPEND01"));
+    b.data("rt.gcProfileFooter", new TextEncoder().encode("GCPEND02"));
     const warning = new TextEncoder().encode(
         "Nona GC profile output incomplete\n",
     );
@@ -114,70 +140,22 @@ export function emitGcProfile(b: RuntimeBuilder, path: string): void {
         a.label(done);
     });
     b.fn("rt.gcProfileBegin", 40, (a) => {
+        a.call("rt.gcProfileFinalizeAllocation");
+        a.call("rt.gcProfileStorageBefore");
         a.mov("rax", 1);
         a.store({ rip: "rt.gcProfileActive" }, "rax");
         a.store({ rip: "rt.gcProfileCollection" }, "rax");
         a.load("rax", { rip: "rt.gcEpoch" });
         a.add("rax", 1);
         a.store({ rip: "rt.gcProfileCollection", addend: 8 }, "rax");
-        a.call("rt.gcProfileBytesBefore");
+        a.load("rax", { rip: attribution, addend: gcAttribution.storage + 40 });
         a.store({ rip: "rt.gcProfileCollection", addend: 16 }, "rax");
         gcProfileStamp(a, "rt.gcProfileCollection", 32);
     });
-    // rt.liveBytes charges allocator class/mapping slack for new allocations,
-    // but marking charges aligned requests. Use one definition on both sides.
-    // Walk outside the measured pause; omit already-dead, not-yet-swept cells.
-    b.fn("rt.gcProfileBytesBefore", 40, (a) => {
-        const chunks = a.unique("chunks"),
-            cells = a.unique("cells"),
-            next = a.unique("next"),
-            nextChunk = a.unique("nextChunk"),
-            large = a.unique("large"),
-            largeNext = a.unique("largeNext"),
-            done = a.unique("done");
-        a.mov("rax", 0);
-        a.load("r8", { rip: "rt.gcEpoch" });
-        a.load("r9", { rip: "rt.chunks" });
-        a.label(chunks);
-        a.test("r9", "r9");
-        a.jcc("e", large);
-        a.load("r10", { base: "r9", disp: C.cells });
-        a.load("r11", { base: "r9", disp: C.carved });
-        a.label(cells);
-        a.cmp("r10", "r11");
-        a.jcc("ae", nextChunk);
-        a.load("rdx", { base: "r10", disp: H.kind });
-        a.cmp("rdx", FreeKind);
-        a.jcc("e", next);
-        a.load("rdx", { base: "r10", disp: H.marked });
-        a.cmp("rdx", "r8");
-        a.jcc("ne", next);
-        a.load("rcx", { base: "r10", disp: H.bytes });
-        a.add("rcx", H.size + 15);
-        a.and("rcx", -16);
-        a.add("rax", "rcx");
-        a.label(next);
-        a.load("rcx", { base: "r9", disp: C.cellSize });
-        a.add("r10", "rcx");
-        a.jmp(cells);
-        a.label(nextChunk);
-        a.load("r9", { base: "r9", disp: C.next });
-        a.jmp(chunks);
-        a.label(large);
-        a.load("r10", { rip: "rt.largeList" });
-        a.label(largeNext);
-        a.test("r10", "r10");
-        a.jcc("e", done);
-        a.load("rcx", { base: "r10", disp: L.size + H.bytes });
-        a.add("rcx", H.size + 15);
-        a.and("rcx", -16);
-        a.add("rax", "rcx");
-        a.load("r10", { base: "r10", disp: L.next });
-        a.jmp(largeNext);
-        a.label(done);
-    });
     b.fn("rt.gcProfileEnd", 40, (a) => {
         // End time was taken by rt.collect, before bookkeeping here.
+        a.call("rt.gcProfileSurvival");
+        a.call("rt.gcProfileStorageAfter");
         a.load("rax", { rip: "rt.liveBytes" });
         a.store({ rip: "rt.gcProfileCollection", addend: 24 }, "rax");
         a.mov("rax", 0);
@@ -187,6 +165,8 @@ export function emitGcProfile(b: RuntimeBuilder, path: string): void {
         a.call("rt.gcProfileAppend");
     });
     b.fn("rt.gcProfileSweepBegin", 40, (a) => {
+        a.load("rax", { rip: "rt.gcProfileAllocationId" });
+        a.store({ rip: "rt.gcProfileSweep", addend: 16 }, "rax");
         a.mov("rax", 2);
         a.store({ rip: "rt.gcProfileSweep" }, "rax");
         a.load("rax", { rip: "rt.gcEpoch" });
@@ -195,11 +175,17 @@ export function emitGcProfile(b: RuntimeBuilder, path: string): void {
     });
     b.fn("rt.gcProfileSweepEnd", 40, (a) => {
         gcProfileStamp(a, "rt.gcProfileSweep", 72);
+        a.load("rax", { rip: "rt.gcProfileSweep", addend: 72 });
+        a.load("r10", { rip: "rt.gcProfileSweep", addend: 32 });
+        a.sub("rax", "r10");
+        a.load("r10", { rip: attribution, addend: 80 });
+        a.add("rax", "r10");
+        a.store({ rip: attribution, addend: 80 }, "rax");
         a.incrementMemory({ rip: header, addend: 24 });
         a.lea("rcx", { rip: "rt.gcProfileSweep" });
         a.call("rt.gcProfileAppend");
     });
-    // Three checked writes, no formatting, managed allocations or rt.fail. The
+    // Checked writes, no formatting, managed allocations or rt.fail. The
     // completion footer is written only after all event bytes were accepted.
     b.fn("rt.gcProfileWrite", 88, (a) => {
         const done = a.unique("done"),
@@ -211,6 +197,8 @@ export function emitGcProfile(b: RuntimeBuilder, path: string): void {
         a.jcc("ne", done);
         a.mov("rax", 1);
         a.store({ rip: "rt.gcProfileWritten" }, "rax");
+        a.call("rt.gcProfileFinalizeAllocation");
+        a.call("rt.gcProfileStorage");
         a.load("rax", { rip: "rt.gcProfileActive" });
         a.store({ rip: header, addend: 72 }, "rax");
         a.lea("rcx", { rip: "rt.gcProfilePath" });
@@ -232,11 +220,21 @@ export function emitGcProfile(b: RuntimeBuilder, path: string): void {
         for (const [symbol, length] of [
             [header, headerBytes],
             ["rt.gcProfileEvents", 0],
+            [attribution, gcAttribution.size],
+            [
+                "rt.gcProfileStorageEvents",
+                gcStorageCapacity * gcStorageRecordBytes,
+            ],
+            ["rt.gcProfileSites", -1],
+            ["rt.gcProfileSources", -1],
             ["rt.gcProfileFooter", 8],
         ] as const) {
             a.load("rcx", slot(56));
             a.lea("rdx", { rip: symbol });
-            if (length) a.mov("r8", length);
+            if (length === -1) {
+                a.load("r8", { rip: symbol });
+                a.add("r8", 8);
+            } else if (length) a.mov("r8", length);
             else {
                 a.load("r8", { rip: header, addend: 32 });
                 a.mov("rax", gcProfileRecordBytes);
@@ -279,4 +277,30 @@ export function emitGcProfile(b: RuntimeBuilder, path: string): void {
         a.label(done);
     });
     appendExitHook(b.bundle, "rt.gcProfileWrite");
+    for (const [symbol, include] of [
+        [
+            "rt.gcProfileMetadataBytes",
+            (name: string) => name.startsWith("rt.gcProfile"),
+        ],
+        [
+            "rt.gcProfileAllocatorStaticBytes",
+            (name: string) =>
+                /^rt\.(classState|unswept|bigClassSizes|chunk(Table|Count|Used|Capacity)|large(List|Cache|CacheCount)|chunks|allocNoZero|heap(Low|High)?|liveBytes|blocks|hashSeed)$/.test(
+                    name,
+                ),
+        ],
+        [
+            "rt.gcProfileCollectorStaticBytes",
+            (name: string) =>
+                !name.startsWith("rt.gcProfile") &&
+                /^rt\.(gc|marked|weakList|freeBlockHook)/.test(name),
+        ],
+    ] as const) {
+        const size = b.bundle.fragments
+            .filter((f) => f.section !== ".text" && include(f.name))
+            .reduce((n, f) => n + f.bytes.length, 0);
+        new DataView(
+            b.bundle.fragments.find((f) => f.name === symbol)!.bytes.buffer,
+        ).setBigUint64(0, BigInt(size), true);
+    }
 }

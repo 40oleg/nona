@@ -836,6 +836,18 @@ export function emitGc(
         a.test("rax", "rax");
         failIf(a, "e");
         a.store({ rip: "rt.gcPending" }, "rax");
+        if (b.gcProfile) {
+            // Peak includes the old table while a replacement is being built.
+            a.load("r10", slot(48));
+            a.addMemory("r10", { rip: "rt.gcPendingCapacity" });
+            a.shl("r10", 4);
+            a.load("r11", { rip: "rt.gcProfileCollectorPeak" });
+            const below = a.unique("belowPeak");
+            a.cmp("r10", "r11");
+            a.jcc("be", below);
+            a.store({ rip: "rt.gcProfileCollectorPeak" }, "r10");
+            a.label(below);
+        }
         a.mov("rax", 0);
         a.store({ rip: "rt.gcPendingUsed" }, "rax");
         a.store(slot(56), "rax");
@@ -1244,7 +1256,8 @@ export function emitGc(
         a.jcc("e", noIndex);
         a.load("rcx", { rip: "rt.heap" });
         a.mov("rdx", 0);
-        a.callImport("HeapFree");
+        if (b.gcProfile) a.call("rt.gcProfileTableFree.property");
+        else a.callImport("HeapFree");
         a.label(noIndex);
         a.load("rcx", slot(40));
         a.lea("rcx", { base: "rcx", disp: H.size });

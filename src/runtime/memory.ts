@@ -220,9 +220,19 @@ export function emitMemory(b: RuntimeBuilder): void {
         }
     });
     // RCX mapping, RDX bytes: returns the pages to the system.
-    b.fn("rt.unmapPages", 40, (a) => {
+    b.fn("rt.unmapPages", b.gcProfile ? 56 : 40, (a) => {
+        if (b.gcProfile) a.store(slot(40), "rdx");
         a.mov("r8", 0x4000);
         a.callImport("VirtualFree");
+        if (b.gcProfile) {
+            const failed = a.unique("failed");
+            a.test("rax", "rax");
+            a.jcc("e", failed);
+            a.load("r10", slot(40));
+            a.addMemory("r10", { rip: "rt.gcProfileAttribution", addend: 112 });
+            a.store({ rip: "rt.gcProfileAttribution", addend: 112 }, "r10");
+            a.label(failed);
+        }
     });
 
     b.data(
@@ -626,7 +636,7 @@ export function emitMemory(b: RuntimeBuilder): void {
     // collection flag are updated as rt.alloc does. Everything else (an empty
     // list, which may need a lazy sweep or a new chunk, and large blocks) is
     // rt.alloc without the clearing pass.
-    b.raw("rt.allocRaw", (a) => {
+    b.raw(b.gcProfile ? "rt.allocRaw.impl" : "rt.allocRaw", (a) => {
         const slow = a.unique("slow"),
             last = a.unique("lastCell");
         a.lea("r9", { base: "rcx", disp: H.size + 15 });
@@ -670,12 +680,15 @@ export function emitMemory(b: RuntimeBuilder): void {
     b.fn("rt.allocRawSlow", 40, (a) => {
         a.mov("rax", 1);
         a.store({ rip: "rt.allocNoZero" }, "rax");
-        a.call("rt.alloc");
+        a.call(b.gcProfile ? "rt.alloc.impl" : "rt.alloc");
         a.mov("r10", 0);
         a.store({ rip: "rt.allocNoZero" }, "r10");
     });
     // RCX payload bytes -> RAX zeroed payload (header before it).
-    b.fn("rt.alloc", 88, (a) => {
+    // Profiling wraps each public entry once. Typed producers must set H.kind
+    // before another managed allocation or a safepoint; the pending record is
+    // finalized at that boundary, after the producer has initialized its kind.
+    b.fn(b.gcProfile ? "rt.alloc.impl" : "rt.alloc", 88, (a) => {
         a.store(slot(40), "rcx");
         a.add("rcx", H.size + 15);
         failIf(a, "b");

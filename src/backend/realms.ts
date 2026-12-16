@@ -6,6 +6,7 @@ import type { NamedFragment, UnwindFunction } from "./machine/model.js";
  */
 const sharedData = new Set([
     "rt.heap",
+    "rt.sharedArrayBufferBytes",
     "rt.blocks",
     "rt.liveBytes",
     "rt.exceptionHandler",

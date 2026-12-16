@@ -1,3 +1,9 @@
+import {
+    parseAttribution,
+    attributionBytes,
+    storageBytes,
+    parseSiteRecords,
+} from "./gc-profile-attribution.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,11 +29,12 @@ const statistics = (values) => {
     };
 };
 
-/** Parse version 1, retaining complete records even if the writer was interrupted. */
+/** Parse versions 1 and 2, retaining complete records even if the writer was interrupted. */
 export function parseGcProfile(input) {
     const bytes = Buffer.from(input);
     if (bytes.length < HEADER) throw new Error("Incomplete GC profile header");
-    if (bytes.toString("latin1", 0, 8) !== "NONAGCP1")
+    const version = bytes.toString("latin1", 0, 8) === "NONAGCP2" ? 2 : 1;
+    if (bytes.toString("latin1", 0, 8) !== `NONAGCP${version}`)
         throw new Error("Unsupported GC profile format/version");
     const word = (offset) => bytes.readBigUInt64LE(offset);
     const frequency = word(8);
@@ -48,9 +55,15 @@ export function parseGcProfile(input) {
     if (recorded + droppedSamples !== collectionCount + delayedSweepCount)
         throw new Error("Inconsistent GC profile event counts");
     const end = HEADER + recorded * RECORD;
+    const metadata =
+        version === 2
+            ? parseSiteRecords(bytes, end + attributionBytes + storageBytes)
+            : null;
+    const footer = version === 2 ? metadata.end : end;
     const outputComplete =
-        bytes.length === end + 8 &&
-        bytes.toString("latin1", end) === "GCPEND01";
+        footer !== null &&
+        bytes.length === footer + 8 &&
+        bytes.toString("latin1", footer) === `GCPEND0${version}`;
     const available = Math.min(
         recorded,
         Math.floor((bytes.length - HEADER) / RECORD),
@@ -82,7 +95,16 @@ export function parseGcProfile(input) {
             durationNs: ns(ticks[0], ticks[5]),
         };
         if (kind === 2n) {
-            delayedSweeps.push(common);
+            delayedSweeps.push({
+                ...common,
+                ...(version === 2
+                    ? {
+                          allocationId: word(base + 16)
+                              ? word(base + 16).toString()
+                              : null,
+                      }
+                    : {}),
+            });
             continue;
         }
         const before = word(base + 16),
@@ -116,7 +138,7 @@ export function parseGcProfile(input) {
         events.flatMap((e) => (e.durationNs === null ? [] : [e.durationNs]));
     return {
         schema: "nona.gc-profile.report",
-        version: 1,
+        version,
         timeUnit: "ns",
         frequencyHz: frequency.toString(),
         collectionCount,
@@ -145,6 +167,18 @@ export function parseGcProfile(input) {
         externallyOwnedBytes: null,
         collections,
         delayedSweeps,
+        ...(version === 2
+            ? {
+                  ...parseAttribution(
+                      bytes,
+                      end,
+                      frequency,
+                      clockFailures,
+                      statistics,
+                  ),
+                  allocationSites: metadata.sites,
+              }
+            : {}),
     };
 }
 

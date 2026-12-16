@@ -606,7 +606,10 @@ function compileOnTarget(
                 ...(options.callStats ? { callStats: true } : {}),
                 ...(options.gcStress ? { gcStress: true } : {}),
                 ...(options.gcProfile !== undefined
-                    ? { gcProfile: options.gcProfile }
+                    ? {
+                          gcProfile: options.gcProfile,
+                          gcProfileSource: options.fileName,
+                      }
                     : {}),
                 ...(options.printAsm ? { listing: true } : {}),
                 ...(options.coverage
