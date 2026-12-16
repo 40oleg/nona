@@ -32,6 +32,31 @@ dispatch requires the workflow to be available on the default branch. After a
 successful run, complete the publication steps below. This execution blocker
 does not satisfy the review finding or justify any performance conclusion.
 
+### Blocking-review revalidation
+
+At 18:06 UTC on 2026-12-16, the remote branch pointed to
+[`ebd11c69`](https://github.com/40oleg/nona/commit/ebd11c69d820e78a114e891970cce2263382c832).
+Read-only GitHub API checks returned zero Actions runs for `nona/issue-722`,
+zero artifacts named `gc-profile-1aaa7ff35268ae8b1bac4ad18962068814ff7935` or
+`gc-profile-ebd11c69d820e78a114e891970cce2263382c832`, and no PR referencing #722.
+The registered workflow list did not contain `gc-profile.yml`; repeating the
+dispatch command above returned the same HTTP 404. The existing release and HTTP
+benchmark workflows do not invoke the three-arm GC profiling driver.
+
+The preceding release is complete: [v0.38.0](https://github.com/40oleg/nona/releases/tag/v0.38.0)
+is non-draft with eight nonempty native archives and `SHA256SUMS`, its
+[release workflow](https://github.com/40oleg/nona/actions/runs/49733587336) succeeded
+at tag commit `f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c`, and
+[milestone 33](https://github.com/40oleg/nona/milestone/33) is closed with zero
+open issues. The release gate does not prevent this comparison.
+
+The blocking review finding remains unresolved. A local documentation commit
+cannot register or trigger the unpublished workflow. The next required action
+belongs to the harness: publish the PR with the labels specified above, wait for
+successful hosted validation and measurements, then publish and interpret their
+raw evidence. Until those results exist, keep acceptance criterion 3 incomplete
+and describe this branch as **Part of #722**, rather than `Closes #722`.
+
 ## Local review validation
 
 On Windows x64 with Node.js 26.9.0, `node scripts/build.mjs` succeeded, followed
