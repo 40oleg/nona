@@ -56,7 +56,9 @@
     var maxLength = 2147483647,
         hex = "0123456789abcdef",
         alphabet =
-            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
+        urlAlphabet =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     function error(kind, code, message) {
         var e = new kind(message);
         e.code = code;
@@ -178,23 +180,20 @@
             return apply(decode, decoder, [encoded]);
         }
         if (enc === "base64" || enc === "base64url") {
+            var chars = enc === "base64url" ? urlAlphabet : alphabet,
+                padding = enc === "base64url" ? "" : "=";
             for (i = 0; i < view.length; i += 3) {
                 c = view[i];
                 d = i + 1 < view.length ? view[i + 1] : 0;
                 var e = i + 2 < view.length ? view[i + 2] : 0;
                 text +=
-                    alphabet[c >> 2] +
-                    alphabet[((c & 3) << 4) | (d >> 4)] +
+                    chars[c >> 2] +
+                    chars[((c & 3) << 4) | (d >> 4)] +
                     (i + 1 < view.length
-                        ? alphabet[((d & 15) << 2) | (e >> 6)]
-                        : "=") +
-                    (i + 2 < view.length ? alphabet[e & 63] : "=");
+                        ? chars[((d & 15) << 2) | (e >> 6)]
+                        : padding) +
+                    (i + 2 < view.length ? chars[e & 63] : padding);
             }
-            if (enc === "base64url")
-                text = text
-                    .replace(/\+/g, "-")
-                    .replace(/\//g, "_")
-                    .replace(/=+$/, "");
             return text;
         }
         if (enc === "utf16le") {
@@ -968,6 +967,7 @@
         Symbol.for("nodejs.util.inspect.custom"),
         Buffer.prototype.inspect,
     );
+    /*@@BUFFER_EXTRAS{*/
     function SlowBuffer(length) {
         length = +length;
         if (length !== length) length = 0;
@@ -2241,8 +2241,11 @@
         enumerable: false,
         configurable: true,
     });
+    /*}@@BUFFER_EXTRAS*/
     __nonaRegexpVm.bufferModule = {
         Buffer: Buffer,
+        INSPECT_MAX_BYTES: 50,
+        /*@@BUFFER_EXTRAS{*/
         SlowBuffer: SlowBuffer,
         Blob: Blob,
         File: File,
@@ -2252,21 +2255,26 @@
         atob: atob,
         btoa: btoa,
         transcode: transcode,
-        INSPECT_MAX_BYTES: 50,
         kMaxLength: maxLength,
         kStringMaxLength: maxLength,
         constants: { MAX_LENGTH: maxLength, MAX_STRING_LENGTH: maxLength },
+        /*}@@BUFFER_EXTRAS*/
     };
+    // File providers hand over a fresh Uint8Array with no observable aliases.
+    define(U8, Symbol.for("nona.buffer.fromOwnedBytes"), { value: wrap });
+    /*@@BUFFER_EXTRAS{*/
     // Built-in ESM sources cannot read the prelude's lexical helper binding.
     define(Buffer, Symbol.for("nona.buffer.module"), {
         value: __nonaRegexpVm.bufferModule,
     });
+    /*}@@BUFFER_EXTRAS*/
     define(globalThis, "Buffer", {
         value: Buffer,
         writable: true,
         enumerable: false,
         configurable: true,
     });
+    /*@@BUFFER_EXTRAS{*/
     define(globalThis, "Blob", {
         value: Blob,
         writable: true,
@@ -2292,4 +2300,5 @@
     }
     installGlobal("atob", atob);
     installGlobal("btoa", btoa);
+    /*}@@BUFFER_EXTRAS*/
 })();

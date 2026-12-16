@@ -1,4 +1,3 @@
-import { Buffer } from "node:buffer";
 import { resolve, join, dirname } from "nona:internal/path-core";
 import { randomBytes } from "nona:internal/entropy";
 const encoder = new TextEncoder(),
@@ -579,7 +578,7 @@ export const promises = {
     readFile: promiseForm((path, options) => {
         const result = readFileSync(path, options);
         if (typeof result === "string") return result;
-        return Buffer.from(result.buffer, result.byteOffset, result.byteLength);
+        return Uint8Array[Symbol.for("nona.buffer.fromOwnedBytes")](result);
     }),
     writeFile: promiseForm(writeFileSync),
     appendFile: promiseForm(appendFileSync),

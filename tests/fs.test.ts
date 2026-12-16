@@ -234,6 +234,22 @@ import {readFile} from 'node:fs/promises';
         true,
     ));
 
+test("binary fs promise reads link the Buffer implementation on demand", () =>
+    expectModules({
+        "main.mjs": `
+import {writeFileSync} from 'node:fs';
+import {readFile} from 'node:fs/promises';
+
+(async () => {
+    writeFileSync('prefix.bin', new Uint8Array([99, 111, 255]));
+    const result = await readFile('prefix.bin');
+    const prefix = result.subarray(0, 2);
+    console.log(prefix.equals(new Uint8Array([99, 111])), result[2]);
+    console.log(result.subarray(1).toString('base64'), result.subarray(1).toString('base64url'));
+})();
+`,
+    }));
+
 // node:fs resolves and joins paths with nona:internal/path-core (#439).
 test("fs resolves relative, dot-segment and Unicode paths like Node.js", () =>
     expectModules({

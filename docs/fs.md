@@ -112,7 +112,9 @@ argument type (including a missing callback) throws synchronously, as in Node.js
 
 Binary `fs.promises.readFile()` and `node:fs/promises` reads return a `Buffer`
 when no encoding is supplied. The result’s `subarray()` shares its bytes and
-retains Buffer methods. UTF-8 reads return a string.
+retains Buffer methods. Filesystem reads share the Buffer constructor and methods
+with `node:buffer`, with separate linkage for its Blob, URL and stream support.
+UTF-8 reads return a string.
 
 ## TextEncoder and TextDecoder
 
