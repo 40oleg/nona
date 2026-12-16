@@ -35,7 +35,8 @@ import {
  * to a block that dominates its source); the header must end in a branch on
  * `i < bound` into the loop and out of it; i is changed in the loop only by
  * `i++`; receivers and a bound that is not `a.length` are slots the loop does
- * not write, or temporaries loaded from script bindings it does not store;
+ * not write, temporaries loaded from script bindings it does not store, or
+ * a numeric constant defined once in the header before the comparison;
  * every element access in the loop uses key i. Operations are whitelisted:
  * constants, copies, script binding loads and stores, dead-zone markers and
  * checks,
@@ -56,6 +57,9 @@ import {
 
 const maxLoops = 8;
 const maxGuardArguments = 16;
+const maxLoopBlocks = 64;
+const maxLoopOperations = 600;
+const maxFunctionBlocks = 4000;
 const coercing = new Set([
     "+",
     "-",
@@ -200,6 +204,7 @@ export function naturalLoops(
 
 /** A value the loop does not change: a slot it never writes, or a script binding it never stores. */
 type Source = { slot: number } | { global: number };
+type Bound = Source | { constant: number };
 const sourceKey = (s: Source) => ("slot" in s ? "s" + s.slot : "g" + s.global);
 
 interface Plan {
@@ -208,7 +213,7 @@ interface Plan {
     induction: number;
     /** The bound is the length of receivers[0] (else `bound`). */
     lengthBound: boolean;
-    bound?: Source;
+    bound?: Bound;
     receivers: Source[];
     /** Slots and bindings that must hold primitives on entry. */
     primitives: Source[];
@@ -223,8 +228,11 @@ function analyzeLoop(
     blocks: Set<number>,
     liveness: () => ReturnType<typeof analyzeLiveness>,
 ): Plan | undefined {
-    if (header === fn.blocks[0]!.id) return undefined;
+    if (header === fn.blocks[0]!.id || blocks.size > maxLoopBlocks)
+        return undefined;
     const loop = [...blocks].map((id) => byId.get(id)!);
+    if (loop.reduce((n, b) => n + b.operations.length, 0) > maxLoopOperations)
+        return undefined;
     for (const block of fn.blocks)
         if (block.exceptionTarget === header) return undefined;
     for (const block of loop)
@@ -360,7 +368,7 @@ function analyzeLoop(
         return true;
     };
     let lengthBound = false,
-        bound: Source | undefined;
+        bound: Bound | undefined;
     const boundDefs = defs.get(boundSlot);
     if (boundDefs?.length === 1 && lengthGet(boundDefs[0]!)) {
         const length = boundDefs[0] as PropertyOp;
@@ -371,6 +379,17 @@ function analyzeLoop(
         )
             return undefined;
         lengthBound = true;
+    } else if (
+        boundDefs?.length === 1 &&
+        boundDefs[0]!.kind === "constant" &&
+        typeof boundDefs[0]!.value === "number" &&
+        !live(boundSlot) &&
+        ops.slice(0, at).includes(boundDefs[0]!)
+    ) {
+        // The header temporary has no value on entry. Materialize its exact
+        // Number in the guard, not a read of the uninitialized frame slot.
+        // All original/clone definitions stay in place, with distinct slots.
+        bound = { constant: boundDefs[0]!.value };
     } else {
         bound = source(boundSlot);
         if (bound === undefined) return undefined;
@@ -593,10 +612,14 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
     // The guard: rt.typedLoopGuard(header, start, bound, receivers...,
     // primitives...), header = 16 * receivers + (bound is receivers[0].length).
     const operations: Operation[] = [],
-        materialize = (s: Source): number => {
+        materialize = (s: Bound): number => {
             if ("slot" in s) return s.slot;
             const dest = slotCount++;
-            operations.push({ kind: "loadGlobal", dest, index: s.global });
+            operations.push(
+                "constant" in s
+                    ? { kind: "constant", dest, value: s.constant }
+                    : { kind: "loadGlobal", dest, index: s.global },
+            );
             return dest;
         };
     const header = slotCount++;
@@ -651,7 +674,12 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
 /** Versions the qualifying typed array loops of fn (see above). */
 export function versionTypedLoops(fn: FunctionIR): FunctionIR {
     // Prelude code works on ordinary arrays (as in element-sites.ts).
-    if (fn.id.startsWith("js.regexpVm.") || fn.generator) return fn;
+    if (
+        fn.id.startsWith("js.regexpVm.") ||
+        fn.generator ||
+        fn.blocks.length > maxFunctionBlocks
+    )
+        return fn;
     if (
         !fn.blocks.some((block) =>
             block.operations.some((op) => elementGet(op) || elementSet(op)),
@@ -659,7 +687,27 @@ export function versionTypedLoops(fn: FunctionIR): FunctionIR {
     )
         return fn;
     const tried = new Set<number>();
-    for (let round = 0; round < maxLoops; round++) {
+    // Inlining runs optimization again. Existing guard successors identify
+    // both versions: neither may acquire another guarded copy on that run.
+    // Count the existing guards toward the per-function duplication budget.
+    let existing = 0;
+    for (const block of fn.blocks) {
+        const t = block.terminator;
+        if (
+            t.kind !== "branch" ||
+            !block.operations.some(
+                (op) =>
+                    op.kind === "call" &&
+                    op.target === "rt.typedLoopGuard" &&
+                    op.dest === t.condition,
+            )
+        )
+            continue;
+        tried.add(t.yes);
+        tried.add(t.no);
+        existing++;
+    }
+    for (let round = existing; round < maxLoops; round++) {
         const byId = new Map(fn.blocks.map((b) => [b.id, b]));
         let computed: ReturnType<typeof analyzeLiveness> | undefined;
         const liveness = () => (computed ??= analyzeLiveness(fn));

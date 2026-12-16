@@ -1,8 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compile } from "../src/compiler.js";
+import { supportedNativeTargets } from "../src/target.js";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
+import {
+    capturedCounter,
+    nestedMatrix,
+    constantBoundProbe,
+    constantBoundProbeOutput,
+} from "./helpers/numeric-loop-fixtures.js";
 
 // Register loops (#424, src/backend/x64/register-loops.ts): int32 counters in
 // GPRs, proven Number accumulators in XMM registers, written back as boxed
@@ -76,4 +83,99 @@ console.log(chain([1, 2, 3], 10), chain("abc", 3), chain(t, 0));`;
     const run = runOnHost(source);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, runOracle(source).stdout);
+});
+
+test("720: the nested matrix register copy keeps k but still checks every receiver", () => {
+    const loop = registerCopy(nestedMatrix);
+    assert.match(loop, /cmp r12, r13/);
+    assert.match(loop, /add r12, 1\n/);
+    assert.equal(
+        (loop.match(/cmp rax, 0xd\n/g) ?? []).length,
+        4,
+        "four typed receiver probes for a[row][k] * b[k][column]",
+    );
+    assert.equal(
+        (loop.match(/cmp rax, r9\n/g) ?? []).length,
+        4,
+        "four inline bounds tests",
+    );
+    assert.match(loop, /mulsd xmm0, /);
+    assert.match(loop, /addsd xmm0, /);
+    assert.match(
+        loop,
+        /cmp rax, 3\n/,
+        "element and accumulator tags are still reloaded",
+    );
+    assert.match(
+        loop,
+        /cvtsi2sd xmm5, r12/,
+        "live counter write-back at the safepoint",
+    );
+    assert.match(loop, /call rt.collect/);
+});
+
+test("720: a call changing the captured counter observes the same cell as the loop", () => {
+    const source = capturedCounter + "\nconsole.log(f());";
+    const run = runOnHost(source);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, "5\n");
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
+test("720: nested matrix values and row mutations retain generic semantics", () => {
+    const source =
+        nestedMatrix +
+        `
+function show(a,b,n){try{const r=f(a,b,n);console.log(r,Object.is(r,-0))}catch(e){console.log(e.name)}}
+show([[1,2],[3,4]],[[5,6],[7,8]],2);
+show([[1,2],[3,4]],[[5,6],[7,8]],1.5);
+show([new Float64Array([1,-0]),[NaN,1]],[[1,2],[3,4]],2);
+show([[-0]],[[1]],1);
+show([[2**31]],[[2**32]],1);
+show([[1],[2]],[[3],[4]],2);
+show([[1]],[[2]],3);
+const a=[[1,2],[3,4]],b=[[5,6],[7,8]];
+Object.defineProperty(a,0,{get(){b[1]=[9,10];return [1,2]}});
+show(a,b,2);
+const right=[[1,2],[3,4]],left=[[{valueOf(){right[1].length=0;return 2}},1],[1,2]];
+show(left,right,2);
+`;
+    const run = runOnHost(source);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
+test("720: constant-bound guarded register loops omit receiver, bounds and index conversions", () => {
+    const source =
+        "function f(a){let s=0;for(let i=0;i<8;i++)s+=a[i]*a[i];return s}";
+    const loop = registerCopy(source);
+    assert.match(loop, /cmp r12, 8\n/);
+    assert.match(loop, /add r12, 1\n/);
+    assert.doesNotMatch(loop, /cmp rax, 0xd\n|cmp rax, r9\n|cvttsd2si/);
+    // Compile the shared emitter for all targets. Execution is runOnHost below
+    // and the hosted platform probes, not inferred from successful linking.
+    for (const target of supportedNativeTargets) {
+        const result = compile(source, {
+            fileName: "/app.js",
+            target,
+            printAsm: target.endsWith("x64"),
+        });
+        assert.ok(
+            result.ok,
+            `${target}: ${JSON.stringify(result.ok ? [] : result.diagnostics)}`,
+        );
+        assert.ok(result.image.length > 0);
+        if (target.endsWith("x64"))
+            assert.match(result.assembly!, /rt\.typedLoopGuard/);
+    }
+});
+
+test("720: portable constant-bound execution probe agrees with Node under GC stress", () => {
+    assert.equal(
+        runOracle(constantBoundProbe).stdout,
+        constantBoundProbeOutput,
+    );
+    const result = runOnHost(constantBoundProbe);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, constantBoundProbeOutput);
 });

@@ -2,7 +2,9 @@
 
 `verification/` is a standalone Lean 4.19.0 project for the move rules used by
 `src/ir/copies.ts`, the numeric guards used by `src/backend/x64/integer-ops.ts`,
-and dense switch construction and dispatch.
+and dense switch construction and dispatch. The #720 extension adds focused
+typed-loop arithmetic obligations in `Nona/TypedLoops.lean`; its integrated
+Lake/audit receipt must still be obtained on hosted CI for this revision.
 It contains an interpreter, a dead-move optimizer, represented Number semantics
 and correctness theorems. These are proof models, not a proof of the entire
 Nona compiler or its TypeScript implementation.
@@ -43,6 +45,8 @@ The workflow also invokes the dispatch, numeric and remainder regression files
 explicitly on hosted Linux/Windows x64 and ARM64, serially within each job,
 with and without GC stress. This avoids relying on the `windows-only` suite
 membership of `switch-table`: the ARM64 loader jobs do not select that suite.
+The same four-host matrix explicitly runs the five #720 loop/representation
+files with GC stress on and off alongside the new arithmetic statements.
 The Lean job retains its normal build/cache and then executes the audit command
 above. Its uploaded receipt records the actual checked-out SHA, Lean version,
 run URL and named transitive axiom reports. A cached `Replayed Nona.Audit`
@@ -674,6 +678,28 @@ strict equality, with matching Node/native comparisons. PR #286 was closed
 without merging; its theorem claims are not part of the checked model above.
 
 ## Production validation remains required
+
+The [#720 loop proof diagnosis](numeric-loop-proof-720.md#step-2-statement-guard-and-regression-map)
+maps each new statement in
+[`Nona/TypedLoops.lean`](../verification/Nona/TypedLoops.lean) to the actual
+production guard and positive/negative regression. `tested_index` uses scaled
+natural numbers to express a fractional bound; `unit_step_int32` includes the
+final update; `byte_span` includes the whole element and nonzero offset.
+`length_not_last_address` distinguishes length 2^32 from last byte index
+2^32−1; `negative_zero_index` reuses `Numeric.integerValue` to preserve the
+separate signed-zero distinction. Both `Nona.lean` and `Audit.lean` import the
+module, and the audit names every statement.
+
+These statements do not establish that the TypeScript recognizer proves their
+preconditions. Header-definition dominance, binary64-to-scaled-integer
+correspondence, heap stability, view-construction span invariants, pointer
+addition, conversion/flag behavior, GC write-back and target instruction
+encoding remain production obligations. The native synthetic metadata fixture
+executes `rt.typedLoopGuard` and `rt.typedArrayBounds` near 2^31/2^32 against an
+independent BigInt reference, without allocating or accessing multi-GiB storage.
+It is a finite hardware regression, not a proof of address safety. Hosted
+execution on all eight targets and the integrated pinned Lake/audit run are
+required before acceptance; successful cross-compilation is not execution.
 
 [`tests/ir-move-rules.test.ts`](../tests/ir-move-rules.test.ts) calls the actual
 TypeScript move passes on hand-built IR. It checks forwarding, invalidation,

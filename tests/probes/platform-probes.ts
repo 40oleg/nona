@@ -21,6 +21,10 @@ import { processBuiltinProbes } from "./process-builtin-probes.js";
 import { processSignalPlatformProbes } from "./process-signal-platform-probes.js";
 import { processReportPlatformProbes } from "./process-report-platform-probes.js";
 import { streamProbes } from "./stream-probes.js";
+import {
+    constantBoundProbe,
+    constantBoundProbeOutput,
+} from "../helpers/numeric-loop-fixtures.js";
 import { processNetworkProbe } from "./process-network-probe.js";
 import {
     childProcessProbeSource,
@@ -38,6 +42,11 @@ import { withNativeTarget } from "../../src/backend/machine/context.js";
 export const loaderProbeOutput = "hello\n";
 /** Small language/runtime probes with hand-derived observable results. */
 export const runtimeProbeSources = [
+    {
+        name: "numeric-loops-720",
+        source: constantBoundProbe,
+        expected: constantBoundProbeOutput,
+    },
     {
         name: "arithmetic",
         source: 'let a=3;for(let i=0;i<100;i++)a=(a*7+i)%997;console.log(6*7,"a"+"b",10/4,17%5,a)',
@@ -114,7 +123,10 @@ export function runtimeProbes(target: Target): {
         minimalEnvironment?: boolean;
         timeoutMs?: number;
     }[] = runtimeProbeSources.map((probe) => {
-        if (probe.name.startsWith("buffer")) {
+        if (
+            probe.name.startsWith("buffer") ||
+            probe.name === "numeric-loops-720"
+        ) {
             const { result: ir, usage } = collectSourceUsage(() =>
                 compileToIR(probe.source, undefined, undefined, target),
             );

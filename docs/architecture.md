@@ -235,6 +235,12 @@ For annotated addition, it uses `emitKnownNumberBinary()` to emit arithmetic
 without operand tag checks or the generic runtime fallback. An unproven addition
 must retain generic JavaScript behavior, including string concatenation.
 
+The [numeric loop diagnosis for #720](numeric-loop-proof-720.md) records the
+current boundary: property, global and cell loads do not establish Number
+facts. Typed-loop `unchecked` proves guarded element access, not numeric element
+kind or arithmetic annotations; mutable captured counters require cell-aware
+invalidation. The constant-bound extension below preserves this boundary.
+
 ```js
 function guarded(x) {
     if (typeof x !== "number") return 0;
@@ -270,6 +276,36 @@ The last pass, `src/ir/representations.ts` (header comment: the proofs), annotat
 - **No deopt guards.** The int32 range of a counter is proven by induction from the loop test (`i < bound`, `bound <= 2^31 - step`). When it depends on a bound that is not a constant, a single test on loop entry (the bound is an integral Number within the limit) selects the register copy or the unchanged loop; nothing is checked or deoptimized inside the loop, and the loop is emitted twice (executables grow by about 2%). Doubles keep their IEEE operations, so NaN, the infinities and -0 behave as before; an int32 slot never holds -0.
 - **GC and exceptions.** Numbers are not roots (the collector scans only String and Object payloads), so a register needs no stack map entry. Before every call the loop makes (runtime calls, safepoint polls, gcStress collections, slow paths, throws), before an operation without a register form, on every loop exit and before a return, each live register slot is written back as a boxed Number into its frame slot, so stack maps, the runtime and handlers outside the loop see ordinary Values; the GPRs are saved on entry and restored on exits, and an exception leaving the loop restores them from the handler record.
 - Tests: `tests/unboxed-numbers.test.ts`, `tests/register-loops.test.ts`; measurements: [docs/perf-cpp-gaps.md](perf-cpp-gaps.md#register-resident-numbers-and-int32-counters-424).
+
+### Constant-bound typed loops (#720)
+
+[`src/ir/typed-loops.ts`](../src/ir/typed-loops.ts) also recognizes a Number
+constant defined exactly once inside the loop, in its header before `i < bound`,
+whose temporary is not live on entry. It materializes that exact constant in a
+fresh guard slot; reading the header temporary before its first definition
+would be incorrect. The original header and renamed copy retain their own
+definitions. This permits, for example, the unchanged `i < 4096` loops in
+`bench/17_typed_arrays.js` to use the existing guarded element path.
+
+The producer still requires stable receiver sources, the tested index at every
+access, and the existing primitive/effect whitelist. `rt.typedLoopGuard` checks
+the integer nonnegative start, Number bound, every view length, intrinsic length
+getter, and fixed, attached, non-shared ArrayBuffers. Calls, cells, other
+properties and receiver/bound writes retain fallback. Ordinary matrices, holes,
+getters, resizable buffers and potentially detaching calls acquire no new proof.
+Fractional bounds use the same ordered Number comparison; an int32 counter
+requires its separate representation proof. Lengths and byte offsets are wide
+fields, never uint32 masks.
+
+The consumers in `element-sites.ts`, `register-loops.ts` and `operations.ts`
+receive the existing `unchecked` and representation facts. Their write-back,
+GC stack-map, exception and suspension contracts are unchanged. Typed elements
+can still be BigInts, so this extension creates no Number-result annotation.
+Versioning skips functions over 4,000 blocks and regions over 64 blocks or 600
+operations, and stops adding guards when eight are present, counting existing guards.
+Reoptimization recognizes both guard successors and does not clone either
+version again. See [the diagnostic report](numeric-loop-proof-720.md#implemented-extension-step-2)
+for positive/negative regressions, arithmetic statements and validation limits.
 
 ### Inlining budgets and measured effect
 
