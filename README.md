@@ -200,6 +200,9 @@ The [language support matrix](https://40oleg.github.io/nona/guide/language-suppo
 
 ## Performance
 
+Named own-property reads now use bounded adaptive polymorphic caches; see
+the [cache measurements and validation limits](docs/own-read-cache.md).
+
 Nona's strengths are startup time, executable size and memory use. Inside the program, computation is still typically several times to tens of times slower than V8's JIT, and closing that gap is the main line of the [roadmap](docs/roadmap.md).
 
 The table gives geometric mean Nona / Node.js time ratios from the v0.38.0 measurement on 2026-12-15. The same GitHub-hosted Linux x64 machine ran Node.js 26.9.0, Deno 2.9.9 and Bun 1.4.5. Ratios below 1 indicate a shorter time for Nona. Startup includes ten complete corpus programs. [Full tables and method](PERFORMANCE.md#current-release-v0380-against-nodejs-deno-and-bun).

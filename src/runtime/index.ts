@@ -171,6 +171,7 @@ export function emitRuntime(
     request: RuntimeRequest = { operations: new Set() },
 ): RuntimeBundle {
     const b = new RuntimeBuilder();
+    b.propertyCache = request.propertyCache ?? {};
     const float16 = request.float16 !== false;
     b.float16 = float16;
     emitMemory(b);

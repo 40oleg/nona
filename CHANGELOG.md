@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add bounded adaptive polymorphic caches for named own-property reads:
+  preserve two inline probes and allocate six tail entries after repeated
+  capacity misses. Add attributed diagnostic counters, fixed-capacity controls,
+  serial measurements and invalidation/GC regressions
+  ([#715](https://github.com/40oleg/nona/issues/715)).
+
 ## v0.38.0 — 2026-12-16
 
 - Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units

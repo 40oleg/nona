@@ -204,6 +204,9 @@ with stable keyed focus/selection; see the [99-card sample](site/samples/gui-vir
 
 ## Производительность
 
+Named own-property reads now use bounded adaptive polymorphic caches; see
+the [cache measurements and validation limits](docs/own-read-cache.md) (English).
+
 Сильные стороны Nona — время запуска, размер исполняемого файла и расход памяти. Внутри программы вычисления обычно пока в разы и в десятки раз медленнее JIT V8; сокращение этого разрыва — основная линия [дорожной карты](docs/roadmap.md).
 
 В таблице среднее геометрическое отношения времени Nona / Node.js. Замеры v0.38.0 от 2026-12-15 выполнены на одной облачной машине GitHub с Linux x64, Node.js 26.9.0, Deno 2.9.9 и Bun 1.4.5. Значение меньше 1 означает меньший результат по времени у Nona. Группа запуска включает десять программ корпуса. [Таблицы и методика](PERFORMANCE.md#current-release-v0380-against-nodejs-deno-and-bun).
