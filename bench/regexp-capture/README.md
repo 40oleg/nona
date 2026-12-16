@@ -37,9 +37,33 @@ forced fallback in all eligible cases, including the exercised switch.
 The raw artifact `regexp-capture-49821244206-1` (ID `17013148902`, SHA-256
 `f584f2567257000b365a7e04626f0178f740eac0fa8779ea874f5f94112c8bdd`)
 contains the exact commit pins, samples, allocator totals, phase distributions,
-Pike witnesses and every build receipt. The Linux RegExp regression job passed
-on the measured head. The Windows regression and a further native materialization
-comparison are pending.
+Pike witnesses and every build receipt. The Linux and Windows RegExp jobs
+passed on that scalar-bounds revision.
+
+### Native search and materialization
+
+[Run 49831096866, attempt 1](https://github.com/40oleg/nona/actions/runs/49831096866)
+measured native materialization at candidate and driver
+`462a9564cd00b59c9b2cae97ab802d2c1373fa28` against the same diagnostic
+baseline. It used one hosted Ubuntu x64 runner, Node.js 26.9.0 and ten
+`SCALE=1` samples per variant. Every sample returned **124766569**.
+
+| Variant       | Median execLoop (ms) |    Q1–Q3 (ms) |    Range (ms) | Allocations in the focused capture loop |
+| ------------- | -------------------: | ------------: | ------------: | --------------------------------------: |
+| Node.js       |                16.35 |   15.96–16.65 |   15.68–47.76 |                             Unavailable |
+| Baseline      |               589.95 | 588.80–590.45 | 587.69–592.89 |                               2,400,005 |
+| Native result |                82.69 |   82.55–83.76 |   82.03–86.88 |                               1,200,005 |
+
+The native candidate reduced the median by 86.0% and was 5.057× Node.js.
+It exceeded the 5× target by 0.93 ms. The non-capturing control medians
+were 482.79 and 482.09 ms with overlapping ranges. The executable grew
+from 5,627,904 to 5,664,768 bytes and single serialized builds took 3.095 and
+2.994 seconds. The raw artifact `regexp-capture-49831096866-1` (ID
+`17021820816`, SHA-256
+`5a4edb4387537644a5bb4806e2d172f2a156f78802d7515d7408139a69e318b7`)
+retains the diagnostics, phase and allocator distributions and source pins.
+The guarded `lastIndex` write is a subsequent revision that requires its
+own timing and cross-platform regression results.
 
 ## Capture and result ownership
 

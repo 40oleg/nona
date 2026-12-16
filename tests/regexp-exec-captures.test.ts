@@ -103,6 +103,10 @@ for (const subject of ['took 12ms', 'miss']) {
   try { re.exec(subject); console.log('accepted'); }
   catch (e) { console.log(e.name, re.lastIndex); }
 }
+const extended = /took (\d+)ms/g;
+extended.extra = 'kept';
+console.log(JSON.stringify(shape(extended.exec('took 123ms'))), extended.lastIndex, extended.extra);
+console.log(extended.exec('miss'), extended.lastIndex);
 const re = /took (\d+)ms/dg;
 let calls = 0;
 re.lastIndex = {valueOf() { calls++; return 3; }};

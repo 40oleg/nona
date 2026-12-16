@@ -1,6 +1,11 @@
 import { RuntimeBuilder, slot } from "./abi.js";
 import { ElementsLayout as E } from "./array-elements.js";
-import { ObjectLayout as O } from "./object-layout.js";
+import { CellTag } from "./environment-layout.js";
+import {
+    ObjectLayout as O,
+    PropertyAttributes as A,
+    PropertyLayout as P,
+} from "./object-layout.js";
 import { rootedFn } from "./root-scope.js";
 import { skipToFirstUnit } from "./string-scan.js";
 
@@ -205,13 +210,36 @@ export function emitRegExpDigitExec(b: RuntimeBuilder): void {
                 a.call("rt.setProperty");
             };
             const writeLastIndex = (matched: boolean) => {
-                const skip = a.unique("skipLastIndex");
+                const skip = a.unique("skipLastIndex"),
+                    generic = a.unique("setLastIndex");
                 a.load("rax", slot(updateLastIndex));
                 a.test("rax", "rax");
                 a.jcc("e", skip);
                 if (matched) a.load("rax", slot(end));
                 else a.mov("rax", 0);
                 a.cvtsi2sd("xmm0", "rax");
+                // RegExp allocation installs lastIndex as the first own
+                // property node. A custom own property can precede it, and
+                // defineProperty can make it read-only between calls.
+                a.load("r10", slot(receiver + 8));
+                a.load("rax", { base: "r10", disp: O.properties });
+                a.test("rax", "rax");
+                a.jcc("e", generic);
+                a.lea("r11", { rip: "rt.str.lastIndex" });
+                a.load("r10", { base: "rax", disp: P.key });
+                a.cmp("r10", "r11");
+                a.jcc("ne", generic);
+                a.load("r10", { base: "rax", disp: P.attributes });
+                a.cmp("r10", A.writable);
+                a.jcc("ne", generic);
+                a.load("r10", { base: "rax", disp: P.value });
+                a.cmp("r10", CellTag);
+                a.jcc("e", generic);
+                a.mov("r10", 3);
+                a.store({ base: "rax", disp: P.value }, "r10");
+                a.storesd({ base: "rax", disp: P.value + 8 }, "xmm0");
+                a.jmp(skip);
+                a.label(generic);
                 storeNumber();
                 setProperty(receiver, "rt.str.lastIndex", number, 2);
                 a.label(skip);

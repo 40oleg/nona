@@ -512,9 +512,12 @@ at the non-digit boundary. Prefixes that cross the boundary into a later run rem
 eligible. The specialized public path consumes per-call scalar bounds without
 an intermediate capture array or VM register preparation. The
 [native implementation](../src/runtime/regexp-digit-exec.ts) handles unnamed
-captures without `d`. It updates `lastIndex` before copying either string and
-creates every match property as an own data property, even when a prototype
-defines a setter. The subject, receiver, copied strings and result are rooted
+captures without `d`. It updates `lastIndex` before copying either string.
+The constructor installs `lastIndex` as the first own writable property node;
+its direct write checks that node and its attributes. A different node or a
+read-only property uses the ordinary strict setter. The native path creates
+every match property as an own data property, even when a prototype defines a
+setter. The subject, receiver, copied strings and result are rooted
 across allocation. Named captures and `d` use the VM's result materialization.
 Unsupported patterns retain the general matcher and its Pike fallback.
 
