@@ -41,7 +41,7 @@ the matrix, baseline and attribution limits. The acceptance workloads
 ```sh
 npm ci
 npm run build
-node --test --test-concurrency=1 bench/calls/calls.test.mjs
+node --test --test-concurrency=1 bench/calls/calls.test.mjs bench/calls/trace-report.test.mjs
 # Small local correctness check; no performance claim:
 node bench/calls/run.mjs --smoke --only shared-1,nested-3,getter-call --out work/calls-smoke
 # Substantial measurements belong on a GitHub-hosted runner:
@@ -102,6 +102,19 @@ execution order. Missing blocks, empty/malformed byte payloads and mixed formats
 fail explicitly. Trace summaries record the reader's SHA-256. A replay can recover
 counts from an already retained byte trace without running the program again.
 It is a bounded fixture diagnostic, independent of profiler #743.
+
+To report a retained before/after trace pair without rerunning programs:
+
+```sh
+node bench/calls/report-traces.mjs work/calls-trace-before work/calls-trace-after work/calls-comparison
+```
+
+This requires complete matrices with matching inputs, iterations, machine, Node,
+QEMU and reader digest. `traces.json` and `traces.md` preserve each build's user
+sites separately, including setup and zero-entry sites. Lookup cache-fill misses,
+bypasses, slow lookups, method eligibility fallbacks and code-identity misses have
+separate columns. Site IDs are local to a build; numeric suffixes must not be used
+to join sites across compilers. Partial receipts fail instead of producing a report.
 
 The [`call-benchmark` workflow](../.github/workflows/call-benchmark.yml) runs the
 matrix on GitHub-hosted Ubuntu x64 and Windows x64, with `max-parallel: 1` and

@@ -14,9 +14,12 @@ the Linux trace pass stopped on its first baseline case because the reader
 rejected QEMU's byte-only output. The repaired reader recovers that retained case,
 but the other baseline cases and all candidate traces were never collected.
 Do not mark #716 resolved until those remaining receipts exist and have been
-investigated. The reader/workflow repair in this follow-up has not been pushed;
-its synthetic tests and single real-trace replay do not replace a complete hosted
-per-site matrix.
+investigated. The harness published the reader/workflow repair at
+`b2ee42b5a483ade0b71104b81424d0067f5b3c5b` and started
+[run 49826919380](https://github.com/40oleg/nona/actions/runs/49826919380).
+That run is pending behind the original run's Windows measurements; its synthetic
+tests and the single real-trace replay do not replace a complete hosted per-site
+matrix.
 
 The release gate was checked on 2026-12-16 before implementation: v0.38.0 is a
 published non-draft release, its eight native archives and `SHA256SUMS` are
@@ -189,10 +192,19 @@ are unchanged; new trace summaries record the reader hash. It still fails on
 regressions or diagnostic errors and retains the raw artifacts.
 
 The rest of the baseline matrix and the entire candidate trace matrix do not
-exist in this artifact. They require hosted execution of the repaired workflow
-after the harness publishes this commit. Local review instructions prohibit
-pushing or opening a PR. Windows measurement has started but has no completed
-receipt yet; neither incomplete evidence nor this workflow repair resolves #716.
+exist in this artifact. The harness has published the repair and queued
+run 49826919380, while Windows measurement in the original run has no completed
+receipt yet. Neither incomplete evidence nor this workflow repair resolves #716.
+
+`bench/calls/report-traces.mjs` now checks the retained pair for complete coverage,
+matching input hashes, iterations, machine, Node/QEMU versions and reader digest,
+and valid eligibility/identity event totals. It emits Markdown and JSON with
+each build's user sites, including setup and unexecuted sites, without joining
+build-local IDs. Lookup cache-fill misses, bypasses and slow lookups remain
+separate from method eligibility fallbacks and code-identity misses. The workflow
+retains this report beside timing comparisons. Eleven serial benchmark-tool tests
+pass locally, including rejection of partial/mismatched matrices. This report
+tool does not create measurements that were absent from the original artifact.
 
 ## Published acceptance baseline
 
