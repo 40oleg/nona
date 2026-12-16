@@ -1,0 +1,602 @@
+{
+    "kind": "local serial compilation and static assembly inspection; no runtime benchmark",
+    "baseProductionCommit": "f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c",
+    "baseInspectionParent": "d02cc1cb5a98f589d66827f28803931754e5bfd0",
+    "headParent": "d02cc1cb5a98f589d66827f28803931754e5bfd0",
+    "headCompilerFile": "src/ir/typed-loops.ts",
+    "headCompilerSha256": "e00e2e0cb8cb9c4a3d27d3c25d626c7d9c8d21da73836efd2557eab8b6868ddf",
+    "node": "v26.9.0",
+    "host": "win32-x64",
+    "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+    "localExecution": "Windows x64 only; all eight targets cross-compiled in register-loops.test.ts",
+    "cases": [
+        {
+            "file": "bench/08_numeric.js",
+            "inputSha256": "a3136ed6d11ef76ed950b5662a2ed3494b46bbe5d7142bb4522d584535d3d853",
+            "targets": [
+                {
+                    "target": "linux-x64",
+                    "baseCompileMs": 1948.0761,
+                    "headCompileMs": 2001.8752,
+                    "baseBytes": 4820992,
+                    "headBytes": 4825088
+                },
+                {
+                    "target": "win32-x64",
+                    "baseCompileMs": 1785.9361,
+                    "headCompileMs": 2059.9594,
+                    "baseBytes": 4894720,
+                    "headBytes": 4896256
+                }
+            ],
+            "baseLinuxLoops": [
+                {
+                    "function": "js.main",
+                    "header": 7,
+                    "register": false,
+                    "cvttsd2si": 6,
+                    "cvtsi2sd": 7,
+                    "typedReceiverTests": 6,
+                    "inlineBoundsTests": 6,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 22,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 19,
+                    "register": false,
+                    "cvttsd2si": 4,
+                    "cvtsi2sd": 5,
+                    "typedReceiverTests": 4,
+                    "inlineBoundsTests": 4,
+                    "numberTagTestsRax": 7,
+                    "frameStores": 24,
+                    "lengthCalls": 0
+                }
+            ],
+            "headLinuxLoops": [
+                {
+                    "function": "js.main",
+                    "header": 7,
+                    "register": false,
+                    "cvttsd2si": 6,
+                    "cvtsi2sd": 7,
+                    "typedReceiverTests": 6,
+                    "inlineBoundsTests": 6,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 22,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 19,
+                    "register": false,
+                    "cvttsd2si": 4,
+                    "cvtsi2sd": 5,
+                    "typedReceiverTests": 4,
+                    "inlineBoundsTests": 4,
+                    "numberTagTestsRax": 7,
+                    "frameStores": 24,
+                    "lengthCalls": 0
+                }
+            ]
+        },
+        {
+            "file": "programs/008-matrix-multiply.js",
+            "inputSha256": "14b5ec2faa4f62f635e25bfa31306082ff30ac3f4085b5a632bbc6baa7bc03b0",
+            "targets": [
+                {
+                    "target": "linux-x64",
+                    "baseCompileMs": 452.6774999999998,
+                    "headCompileMs": 430.3861000000006,
+                    "baseBytes": 1687552,
+                    "headBytes": 1691648
+                },
+                {
+                    "target": "win32-x64",
+                    "baseCompileMs": 349.84230000000025,
+                    "headCompileMs": 377.85280000000057,
+                    "baseBytes": 1717248,
+                    "headBytes": 1717760
+                }
+            ],
+            "baseLinuxLoops": [
+                {
+                    "function": "js.main",
+                    "header": 5,
+                    "register": false,
+                    "cvttsd2si": 3,
+                    "cvtsi2sd": 4,
+                    "typedReceiverTests": 3,
+                    "inlineBoundsTests": 3,
+                    "numberTagTestsRax": 5,
+                    "frameStores": 18,
+                    "lengthCalls": 1
+                },
+                {
+                    "function": "js.fn.0",
+                    "header": 9,
+                    "register": false,
+                    "cvttsd2si": 4,
+                    "cvtsi2sd": 5,
+                    "typedReceiverTests": 4,
+                    "inlineBoundsTests": 4,
+                    "numberTagTestsRax": 7,
+                    "frameStores": 18,
+                    "lengthCalls": 1
+                }
+            ],
+            "headLinuxLoops": [
+                {
+                    "function": "js.main",
+                    "header": 5,
+                    "register": false,
+                    "cvttsd2si": 3,
+                    "cvtsi2sd": 4,
+                    "typedReceiverTests": 3,
+                    "inlineBoundsTests": 3,
+                    "numberTagTestsRax": 5,
+                    "frameStores": 18,
+                    "lengthCalls": 1
+                },
+                {
+                    "function": "js.fn.0",
+                    "header": 9,
+                    "register": false,
+                    "cvttsd2si": 4,
+                    "cvtsi2sd": 5,
+                    "typedReceiverTests": 4,
+                    "inlineBoundsTests": 4,
+                    "numberTagTestsRax": 7,
+                    "frameStores": 18,
+                    "lengthCalls": 1
+                }
+            ]
+        },
+        {
+            "file": "bench/13_typed.js",
+            "inputSha256": "0dd6979d7d3f16567951b2660a8cdf94cd9e5e15b9735216d009a90293c5eaef",
+            "targets": [
+                {
+                    "target": "linux-x64",
+                    "baseCompileMs": 195.26029999999992,
+                    "headCompileMs": 124.92960000000039,
+                    "baseBytes": 4820992,
+                    "headBytes": 4816896
+                },
+                {
+                    "target": "win32-x64",
+                    "baseCompileMs": 193.6835000000001,
+                    "headCompileMs": 131.05339999999978,
+                    "baseBytes": 4894208,
+                    "headBytes": 4887040
+                }
+            ],
+            "baseLinuxLoops": [
+                {
+                    "function": "js.main",
+                    "header": 28,
+                    "register": false,
+                    "cvttsd2si": 1,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 4,
+                    "frameStores": 10,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 15,
+                    "register": false,
+                    "cvttsd2si": 1,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 4,
+                    "frameStores": 10,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 31,
+                    "register": false,
+                    "cvttsd2si": 1,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 4,
+                    "frameStores": 10,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 3,
+                    "register": false,
+                    "cvttsd2si": 1,
+                    "cvtsi2sd": 2,
+                    "typedReceiverTests": 1,
+                    "inlineBoundsTests": 1,
+                    "numberTagTestsRax": 4,
+                    "frameStores": 10,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 34,
+                    "register": false,
+                    "cvttsd2si": 2,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 7,
+                    "frameStores": 20,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 18,
+                    "register": false,
+                    "cvttsd2si": 2,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 7,
+                    "frameStores": 20,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 37,
+                    "register": false,
+                    "cvttsd2si": 2,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 7,
+                    "frameStores": 20,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 7,
+                    "register": false,
+                    "cvttsd2si": 2,
+                    "cvtsi2sd": 3,
+                    "typedReceiverTests": 2,
+                    "inlineBoundsTests": 2,
+                    "numberTagTestsRax": 7,
+                    "frameStores": 20,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 40,
+                    "register": false,
+                    "cvttsd2si": 2,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 14,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 21,
+                    "register": false,
+                    "cvttsd2si": 2,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 14,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 43,
+                    "register": false,
+                    "cvttsd2si": 2,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 14,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 11,
+                    "register": false,
+                    "cvttsd2si": 2,
+                    "cvtsi2sd": 3,
+                    "typedReceiverTests": 2,
+                    "inlineBoundsTests": 2,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 14,
+                    "lengthCalls": 0
+                }
+            ],
+            "headLinuxLoops": [
+                {
+                    "function": "js.main",
+                    "header": 15,
+                    "register": false,
+                    "cvttsd2si": 1,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 4,
+                    "frameStores": 10,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 3,
+                    "register": false,
+                    "cvttsd2si": 1,
+                    "cvtsi2sd": 2,
+                    "typedReceiverTests": 1,
+                    "inlineBoundsTests": 1,
+                    "numberTagTestsRax": 4,
+                    "frameStores": 10,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 18,
+                    "register": false,
+                    "cvttsd2si": 2,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 7,
+                    "frameStores": 20,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 7,
+                    "register": false,
+                    "cvttsd2si": 2,
+                    "cvtsi2sd": 3,
+                    "typedReceiverTests": 2,
+                    "inlineBoundsTests": 2,
+                    "numberTagTestsRax": 7,
+                    "frameStores": 20,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 21,
+                    "register": false,
+                    "cvttsd2si": 2,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 14,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 11,
+                    "register": false,
+                    "cvttsd2si": 2,
+                    "cvtsi2sd": 3,
+                    "typedReceiverTests": 2,
+                    "inlineBoundsTests": 2,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 14,
+                    "lengthCalls": 0
+                }
+            ]
+        },
+        {
+            "file": "bench/17_typed_arrays.js",
+            "inputSha256": "22498ce227bcd744f69fb244933034c052bd66a62e0f1ec7839fa1eec5f11ef5",
+            "targets": [
+                {
+                    "target": "linux-x64",
+                    "baseCompileMs": 278.77019999999993,
+                    "headCompileMs": 156.32399999999961,
+                    "baseBytes": 4853760,
+                    "headBytes": 4853760
+                },
+                {
+                    "target": "win32-x64",
+                    "baseCompileMs": 308.5505000000003,
+                    "headCompileMs": 157.97580000000016,
+                    "baseBytes": 4924928,
+                    "headBytes": 4925952
+                }
+            ],
+            "baseLinuxLoops": [
+                {
+                    "function": "js.main",
+                    "header": 60,
+                    "register": true,
+                    "cvttsd2si": 5,
+                    "cvtsi2sd": 5,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 18,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 41,
+                    "register": true,
+                    "cvttsd2si": 5,
+                    "cvtsi2sd": 5,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 18,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 63,
+                    "register": true,
+                    "cvttsd2si": 5,
+                    "cvtsi2sd": 5,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 18,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 3,
+                    "register": true,
+                    "cvttsd2si": 5,
+                    "cvtsi2sd": 8,
+                    "typedReceiverTests": 3,
+                    "inlineBoundsTests": 3,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 18,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 25,
+                    "register": true,
+                    "cvttsd2si": 4,
+                    "cvtsi2sd": 9,
+                    "typedReceiverTests": 2,
+                    "inlineBoundsTests": 2,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 14,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 33,
+                    "register": true,
+                    "cvttsd2si": 0,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 3,
+                    "inlineBoundsTests": 3,
+                    "numberTagTestsRax": 5,
+                    "frameStores": 16,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 37,
+                    "register": true,
+                    "cvttsd2si": 1,
+                    "cvtsi2sd": 3,
+                    "typedReceiverTests": 1,
+                    "inlineBoundsTests": 1,
+                    "numberTagTestsRax": 1,
+                    "frameStores": 8,
+                    "lengthCalls": 0
+                }
+            ],
+            "headLinuxLoops": [
+                {
+                    "function": "js.main",
+                    "header": 41,
+                    "register": true,
+                    "cvttsd2si": 5,
+                    "cvtsi2sd": 5,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 18,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 3,
+                    "register": true,
+                    "cvttsd2si": 5,
+                    "cvtsi2sd": 8,
+                    "typedReceiverTests": 3,
+                    "inlineBoundsTests": 3,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 18,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 44,
+                    "register": true,
+                    "cvttsd2si": 4,
+                    "cvtsi2sd": 9,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 14,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 25,
+                    "register": true,
+                    "cvttsd2si": 4,
+                    "cvtsi2sd": 9,
+                    "typedReceiverTests": 2,
+                    "inlineBoundsTests": 2,
+                    "numberTagTestsRax": 6,
+                    "frameStores": 14,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 47,
+                    "register": true,
+                    "cvttsd2si": 0,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 5,
+                    "frameStores": 16,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 33,
+                    "register": true,
+                    "cvttsd2si": 0,
+                    "cvtsi2sd": 1,
+                    "typedReceiverTests": 3,
+                    "inlineBoundsTests": 3,
+                    "numberTagTestsRax": 5,
+                    "frameStores": 16,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 50,
+                    "register": true,
+                    "cvttsd2si": 1,
+                    "cvtsi2sd": 3,
+                    "typedReceiverTests": 0,
+                    "inlineBoundsTests": 0,
+                    "numberTagTestsRax": 1,
+                    "frameStores": 8,
+                    "lengthCalls": 0
+                },
+                {
+                    "function": "js.main",
+                    "header": 37,
+                    "register": true,
+                    "cvttsd2si": 1,
+                    "cvtsi2sd": 3,
+                    "typedReceiverTests": 1,
+                    "inlineBoundsTests": 1,
+                    "numberTagTestsRax": 1,
+                    "frameStores": 8,
+                    "lengthCalls": 0
+                }
+            ]
+        }
+    ]
+}

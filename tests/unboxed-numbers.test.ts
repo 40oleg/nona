@@ -96,3 +96,19 @@ function strCat(n) { let s = 0, str = ""; for (let i = 0; i < n; i++) { s = s + 
 function other(n) { let s = 0; const u = new Int32Array(8), f = new Float32Array(8); for (let i = 0; i < n; i++) { u[i & 7] = i; f[i & 7] = i / 3; s = s + u[(i + 1) & 7] + f[(i + 2) & 7]; } return s; }
 console.log(chain(5000), mul(300), negz(5), x4(4000), u32(500), alloc(120), allocTyped(60), strCat(40), other(100));`);
 });
+
+test("720: constant-bound versions keep IEEE values and nested exits under GC stress", () => {
+    same(`
+function f(a){let s=-0;for(let i=0;i<4;i++)s=s*a[i];return [s,1/s,Object.is(s,-0)]}
+function nested(a,n){let s=0;outer:for(let row=0;row<n;row++){for(let i=0;i<4;i++){if(i===row)continue;if(row===3&&i===2)break outer;s+=a[i]}}return s}
+function write(a){for(let i=0;i<4;i++)a[i]=a[i]*0.5;return a.join()}
+for(const C of [Float64Array,Float32Array,Int32Array,Uint8Array]){
+ for(const values of [[1,1,1,1],[-1,1,1,1],[NaN,1,1,1],[Infinity,1,1,1],[1e300,1e300,-1,1],[1,2]]){
+  const a=new C(values);console.log(C.name,f(a).join(),nested(a,5),write(a));
+ }
+}
+function big(a){let s=1n;for(let i=0;i<4;i++)s*=a[i];return s}
+console.log(String(big(new BigInt64Array([1n,2n,3n,4n]))));
+try{f(new BigInt64Array([1n,2n,3n,4n]))}catch(e){console.log(e.name)}
+`);
+});

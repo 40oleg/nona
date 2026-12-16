@@ -2,6 +2,7 @@ import Nona.MoveRules
 import Nona.ProductionMoves
 import Nona.Examples
 import Nona.Numeric
+import Nona.TypedLoops
 import Nona.FractionIdentity
 import Nona.SwitchIndex
 import Nona.SwitchEquality

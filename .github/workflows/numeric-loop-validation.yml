@@ -1,0 +1,50 @@
+name: numeric-loop-validation
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review, labeled]
+        paths:
+            - "src/ir/typed-loops.ts"
+            - "scripts/compare-numeric-loops.mjs"
+            - ".github/workflows/numeric-loop-validation.yml"
+    workflow_dispatch:
+permissions:
+    contents: read
+concurrency:
+    group: numeric-loop-validation-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: false
+jobs:
+    paired:
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+        runs-on: ubuntu-24.04
+        timeout-minutes: 45
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - uses: actions/checkout@v4
+              with:
+                  ref: f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c
+                  path: work/base
+            - run: npm ci
+              working-directory: work/base
+            - run: npm run build
+              working-directory: work/base
+            - run: npm ci
+            - run: npm run build
+            - name: Record IR and assembly at the exact base
+              run: node ../../scripts/inspect-numeric-loops.mjs ../issue-720/base
+              working-directory: work/base
+            - name: Record IR and assembly at the candidate
+              run: node scripts/inspect-numeric-loops.mjs work/issue-720/head
+            - name: Paired unchanged numeric, typed-array and matrix workloads
+              run: node scripts/compare-numeric-loops.mjs work/base work/issue-720/paired
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: numeric-loop-evidence-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+                  path: work/issue-720
+                  retention-days: 90
+                  if-no-files-found: error
