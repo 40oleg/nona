@@ -100,3 +100,24 @@ test("values that may be strings, BigInts or reassigned are not Numbers", () => 
         "x is not a Number where the test failed",
     );
 });
+
+test("720: constant-bound BCE does not assume Number elements or cell contents", () => {
+    const typed = fn(
+        "function f(a){let s=0;for(let i=0;i<4;i++)s+=a[i]*a[i];return s}",
+        "f",
+    );
+    assert.ok(
+        typed.blocks
+            .flatMap((b) => b.operations)
+            .some((op) => op.kind === "property" && op.unchecked),
+    );
+    assert.ok(
+        binaries(typed, "*").every((op) => !op.numeric),
+        "BigInt typed arrays also pass the existing guard",
+    );
+    const cell = fn(
+        "function f(g){let i=0;const change=()=>{i='x'};for(;i<4;i++){g(change);console.log(i)}return i}",
+        "f",
+    );
+    assert.ok(binaries(cell, "<").every((op) => !op.numeric));
+});

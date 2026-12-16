@@ -50,6 +50,8 @@ The [completeness audit](completeness-audit.md) and [structured inventory](compl
 | [formal-verification.md](formal-verification.md)           | The Lean proof prototype for IR move rules                                                                                                                                         | English  |
 | [matrix-calculator.md](matrix-calculator.md)               | Example program: matrix operations and a standalone EXE                                                                                                                            | Russian  |
 
+The [numeric loop proof diagnosis](numeric-loop-proof-720.md) traces matrix and typed-array loops through IR and x64 assembly, records the baseline and bounds/cell invalidation limits, and scopes step 2 of #720.
+
 The [HTTP keep-alive verification record](issue-601-verification.md) documents the queued socket completion fix, focused regressions, CI repair investigation and pending hosted validation for #601.
 
 The [HTTP and HTTPS drain verification record](issue-615-verification.md) documents the drain propagation repair, reproduced partial-send failure, focused local evidence and pending hosted acceptance for #615.

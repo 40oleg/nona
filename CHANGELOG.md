@@ -8,6 +8,16 @@
   serial measurements and invalidation/GC regressions
   ([#715](https://github.com/40oleg/nona/issues/715)).
 
+- Extend guarded typed-array loop specialization to numeric header constants,
+  preserving the original loop on guard failure and bounding repeated
+  versioning after inlining. Add wide production bounds fixtures, arithmetic
+  proof statements and hosted paired numeric/typed-array validation
+  ([#720](https://github.com/40oleg/nona/issues/720), step 2).
+
+- Characterize numeric matrix and typed-array loop proof boundaries with IR,
+  x64 assembly, focused invalidation tests and a reproducible inspection command
+  ([#720](https://github.com/40oleg/nona/issues/720), step 1).
+
 ## v0.38.0 — 2026-12-16
 
 - Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units
