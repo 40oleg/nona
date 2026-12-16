@@ -105,6 +105,32 @@ test("JSON memory diagnostics are absent from ordinary builds", () => {
     }
 });
 
+test("JSON memory snapshots respect the destination view bounds", () => {
+    const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+    process.env.NONA_MEMORY_DIAGNOSTICS = "1";
+    try {
+        const words = fields.length * 2;
+        const run = runOnHost(
+            `
+            const storage = new Uint32Array(${words + 2}).fill(0xffffffff);
+            const out = storage.subarray(1, ${words + 1});
+            const snap = globalThis.__nonaMemoryDiagnostic;
+            snap(out, 0);
+            let tooSmall = false;
+            try { snap(out.subarray(1), 0); }
+            catch (error) { tooSmall = error instanceof RangeError; }
+            console.log(storage[0], storage[${words + 1}], out[0] !== 0xffffffff, tooSmall);
+            `,
+            { gcStress: false },
+        );
+        assert.equal(run.status, 0, run.stderr);
+        assert.equal(run.stdout.trim(), "4294967295 4294967295 true true");
+    } finally {
+        if (previous === undefined) delete process.env.NONA_MEMORY_DIAGNOSTICS;
+        else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+    }
+});
+
 test("instrumented JSON preserves Unicode, numeric edges, replacers, revivers, indentation and errors", () => {
     const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
     process.env.NONA_MEMORY_DIAGNOSTICS = "1";

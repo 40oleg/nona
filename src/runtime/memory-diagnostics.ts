@@ -4,11 +4,13 @@ import { HeapLayout as H, HeapKind } from "./heap-layout.js";
 import { ObjectLayout as O } from "./object-layout.js";
 import {
     ArrayBufferLayout as AB,
+    TypedArrayKind,
     TypedArrayLayout as T,
 } from "./array-buffer-layout.js";
 import { BuilderLayout as B } from "./string-builder.js";
 import { rootedFn } from "./root-scope.js";
 import { emitDiagnosticHeapSnapshot } from "./process-memory.js";
+import { emitViewCheck } from "./view-bounds.js";
 
 /** Private binary protocol for bench/json-memory.mjs. All values are uint64 bytes/counts.
  * Subsets (builder, final, strings) must never be added to their owning totals. */
@@ -263,11 +265,23 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.mov("rax", 0);
             a.store({ base: "rcx" }, "rax");
             a.cmp("rdx", 2);
-            failIf(a, "b");
+            failIf(a, "b", "rt.throwTypeError");
+            a.load("rax", { base: "r8" });
+            a.cmp("rax", 5);
+            failIf(a, "ne", "rt.throwTypeError");
+            a.load("rax", { base: "r8", disp: 16 });
+            a.cmp("rax", 3);
+            failIf(a, "ne", "rt.throwTypeError");
             a.load("rax", { base: "r8", disp: 8 });
+            a.load("r10", { base: "rax", disp: O.kind });
+            a.cmp("r10", TypedArrayKind);
+            failIf(a, "ne", "rt.throwTypeError");
+            emitViewCheck(a, "rax");
+            a.test("r11", "r11");
+            failIf(a, "ne", "rt.throwTypeError");
             a.load("r10", { base: "rax", disp: T.byteLength });
             a.cmp("r10", memoryDiagnosticFields.length * 8);
-            failIf(a, "b");
+            failIf(a, "b", "rt.throwRangeError");
             a.load("r10", { base: "rax", disp: T.byteOffset });
             a.load("rax", { base: "rax", disp: T.buffer });
             a.load("rax", { base: "rax", disp: AB.bytes });

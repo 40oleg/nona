@@ -20,6 +20,11 @@ trusted diagnostic hook and supported JSON graph kinds, not arbitrary host
 objects or weak collections. The collector and optimized property-chain marker
 must both save original metadata before changing it in this mode.
 
+The snapshot hook validates the destination typed array and its current bounds
+before writing the report. The view needs enough bytes for every 64-bit field.
+A short view raises a range error and a detached or out-of-bounds view raises
+a type error. The focused tests verify writes through a nonzero view offset.
+
 `liveBytes` and `heapUsed` describe allocator accounting, not graph reachability.
 Diagnostic graph totals deduplicate allocation identities, exclude globally
 owned shapes/static strings, and include inline elements in their owning cell.
