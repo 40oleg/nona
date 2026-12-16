@@ -1,8 +1,8 @@
 # Nona documentation
 
 The [string profiling experiment](string-profiling-714.md) defines isolated
-Lodash/Marked workloads, independent diagnostic builds and hosted evidence
-required before selecting #714's optimization.
+Lodash/Marked workloads, independent diagnostic builds, a bounded ASCII casing
+candidate and the hosted evidence still required for #714's acceptance.
 
 The [virtual GUI reference](gui-virtual.md) documents bounded lists, log batches,
 SQL cells, stable row identity, navigation and validation (#699).

@@ -1,19 +1,20 @@
 # String workload profiling for #714
 
-This is the step 1 experiment for [#714](https://github.com/40oleg/nona/issues/714).
-It adds measurement infrastructure without optimizing production strings or
-RegExp. The baseline is current `main` at
+This records the step 1 experiment and a bounded step 2 candidate for
+[#714](https://github.com/40oleg/nona/issues/714). The baseline is `main` at
 `f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c`, independently of the unmerged
 [#713 / PR #755](https://github.com/40oleg/nona/pull/755).
 
 ## Evidence status
 
-**Hosted measurements and measured optimization priorities are pending.** This
+**Step 2 acceptance remains incomplete: hosted measurements and full-workload
+optimization priorities are pending.** This
 task allows a local commit but forbids pushing or opening a PR. The new workflow
 therefore cannot run during implementation. The harness must publish the branch,
 run the scoped PR workflow and record its run URL, raw artifact URL/ID and digest
-here before selecting step 2's optimization. No local timing substitutes for
-hosted evidence; no new speedup or acceptance claim is made.
+here before selecting further workload optimizations. Step 2 evaluates a narrow
+ASCII casing candidate with a small local probe, documented below. That probe
+does not establish the dominant Lodash cost or satisfy hosted acceptance.
 
 The preceding release gate was checked on 2026-12-16: the non-draft
 [v0.38.0 release](https://github.com/40oleg/nona/releases/tag/v0.38.0) is published,
@@ -31,7 +32,8 @@ The [hosted workflow](../.github/workflows/string-profile.yml) admits only the
 owner's same-repository `nona/issue-714` PR, or manual dispatch on that branch.
 Its `pull_request` trigger permits the initial experiment before merge. One
 Ubuntu 24.04 Linux x64 runner uses Node **26.9.0**, sequential child processes,
-the pinned baseline and a separate checkout of the exact PR head. Permissions
+the pinned baseline and a separate checkout of the exact PR head. It builds both
+compilers and rotates Node, baseline and candidate process order. Permissions
 are read-only; partial evidence uploads even on failure.
 
 ```sh
@@ -78,7 +80,7 @@ with SCALE, matching the original. Token preparation is outside both isolated
 intervals. Lexing renders once afterward to retain the HTML-length checksum.
 
 Each runtime/case gets one process warm-up and at least ten measured fresh
-processes at `SCALE=1`, alternating Node/baseline order. These are process
+processes at `SCALE=1`, rotating Node/baseline/candidate order. These are process
 warm-ups, consistent with the release protocol; original call counts are not
 extended with in-process warm-up loops. `performance.now()` provides phase
 milliseconds; GNU time provides whole-process elapsed time and peak RSS in KiB.
@@ -144,16 +146,21 @@ logs/status and fail the experiment after other evidence is saved.
 The workflow uploads `string-profile-<run_id>-<attempt>` and links the actual
 artifact URL in its job summary. Contents:
 
-- `manifest.json`, `samples.json`, `summary.json`, `report.md`: pins, raw samples,
+- `manifest.json`, `samples.json`, `summary.json`, `report.md`: both compiler pins, raw samples,
   process/phase/RSS distributions and original checksums.
 - `raw/`: build logs, every sample/warm-up stdout/stderr/GNU time record and
   complete Node/Nona receipts.
-- `diagnostic/`: hooks/entries, full receipts and `SCALE=1` per-helper/stage
+- `diagnostic/<runtime>/`: hooks/entries, full receipts and `SCALE=1` per-helper/stage
   native/source counters, both interval deltas and cumulative snapshots.
 - `counters.json`, `counters.md`: production phase medians beside separate
   diagnostic operation/allocation counts for correlation, with full copy and
   concatenation counters in JSON.
-- `instructions/`, `priorities.md`: production/control counts, signed deltas,
+- `comparison.json`, `comparison.md`, `acceptance.json`: candidate/baseline/Node
+  ratios, peak RSS and managed request/payload deltas. The acceptance decision
+  uses the **unchanged original Lodash `strings` phase**, not the sum of isolated
+  helper medians or whole-process startup. A ratio above 10 fails the experiment
+  after all evidence is saved; it is never reported as acceptance success.
+- `instructions/`, `priorities.md`: both compilers' production/control counts, signed deltas,
   profile status and ranked measured attribution. Inspect routine ranks beside
   construction counters; a family rank alone cannot identify materialization.
 - `complete.json`: separate timing/receipt, diagnostic and instruction completion
@@ -171,8 +178,11 @@ Record these after the first successful exact-source run:
 
 Static inspection suggests examining match/result/callback construction and
 per-code-point case lookup. Replacement already joins pieces once. These are
-hypotheses, **not measured priorities**. Coordinate any capture-path overlap with
-#713 before editing it. Repeat the complete comparison on integrated source.
+hypotheses, **not full-workload measured priorities**. Coordinate any capture-path
+overlap with #713 before editing it. Repeat the complete comparison on integrated
+source. The step 2 candidate leaves `regexp-vm.js`, its prelude integration and
+the digit-capture specialization unchanged. Compact capture ranges and reduced
+descriptor/array construction are deferred until hosted attribution is available.
 
 ## Implementation and local checks
 
@@ -187,9 +197,101 @@ program that verifies outputs and counter wiring. New
 `tests/string-profile.test.ts` belongs to exactly one suite. Full workloads and
 profiles remain hosted; the implementation handoff records final check results.
 
-Local results on 2026-12-16: `npm run build` passed; the two focused test files
+Step 1 local results on 2026-12-16: `npm run build` passed; the two focused test files
 passed all six tests with `--test-concurrency=1`; changed-file Prettier and
 `git diff --check` passed; `npm run check:doc-links` checked 2,271 links.
 The commit attempt failed before staging because the sandbox denied creating
-the worktree's external Git `index.lock`. Changes remain in this checkout for
-the harness to commit and publish; no push or PR was attempted.
+the worktree's external Git `index.lock`. The harness subsequently committed the
+step as `d3b8e879`; no push or PR was attempted by that implementation step.
+
+## Step 2 candidate and bounded local evidence
+
+The native casing routine first proves that every UTF-16 unit is ASCII. An
+unchanged ASCII string reuses the coerced input. A changed ASCII string allocates
+its exact output size, bulk-copies the unchanged prefix with `rt.copyUnits` and
+maps letters directly. Any non-ASCII unit selects the existing Unicode routine,
+including expansions, contextual final sigma and surrogate handling. The source
+remains rooted across allocation. This avoids changing shared RegExp capture code
+while making a directly testable improvement to casing. Whole-workload attribution
+was unavailable at implementation time; broader optimization is still pending.
+
+New Node differential cases reproduced two existing replacement defects before
+production edits: callback returns of primitive Symbols failed to throw, and
+custom result getters observed match/index before length. Both now match Node.
+Matching still finishes before replacement callbacks. The generic protocol keeps
+custom exec methods, proxies, result getters and prototype changes observable;
+intrinsic results retain independent captures across subsequent exec and reentrant
+callback/coercion calls. See the [runtime guarantees](intrinsics.md#string-casing-and-regexp-replacement).
+
+A small serial Windows x64 probe on 2026-12-16 used Node 26.9.0, Windows kernel
+10.0.26300 and an AMD Ryzen 9 9950X3D. The production baseline was unchanged from
+`f7839e01`; the candidate includes this step's ASCII path. Three fresh processes
+per variant, without warm-up, executed this loop with `performance.now()` around
+only the loop:
+
+```js
+const inputs = [
+    "already lower 123!?",
+    "ALREADY UPPER 123!?",
+    "prefix_prefix_AbCXYZ",
+    "ΟΣ İ ß 😀",
+];
+let checksum = 0;
+for (let i = 0; i < 2000; i++)
+    for (const text of inputs) {
+        checksum += text.toLowerCase().length;
+        checksum += text.toUpperCase().length;
+    }
+```
+
+| Probe observation                         |               Baseline |              Candidate |
+| ----------------------------------------- | ---------------------: | ---------------------: |
+| Production loop samples, ms               | 3.6497, 3.6895, 4.0972 | 1.4177, 1.3468, 1.7458 |
+| Median loop time, ms                      |                 3.6895 |                 1.4177 |
+| Checksum, every process                   |                 272000 |                 272000 |
+| Diagnostic managed allocation requests    |                  18001 |                  14001 |
+| Diagnostic requested payload bytes        |                1944136 |                 832136 |
+| Diagnostic case input units / code points |        268000 / 264000 |        268000 / 264000 |
+| Diagnostic bulk-copied prefix units       |                      0 |                  28000 |
+
+Separate diagnostic builds used `string-profile-instrument.mjs`; their timings
+are excluded. Complete upper/lower strings for all four inputs were compared with
+Node outside the loop for every production process and both diagnostic processes.
+These tiny samples demonstrate the mechanism and allocation reduction, with no
+claim about RSS or the Lodash target. They are not substitutes for ten hosted
+`SCALE=1` runs, process warm-ups or workload profiles.
+
+The hosted workflow now measures the **candidate as well as the baseline** for
+all original helpers, workloads and controls, including diagnostic counters and
+bounded instruction profiles for both compilers. Its serial Linux/Windows
+regressions run the six focused files, native comparison and relevant pinned
+Test262 directories. Normal PR validation supplies the full suite; the harness
+must apply `gc-stress` and `full-ci` to the PR **before its triggering push**.
+This step creates no PR and makes no push, so those PR labels and hosted runs
+cannot be applied or claimed here.
+
+Still required: hosted source/run/artifact pins; all three helper distributions;
+unchanged Lodash strings and whole-process timings/checksum; RSS and allocation
+deltas; plain replaceAll, Marked lex/prebuilt-token render and original Markdown
+effects; Linux/Windows results, full CI and integrated-source comparison after
+shared changes. The 10× target is **unverified**, and #714 remains incomplete.
+
+Step 2 local validation on 2026-12-16: `npm run build` passed. The four string
+test files, `string-profile.test.js` and `suites.test.js` passed all 93 tests with
+`--test-concurrency=1`; the standalone built registry check also passed both
+tests. Changed-file Prettier, `git diff --check` and `npm run check:doc-links`
+passed (2,276 links). An independent read-only review found no critical or
+important code defects.
+
+Two coverage limits remain explicit: allocation deltas are collected for isolated
+helpers/stages/replaceAll, while original-workload rows currently show `—` for
+allocations and retain timing/RSS/checksum results. The hosted focused native
+oracles request GC stress; Test262 and `compare` retain their ordinary compiler
+mode (`NONA_GC_STRESS=on` only prevents the `off` override). Those runs are not
+additional GC-stress evidence. Full original-workload allocation accounting and
+any broader stress coverage require follow-up evidence before acceptance.
+
+The step 2 commit attempt failed before staging: the sandbox denied creating
+`clone/.git/worktrees/issue-714/index.lock`, outside this checkout's writable
+directory. The implementation and checks remain in this working tree for the
+harness to commit and publish. No push or PR was attempted.

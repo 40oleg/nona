@@ -2,9 +2,16 @@
 
 ## Unreleased
 
+- Map proven ASCII casing directly, reuse unchanged inputs and bulk-copy unchanged
+  prefixes while retaining the Unicode fallback. Correct replacement callback
+  Symbol coercion and observable result-getter order; add GC-stress Node oracles
+  and hosted baseline/candidate/Node comparison. Full-workload timing and the
+  Lodash 10× target remain unverified
+  ([#714](https://github.com/40oleg/nona/issues/714), step 2 candidate).
+
 - Add opt-in per-helper Lodash and Marked-stage profiling, complete-value Node
   receipts, separate diagnostic compiler builds and a scoped pre-merge hosted
-  experiment. Production optimization and hosted measurements remain pending
+  experiment. Hosted measurements remain pending
   ([#714](https://github.com/40oleg/nona/issues/714), step 1).
 
 ## v0.38.0 — 2026-12-16

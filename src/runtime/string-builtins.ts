@@ -618,6 +618,92 @@ export function emitStringBuiltins(b: RuntimeBuilder): void {
                 a.mov("r11", 0x15555555);
                 a.cmp("rax", "r11");
                 failIf(a, "a", "rt.throwRangeError");
+                // Prove the entire input is ASCII before bypassing Unicode
+                // mapping. Keep the coerced source rooted across allocation.
+                const asciiScan = a.unique("caseAsciiScan"),
+                    asciiNext = a.unique("caseAsciiNext"),
+                    asciiReady = a.unique("caseAsciiReady"),
+                    asciiChanged = a.unique("caseAsciiChanged"),
+                    asciiMap = a.unique("caseAsciiMap"),
+                    asciiStore = a.unique("caseAsciiStore"),
+                    unicode = a.unique("caseUnicode"),
+                    finish = a.unique("caseFinish");
+                const asciiFirst = name === "toLowerCase" ? 65 : 97;
+                a.mov("rdx", "rax");
+                a.mov("r9", "rax"); // First changed unit, or length.
+                a.mov("r8", 0);
+                a.load("r10", slot(72));
+                a.add("r10", 8);
+                a.label(asciiScan);
+                a.cmp("r8", "rdx");
+                a.jcc("ae", asciiReady);
+                a.load("rax", { base: "r10" }, 16);
+                a.cmp("rax", 0x80);
+                a.jcc("ae", unicode);
+                a.sub("rax", asciiFirst);
+                a.cmp("rax", 25);
+                a.jcc("a", asciiNext);
+                a.cmp("r9", "rdx");
+                a.jcc("ne", asciiNext);
+                a.mov("r9", "r8");
+                a.label(asciiNext);
+                a.add("r10", 2);
+                a.add("r8", 1);
+                a.jmp(asciiScan);
+                a.label(asciiReady);
+                a.cmp("r9", "rdx");
+                a.jcc("ne", asciiChanged);
+                a.load("rcx", slot(40));
+                for (const n of [0, 8]) {
+                    a.load("rax", slot(64 + n));
+                    a.store({ base: "rcx", disp: n }, "rax");
+                }
+                a.jmp(finish);
+                a.label(asciiChanged);
+                a.store(slot(112), "r9");
+                a.mov("rcx", "rdx");
+                a.shl("rcx", 1);
+                a.add("rcx", 8);
+                a.call("rt.alloc");
+                a.mov("r10", 4);
+                a.store(slot(80), "r10");
+                a.store(slot(88), "rax");
+                a.load("r10", slot(160));
+                a.store({ base: "rax" }, "r10");
+                // Copy the unchanged prefix with the shared bulk copier.
+                a.lea("rcx", { base: "rax", disp: 8 });
+                a.load("rdx", slot(72));
+                a.add("rdx", 8);
+                a.load("r8", slot(112));
+                a.call("rt.copyUnits");
+                a.load("r9", slot(112));
+                a.load("r8", slot(160));
+                a.label(asciiMap);
+                a.load("rdx", slot(72));
+                a.load("r10", slot(88));
+                a.mov("r11", "r9");
+                a.shl("r11", 1);
+                a.add("rdx", "r11");
+                a.add("r10", "r11");
+                a.load("rax", { base: "rdx", disp: 8 }, 16);
+                a.mov("r11", "rax");
+                a.sub("r11", asciiFirst);
+                a.cmp("r11", 25);
+                a.jcc("a", asciiStore);
+                a.add("rax", name === "toLowerCase" ? 32 : -32);
+                a.label(asciiStore);
+                a.store({ base: "r10", disp: 8 }, "rax", 16);
+                a.add("r9", 1);
+                a.cmp("r9", "r8");
+                a.jcc("b", asciiMap);
+                a.load("rcx", slot(40));
+                for (const n of [0, 8]) {
+                    a.load("rax", slot(80 + n));
+                    a.store({ base: "rcx", disp: n }, "rax");
+                }
+                a.jmp(finish);
+                a.label(unicode);
+                a.load("rax", slot(160));
                 a.mov("r10", 6);
                 a.imul("rax", "r10");
                 a.add("rax", 8);
@@ -791,6 +877,7 @@ export function emitStringBuiltins(b: RuntimeBuilder): void {
                     a.load("rax", slot(80 + n));
                     a.store({ base: "rcx", disp: n }, "rax");
                 }
+                a.label(finish);
             },
         );
     }

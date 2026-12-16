@@ -148,6 +148,14 @@ export function instrumentSources(input) {
         "a.label(lookup);",
         "a.label(lookup);" + bump("caseCodePoints"),
     );
+    // The candidate's proven-ASCII path maps units directly (or returns the
+    // unchanged input). The pinned baseline has only the Unicode loop above.
+    if (sources["runtime/string-builtins.js"].includes("a.label(asciiReady);"))
+        patch(
+            "runtime/string-builtins.js",
+            "a.label(asciiReady);",
+            "a.label(asciiReady);" + bump("caseCodePoints", '"rdx"'),
+        );
     patch(
         "runtime/process-source.js",
         '["heapSnapshot", "nona.internal", "heapSnapshot", "void(buf)"],',
@@ -256,8 +264,8 @@ export function instrumentLibraries(input) {
     );
     protocol = replaceOnce(
         protocol,
-        "safe.replaceApply.call(replaceValue, undefined, args)",
-        "(__nonaRegexpVm.stringProfile.callbacks++, safe.replaceApply.call(replaceValue, undefined, args))",
+        "safe.replaceApply.call(",
+        "(__nonaRegexpVm.stringProfile.callbacks++, safe.replaceApply).call(",
     );
     protocol = replaceOnce(
         protocol,

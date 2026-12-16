@@ -52,3 +52,29 @@ installs.
   `defineProperty(vm, "name", …)` so the manifest sees it.
 - The manifest is lexical: a member read through a computed name, or through
   an alias the scan does not recognize, is not checked.
+
+## String casing and RegExp replacement
+
+The native upper/lower built-ins establish an ASCII shortcut only after coercing
+the receiver and checking every input UTF-16 unit is below `0x80`. An unchanged
+ASCII result can share its input; changed results use an exact-length buffer and
+the shared `rt.copyUnits` helper for the unchanged prefix. The coerced source is
+a `rootedFn` local across allocation. Non-ASCII input uses the Unicode mapper,
+which retains expansions, contextual final sigma and surrogate handling. Callers
+and the prelude can rely on the same string values under GC stress; buffer sharing
+is an implementation detail. The [string built-in regressions](../tests/string-builtins.test.ts)
+exercise the ASCII boundary, long prefixes and the Unicode fallback.
+
+The RegExp replacement prelude collects exec results before invoking replacement
+callbacks. Each result's length is read before its match, index and captures during
+replacement. Intrinsic results keep independently owned captures, so subsequent
+exec calls and reentrant callbacks do not overwrite earlier captures. Custom exec
+results retain their ordinary observable getters and reference semantics. Callback
+return values undergo string coercion, including throwing for primitive Symbols.
+The [RegExp replacement regressions](../tests/regexp-replace.test.ts) compare
+getter order, prototype changes, proxies, unmatched/named captures, zero-length
+matches and reentrant coercion against Node under GC stress. The
+[plain replacement](../tests/string-replace.test.ts) and
+[replaceAll regressions](../tests/string-replace-all.test.ts) check the corresponding
+callback conversions. These guarantees guide future compact-range experiments;
+the current candidate retains public match arrays and generic exec handling.

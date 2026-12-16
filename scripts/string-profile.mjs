@@ -39,6 +39,68 @@ export function summarize(values) {
 export function compareReceipt(expected, actual) {
     assert.deepEqual(actual, expected);
 }
+export const measurementRuntimes = ["node", "baseline", "candidate"];
+export function measurementOrder(iteration) {
+    return measurementRuntimes.map(
+        (_, index) => measurementRuntimes[(index + iteration + 1) % 3],
+    );
+}
+export function compareSummaries(summary, counters = []) {
+    const comparisons = [];
+    for (const id of new Set(summary.map((row) => row.case))) {
+        const row = (runtime) => {
+            const found = summary.find(
+                (s) => s.case === id && s.runtime === runtime,
+            );
+            if (!found)
+                throw new Error("Missing " + runtime + " summary: " + id);
+            return found;
+        };
+        const baseline = row("baseline"),
+            candidate = row("candidate"),
+            node = row("node");
+        assert.equal(candidate.check, baseline.check);
+        assert.equal(candidate.check, node.check);
+        const native = (runtime) =>
+            counters.find((s) => s.case === id && s.runtime === runtime)?.counts
+                .delta.native;
+        const before = native("baseline"),
+            after = native("candidate");
+        comparisons.push({
+            case: id,
+            check: candidate.check,
+            candidateOverBaseline:
+                candidate.processMs.median / baseline.processMs.median,
+            candidateOverNode:
+                candidate.processMs.median / node.processMs.median,
+            peakRssDeltaKiB:
+                candidate.peakRssKiB.median - baseline.peakRssKiB.median,
+            phases: Object.fromEntries(
+                Object.entries(candidate.phasesMs).map(([phase, value]) => [
+                    phase,
+                    {
+                        baselineMs: baseline.phasesMs[phase].median,
+                        candidateMs: value.median,
+                        nodeMs: node.phasesMs[phase].median,
+                        candidateOverNode:
+                            value.median / node.phasesMs[phase].median,
+                    },
+                ]),
+            ),
+            ...(before && after
+                ? {
+                      allocationDelta: {
+                          calls: after.allocCalls - before.allocCalls,
+                          payloadBytes:
+                              after.allocPayloadBytes -
+                              before.allocPayloadBytes,
+                      },
+                  }
+                : {}),
+        });
+    }
+    return comparisons;
+}
 const hash = (data) => createHash("sha256").update(data).digest("hex");
 const save = (file, value) =>
     writeFileSync(file, JSON.stringify(value, null, 2) + "\n");
@@ -128,6 +190,28 @@ export async function run(options) {
         )
     )
         throw new Error("Dirty baseline compiler sources");
+    const compilers = [
+        { runtime: "baseline", root: baselineRoot, source },
+        {
+            runtime: "candidate",
+            root,
+            source: sourcePin(git(root, "rev-parse", "HEAD")),
+        },
+    ];
+    if (
+        git(
+            root,
+            "status",
+            "--porcelain",
+            "--",
+            "src",
+            "scripts/build.mjs",
+            "scripts/lib-sources.mjs",
+            "package.json",
+            "package-lock.json",
+        )
+    )
+        throw new Error("Dirty candidate compiler sources");
     const runs = Number(options.runs || 10);
     if (!Number.isInteger(runs) || runs < 10)
         throw new Error("At least ten measured runs are required");
@@ -140,6 +224,7 @@ export async function run(options) {
         throw new Error("QEMU scale must be in (0, 0.01]");
     const manifest = {
         baseline: source,
+        candidate: compilers[1].source,
         diagnosticHarness: git(root, "rev-parse", "HEAD"),
         scale: 1,
         runs,
@@ -214,19 +299,24 @@ export async function run(options) {
             "-o",
             executable,
         ]);
-    const cli = join(baselineRoot, "dist/cli.js");
     const binaries = join(out, "bin");
     mkdirSync(binaries);
     const programs = new Map();
-    for (const c of cases) {
-        const executable = join(binaries, c.id);
-        const result = build(cli, join(root, c.file), executable);
-        writeFileSync(
-            join(raw, c.id + ".build.txt"),
-            result.stdout + result.stderr,
-        );
-        programs.set(c.id, executable);
-    }
+    for (const compiler of compilers)
+        for (const c of cases) {
+            const id = compiler.runtime + "." + c.id;
+            const executable = join(binaries, id);
+            const result = build(
+                join(compiler.root, "dist/cli.js"),
+                join(root, c.file),
+                executable,
+            );
+            writeFileSync(
+                join(raw, id + ".build.txt"),
+                result.stdout + result.stderr,
+            );
+            programs.set(id, executable);
+        }
     // Separate processes emit complete receipts. Hashes are provenance only;
     // validation compares parsed contents, including same-length differences.
     const verified = new Set(),
@@ -240,11 +330,20 @@ export async function run(options) {
             [join(root, c.file)],
             env,
         ).stdout;
-        const actual = execute(programs.get(c.id), [], env).stdout;
         writeFileSync(join(raw, c.verify + ".node-receipt.json"), expected);
-        writeFileSync(join(raw, c.verify + ".nona-receipt.json"), actual);
         const receipt = JSON.parse(expected);
-        compareReceipt(receipt, JSON.parse(actual));
+        for (const compiler of compilers) {
+            const actual = execute(
+                programs.get(compiler.runtime + "." + c.id),
+                [],
+                env,
+            ).stdout;
+            writeFileSync(
+                join(raw, c.verify + "." + compiler.runtime + "-receipt.json"),
+                actual,
+            );
+            compareReceipt(receipt, JSON.parse(actual));
+        }
         if (c.verify === "helpers")
             for (const [index, id] of [
                 "camelCase",
@@ -267,13 +366,13 @@ export async function run(options) {
     const checks = new Map();
     for (const c of cases)
         for (let iteration = -1; iteration < runs; iteration++) {
-            // Alternate process order, retaining the same runner and inputs.
-            for (const runtime of iteration % 2 === 0
-                ? ["baseline", "node"]
-                : ["node", "baseline"]) {
+            // Rotate all three processes on the same runner and inputs.
+            for (const runtime of measurementOrder(iteration)) {
                 const prefix = `${c.id}.${runtime}.${iteration < 0 ? "warmup" : iteration}`;
                 const command =
-                    runtime === "node" ? process.execPath : programs.get(c.id);
+                    runtime === "node"
+                        ? process.execPath
+                        : programs.get(runtime + "." + c.id);
                 const args = runtime === "node" ? [join(root, c.file)] : [];
                 const timeFile = join(raw, prefix + ".time.txt");
                 const result = execute(
@@ -325,7 +424,7 @@ export async function run(options) {
         }
     const summary = [];
     for (const c of cases)
-        for (const runtime of ["node", "baseline"]) {
+        for (const runtime of measurementRuntimes) {
             const samples = log.filter(
                 (s) => s.case === c.id && s.runtime === runtime && !s.warmup,
             );
@@ -357,7 +456,7 @@ export async function run(options) {
     );
     writeFileSync(
         join(out, "report.md"),
-        `# String profile baseline\n\nSource: ${source}; Node ${process.version}. [Hosted run](${manifest.runUrl}). SCALE=1; one process warm-up and ${runs} measured processes per row. Times below are whole-process medians and IQR; all distributions are in summary.json.\n\n| Case | Runtime | Median ms | Q1–Q3 ms | Min–max ms | Peak RSS median KiB | Check |\n|---|---|---:|---:|---:|---:|---:|\n` +
+        `# String profile comparison\n\nBaseline: ${source}; candidate: ${manifest.candidate}; Node ${process.version}. [Hosted run](${manifest.runUrl}). SCALE=1; one process warm-up and ${runs} measured processes per row. Times below are whole-process medians and IQR; all distributions are in summary.json.\n\n| Case | Runtime | Median ms | Q1–Q3 ms | Min–max ms | Peak RSS median KiB | Check |\n|---|---|---:|---:|---:|---:|---:|\n` +
             summary
                 .map(
                     (s) =>
@@ -368,167 +467,214 @@ export async function run(options) {
             phases.join("\n") +
             "\n\nInstrumented operation counts and QEMU profiles are separate from these timings. See priorities.md for measured attribution; no production optimization is selected automatically.\n",
     );
-    const diagnostic = await diagnosticCompiler(
-        baselineRoot,
-        join(baselineRoot, "work/string-profile-diagnostic"),
-    );
-    const diagnosticDir = join(out, "diagnostic");
-    mkdirSync(diagnosticDir);
-    const hook = join(diagnosticDir, "hooks.mjs");
-    writeFileSync(hook, hookSource);
     const observations = [];
-    for (const c of cases.filter((c) => c.verify)) {
-        const entry = join(diagnosticDir, c.id + ".mjs");
-        const workloadImport =
-            "./" +
-            relative(diagnosticDir, join(root, c.file)).replaceAll("\\", "/");
-        writeFileSync(
-            entry,
-            `import './hooks.mjs';\nimport ${JSON.stringify(workloadImport)};\n`,
-        );
-        const executable = join(binaries, c.id + ".instrumented");
-        build(diagnostic, entry, executable);
-        const result = execute(executable, [], { ...c.env, SCALE: "1" });
-        writeFileSync(join(diagnosticDir, c.id + ".jsonl"), result.stdout);
-        const lines = result.stdout
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line));
-        assert.equal(lines.at(-1).check, checks.get(c.id));
-        assert.ok(
-            lines.some((line) => line.diagnostic?.delta.native.allocCalls > 0),
-            "Missing native allocation counters",
-        );
-        const counts = lines.find((line) => line.diagnostic).diagnostic;
-        const timing = summary.find(
-            (row) => row.case === c.id && row.runtime === "baseline",
-        );
-        observations.push({
-            case: c.id,
-            productionPhaseMs: timing.phasesMs.elapsed,
-            counts,
-        });
-        save(join(out, "counters.json"), observations);
-        writeFileSync(
-            join(out, "counters.md"),
-            "# Production phase time beside separate diagnostic counters\n\nSCALE=1; timing median comes from the uninstrumented ten-run distribution. Counts come from one independent diagnostic execution. Source construction operations and cumulative native allocation requests are different measures; allocator blocks are an end snapshot, not total allocations. See the reference report for copy-site coverage and overlapping byte categories.\n\n| Case | Production median ms | Searches / candidates / VM runs | Result / capture arrays | Callbacks | Case units / points | Managed requests / payload bytes | Current blocks |\n|---|---:|---|---|---:|---|---|---:|\n" +
-                observations
-                    .map((row) => {
-                        const n = row.counts.delta.native,
-                            s = row.counts.delta.source;
-                        return `| ${row.case} | ${row.productionPhaseMs.median} | ${s.searchCalls || 0} / ${s.candidates || 0} / ${s.engineRuns || 0} | ${s.resultArrays || 0} / ${s.captureArrays || 0} | ${s.callbacks || 0} | ${n.caseInputUnits} / ${n.caseCodePoints} | ${n.allocCalls} / ${n.allocPayloadBytes} | ${row.counts.after.native.survivingBlocks} |`;
-                    })
-                    .join("\n") +
-                "\n\nComplete copied-unit, concatenation, OS allocation and replacement-construction counts are in counters.json.\n",
-        );
-        // Full values must agree for the instrumented compiler as well.
-        const receipt = execute(executable, [], {
-            ...c.env,
-            SCALE: "1",
-            VERIFY: "1",
-        }).stdout;
-        writeFileSync(join(diagnosticDir, c.id + ".receipt.json"), receipt);
-        compareReceipt(
-            JSON.parse(
-                readFileSync(
-                    join(raw, c.verify + ".node-receipt.json"),
-                    "utf8",
-                ),
+    for (const compiler of compilers) {
+        const diagnostic = await diagnosticCompiler(
+            compiler.root,
+            join(
+                compiler.root,
+                "work/string-profile-diagnostic-" + compiler.runtime,
             ),
-            JSON.parse(receipt),
         );
-        console.log(c.id + " native/source counters complete");
+        const diagnosticDir = join(out, "diagnostic", compiler.runtime);
+        mkdirSync(diagnosticDir, { recursive: true });
+        writeFileSync(join(diagnosticDir, "hooks.mjs"), hookSource);
+        for (const c of cases.filter((c) => c.verify)) {
+            const entry = join(diagnosticDir, c.id + ".mjs");
+            const workloadImport =
+                "./" +
+                relative(diagnosticDir, join(root, c.file)).replaceAll(
+                    "\\",
+                    "/",
+                );
+            writeFileSync(
+                entry,
+                `import './hooks.mjs';\nimport ${JSON.stringify(workloadImport)};\n`,
+            );
+            const executable = join(
+                binaries,
+                compiler.runtime + "." + c.id + ".instrumented",
+            );
+            build(diagnostic, entry, executable);
+            const result = execute(executable, [], { ...c.env, SCALE: "1" });
+            writeFileSync(join(diagnosticDir, c.id + ".jsonl"), result.stdout);
+            const lines = result.stdout
+                .trim()
+                .split("\n")
+                .map((line) => JSON.parse(line));
+            assert.equal(lines.at(-1).check, checks.get(c.id));
+            assert.ok(
+                lines.some(
+                    (line) => line.diagnostic?.delta.native.allocCalls > 0,
+                ),
+                "Missing native allocation counters",
+            );
+            const counts = lines.find((line) => line.diagnostic).diagnostic;
+            const timing = summary.find(
+                (row) => row.case === c.id && row.runtime === compiler.runtime,
+            );
+            observations.push({
+                case: c.id,
+                runtime: compiler.runtime,
+                productionPhaseMs: timing.phasesMs.elapsed,
+                counts,
+            });
+            save(join(out, "counters.json"), observations);
+            writeFileSync(
+                join(out, "counters.md"),
+                "# Production phase time beside separate diagnostic counters\n\nSCALE=1; timing median comes from the uninstrumented ten-run distribution. Counts come from one independent diagnostic execution. Source construction operations and cumulative native allocation requests are different measures; allocator blocks are an end snapshot, not total allocations. See the reference report for copy-site coverage and overlapping byte categories.\n\n| Case | Runtime | Production median ms | Searches / candidates / VM runs | Result / capture arrays | Callbacks | Case units / points | Managed requests / payload bytes | Current blocks |\n|---|---|---:|---|---|---:|---|---|---:|\n" +
+                    observations
+                        .map((row) => {
+                            const n = row.counts.delta.native,
+                                s = row.counts.delta.source;
+                            return `| ${row.case} | ${row.runtime} | ${row.productionPhaseMs.median} | ${s.searchCalls || 0} / ${s.candidates || 0} / ${s.engineRuns || 0} | ${s.resultArrays || 0} / ${s.captureArrays || 0} | ${s.callbacks || 0} | ${n.caseInputUnits} / ${n.caseCodePoints} | ${n.allocCalls} / ${n.allocPayloadBytes} | ${row.counts.after.native.survivingBlocks} |`;
+                        })
+                        .join("\n") +
+                    "\n\nComplete copied-unit, concatenation, OS allocation and replacement-construction counts are in counters.json.\n",
+            );
+            // Full values must agree for the instrumented compiler as well.
+            const receipt = execute(executable, [], {
+                ...c.env,
+                SCALE: "1",
+                VERIFY: "1",
+            }).stdout;
+            writeFileSync(join(diagnosticDir, c.id + ".receipt.json"), receipt);
+            compareReceipt(
+                JSON.parse(
+                    readFileSync(
+                        join(raw, c.verify + ".node-receipt.json"),
+                        "utf8",
+                    ),
+                ),
+                JSON.parse(receipt),
+            );
+            console.log(c.id + " native/source counters complete");
+        }
     }
+    const comparisons = compareSummaries(summary, observations);
+    save(join(out, "comparison.json"), comparisons);
+    const lodash = comparisons.find((row) => row.case === "lodash-original");
+    const strings = lodash.phases.strings;
+    const acceptance = {
+        stringsWithinTenTimesNode: strings.candidateOverNode <= 10,
+        strings,
+        baseline: source,
+        candidate: manifest.candidate,
+        check: lodash.check,
+    };
+    save(join(out, "acceptance.json"), acceptance);
+    writeFileSync(
+        join(out, "comparison.md"),
+        "# Candidate effects\n\nNegative deltas mean a reduction. Allocation requests are separate diagnostic counts, not RSS. Original workloads and checksums are unchanged.\n\n| Case | Candidate / baseline process | Candidate / Node process | Peak RSS delta KiB | Allocation call delta | Payload byte delta |\n|---|---:|---:|---:|---:|---:|\n" +
+            comparisons
+                .map(
+                    (row) =>
+                        `| ${row.case} | ${row.candidateOverBaseline} | ${row.candidateOverNode} | ${row.peakRssDeltaKiB} | ${row.allocationDelta?.calls ?? "—"} | ${row.allocationDelta?.payloadBytes ?? "—"} |`,
+                )
+                .join("\n") +
+            `\n\nUnchanged Lodash strings phase: baseline ${strings.baselineMs} ms; candidate ${strings.candidateMs} ms; Node ${strings.nodeMs} ms. Candidate / Node: ${strings.candidateOverNode}. Within 10× target: ${acceptance.stringsWithinTenTimesNode}.\n`,
+    );
     // QEMU counts production instructions, with independent resource bounds.
     const profiles = join(out, "instructions");
     mkdirSync(profiles);
     const priorities = [];
     let instructionsComplete = true;
-    for (const c of cases.filter((c) => c.verify)) {
-        const pair = [];
-        for (const control of [false, true]) {
-            const id = c.id + (control ? ".control" : "");
-            const result = spawnSync(
-                process.execPath,
-                [
-                    join(root, "scripts/profile-runtime.mjs"),
-                    join(root, c.file),
-                    "--compiler",
-                    cli,
-                    "--scale",
-                    String(profileScale),
-                    "--group",
-                    "--timeout",
-                    "180",
-                    "--max-trace-mb",
-                    "1024",
-                    "--json",
-                    join(profiles, id + ".json"),
-                ],
-                {
-                    cwd: root,
-                    env: environment({
-                        ...c.env,
-                        PROFILE_CONTROL: control ? "1" : "0",
-                        PROFILE_SECTIONS: "1",
-                    }),
-                    encoding: "utf8",
-                    maxBuffer: 4 * 1024 * 1024,
-                },
-            );
-            writeFileSync(
-                join(profiles, id + ".txt"),
-                (result.stdout || "") + (result.stderr || ""),
-            );
-            save(join(profiles, id + ".status.json"), {
-                status: result.status,
-                error: result.error?.message,
-                scale: profileScale,
-            });
-            if (result.status !== 0) {
-                instructionsComplete = false;
-                console.error(id + " QEMU incomplete; see retained status/log");
-            } else
-                pair.push(
-                    JSON.parse(
-                        readFileSync(join(profiles, id + ".json"), "utf8"),
-                    ),
-                );
-        }
-        if (pair.length === 2) {
-            const [work, control] = pair;
-            const difference = (field) =>
-                Object.fromEntries(
+    for (const compiler of compilers)
+        for (const c of cases.filter((c) => c.verify)) {
+            const pair = [];
+            for (const control of [false, true]) {
+                const id =
+                    compiler.runtime + "." + c.id + (control ? ".control" : "");
+                const result = spawnSync(
+                    process.execPath,
                     [
-                        ...new Set([
-                            ...Object.keys(work[field]),
-                            ...Object.keys(control[field]),
-                        ]),
-                    ].map((key) => [
-                        key,
-                        (work[field][key] || 0) - (control[field][key] || 0),
-                    ]),
+                        join(root, "scripts/profile-runtime.mjs"),
+                        join(root, c.file),
+                        "--compiler",
+                        join(compiler.root, "dist/cli.js"),
+                        "--scale",
+                        String(profileScale),
+                        "--group",
+                        "--timeout",
+                        "180",
+                        "--max-trace-mb",
+                        "1024",
+                        "--json",
+                        join(profiles, id + ".json"),
+                    ],
+                    {
+                        cwd: root,
+                        env: environment({
+                            ...c.env,
+                            PROFILE_CONTROL: control ? "1" : "0",
+                            PROFILE_SECTIONS: "1",
+                        }),
+                        encoding: "utf8",
+                        maxBuffer: 4 * 1024 * 1024,
+                    },
                 );
-            const delta = {
-                total: work.total - control.total,
-                routines: difference("routines"),
-                families: difference("families"),
-            };
-            save(join(profiles, c.id + ".delta.json"), delta);
-            const ranked = Object.entries(delta.families).sort(
-                (a, b) => b[1] - a[1],
-            );
-            priorities.push(
-                `| ${c.id} | ${delta.total} | ${ranked
-                    .slice(0, 3)
-                    .map(([name, n]) => name + ": " + n)
-                    .join("; ")} |`,
-            );
+                writeFileSync(
+                    join(profiles, id + ".txt"),
+                    (result.stdout || "") + (result.stderr || ""),
+                );
+                save(join(profiles, id + ".status.json"), {
+                    status: result.status,
+                    error: result.error?.message,
+                    scale: profileScale,
+                });
+                if (result.status !== 0) {
+                    instructionsComplete = false;
+                    console.error(
+                        id + " QEMU incomplete; see retained status/log",
+                    );
+                } else
+                    pair.push(
+                        JSON.parse(
+                            readFileSync(join(profiles, id + ".json"), "utf8"),
+                        ),
+                    );
+            }
+            if (pair.length === 2) {
+                const [work, control] = pair;
+                const difference = (field) =>
+                    Object.fromEntries(
+                        [
+                            ...new Set([
+                                ...Object.keys(work[field]),
+                                ...Object.keys(control[field]),
+                            ]),
+                        ].map((key) => [
+                            key,
+                            (work[field][key] || 0) -
+                                (control[field][key] || 0),
+                        ]),
+                    );
+                const delta = {
+                    total: work.total - control.total,
+                    routines: difference("routines"),
+                    families: difference("families"),
+                };
+                save(
+                    join(
+                        profiles,
+                        compiler.runtime + "." + c.id + ".delta.json",
+                    ),
+                    delta,
+                );
+                const ranked = Object.entries(delta.families).sort(
+                    (a, b) => b[1] - a[1],
+                );
+                priorities.push(
+                    `| ${c.id} | ${compiler.runtime} | ${delta.total} | ${ranked
+                        .slice(0, 3)
+                        .map(([name, n]) => name + ": " + n)
+                        .join("; ")} |`,
+                );
+            }
         }
-    }
     writeFileSync(
         join(out, "priorities.md"),
-        `# Measured attribution\n\nMatched production QEMU runs at SCALE=${profileScale}, with Marked restricted to one original section for trace size. Timing, full counters and receipts retain all 200 sections. Work/control pairs retain identical imports, input construction and prebuilt tokens. Each delta subtracts a zero-operation control; startup, checksum printing and data-dependent hash paths can leave small signed residuals. These instruction deltas are not wall-clock timings and must not be extrapolated linearly to SCALE=1. Native and source counts at SCALE=1 are in diagnostic/*.jsonl.\n\n| Case | Delta instructions | Largest instruction families (investigate first) |\n|---|---:|---|\n` +
+        `# Measured attribution\n\nMatched production QEMU runs at SCALE=${profileScale}, with Marked restricted to one original section for trace size. Timing, full counters and receipts retain all 200 sections. Work/control pairs retain identical imports, input construction and prebuilt tokens. Each delta subtracts a zero-operation control; startup, checksum printing and data-dependent hash paths can leave small signed residuals. These instruction deltas are not wall-clock timings and must not be extrapolated linearly to SCALE=1. Native and source counts at SCALE=1 are in diagnostic/<runtime>/*.jsonl.\n\n| Case | Runtime | Delta instructions | Largest instruction families (investigate first) |\n|---|---|---:|---|\n` +
             priorities.join("\n") +
             `\n\nInstruction coverage complete: ${instructionsComplete}. Review the full routine ranks and native counters before selecting an optimization; result/capture and callback materialization costs span multiple instruction families.\n`,
     );
@@ -537,11 +683,17 @@ export async function run(options) {
         diagnostics: true,
         instructions: instructionsComplete,
         source,
+        candidate: manifest.candidate,
+        stringsWithinTenTimesNode: acceptance.stringsWithinTenTimesNode,
         runUrl: manifest.runUrl,
     });
     if (!instructionsComplete)
         throw new Error(
             "Bounded QEMU profiles incomplete; retained timing data is valid but step 1 attribution remains pending",
+        );
+    if (!acceptance.stringsWithinTenTimesNode)
+        throw new Error(
+            "Lodash strings exceed the 10× Node target; see acceptance.json and comparison.md",
         );
 }
 

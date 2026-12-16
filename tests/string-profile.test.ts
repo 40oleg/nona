@@ -88,6 +88,67 @@ test("profile summaries retain spread and reject bad samples and source pins", a
     compareReceipt({ strings: ["İ", "😀", ""] }, { strings: ["İ", "😀", ""] });
 });
 
+test("profile compares candidate timing, checksums, RSS and allocations on the same cases", async () => {
+    const { measurementOrder, compareSummaries } = await load(
+        "scripts/string-profile.mjs",
+    );
+    assert.deepEqual(measurementOrder(-1), ["node", "baseline", "candidate"]);
+    assert.deepEqual(measurementOrder(0), ["baseline", "candidate", "node"]);
+    assert.deepEqual(measurementOrder(1), ["candidate", "node", "baseline"]);
+    const summary = [
+        ["node", 2, 40, 1],
+        ["baseline", 80, 100, 50],
+        ["candidate", 16, 70, 10],
+    ].map(([runtime, time, rss, phase]) => ({
+        case: "lodash-original",
+        runtime,
+        check: 123,
+        processMs: { median: time },
+        peakRssKiB: { median: rss },
+        phasesMs: { strings: { median: phase } },
+    }));
+    const counters = [
+        ["baseline", 100, 1000],
+        ["candidate", 40, 300],
+    ].map(([runtime, calls, bytes]) => ({
+        case: "lodash-original",
+        runtime,
+        counts: {
+            delta: { native: { allocCalls: calls, allocPayloadBytes: bytes } },
+        },
+    }));
+    assert.deepEqual(compareSummaries(summary, counters), [
+        {
+            case: "lodash-original",
+            check: 123,
+            candidateOverBaseline: 0.2,
+            candidateOverNode: 8,
+            peakRssDeltaKiB: -30,
+            phases: {
+                strings: {
+                    baselineMs: 50,
+                    candidateMs: 10,
+                    nodeMs: 1,
+                    candidateOverNode: 10,
+                },
+            },
+            allocationDelta: { calls: -60, payloadBytes: -700 },
+        },
+    ]);
+    assert.throws(
+        () => compareSummaries(summary.slice(0, 2)),
+        /Missing candidate/,
+    );
+    assert.throws(() =>
+        compareSummaries(
+            summary.map((row) => ({
+                ...row,
+                check: row.runtime === "candidate" ? 999 : 123,
+            })),
+        ),
+    );
+});
+
 test("diagnostic transforms fail closed on source drift and leave their input untouched", async () => {
     const { instrumentSources } = await load(
         "scripts/string-profile-instrument.mjs",

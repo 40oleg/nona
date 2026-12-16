@@ -291,15 +291,16 @@ Object.defineProperty(RegExp.prototype, Symbol.replace, {
                 nextSourcePosition = 0;
             for (var i = 0; i < results.length; i++) {
                 var item = results[i],
-                    match = String(item[0]),
+                    length = Number(item.length);
+                if (length !== length || length < 0) length = 0;
+                else if (length > 9007199254740991) length = 9007199254740991;
+                else length = Math.floor(length);
+                var match = String(item[0]),
                     position = Number(item.index);
                 if (position !== position || position < 0) position = 0;
                 else if (position > input.length) position = input.length;
                 else position = Math.floor(position);
-                var captures = [],
-                    length = Number(item.length);
-                if (length !== length || length < 0) length = 0;
-                else length = Math.floor(length);
+                var captures = [];
                 for (var j = 1; j < length; j++) {
                     var capture = item[j];
                     if (capture !== undefined) {
@@ -348,9 +349,16 @@ Object.defineProperty(RegExp.prototype, Symbol.replace, {
                             enumerable: true,
                             configurable: true,
                         });
-                    value = String(
-                        safe.replaceApply.call(replaceValue, undefined, args),
+                    var callbackResult = safe.replaceApply.call(
+                        replaceValue,
+                        undefined,
+                        args,
                     );
+                    if (typeof callbackResult === "symbol")
+                        throw new TypeError(
+                            "Cannot convert a Symbol value to a string",
+                        );
+                    value = String(callbackResult);
                 } else if (literal) value = replacement;
                 else {
                     for (var j = 0; j < replacement.length; j++) {
@@ -820,9 +828,14 @@ Object.defineProperty(String.prototype, "replaceAll", {
             while (position >= 0) {
                 add(pieces, safe.replaceSlice.call(input, end, position));
                 var value = constant;
-                if (functional)
-                    value = String(replaceValue(search, position, input));
-                else if (parts !== null) {
+                if (functional) {
+                    var callbackResult = replaceValue(search, position, input);
+                    if (typeof callbackResult === "symbol")
+                        throw new TypeError(
+                            "Cannot convert a Symbol value to a string",
+                        );
+                    value = String(callbackResult);
+                } else if (parts !== null) {
                     value = "";
                     for (var i = 0; i < parts.length; i++) {
                         var part = parts[i];

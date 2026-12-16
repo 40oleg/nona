@@ -36,9 +36,11 @@ The opt-in [string profiling experiment](../docs/string-profiling-714.md) (#714)
 separates Lodash helpers and Marked lexing/prebuilt-token rendering, retains the
 unchanged originals and plain-string `replaceAll`, and compares complete values
 with Node. Its [scoped PR workflow](../.github/workflows/string-profile.yml) runs
-the pinned baseline and Node 26.9.0 on one hosted Linux x64 runner at `SCALE=1`,
+the pinned baseline, candidate and Node 26.9.0 on one hosted Linux x64 runner at `SCALE=1`,
 with one process warm-up and ten samples. Artifacts retain medians/spread, RSS,
-checksums, full receipts, separate native/source counters and QEMU profiles.
+checksums, full receipts, separate native/source counters and QEMU profiles for
+both compilers. The comparison records RSS/allocation deltas and tests the 10×
+target against the unchanged original Lodash strings phase.
 Hosted measurements and measured priorities await branch publication; the
 focused report documents the evidence gap, source/library pins and raw links.
 
