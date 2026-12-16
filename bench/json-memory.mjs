@@ -204,7 +204,12 @@ function build(input, binary, diagnostic) {
             env: {
                 ...productionEnv,
                 NONA_MEMORY_DIAGNOSTICS: diagnostic ? "1" : "0",
-                NONA_CACHE_DIR: join(out, "cache"),
+                // The pinned baseline predates mode-aware runtime cache keys.
+                NONA_CACHE_DIR: join(
+                    out,
+                    "cache",
+                    diagnostic ? "diagnostic" : "production",
+                ),
             },
             encoding: "utf8",
             windowsHide: true,
