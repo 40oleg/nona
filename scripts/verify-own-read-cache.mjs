@@ -181,18 +181,28 @@ export function verifyOwnReadCacheReports(reports, { sourceCommit, platform }) {
         /^https:\/\/github\.com\/smarr\/are-we-fast-yet [a-f0-9]{40}$/,
         "Missing pinned Richards source",
     );
-    assert.ok(Array.isArray(timing.pairs), "Missing paired timing controls");
-    assert.equal(timing.pairs.length, 12, "Missing paired processes");
-    for (let pair = 0; pair < 6; pair++) {
-        const rows = timing.pairs.slice(pair * 2, pair * 2 + 2);
-        assert.deepEqual(
-            rows.map((row) => row.strategy),
-            pair % 2 ? ["adaptive", 2] : [2, "adaptive"],
-            "Wrong counterbalanced order",
+    for (const report of [timing, richards]) {
+        assert.ok(
+            Array.isArray(report.pairs),
+            "Missing paired timing controls",
         );
-        for (const row of rows) {
-            assert.equal(row.pair, pair, "Wrong timing pair");
-            cases(row.cases, [1, 3], 7, false);
+        assert.equal(report.pairs.length, 12, "Missing paired processes");
+        for (let pair = 0; pair < 6; pair++) {
+            const rows = report.pairs.slice(pair * 2, pair * 2 + 2);
+            assert.deepEqual(
+                rows.map((row) => row.strategy),
+                pair % 2 ? ["adaptive", 2] : [2, "adaptive"],
+                "Wrong counterbalanced order",
+            );
+            for (const row of rows) {
+                assert.equal(row.pair, pair, "Wrong timing pair");
+                cases(
+                    row.cases,
+                    report.richards ? [1] : [1, 3],
+                    7,
+                    report.richards,
+                );
+            }
         }
     }
     const three = (strategy) =>
@@ -214,16 +224,11 @@ export function verifyOwnReadCacheReports(reports, { sourceCommit, platform }) {
         "Missing native extension promotion",
     );
     assert.ok(count(three("adaptive"), "hit2") > 0, "No native extension hits");
-    const pairedMedian = (strategy, index) =>
+    const pairedMedian = (report, strategy, index) =>
         median(
-            timing.pairs
+            report.pairs
                 .filter((row) => row.strategy === strategy)
                 .map((row) => median(row.cases[index].times)),
-        );
-    const richardsMedian = (strategy) =>
-        median(
-            richards.runs.find((row) => row.strategy === strategy).cases[0]
-                .times,
         );
     return {
         sourceCommit,
@@ -235,10 +240,16 @@ export function verifyOwnReadCacheReports(reports, { sourceCommit, platform }) {
         completeMatrix: true,
         isolatedThreeShapeLookups: { fixed2, adaptive },
         pairedTimeRatio: {
-            oneShape: pairedMedian("adaptive", 0) / pairedMedian(2, 0),
-            threeShapes: pairedMedian("adaptive", 1) / pairedMedian(2, 1),
+            oneShape:
+                pairedMedian(timing, "adaptive", 0) /
+                pairedMedian(timing, 2, 0),
+            threeShapes:
+                pairedMedian(timing, "adaptive", 1) /
+                pairedMedian(timing, 2, 1),
         },
-        richardsTimeRatio: richardsMedian("adaptive") / richardsMedian(2),
+        richardsTimeRatio:
+            pairedMedian(richards, "adaptive", 0) /
+            pairedMedian(richards, 2, 0),
         // Completeness is mechanical; noisy timing and application regressions
         // still require review. This receipt never closes issue acceptance.
         performanceAcceptance: "requires review",

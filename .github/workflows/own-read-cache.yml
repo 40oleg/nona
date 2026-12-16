@@ -4,8 +4,10 @@ on:
         types: [opened, synchronize, reopened, ready_for_review]
         paths:
             - "src/runtime/property-cache.ts"
-            - "src/runtime/read-cache-*.ts"
+            - "src/runtime/read-cache*.ts"
             - "src/backend/x64/codegen*.ts"
+            - "src/backend/x64/operations.ts"
+            - "src/backend/x64/read-cache-report.ts"
             - "bench/own-read-cache.mjs"
             - "bench/awfy/fetch.mjs"
             - "scripts/verify-own-read-cache.mjs"
@@ -79,7 +81,7 @@ jobs:
             - name: Fetch the pinned Richards workload
               run: node bench/awfy/fetch.mjs
             - name: Richards checksums and production timing controls
-              run: node bench/own-read-cache.mjs --richards --output=bench/results/own-read-cache/richards.json
+              run: node bench/own-read-cache.mjs --richards --paired --output=bench/results/own-read-cache/richards.json
             - name: Reject incomplete or mismatched measurement evidence
               if: always()
               run: |

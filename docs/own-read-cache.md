@@ -159,7 +159,10 @@ strategy/history/isolated/paired matrices, mismatched source or platform,
 dirty source, invalid samples or checksums, and missing capacity diagnostics.
 It also requires image/workload hashes, a pinned Richards source revision and
 consistent GitHub-hosted run identity across the three reports.
-Its summary compares adaptive/fixed-two times for one/three shapes and Richards;
+Its summary compares adaptive/fixed-two times for one/three shapes and Richards.
+For each workload it alternates process order over six fresh pairs and uses
+the median of each process's seven timings. The hosted artifacts retain each
+pair's samples.
 `completeMatrix` confirms measurement coverage only. Performance acceptance
 still requires review of the raw samples, the monomorphic result and any
 Richards regression.

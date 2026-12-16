@@ -22,6 +22,14 @@ function fixture() {
     }
     reports.richards.richardsRevision =
         "https://github.com/smarr/are-we-fast-yet 74306fec151070fd07157cefeacf19e7e0bcdc89";
+    reports.richards.pairs = reports.timing.pairs.map(({ pair, strategy }) => ({
+        pair,
+        strategy,
+        cases: structuredClone(
+            reports.richards.runs.find((row) => row.strategy === strategy)
+                .cases,
+        ),
+    }));
     return reports;
 }
 async function verify(reports) {
@@ -50,6 +58,7 @@ test("own-read evidence rejects missing history returns, isolated cases, strateg
             (r.richards.runs = r.richards.runs.filter((x) => x.strategy !== 8)),
         (r) => r.timing.pairs.pop(),
         (r) => (r.timing.pairs[1] = structuredClone(r.timing.pairs[0])),
+        (r) => r.richards.pairs.pop(),
     ];
     for (const edit of edits) {
         const reports = fixture();
@@ -65,6 +74,7 @@ test("own-read evidence rejects bad checksums, invalid samples and Richards fail
         (r) => (r.timing.runs[0].cases[0].times[0] = NaN),
         (r) => (r.timing.runs[0].cases[0].times = [1]),
         (r) => (r.richards.runs[0].cases[0].check = false),
+        (r) => (r.richards.pairs[0].cases[0].check = false),
         (r) => (r.diagnostics.runs[0].executableBytes = 0),
     ];
     for (const edit of edits) {

@@ -192,22 +192,27 @@ console.log(JSON.stringify({check,times}));`
     }
 }
 // Alternate process order to expose shared-host drift in the timing matrix.
-// Each fresh process uses one then three shapes at the same read site.
-if (args.includes("--paired") && !diagnostics && !richards) {
+// Each fresh process runs the same shape sequence or the pinned Richards workload.
+if (args.includes("--paired") && !diagnostics) {
     report.pairs = [];
+    const sequence = richards ? [1] : [1, 3];
     for (let pair = 0; pair < 6; pair++)
         for (const strategy of pair % 2 ? ["adaptive", 2] : [2, "adaptive"]) {
+            const name = `cache-${strategy}${richards ? "-richards" : ""}`;
             const executable = join(
                 directory,
-                `cache-${strategy}${process.platform === "win32" ? ".exe" : ""}`,
+                name + (process.platform === "win32" ? ".exe" : ""),
             );
             const run = spawnSync(executable, [], {
                 encoding: "utf8",
                 windowsHide: true,
                 timeout: 60000,
-                env: { ...process.env, CACHE_SEQUENCE: JSON.stringify([1, 3]) },
+                env: {
+                    ...process.env,
+                    CACHE_SEQUENCE: JSON.stringify(sequence),
+                },
             });
-            retainProcess(`cache-${strategy}-pair-${pair}`, run, [1, 3]);
+            retainProcess(`${name}-pair-${pair}`, run, sequence);
             if (run.error || run.status !== 0)
                 throw new Error(`${run.status}: ${run.error ?? run.stderr}`);
             const cases = run.stdout
@@ -215,7 +220,8 @@ if (args.includes("--paired") && !diagnostics && !richards) {
                 .split(/\r?\n/)
                 .map((line) => JSON.parse(line));
             for (const row of cases) {
-                if (row.sum !== 8400000) throw new Error("checksum failed");
+                if (richards ? row.check !== true : row.sum !== 8400000)
+                    throw new Error("checksum failed");
                 const times = [...row.times].sort((a, b) => a - b);
                 row.median = times[Math.floor(times.length / 2)];
             }

@@ -494,7 +494,8 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
             copy = a.unique("copy"),
             done = a.unique("done"),
             unshaped = a.unique("unshaped"),
-            primitive = a.unique("primitive");
+            primitive = a.unique("primitive"),
+            extension = a.unique("extension");
         beginReadDiagnostics(a, L, !!b.propertyCache.diagnostics);
         a.load("rax", { base: "rdx" });
         a.cmp("rax", 5);
@@ -526,8 +527,7 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
             a.jmp(inherited);
             a.label(next);
         }
-        extensionHit(a, L, !!b.propertyCache.diagnostics, inherited, copy);
-        a.jmp(miss);
+        a.jmp(L.adaptive ? extension : miss);
         a.label(copy + ".inline");
         a.add("r11", "r10");
         a.label(copy);
@@ -607,6 +607,12 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.jmp("rt.getPropertyCached");
         a.label(done);
         a.ret();
+        // Only sites missing both inline entries take the adaptive probe.
+        if (L.adaptive) {
+            a.label(extension);
+            extensionHit(a, L, !!b.propertyCache.diagnostics, inherited, copy);
+            a.jmp(miss);
+        }
     });
     // The callee read of `object.name(...)`: RCX..R9 as for rt.icGet, R9 a
     // MethodCacheLayout record. A shaped receiver whose shape and prototype
