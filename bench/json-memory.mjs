@@ -8,7 +8,7 @@ import {
     statSync,
 } from "node:fs";
 import { resolve, relative, isAbsolute, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { cpus, totalmem, release } from "node:os";
 import { diagnosticSource, sampleProcess, sha256 } from "./lib/json-memory.mjs";
 import { memoryDiagnosticFields } from "../dist/src/runtime/memory-diagnostics.js";
@@ -17,14 +17,26 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const args = process.argv.slice(2);
 const smoke = args.includes("--smoke");
 const destination = args.indexOf("--out");
+const compilerAt = args.indexOf("--compiler-root");
+const compilerRoot =
+    compilerAt < 0 ? root : resolve(root, args[compilerAt + 1] ?? "");
+const compilerRelative = relative(root, compilerRoot);
+if (
+    compilerRelative.startsWith("..") ||
+    isAbsolute(compilerRelative) ||
+    (compilerAt >= 0 && !args[compilerAt + 1])
+)
+    throw new Error("Compiler must be inside this checkout");
 if (destination < 0 || !args[destination + 1])
     throw new Error(
-        "Usage: node bench/json-memory.mjs [--smoke] --out work/json-memory-UNIQUE",
+        "Usage: node bench/json-memory.mjs [--smoke] [--compiler-root work/before] --out work/json-memory-UNIQUE",
     );
 if (
     args.some(
         (arg, i) =>
-            arg !== "--smoke" && arg !== "--out" && i !== destination + 1,
+            !["--smoke", "--out", "--compiler-root"].includes(arg) &&
+            i !== destination + 1 &&
+            !(compilerAt >= 0 && i === compilerAt + 1),
     )
 )
     throw new Error("Unknown argument");
@@ -51,9 +63,47 @@ const scale = smoke ? "0.0001" : "1";
 const runs = smoke ? 1 : 10;
 const save = (name, value) =>
     writeFileSync(join(out, name), JSON.stringify(value, null, 2) + "\n");
+process.on("uncaughtExceptionMonitor", (error) =>
+    save("failure.json", {
+        at: new Date().toISOString(),
+        message: error.message,
+        stack: error.stack,
+    }),
+);
 function git(...args) {
-    return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    return execFileSync("git", args, {
+        cwd: compilerRoot,
+        encoding: "utf8",
+    }).trim();
 }
+if (resolve(git("rev-parse", "--show-toplevel")) !== resolve(compilerRoot))
+    throw new Error(
+        "Compiler root must be its own Git checkout, not an unversioned copy",
+    );
+const compilerFields = (
+    await import(
+        pathToFileURL(
+            join(compilerRoot, "dist/src/runtime/memory-diagnostics.js"),
+        ).href
+    )
+).memoryDiagnosticFields;
+if (JSON.stringify(compilerFields) !== JSON.stringify(memoryDiagnosticFields))
+    throw new Error(
+        "Compiler diagnostic field ABI differs from the measurement tooling",
+    );
+const compilerFixtureHash = sha256(
+    readFileSync(join(compilerRoot, "bench/real/json-big.mjs")),
+);
+if (compilerFixtureHash !== fixtureHash)
+    throw new Error("Compiler revision's fixture differs");
+const productionEnv = { ...process.env };
+for (const key of [
+    "NONA_MEMORY_DIAGNOSTICS",
+    "NONA_JSON_BUFFER",
+    "NONA_JSON_RESERVATION",
+    "NONA_JSON_SEGMENT_BYTES",
+])
+    delete productionEnv[key];
 function version(cmd) {
     const result = spawnSync(cmd, ["--version"], {
         encoding: "utf8",
@@ -77,8 +127,16 @@ save("identity.json", {
     scale,
     runs,
     commit: git("rev-parse", "HEAD"),
+    sourceTree: git("rev-parse", "HEAD^{tree}"),
     status: git("status", "--porcelain"),
     fixtureSha256: fixtureHash,
+    compilerFixtureHash,
+    tooling: Object.fromEntries(
+        ["bench/json-memory.mjs", "bench/lib/json-memory.mjs"].map((name) => [
+            name,
+            sha256(readFileSync(join(root, name))),
+        ]),
+    ),
     sources: Object.fromEntries(
         [
             "bench/json-memory.mjs",
@@ -88,10 +146,22 @@ save("identity.json", {
             "src/runtime/gc.ts",
             "src/runtime/gc-mark.ts",
             "src/runtime/string-builder.ts",
+            "src/runtime/abi.ts",
+            "src/runtime/json.ts",
+            "src/runtime/json-builder.ts",
+            "src/runtime/json-stringify.ts",
+            "src/runtime/json-parser.ts",
+            "src/runtime/exceptions.ts",
+            "src/backend/x64/codegen.ts",
             "src/runtime/process-memory.ts",
             "src/lib/modules/fs-common.js",
             "package-lock.json",
-        ].map((name) => [name, sha256(readFileSync(join(root, name)))]),
+        ].map((name) => [
+            name,
+            existsSync(join(compilerRoot, name))
+                ? sha256(readFileSync(join(compilerRoot, name)))
+                : null,
+        ]),
     ),
     machine: {
         platform: process.platform,
@@ -101,9 +171,14 @@ save("identity.json", {
         totalmem: totalmem(),
         runner: process.env.RUNNER_NAME,
         environment: process.env.RUNNER_ENVIRONMENT,
+        imageOS: process.env.ImageOS,
+        imageVersion: process.env.ImageVersion,
+        runId: process.env.GITHUB_RUN_ID,
+        runAttempt: process.env.GITHUB_RUN_ATTEMPT,
     },
     runtimeVersions,
-    nonaVersion: JSON.parse(readFileSync(join(root, "package.json"))).version,
+    nonaVersion: JSON.parse(readFileSync(join(compilerRoot, "package.json")))
+        .version,
 });
 writeFileSync(join(out, "source.patch"), git("diff", "HEAD"));
 writeFileSync(
@@ -115,7 +190,7 @@ function build(input, binary, diagnostic) {
     const result = spawnSync(
         process.execPath,
         [
-            join(root, "dist/cli.js"),
+            join(compilerRoot, "dist/cli.js"),
             "build",
             input,
             "--module",
@@ -125,9 +200,9 @@ function build(input, binary, diagnostic) {
             binary,
         ],
         {
-            cwd: root,
+            cwd: compilerRoot,
             env: {
-                ...process.env,
+                ...productionEnv,
                 NONA_MEMORY_DIAGNOSTICS: diagnostic ? "1" : "0",
                 NONA_CACHE_DIR: join(out, "cache"),
             },
@@ -140,6 +215,11 @@ function build(input, binary, diagnostic) {
         binary + ".build.txt",
         (result.stdout ?? "") + (result.stderr ?? ""),
     );
+    save(relative(out, binary) + ".build-status.json", {
+        status: result.status,
+        signal: result.signal,
+        error: result.error?.message ?? null,
+    });
     if (result.error || result.status !== 0)
         throw result.error ?? new Error("Build failed: " + result.stderr);
 }
@@ -184,7 +264,7 @@ for (const runtime of runtimes) {
                 : argv,
             {
                 cwd,
-                env: { ...process.env, SCALE: scale },
+                env: { ...productionEnv, SCALE: scale },
                 encoding: "utf8",
                 windowsHide: true,
                 timeout: 600000,
@@ -193,6 +273,14 @@ for (const runtime of runtimes) {
         const wallMs = performance.now() - start;
         writeFileSync(join(cwd, "stdout.txt"), result.stdout ?? "");
         writeFileSync(join(cwd, "stderr.txt"), result.stderr ?? "");
+        writeFileSync(
+            join(cwd, "status.json"),
+            JSON.stringify({
+                status: result.status,
+                signal: result.signal,
+                error: result.error?.message ?? null,
+            }),
+        );
         if (result.error || result.status !== 0)
             throw result.error ?? new Error(result.stderr);
         const data = metrics(result.stdout);
@@ -215,6 +303,7 @@ for (const runtime of runtimes) {
                     : null,
             data,
             hash,
+            fileBytes: statSync(join(cwd, "../build/json-big.json")).size,
         });
         save("baseline.json", baseline);
     }
@@ -243,13 +332,23 @@ for (const mode of ["events", "census", "collect", "verify"]) {
     const binary = input + extension + ".bin";
     build(input, binary, true);
     // Node verifies marker-derived output hashes; native accounts storage.
-    for (const runtime of mode === "verify" ? ["node", "nona"] : ["nona"]) {
-        const cwd = join(out, `${mode}-${runtime}`, "cwd");
+    for (const [runtime, run] of (mode === "verify"
+        ? ["node", "nona"]
+        : ["nona"]
+    ).flatMap((runtime) =>
+        Array.from({ length: mode === "events" ? runs : 1 }, (_, run) => [
+            runtime,
+            run,
+        ]),
+    )) {
+        const name = `${mode}-${runtime}${run ? "-" + run : ""}`;
+        const cwd = join(out, name, "cwd");
         mkdirSync(cwd, { recursive: true });
         const [cmd, argv] = command(runtime, input, binary);
         const result = await sampleProcess(cmd, argv, {
             cwd,
             env: { SCALE: scale },
+            evidencePath: join(out, `${name}.raw.json`),
         });
         const data = metrics(result.stdout);
         const hash = sha256(readFileSync(join(cwd, "../build/json-big.json")));
@@ -278,8 +377,8 @@ for (const mode of ["events", "census", "collect", "verify"]) {
                     sampleCount: samples.length,
                 };
             });
-        diagnostics.push({ mode, runtime, phases, data, hash });
-        save(`${mode}-${runtime}.json`, result);
+        diagnostics.push({ mode, runtime, run, phases, data, hash });
+        save(`${name}.json`, result);
         save("diagnostics.json", diagnostics);
     }
 }
@@ -290,6 +389,111 @@ if (JSON.stringify(hashes[0]) !== JSON.stringify(hashes[1]))
     throw new Error("Generated/parsed/serialized output hash mismatch");
 if (hashes.some((values) => new Set(values.slice(0, 5)).size !== 1))
     throw new Error("Parsed/generated values differ from serialized input");
+// Compare every serialized byte of every generated/parsed value, in verification
+// processes only. FNV alone is not a full-value equality check.
+const verification = [];
+for (const phase of [
+    "generate",
+    "stringify",
+    "write",
+    "read",
+    "parse",
+    "pretty",
+]) {
+    const contents = ["node", "nona"].map((runtime) =>
+        readFileSync(
+            join(out, `verify-${runtime}`, "cwd", `verify-${phase}.json`),
+        ),
+    );
+    if (!contents[0].equals(contents[1]))
+        throw new Error("Full output differs from Node: " + phase);
+    const compact = readFileSync(
+        join(out, "verify-node/cwd/verify-stringify.json"),
+    );
+    if (phase !== "pretty" && !contents[0].equals(compact))
+        throw new Error("Full generated/parsed values differ: " + phase);
+    verification.push({
+        phase,
+        bytes: contents[0].length,
+        sha256: sha256(contents[0]),
+    });
+}
+save("verification.json", verification);
+
+// Two distinct smaller workloads, built with the same production compiler.
+// Their Node oracle processes run outside the native timing processes.
+const smallDocument = `
+const value={id:1,name:'small é中😀',escaped:'"\\\\\\n',values:[-0,1e-300,1e30,null,true],nested:{ok:true}};
+const count=${smoke ? 10 : 50000};
+let text='',back,t=performance.now();
+for(let i=0;i<count;i++)text=JSON.stringify(value);
+const stringify=performance.now()-t;t=performance.now();
+for(let i=0;i<count;i++)back=JSON.parse(text);
+const parse=performance.now()-t;
+if(JSON.stringify(back)!==text)throw new Error('small document mismatch');
+console.log(JSON.stringify({stringify,parse,bytes:text.length,check:count,compact:text}));
+`;
+const small = [];
+for (const [name, source, scale] of [
+    [
+        "11_json",
+        readFileSync(join(root, "bench/11_json.mjs"), "utf8"),
+        smoke ? "0.0001" : "0.1",
+    ],
+    ["small-document", smallDocument, "1"],
+]) {
+    const input = join(out, name + ".mjs"),
+        binary = input + extension + ".bin";
+    writeFileSync(input, source);
+    build(input, binary, false);
+    let identity;
+    for (const runtime of ["node", "nona"])
+        for (let run = 0; run < runs; run++) {
+            const [cmd, argv] = command(runtime, input, binary);
+            const result = spawnSync(cmd, argv, {
+                cwd: out,
+                env: { ...productionEnv, SCALE: scale },
+                encoding: "utf8",
+                windowsHide: true,
+                timeout: 600000,
+            });
+            writeFileSync(
+                join(out, `${name}-${runtime}-${run}.stdout.txt`),
+                result.stdout ?? "",
+            );
+            writeFileSync(
+                join(out, `${name}-${runtime}-${run}.stderr.txt`),
+                result.stderr ?? "",
+            );
+            save(`${name}-${runtime}-${run}.status.json`, {
+                status: result.status,
+                signal: result.signal,
+                error: result.error?.message ?? null,
+            });
+            if (result.error || result.status !== 0)
+                throw result.error ?? new Error("Small workload failed");
+            const data = metrics(result.stdout);
+            const actual = JSON.stringify(
+                Object.fromEntries(
+                    Object.entries(data).filter(
+                        ([key]) => !["stringify", "parse"].includes(key),
+                    ),
+                ),
+            );
+            identity ??= actual;
+            if (identity !== actual)
+                throw new Error("Small workload oracle mismatch");
+            small.push({
+                workload: name,
+                sourceSha256: sha256(source),
+                scale,
+                runtime,
+                run,
+                data,
+            });
+            save("small.json", small);
+        }
+}
 if (sha256(readFileSync(join(root, "bench/real/json-big.mjs"))) !== fixtureHash)
     throw new Error("Fixture changed during measurement");
 const events = diagnostics.find((row) => row.mode === "events").phases;

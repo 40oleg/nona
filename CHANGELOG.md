@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add paired hosted JSON memory acceptance measurements, complete byte-for-byte
+  value verification, small-document throughput, retained failure evidence and
+  sequential Linux/Windows regression coverage. The [acceptance record](docs/issue-718-json-memory.md)
+  explicitly leaves hosted results and the 400 MiB target pending after a blocked
+  workflow dispatch ([#718](https://github.com/40oleg/nona/issues/718), step 3).
+
 - Reduce JSON quoted-string overreservation when escaping needs less storage,
   release serializer native buffers on exceptions, and add an opt-in native
   two-by-two growth/reservation comparison without changing the shared builder

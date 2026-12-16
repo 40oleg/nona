@@ -38,6 +38,13 @@ if (!rel || rel.startsWith("..") || isAbsolute(rel) || existsSync(out))
 mkdirSync(out, { recursive: true });
 const save = (name, value) =>
     writeFileSync(join(out, name), JSON.stringify(value, null, 2) + "\n");
+process.on("uncaughtExceptionMonitor", (error) =>
+    save("failure.json", {
+        at: new Date().toISOString(),
+        message: error.message,
+        stack: error.stack,
+    }),
+);
 const git = (...args) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 const fixture = readFileSync(join(root, "bench/real/json-big.mjs"), "utf8");
@@ -109,6 +116,10 @@ save("identity.json", {
     arch: process.arch,
     cpus: cpus(),
     totalmem: totalmem(),
+    runner: process.env.RUNNER_NAME,
+    environment: process.env.RUNNER_ENVIRONMENT,
+    runId: process.env.GITHUB_RUN_ID,
+    runAttempt: process.env.GITHUB_RUN_ATTEMPT,
     strategies,
     segmentBytes,
     sources: Object.fromEntries(
@@ -177,6 +188,14 @@ for (const strategy of strategies)
                 binary + ".build.txt",
                 (r.stdout ?? "") + (r.stderr ?? ""),
             );
+            save(name + (diagnostics ? "-events" : "") + "-build.json", {
+                status: r.status,
+                signal: r.signal,
+                error: r.error?.message ?? null,
+                sourceSha256: sha256(readFileSync(source)),
+                binarySha256:
+                    r.status === 0 ? sha256(readFileSync(binary)) : null,
+            });
             if (r.error || r.status !== 0) throw r.error ?? new Error(r.stderr);
             return binary;
         }
@@ -210,15 +229,23 @@ for (const strategy of strategies)
             windowsHide: true,
             timeout: 600000,
         });
+        writeFileSync(join(cwd, "oracle.stdout.txt"), oracle.stdout ?? "");
+        writeFileSync(join(cwd, "oracle.stderr.txt"), oracle.stderr ?? "");
+        save(name + "-oracle-status.json", {
+            status: oracle.status,
+            signal: oracle.signal,
+            error: oracle.error?.message ?? null,
+        });
         if (oracle.error || oracle.status !== 0)
             throw oracle.error ?? new Error(oracle.stderr);
-        writeFileSync(join(cwd, "oracle.stdout.txt"), oracle.stdout);
-        writeFileSync(join(cwd, "oracle.stderr.txt"), oracle.stderr);
         verify(oracle.stdout);
         const binary = build(input, false);
         const production = [];
+        // Keep successful samples even when a later sample or diagnostic fails.
+        const row = { workload: workload.name, ...strategy, production };
+        rows.push(row);
         for (let run = 0; run < runs; run++) {
-            const rssFile = join(cwd, "peak-rss-kib.txt");
+            const rssFile = join(cwd, `run-${run}.peak-rss-kib.txt`);
             const r = spawnSync(
                 process.platform === "linux" ? "/usr/bin/time" : binary,
                 process.platform === "linux"
@@ -234,6 +261,11 @@ for (const strategy of strategies)
             );
             writeFileSync(join(cwd, `run-${run}.stdout.txt`), r.stdout ?? "");
             writeFileSync(join(cwd, `run-${run}.stderr.txt`), r.stderr ?? "");
+            save(name + `-run-${run}-status.json`, {
+                status: r.status,
+                signal: r.signal,
+                error: r.error?.message ?? null,
+            });
             if (r.error || r.status !== 0) throw r.error ?? new Error(r.stderr);
             production.push({
                 run,
@@ -243,13 +275,18 @@ for (const strategy of strategies)
                         ? Number(readFileSync(rssFile, "utf8")) * 1024
                         : null,
             });
+            save("comparison.json", rows);
         }
         let diagnostic;
         if (workload.diagnostic) {
             const diagInput = join(out, name + "-events.mjs");
             writeFileSync(diagInput, workload.diagnostic);
             const diagBinary = build(diagInput, true);
-            diagnostic = await sampleProcess(diagBinary, [], { cwd, env });
+            diagnostic = await sampleProcess(diagBinary, [], {
+                cwd,
+                env,
+                evidencePath: join(out, name + "-events.raw.json"),
+            });
             verify(diagnostic.stdout);
             if (workload.name === "json-big") {
                 const oracle = spawnSync(process.execPath, [diagInput], {
@@ -259,12 +296,21 @@ for (const strategy of strategies)
                     windowsHide: true,
                     timeout: 600000,
                 });
-                if (oracle.error || oracle.status !== 0)
-                    throw oracle.error ?? new Error(oracle.stderr);
                 writeFileSync(
                     join(cwd, "oracle-events.stderr.txt"),
-                    oracle.stderr,
+                    oracle.stderr ?? "",
                 );
+                writeFileSync(
+                    join(cwd, "oracle-events.stdout.txt"),
+                    oracle.stdout ?? "",
+                );
+                save(name + "-oracle-events-status.json", {
+                    status: oracle.status,
+                    signal: oracle.signal,
+                    error: oracle.error?.message ?? null,
+                });
+                if (oracle.error || oracle.status !== 0)
+                    throw oracle.error ?? new Error(oracle.stderr);
                 const hashes = (stderr) =>
                     JSON.parse(
                         stderr
@@ -284,28 +330,23 @@ for (const strategy of strategies)
             }
             save(name + "-events.json", diagnostic);
         }
-        rows.push({
-            workload: workload.name,
-            ...strategy,
-            production,
-            phases: diagnostic?.markers
-                .filter((m) => m.event === "end")
-                .map((m) => {
-                    const begin = diagnostic.markers.find(
-                        (x) => x.event === "begin" && x.phase === m.phase,
-                    );
-                    const samples = diagnostic.samples.filter(
-                        (s) => s.at >= begin.at && s.at <= m.at,
-                    );
-                    return {
-                        ...m,
-                        sampledPeakRss: samples.length
-                            ? Math.max(...samples.map((s) => s.rss))
-                            : null,
-                        sampleCount: samples.length,
-                    };
-                }),
-        });
+        row.phases = diagnostic?.markers
+            .filter((m) => m.event === "end")
+            .map((m) => {
+                const begin = diagnostic.markers.find(
+                    (x) => x.event === "begin" && x.phase === m.phase,
+                );
+                const samples = diagnostic.samples.filter(
+                    (s) => s.at >= begin.at && s.at <= m.at,
+                );
+                return {
+                    ...m,
+                    sampledPeakRss: samples.length
+                        ? Math.max(...samples.map((s) => s.rss))
+                        : null,
+                    sampleCount: samples.length,
+                };
+            });
         save("comparison.json", rows);
     }
 if (

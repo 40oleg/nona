@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 export const sha256 = (bytes) =>
     createHash("sha256").update(bytes).digest("hex");
@@ -59,7 +59,7 @@ export function diagnosticSource(source, mode, fields) {
     let body = source;
     for (const edit of edits.sort((a, b) => b.at - a.at))
         body = body.slice(0, edit.at) + edit.code + body.slice(edit.at);
-    const prefix = `
+    const prefix = `${mode === "verify" ? 'import {writeFileSync as __jmWrite} from "node:fs";' : ""}
 const __jm = (() => {
     const native = globalThis.__nonaMemoryDiagnostic;
     const out = new Uint32Array(${fields.length * 2});
@@ -92,7 +92,12 @@ const __jm = (() => {
             const before = snapshot(0);
             const census = mode === "census" ? snapshot(2, root) : null;
             const collected = mode === "collect" ? snapshot(3, root) : null;
-            const outputHash = mode === "verify" ? hash(typeof root === "string" ? root : JSON.stringify(root)) : null;
+            let outputHash = null;
+            if (mode === "verify") {
+                const full = typeof root === "string" ? root : JSON.stringify(root);
+                outputHash = hash(full);
+                ${mode === "verify" ? '__jmWrite("verify-" + name + ".json", full);' : ""}
+            }
             emit({event:"end",phase:name,at,elapsedMs,before,census,collected,outputHash});
         }
     };
@@ -104,7 +109,13 @@ const __jm = (() => {
 /** Current RSS samples and markers from the SAME process. Sampling is a lower
  * bound; allocation-event peaks also cover calls shorter than the interval. */
 export async function sampleProcess(command, args, options = {}) {
-    const { cwd, env, intervalMs = 5, timeoutMs = 600000 } = options;
+    const {
+        cwd,
+        env,
+        intervalMs = 5,
+        timeoutMs = 600000,
+        evidencePath,
+    } = options;
     const child = spawn(command, args, {
         cwd,
         env: { ...process.env, ...env },
@@ -143,6 +154,24 @@ export async function sampleProcess(command, args, options = {}) {
         const [code, signal] = await new Promise((resolve) =>
             child.on("close", (...result) => resolve(result)),
         );
+        // Persist raw evidence before throwing, including truncated/invalid markers.
+        if (evidencePath)
+            writeFileSync(
+                evidencePath,
+                JSON.stringify(
+                    {
+                        stdout,
+                        stderr,
+                        samples,
+                        intervalMs,
+                        code,
+                        signal,
+                        error: failure?.message ?? null,
+                    },
+                    null,
+                    2,
+                ) + "\n",
+            );
         if (failure || code !== 0)
             throw (
                 failure ??

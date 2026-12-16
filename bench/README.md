@@ -56,6 +56,51 @@ Third-party code is not kept in the repository: `real/fetch.mjs` unpacks pinned 
 
 ## JSON memory attribution (#718, opt-in)
 
+The [focused acceptance record](../docs/issue-718-json-memory.md) identifies
+the before/after revisions, source identities, local checks and outstanding
+hosted evidence. The 400 MiB target has not been demonstrated.
+
+The workflow now runs on #718 PR events as well as manual dispatch. A new
+workflow cannot be manually dispatched before it exists on the default branch;
+the 2026-12-16 attempt returned HTTP 404 and started no job. After the harness
+opens the PR, both compiler revisions run **sequentially in one hosted job**.
+The before compiler is pinned to `ef9583026ca2e8d3a7711ebc92959e4f84ad934b`,
+with diagnostics compiled out of production. The after compiler is the exact PR
+head, using its production defaults. Both use the current measurement tooling.
+
+```
+# Hosted workflow: work/json-before is an independent checkout of the pinned SHA.
+node bench/json-memory.mjs --compiler-root work/json-before --out work/json-acceptance/before
+node bench/json-memory.mjs --out work/json-acceptance/after
+node bench/json-buffers.mjs --out work/json-acceptance/buffers
+node bench/json-memory-report.mjs --before work/json-acceptance/before --after work/json-acceptance/after --buffers work/json-acceptance/buffers --out work/json-acceptance/report
+```
+
+The paired reducer rejects mismatched hosts, fixtures, tooling, runtime versions,
+dirty compilers, missing/duplicate samples and differing outputs. CPU usage
+counters/current MHz may change between sequential passes. Output paths must be
+fresh and inside this checkout. The compiler root must itself be a Git checkout;
+an unversioned copy must not inherit the parent checkout's commit identity.
+
+There are ten separate event passes per revision to report median generation
+and file-write throughput; label these **diagnostic**, while the unchanged
+fixture's stringify/read/parse/pretty timings come from the ten production
+passes. `11_json.mjs` runs at scale 0.1. A separate tiny-document control runs
+50,000 stringify and parse operations per fresh process. Smoke uses one process,
+ten records and ten tiny-document operations and cannot establish throughput.
+
+The verification pass writes full generated/parsed/compact/read/pretty outputs,
+compares every byte with Node and retains UTF-8 lengths and SHA-256 in
+`verification.json`; it no longer relies solely on 32-bit hashes for full-value
+comparison. Verification is separate from timing/RSS. Child status, raw
+stdout/stderr, partial RSS/markers, build logs and already-completed samples
+survive subsequent failures. The buffer runner retains each run's RSS file.
+
+Artifacts are `json-acceptance-linux-<head-sha>-<attempt>` and the sequential
+`json-regressions-<os>-<head-sha>-<attempt>` uploads. Their reports do not imply
+that hosted regressions or the separate required full PR checks passed. Add and
+verify `full-ci`/`gc-stress` labels before the relevant CI-triggering push.
+
 ```sh
 npm run build
 node --test --test-concurrency=1 bench/json-memory.test.mjs dist/tests/json-memory.test.js
@@ -114,7 +159,7 @@ Four separate passes keep perturbations visible:
 | `collect` | Full-root reachability at boundaries, newly unreachable requested/rounded managed storage, remaining caches                                                    | Explicit collections change GC scheduling; never use its peaks/timing as production evidence |
 | `verify`  | FNV-1a hashes over UTF-16 code units of generated, parsed and output values, compared to Node                                                                  | Additional serialization/hashing; excluded from peak attribution                             |
 
-The `verify` pass serializes generated and parsed graphs in full; their hashes
+The `verify` pass serializes generated and parsed graphs in full; their bytes and hashes
 must also match the compact string and file-read hashes. Pretty output has its
 own cross-runtime hash. The separate JSON regression files cover Unicode,
 surrogates, escapes, numeric edges, replacers, revivers, indentation and thrown
@@ -276,7 +321,8 @@ Only small Windows smoke evidence was available before implementing step 2.
 It confirms a reservation saving on a long ASCII value and eliminates growth
 copies with segments, but cannot establish the fixture's dominant scale-1 phase,
 the reachable-graph limit at that scale, a throughput improvement, or the 400 MiB
-acceptance target. Full hosted evidence and final reporting remain step 3. The
+acceptance target. The step-3 acceptance record above documents the hosted
+activation blocker and remaining evidence. The
 production changes are limited to measured quote overreservation and a confirmed
 exception leak: per-invocation native output is now released when serializers
 throw, while nested caught exceptions preserve the outer invocation's buffers.
