@@ -161,6 +161,7 @@ export abstract class LowererBase {
         fn: BoundFunction,
         inferredName?: string | number,
         homeObject?: number,
+        methodKey?: string,
     ): number {
         const dest = this.slot(),
             captures = fn.captures.map((binding) => this.cellSlot(binding));
@@ -187,6 +188,7 @@ export abstract class LowererBase {
             strict: fn.strict,
             dest,
             ...(homeObject === undefined ? {} : { homeObject }),
+            ...(methodKey === undefined ? {} : { methodKey }),
             method:
                 fn.declaration.kind === "FunctionExpression" &&
                 fn.declaration.method === true,

@@ -4,6 +4,103 @@ import vm from "node:vm";
 import { cases, sourceFor } from "./matrix.mjs";
 import { traceReader } from "./trace-reader.mjs";
 import { textSize } from "./image-size.mjs";
+import { compareReceipts } from "./compare.mjs";
+
+test("paired report requires complete comparable hosted inputs and demonstrated method wins", () => {
+    const receipt = (value) => {
+        const stats = (v, n) => ({
+            n,
+            median: v,
+            q1: v - 1,
+            q3: v + 1,
+            min: v - 2,
+            max: v + 2,
+        });
+        return {
+            environment: {
+                hosted: true,
+                sourceCommit: String(value),
+                run: "one-run",
+                machine: { cpu: "test" },
+                versions: { node: "26.9.0" },
+                compiler: {
+                    inlining: true,
+                    callStats: false,
+                    coverage: false,
+                    gcStress: false,
+                },
+                protocol: { smoke: false, runs: 10, builds: 5 },
+            },
+            summary: {
+                complete: true,
+                cases: [
+                    ...cases.map((c) => c.id),
+                    "14_calls",
+                    "15_classes",
+                ].map((id) => {
+                    const phases =
+                        id === "14_calls"
+                            ? ["calls10M", "closures1M", "callApply4M"]
+                            : id === "15_classes"
+                              ? ["mono5M", "poly5M", "new1M"]
+                              : ["elapsedMs"];
+                    return {
+                        id,
+                        sourceSha256: id,
+                        check: 1,
+                        summary: Object.fromEntries(
+                            ["node", "nona"].map((rt) => [
+                                rt,
+                                Object.fromEntries(
+                                    phases.map((p) => [p, stats(value, 10)]),
+                                ),
+                            ]),
+                        ),
+                        compileMs: {
+                            disabled: stats(100, 5),
+                            warm: stats(90, 5),
+                        },
+                        executable: {
+                            bytes: 123,
+                            text: { definition: "test", bytes: 100 },
+                        },
+                    };
+                }),
+            },
+        };
+    };
+    const before = receipt(20),
+        after = receipt(10);
+    const report = compareReceipts(before, after);
+    assert.equal(report.demonstrated, true);
+    assert.ok(
+        report.rows.some(
+            (r) => r.id === "14_calls" && r.metric === "nona/closures1M",
+        ),
+    );
+    assert.equal(compareReceipts(before, before).demonstrated, false);
+    const bad = structuredClone(after);
+    bad.summary.cases[0].sourceSha256 = "different";
+    assert.throws(() => compareReceipts(before, bad), /different inputs/);
+    bad.summary.cases[0].sourceSha256 = after.summary.cases[0].sourceSha256;
+    bad.environment.protocol.smoke = true;
+    assert.throws(
+        () => compareReceipts(before, bad),
+        /hosted measurements required/,
+    );
+    bad.environment.protocol.smoke = false;
+    bad.summary.complete = false;
+    assert.throws(
+        () => compareReceipts(before, bad),
+        /incomplete measurements/,
+    );
+    const missing = structuredClone(after);
+    missing.summary.cases.pop();
+    assert.throws(
+        () => compareReceipts(before, missing),
+        /missing candidate workloads/,
+    );
+});
 
 test("each focused workload has an independently checked Node result", () => {
     for (const entry of cases) {

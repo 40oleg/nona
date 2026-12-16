@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Inline small strict inherited and polymorphic methods behind bounded code
+  identity guards, retaining a general fallback with the original lookup result,
+  receiver and evaluated arguments. Keep the call ABI and frame-copy policy;
+  add native rooting, evaluation-order and unwind regressions on both x64 hosts
+  ([#716](https://github.com/40oleg/nona/issues/716), step 2).
+
 - Add focused call-cost benchmarks, serial hosted measurement jobs and bounded
   source-site lookup/guard traces, preserving the existing acceptance workloads.
   Record the published baseline and pending focused attribution evidence

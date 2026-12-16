@@ -1,8 +1,8 @@
-# Call cost investigation (#716, step 1)
+# Call cost investigation and guarded methods (#716)
 
-This records the baseline and measurement tools for
-[#716](https://github.com/40oleg/nona/issues/716). No call optimization is
-implemented here. `bench/14_calls.js` and `bench/15_classes.js` remain unchanged.
+This records the baseline, measurement tools and guarded method inlining for
+[#716](https://github.com/40oleg/nona/issues/716).
+`bench/14_calls.js` and `bench/15_classes.js` remain unchanged.
 
 ## Evidence and remaining measurement gate
 
@@ -12,7 +12,9 @@ This checkout must be committed without pushing, so GitHub cannot execute its ne
 workflow during this step. Windows local smoke results establish correctness,
 not performance. WSL is not installed, so real QEMU traces were not collected
 locally. Synthetic reader tests do not establish real cache or guard miss counts.
-Do not treat step 1's attribution gate as complete until those artifacts exist.
+Do not treat step 1's attribution gate or step 2's performance acceptance as
+complete until those artifacts exist. Step 2 implements the selected candidate
+for review and paired hosted evaluation; it does not claim a demonstrated speedup.
 
 The release gate was checked on 2026-12-16 before implementation: v0.38.0 is a
 published non-draft release, its eight native archives and `SHA256SUMS` are
@@ -91,7 +93,7 @@ belongs to step 2 if it changes that path.
 | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Lookup (`src/runtime/property-cache.ts`)                              | `rt.icMethod` consumes each property's method cache, filled through `rt.icGet`; four shape/prototype/node/epoch entries | Outer `scaled` has one body even with five receiver prototypes. Inner `area` has distinct bodies. A method-cache miss can still hit `rt.icGet`; only its slow path goes to `rt.getPropertyCached`. Epoch changes, accessors and receiver representation affect hits. Receiver count alone is not a miss measurement.                                                               |
 | Method dispatch (`src/backend/x64/method-sites.ts`)                   | Consumes the already-read callee and evaluated argument slots                                                           | Checks object/function kind and bound/generator/arrow/class flags. Ordinary object receivers pass directly; primitive receivers require raw strict `this`. Calls the loaded code pointer; this is a plain-function eligibility guard, **not** a monomorphic code-identity cache. Varying `area` targets need not cause eligibility misses.                                         |
-| Target identity (`src/backend/x64/operations.ts`, `src/ir/inline.ts`) | `isFunctionCode` compares an already-read callee's kind and code against an IR target                                   | Enables existing direct-call inlining. The inliner excludes calls with receivers. Count its failed guards separately from method eligibility fallback; no identity guard at a method site means “not present”, not an observed zero-miss identity cache.                                                                                                                           |
+| Target identity (`src/backend/x64/operations.ts`, `src/ir/inline.ts`) | `isFunctionCode` compares an already-read callee's kind and code against an IR target                                   | Step 1 supports bare direct-call inlining. Step 2 adds strict method candidates with at most four code guards. Count their failed guards separately from method eligibility fallback; a baseline method site with no identity guard means “not present”, not an observed zero-miss identity cache.                                                                                 |
 | Argument staging (`src/runtime/call-sites.ts`)                        | Descriptors resolve caller operands into a contiguous argument area consumed by `rt.invoke`                             | Copies each supplied 16-byte Value, unrolled for 0..4 arguments, loop otherwise. Method fast paths copy their supplied operands inline. This is distinct from the callee's parameter copy.                                                                                                                                                                                         |
 | Frame entry (`src/runtime/prologue.ts`)                               | Caller supplies argc/argv/callee/receiver; prologue establishes parameter slots and precise GC roots                    | General entry copies `min(argc, parameters)` Values in two eight-byte halves, clears remaining live-entry slots and links roots. Fixed stubs cover eligible 0..4-parameter frames; exact direct entries cover eligible frames with up to eight parameters. Missing arguments can select a different path. Lean frames clear receiver slots instead of copying `this`/`new.target`. |
 | Return (`src/backend/x64/operations.ts`)                              | Caller consumes the result; callee restores the enclosing root/frame                                                    | Copies result, unlinks roots, restores RBP/RSP and returns. Removing a call also removes entry/return work, so wall-time differences are not pure dispatch costs.                                                                                                                                                                                                                  |
@@ -121,15 +123,24 @@ names, generated source and assembly together. IDs are meaningful only within
 that build. Startup/setup sites remain separate rows; trace runs include cold
 cache fills, and their iteration count is not comparable with baseline timings.
 
-## Selected step-2 candidate and limits
+## Step-2 implementation and limits
 
-The selected candidate is guarded inlining of a small strict inherited method
-without captures, initially the shared body without nested dispatch. It would
-remove a frame where the existing inliner currently rejects a receiver. The
-large measured inherited-call gap and this source restriction justify measuring
-this candidate; they do not prove frame entry is the dominant cost. Require the
-focused hosted matrix and per-site miss counts before implementing it. If lookup
-dominates even at one to three targets, reconsider that selection.
+The candidate adds strict method inlining to `calls.ts` and `inline.ts` using
+static property spellings from class/object lowering. These spellings select
+candidates; they never prove function identity or immutable prototypes. Each site
+tests at most four small strict bodies without captures or complex parameter
+setup, under the existing operation, growth and depth limits. Recursion through
+the same property spelling is excluded. The general method invoke remains as
+one shared cold fallback. `currentThis` is copied from the evaluated receiver;
+arguments and return Values use ordinary fresh caller slots. Both shared outer
+`scaled` and its polymorphic inner `area` site can be optimized in their original
+functions, but a cloned body's nested calls are not inlined again (depth 1).
+
+This removes a frame on guard hits without changing method lookup, the native
+dispatch code, argument staging, the ABI or the prologue's deliberate two-half
+parameter copies. The large historical inherited-call gap motivates evaluation;
+it does not prove frame entry dominates. If focused hosted lookup/miss results
+or timing regressions contradict this choice, revise the candidate before merging.
 
 Keep the property read before argument evaluation. A failed target guard must
 invoke that saved callee with the original receiver and evaluated arguments,
@@ -150,6 +161,8 @@ option disables inlining in `src/compiler.ts`.
 
 ## Hosted receipt checklist
 
+- Before the harness's CI-triggering push, add and read back `gc-stress` and
+  `full-ci` on the single #716 PR. This step creates no PR and does not push.
 - Run `call-benchmark` on the pushed commit; retain both hosted x64 artifacts.
 - Confirm every `summary.json` and `trace-summary.json` says `complete: true`.
 - Record run URLs, artifact IDs and SHA-256 digests, source commit, input hashes,
@@ -161,7 +174,35 @@ option disables inlining in `src/compiler.ts`.
   medians for both cache conditions. A historical run on another runner is
   context, not a paired improvement measurement.
 
-## Local validation on 2026-12-16
+The workflow now explicitly runs all five affected regression files serially
+on hosted Windows and Linux x64 with GC stress on and off, including allocation,
+stack overflow and catch/finally cases. The wrapper regression crosses 15/16/17
+arguments even though tail-call staging is unchanged. Documentation links run
+hosted; the repository's required full validation, comparison and Lean workflows
+remain necessary. The [proof scope review](formal-verification.md) records why
+the existing Lean statements and assumptions are unchanged.
+
+The same hosted measurement job builds the unmodified step-1 compiler at
+`05872ef80771172f4718b19b01c900ec89f21d6f` in a separate directory, then this
+candidate. Both run all focused cases and both acceptance programs with ten
+retained uninstrumented process samples, five retained builds per cache condition,
+one million focused iterations and `SCALE=0.1`. Both Linux builds also get bounded
+per-site QEMU traces. `bench/calls/compare.mjs` rejects incomplete receipts,
+different inputs/protocols/machines and smoke runs. It emits every Node/Nona phase,
+compile medians and IQRs, executable/text sizes, and changes in a Markdown/JSON
+report. Required inherited/polymorphic cases must improve with separated IQRs;
+regressions over 10% with separated IQRs fail the job for investigation.
+
+**Paired results and raw artifact links are pending.** The workflow has not been
+pushed, so it cannot run in this task. The artifact's `comparison.md` will contain
+the six acceptance phases (`calls10M`, `closures1M`, `callApply4M`, `mono5M`,
+`poly5M`, `new1M`) and every isolated method/direct-call row; the step summary
+records its raw archive URL and SHA-256. Copy these measured tables, machine,
+source commit, run URL, artifact ID/digest and source-site miss counts here after
+the run, investigate regressions, and only then complete #716. Historical numbers
+above and local semantic smoke runs cannot supply the missing after measurements.
+
+## Step-1 local validation on 2026-12-16
 
 - `npm run build` passed on Windows x64, Node v26.9.0.
 - Six serial `bench/calls/calls.test.mjs` tests passed, including all 55 focused
@@ -182,3 +223,39 @@ option disables inlining in `src/compiler.ts`.
   Windows x64 SHA-256 `62474cebce9f3b498f511cd6ecebf63af0e2cffe75bcf20a39570fe0367ece7c`.
 - Targeted Prettier and `npm run check:doc-links` passed. No full suite or long
   local measurements were run.
+
+## Step-2 local validation on 2026-12-16
+
+- `npm run build` passed on Windows x64, Node v26.9.0.
+- All 55 tests in the five affected files passed with concurrency 1. A subsequent
+  ten-test #716 run passed after strengthening the allocation/inline-path and
+  bound-known-callee/Proxy cases and adding an explicit object-method throw/handler
+  IR assertion. Native oracle cases exercise GC stress, with ordinary allocation
+  and stack-overflow cases as well. The generated-code assertion checks the
+  emitted code-identity guard; the IR assertions check receiver remapping,
+  bounded target selection, preserved lookup/fallback and conservative exclusions.
+- All seven serial benchmark matrix/reader/paired-report tests passed. Synthetic
+  report tests verify rejection of incomplete, smoke and mismatched input receipts;
+  they provide no timing evidence.
+- Nine serial native smoke workloads matched Node: `shared-1`, `shared-5`,
+  `nested-1`, `nested-3`, `nested-5`, `getter-call`, `direct-args-2-params-2`,
+  `14_calls` and `15_classes`. Local receipts are in `work/calls-step2-smoke`,
+  with 30 focused iterations and `SCALE=0.00003`. Timings and one-sample compile
+  observations from these short runs are not acceptance measurements.
+- Targeted Prettier and `git diff --check` passed. Full validation, comparison,
+  documentation links, proofs, native Linux execution and real traces stay hosted.
+
+The unchanged acceptance source hashes match step 1's `work/calls-final-smoke`
+receipts. The deterministic Windows images give the following size check:
+
+| Workload     | Executable before/after, bytes | PE .text virtual before/after, bytes |
+| ------------ | ------------------------------ | ------------------------------------ |
+| `14_calls`   | 4,891,648 / 4,891,648          | 2,932,673 / 2,932,673                |
+| `15_classes` | 4,903,424 / 4,907,008          | 2,940,209 / 2,942,209                |
+
+`14_calls` is byte-identical (SHA-256
+`a17d66175d55a54ffcd3cb26c785a53892d17bc1fb5bd40c0cf5198b29823fa5`).
+`15_classes` adds 2,000 text bytes and 3,584 whole-file bytes. These local images
+are separate from the historical release build above; compare their sizes only
+with this local pair. Repeated compile medians and all after-optimization phase
+medians/IQRs remain pending the paired hosted artifacts.
