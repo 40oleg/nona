@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runModulesOnHost } from "./helpers/host.js";
+import {
+    jsonBufferStrategies,
+    withJsonBuffers,
+} from "./helpers/json-buffers.js";
 
 // nona:json stringifyToBuffer (#155) against Buffer.from(JSON.stringify(...))
 // in Node.js: the same program prints the bytes as hex on both sides.
@@ -21,6 +25,30 @@ function expectSameAsNode(body: string, gcStress = true) {
     assert.equal(native.status, 0, native.stderr);
     assert.equal(native.stdout, expected);
 }
+
+for (const [growth, reservation] of jsonBufferStrategies)
+    test(`JSON byte buffers ${growth}/${reservation} preserve UTF-8 and cross-segment rollback`, () =>
+        withJsonBuffers(growth, reservation, () =>
+            expectSameAsNode(String.raw`
+for(const n of [63,127,2047,2048,4095]){
+    const v={s:'a'.repeat(n)+'é中😀\ud800x\udc00"\\\n\u0001',n:[-0,NaN,Infinity,1e-300,1e30]};
+    console.log(toBytes(v).equals(Buffer.from(JSON.stringify(v))));
+}
+const key='😀'.repeat(9000),v={first:'a'.repeat(4090)};v[key]=undefined;v.last=[1,undefined,Symbol()];
+for(const gap of [2,'é→😀','\ud800']){
+    const b=toBytes(v,null,gap);console.log(b.length,b.equals(Buffer.from(JSON.stringify(v,null,gap))));
+}
+for(let i=0;i<2;i++){
+    const x={s:'é😀'.repeat(1000),n:1};
+    try{toBytes(x,(k,v)=>{if(k==='n')throw new RangeError('user');return v})}catch(e){console.log(e.name)}
+    x.n=x;try{toBytes(x)}catch(e){console.log(e.name)}
+    x.n=1n;try{toBytes(x)}catch(e){console.log(e.name)}
+    x.n=1;console.log(toBytes(x).equals(Buffer.from(JSON.stringify(x))));
+}
+const b=toBytes(v,function(k,v){if(k==='last'){try{toBytes({s:'x'.repeat(6000),n:1n})}catch(e){return e.name}}return v},1);
+console.log(b.length,b.toString().endsWith('"TypeError"\n}'));
+`),
+        ));
 
 test("nona:json stringifyToBuffer matches Buffer.from(JSON.stringify()) under GC stress", () =>
     expectSameAsNode(`

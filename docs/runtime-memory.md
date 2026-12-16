@@ -30,6 +30,53 @@ their scheduling and overhead are not production measurements.
 censuses, sharing, cycles and unchanged JSON behavior. The protocol documents
 units, unsupported graphs, host allocator residuals and current hosted evidence.
 
+## JSON output ownership and reservation
+
+`JSON.stringify` and `nona:json` byte serialization own their native output
+buffers in a per-invocation stack record. They publish a cleanup-chain entry
+before any user callback. An ordinary cleanup entry is `[next, object]` and
+clears the object's cycle guard; a JSON owner entry is `[next, null, builder]`
+and releases native buffers. `rt.throw` processes entries only as far as the
+selected handler's saved boundary. A nested callback that catches its own
+exception therefore keeps the outer serializer's storage and guards intact.
+Disposal does not allocate managed objects, call JS or reach a safepoint.
+Normal completion, omitted roots and exceptions release the output storage;
+this does not claim to free managed intermediate values before the next GC or
+return the host allocator's cached pages to the OS.
+
+Production output remains contiguous. Quoted appends retain the inexpensive
+worst-case reservation when it already fits; otherwise `rt.jsonQuotedLength`
+measures the actual escaped size before reserving. The count matches UTF-16
+output units or direct UTF-8 output bytes, including paired/lone surrogates.
+It reads the rooted source without callbacks or safepoints. The managed final
+copy remains necessary. Parsing already decodes strings into exact-sized
+records and caches repeated keys; this change does not add another parser
+buffer, source slice or cache. These buffers cannot reduce the storage of the
+reachable parsed graph measured by the diagnostic census.
+
+The compiler-only `NONA_JSON_BUFFER=segmented` experiment extends the JSON
+record's 32-byte active builder with `first`, `last` and `completed` at offsets
+32, 40 and 48 (56 bytes total). Completed native segments own their buffers;
+logical length is completed length plus active length. JSON append wrappers
+reserve one contiguous append in the active segment. Large quoted values may
+occupy a dedicated large segment; they are not streamed across fixed chunks.
+Marks use logical offsets, and rollback frees later segments and restores the
+segment containing the mark. Final string/byte output copies segments directly
+to the exact-sized managed destination once; it never consolidates to an
+intermediate native buffer. Checked reservation arithmetic bounds doubling,
+byte multiplication and the final string header within native address sizes.
+The serializer's stack state keeps its three rooted Values at offsets 0–47,
+with the builder at 48; its owner frame reserves the complete extended record
+and cleanup entry. The shared `BuilderLayout` and other builder users retain
+their layout and growth policy. Runtime base-image cache keys include both
+diagnostic enablement and all JSON buffer options, so switching build strategies
+within one compiler process or on disk cannot reuse another strategy's runtime.
+[JSON tests](../tests/json.test.ts),
+[byte-output tests](../tests/json-bytes.test.ts) and
+[native cleanup accounting](../tests/json-memory.test.ts) exercise all four
+growth/reservation combinations, GC stress, cross-segment omission and
+reentrant throwing callbacks against Node where applicable.
+
 ## Аллокации и обход графа
 
 Header перед payload: next, payload bytes, kind, marked, greyNext (40 байт).

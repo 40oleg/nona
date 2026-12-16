@@ -3,6 +3,91 @@ import assert from "node:assert/strict";
 import { runOnHost } from "./helpers/host.js";
 import { memoryDiagnosticFields as fields } from "../src/runtime/memory-diagnostics.js";
 import { runOracle } from "./helpers/oracle.js";
+import {
+    jsonBufferStrategies,
+    withJsonBuffers,
+} from "./helpers/json-buffers.js";
+
+test("JSON buffer selectors produce independent runtime cache entries and measured savings", () => {
+    const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+    process.env.NONA_MEMORY_DIAGNOSTICS = "1";
+    const rows: number[][] = [];
+    const index = (name: (typeof fields)[number]) => fields.indexOf(name) * 2;
+    try {
+        for (const [growth, reservation] of jsonBufferStrategies)
+            withJsonBuffers(growth, reservation, () => {
+                const run = runOnHost(
+                    `
+                    const out=new Uint32Array(${fields.length * 2}),snap=globalThis.__nonaMemoryDiagnostic;
+                    const value={s:'a'.repeat(10000)};
+                    snap(out,1);const text=JSON.stringify(value);snap(out,0);
+                    console.log(text.length,out[${index("builderOldNewPeak")}],out[${index("builderCopied")}],out[${index("builderCurrent")}],out[${index("finalCopied")}]);
+                `,
+                    { gcStress: false },
+                );
+                assert.equal(run.status, 0, run.stderr);
+                rows.push(run.stdout.trim().split(" ").map(Number));
+            });
+        for (const row of rows) {
+            assert.equal(row[0], 10008);
+            assert.equal(row[3], 0);
+            assert.equal(row[4], 20016);
+        }
+        assert.ok(
+            rows[0]![1]! > rows[1]![1]! * 2,
+            "adaptive reservation reduces contiguous capacity",
+        );
+        assert.ok(
+            rows[2]![1]! > rows[3]![1]! * 2,
+            "reservation savings are independent of segmentation",
+        );
+        assert.ok(rows[0]![2]! > 0 && rows[1]![2]! > 0);
+        assert.equal(rows[2]![2], 0);
+        assert.equal(rows[3]![2], 0);
+    } finally {
+        if (previous === undefined) delete process.env.NONA_MEMORY_DIAGNOSTICS;
+        else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+    }
+});
+
+for (const [growth, reservation] of jsonBufferStrategies)
+    test(`JSON native storage ${growth}/${reservation} is released after repeated exceptions`, () => {
+        const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+        process.env.NONA_MEMORY_DIAGNOSTICS = "1";
+        try {
+            withJsonBuffers(growth, reservation, () => {
+                const run = runOnHost(
+                    `
+                    const out=new Uint32Array(${fields.length * 2}),snap=globalThis.__nonaMemoryDiagnostic;
+                    const x={a:'x'.repeat(5000),b:1};
+                    for(let i=0;i<8;i++){
+                        try{JSON.stringify(x,(k,v)=>{if(k==='b')throw 1;return v})}catch(e){}
+                        x.b=x;try{JSON.stringify(x)}catch(e){}
+                        x.b=1n;try{JSON.stringify(x)}catch(e){}
+                        x.b=1;
+                        snap(out,0);
+                        if(out[${fields.indexOf("builderCurrent") * 2}]!==0 || out[${fields.indexOf("builderCurrent") * 2 + 1}]!==0)throw new Error('native builder leak');
+                    }
+                    const q={head:'x'.repeat(2000)};q['k'.repeat(12000)]=undefined;
+                    Object.defineProperty(q,'tail',{enumerable:true,get(){
+                        snap(out,0);
+                        ${growth === "segmented" ? `if(out[${fields.indexOf("builderCurrent") * 2}]>65536)throw new Error('rollback retained discarded segments');` : ""}
+                        return 1;
+                    }});
+                    JSON.stringify(q);
+                    console.log(JSON.stringify(x).length);
+                `,
+                    { gcStress: true },
+                );
+                assert.equal(run.status, 0, run.stderr);
+                assert.equal(run.stdout, "5014\n");
+            });
+        } finally {
+            if (previous === undefined)
+                delete process.env.NONA_MEMORY_DIAGNOSTICS;
+            else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+        }
+    });
 
 test("JSON memory diagnostics are absent from ordinary builds", () => {
     const previous = process.env.NONA_MEMORY_DIAGNOSTICS;

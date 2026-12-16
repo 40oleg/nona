@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Reduce JSON quoted-string overreservation when escaping needs less storage,
+  release serializer native buffers on exceptions, and add an opt-in native
+  two-by-two growth/reservation comparison without changing the shared builder
+  policy or published fixture ([#718](https://github.com/40oleg/nona/issues/718), step 2).
+
 - Add opt-in JSON phase memory diagnostics, reversible graph censuses,
   synchronous allocation/builder accounting and a hosted fresh-process baseline
   protocol without changing the published workload

@@ -129,6 +129,7 @@ function build(input, binary, diagnostic) {
             env: {
                 ...process.env,
                 NONA_MEMORY_DIAGNOSTICS: diagnostic ? "1" : "0",
+                NONA_CACHE_DIR: join(out, "cache"),
             },
             encoding: "utf8",
             windowsHide: true,

@@ -9,7 +9,7 @@ concurrency:
 jobs:
     baseline:
         runs-on: ubuntu-24.04
-        timeout-minutes: 60
+        timeout-minutes: 120
         steps:
             - uses: actions/checkout@v4
             - uses: actions/setup-node@v4
@@ -23,6 +23,8 @@ jobs:
             - run: node --test --test-concurrency=1 bench/json-memory.test.mjs dist/tests/json-memory.test.js
             - name: Retain ten untouched fresh-process baselines before diagnostic passes
               run: node bench/json-memory.mjs --out work/json-memory
+            - name: Compare native JSON growth and reservation independently
+              run: node bench/json-buffers.mjs --out work/json-buffers
             - name: JSON regressions under GC stress
               env:
                   NONA_MEMORY_DIAGNOSTICS: "1"
@@ -31,7 +33,9 @@ jobs:
               if: always()
               with:
                   name: json-memory-linux-${{ github.sha }}
-                  path: work/json-memory/
+                  path: |
+                      work/json-memory/
+                      work/json-buffers/
                   retention-days: 90
                   if-no-files-found: error
     windows-regressions:

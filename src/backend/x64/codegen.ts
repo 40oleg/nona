@@ -28,6 +28,7 @@ import {
     RuntimeBuilder,
     failIf,
     memoryDiagnosticsEnabled,
+    jsonBufferOptions,
 } from "../../runtime/abi.js";
 import { RootLayout as R } from "../../runtime/heap-layout.js";
 import { StackBudget } from "../../runtime/context-switch.js";
@@ -203,6 +204,8 @@ function generateImage(
         regexpLink,
         unicodeNormalization: link.unicodeNormalization,
         float16: link.float16,
+        memoryDiagnostics: memoryDiagnosticsEnabled(),
+        jsonBuffers: jsonBufferOptions(),
         linked,
     });
     // A call-statistics build counts the runtime's calls too: it is generated afresh.

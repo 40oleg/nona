@@ -210,8 +210,101 @@ for that root; strings are included. Do not sum roots measured at different
 markers/passes, assume the generated graph survives its last use, or infer phase
 ownership by subtracting whole-process peaks. Before step 2 changes the shared
 builder, record the hosted dominant contributor and whether the reachable graph
-alone leaves room for the 400 MiB target. Reservation/growth comparisons and
-optimization are deliberately deferred to step 2.
+alone leaves room for the 400 MiB target. Changing the shared builder policy or
+claiming a scale-1 bottleneck reduction requires that evidence. The step-2 smoke
+comparison below supports JSON-local reservation and ownership changes; it does
+not establish the largest scale-1 contributor.
+
+### Independent buffer comparison (step 2)
+
+```
+npm run build
+node bench/json-buffers.mjs --smoke --out work/json-buffers-smoke
+# GitHub-hosted Linux x64 only: 10 fresh processes for each combination/workload
+node bench/json-buffers.mjs --out work/json-buffers
+```
+
+The optional native experiment selects growth and quote reservation independently
+at **compile time**. Production defaults to contiguous/adaptive:
+
+| Build variable            | Values                             | Default      |
+| ------------------------- | ---------------------------------- | ------------ |
+| `NONA_JSON_BUFFER`        | `contiguous`, `segmented`          | `contiguous` |
+| `NONA_JSON_RESERVATION`   | `current`, `adaptive`              | `adaptive`   |
+| `NONA_JSON_SEGMENT_BYTES` | `4096`, `16384`, `65536`, `262144` | `16384`      |
+
+The runner always builds all four growth/reservation combinations. Set
+`NONA_JSON_SEGMENT_BYTES` before invoking it to compare other segment sizes,
+using a fresh output directory each time. This is JSON-scoped: other builder
+users retain contiguous growth and their existing reservation policy.
+
+The controls serialize one object field holding 20 MiB of ASCII, or exactly the
+same string-content bytes in 64-byte object fields. Smoke uses 32 KiB of content.
+`contentBytes` excludes keys, quotes and separators; `outputUnits` includes them.
+The original `real/json-big.mjs` is copied byte-for-byte for production runs
+(scale 1 hosted, 0.0001 smoke). `11_json.mjs` is also unchanged (scale 0.1 hosted,
+0.0001 smoke), providing the smaller JSON throughput workload. Node establishes
+the controls' parsed values/content checksum/output hash and the fixture's
+checksum/file SHA-256; every strategy must match. After the diagnostic phase
+markers, each strategy also checks compact, reserialized parsed and pretty
+output hashes against Node. This does not extend the generated graph's lifetime
+through parsing/pretty printing. The step-1 verify pass additionally checks the
+generated root in a separate process.
+
+`comparison.json` retains every uninstrumented fresh-process phase timing and
+Linux whole-process RSS, plus a separate allocation-event pass with same-process
+phase RSS samples. Raw samples/markers and build logs are retained beside it.
+Compare reservation at fixed growth, then growth at fixed reservation. Inspect
+`builderOldNewPeak` (maximum simultaneous reserved buffer bytes), `builderCopied`
+(growth-copy bytes), `finalCopied`, `builderFinalOverlapPeak`, `accountedPeak`
+and its simultaneous managed/native/builder components. Segment descriptors are
+native storage outside the builder-capacity subset. Capacity is requested
+storage, not resident pages. Use step 1's separate root census and forced-GC
+passes to distinguish graph-owned storage from temporary output; do not subtract
+peak RSS between processes or sum census roots from different markers. The
+measured final managed copy overlaps native storage and is not added again.
+
+Large appends remain contiguous inside one segment, so segmentation alone cannot
+remove worst-case reservation for a single long field. Adaptive reservation
+counts exact escaped units/bytes only when the worst case would not fit; the
+common append path otherwise retains its existing cost. Segmentation avoids
+copying the accumulated prefix but can retain slack in completed segments. It
+is opt-in pending hosted memory and throughput evidence. Parsing already uses
+exact-sized string decoding and a repeated-key cache; neither was replaced.
+
+Only small Windows smoke evidence was available before implementing step 2.
+It confirms a reservation saving on a long ASCII value and eliminates growth
+copies with segments, but cannot establish the fixture's dominant scale-1 phase,
+the reachable-graph limit at that scale, a throughput improvement, or the 400 MiB
+acceptance target. Full hosted evidence and final reporting remain step 3. The
+production changes are limited to measured quote overreservation and a confirmed
+exception leak: per-invocation native output is now released when serializers
+throw, while nested caught exceptions preserve the outer invocation's buffers.
+
+The retained [Windows smoke receipt](../docs/evidence/json-buffers-step2-smoke.json)
+records Node 26.9.0, source hashes, all phase counters/timings and matching
+Node/native fixture hashes. With 32,768 ASCII content bytes and 16 KiB segments:
+
+| Control / measurement              | Contiguous/current | Contiguous/adaptive | Segmented/current | Segmented/adaptive |
+| ---------------------------------- | ------------------ | ------------------- | ----------------- | ------------------ |
+| One field: peak buffer bytes        | 524,544            | 131,328             | 540,672           | 147,456            |
+| One field: growth-copy bytes        | 12                 | 12                  | 0                 | 0                  |
+| 512 fields: peak buffer bytes       | 196,608            | 196,608             | 81,920            | 81,920             |
+| 512 fields: growth-copy bytes       | 124,872            | 130,442             | 0                 | 0                  |
+
+The final managed copy is 65,554 bytes for one field and 75,558 bytes for 512
+fields, in every strategy. For the one-field contiguous control, native/final
+overlap falls from 589,842 to 196,626 bytes with adaptive reservation. Segmentation
+alone increases that control's capacity; its benefit for many short fields is
+independent of reservation. The ten-record fixture has the same contiguous
+buffer peak with either reservation (12,288 bytes); adaptive growth copies
+7,870 rather than 7,124 bytes. These observations support the localized long-string
+reservation improvement, not a claim that it fixes the fixture's largest
+scale-1 contributor. Small-workload single-run stringify timings were 0.031 and
+0.030 ms for contiguous/current and contiguous/adaptive; parse was 0.020 ms for
+both. All smoke timings are sub-millisecond, shared-machine observations and
+cannot establish throughput ratios. Step 3 must use the retained hosted ten-run
+production measurements for those conclusions.
 
 ## Running the older scripts (`run.mjs`)
 

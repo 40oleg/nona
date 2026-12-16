@@ -29,6 +29,25 @@ export function memoryDiagnosticsEnabled(): boolean {
         );
     return true;
 }
+/** Compiler-side experiment switches; no process environment lookup in native code. */
+export function jsonBufferOptions() {
+    const env = globalThis.process?.env;
+    const growth = env?.NONA_JSON_BUFFER ?? "contiguous";
+    const reservation = env?.NONA_JSON_RESERVATION ?? "adaptive";
+    const segmentBytes = Number(env?.NONA_JSON_SEGMENT_BYTES ?? 16384);
+    if (
+        !["contiguous", "segmented"].includes(growth) ||
+        !["current", "adaptive"].includes(reservation) ||
+        ![4096, 16384, 65536, 262144].includes(segmentBytes)
+    )
+        throw new Error("Invalid JSON buffer experiment options");
+    return {
+        segmented: growth === "segmented",
+        adaptive: reservation === "adaptive",
+        segmentBytes,
+    };
+}
+
 export class RuntimeBuilder {
     bundle: RuntimeBundle = { fragments: [], imports: [], functions: [] };
     /** The float16 part is linked: Float16Array (element type 12) exists. */

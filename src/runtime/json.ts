@@ -1,4 +1,5 @@
-import { RuntimeBuilder, slot } from "./abi.js";
+import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
+import { emitJsonBuilder, JsonBuilderLayout } from "./json-builder.js";
 import { rootedFn } from "./root-scope.js";
 import {
     ObjectLayout as O,
@@ -398,6 +399,8 @@ function emitQuoteBytes(a: Assembler): void {
 }
 
 export function emitJson(b: RuntimeBuilder): void {
+    emitJsonBuilder(b);
+    const { segmented, adaptive } = jsonBufferOptions();
     b.bundle.fragments.push({
         name: "rt.JSON",
         section: ".data",
@@ -594,21 +597,114 @@ export function emitJson(b: RuntimeBuilder): void {
         },
     );
 
-    // JSON Quote escapes controls and unpaired UTF-16 surrogates. The allocation
-    // uses the maximum possible expansion, then records the actual string length.
+    // RCX string record, RDX UTF-8 flag -> RAX exact quoted output length.
+    // Called only when the pessimistic reservation does not already fit.
+    // No allocation, callbacks or safepoints: input remains rooted by the owner.
+    b.fn("rt.jsonQuotedLength", 40, (a) => {
+        a.load("r8", { base: "rcx" });
+        a.add("rcx", 8);
+        a.mov("rax", 2);
+        const loop = a.unique("loop"),
+            done = a.unique("done"),
+            next = a.unique("next"),
+            escape = a.unique("escape"),
+            control = a.unique("control"),
+            lone = a.unique("lone"),
+            plain = a.unique("plain"),
+            pair = a.unique("pair");
+        a.label(loop);
+        a.test("r8", "r8");
+        a.jcc("e", done);
+        a.load("r10", { base: "rcx" }, 16);
+        a.cmp("r10", 32);
+        a.jcc("b", control);
+        for (const code of [34, 92]) {
+            a.cmp("r10", code);
+            a.jcc("e", escape);
+        }
+        a.cmp("r10", 0xd800);
+        a.jcc("b", plain);
+        a.cmp("r10", 0xdfff);
+        a.jcc("a", plain);
+        a.cmp("r10", 0xdbff);
+        a.jcc("a", lone);
+        a.cmp("r8", 2);
+        a.jcc("b", lone);
+        a.load("r11", { base: "rcx", disp: 2 }, 16);
+        a.cmp("r11", 0xdc00);
+        a.jcc("b", lone);
+        a.cmp("r11", 0xdfff);
+        a.jcc("a", lone);
+        a.add("rax", 2);
+        a.test("rdx", "rdx");
+        a.jcc("e", pair);
+        a.add("rax", 2);
+        a.label(pair);
+        a.add("rcx", 2);
+        a.sub("r8", 1);
+        a.jmp(next);
+        a.label(plain);
+        a.add("rax", 1);
+        a.test("rdx", "rdx");
+        a.jcc("e", next);
+        a.cmp("r10", 0x80);
+        a.jcc("b", next);
+        a.add("rax", 1);
+        a.cmp("r10", 0x800);
+        a.jcc("b", next);
+        a.add("rax", 1);
+        a.jmp(next);
+        a.label(control);
+        for (const code of [8, 9, 10, 12, 13]) {
+            a.cmp("r10", code);
+            a.jcc("e", escape);
+        }
+        a.label(lone);
+        a.add("rax", 6);
+        a.jmp(next);
+        a.label(escape);
+        a.add("rax", 2);
+        a.label(next);
+        a.add("rcx", 2);
+        a.sub("r8", 1);
+        a.jmp(loop);
+        a.label(done);
+    });
     // RCX string builder, RDX string record: appends JSON Quote of the string
-    // directly, without the intermediate string rt.jsonQuote allocates. Room for
-    // the largest expansion (six units per unit) is reserved first.
+    // directly. The common case keeps the existing reservation when it fits;
+    // otherwise measure actual escaping before allocating (independent of growth).
     b.fn("rt.builderAppendQuoted", 120, (a) => {
         a.store(slot(40), "rcx");
         a.store(slot(72), "rdx");
         a.load("rax", { base: "rdx" });
         a.store(slot(96), "rax");
+        a.mov("r10", 0x1fffffffffffffn);
+        a.cmp("rax", "r10");
+        failIf(a, "a", "rt.throwRangeError");
         a.mov("r10", 6);
         a.imul("rax", "r10");
         a.add("rax", 2);
+        if (adaptive) {
+            a.load("r10", { base: "rcx", disp: BuilderLayout.capacity });
+            a.load("r11", { base: "rcx", disp: BuilderLayout.length });
+            a.sub("r10", "r11");
+            a.cmp("rax", "r10");
+            const fits = a.unique("fits");
+            a.jcc("be", fits);
+            a.load("rdx", { base: "rcx", disp: BuilderLayout.utf8 });
+            a.load("rcx", slot(72));
+            a.call("rt.jsonQuotedLength");
+            a.load("rcx", slot(40));
+            a.label(fits);
+        }
         a.mov("rdx", "rax");
-        a.call("rt.builderReserve");
+        a.load("r10", { base: "rcx", disp: BuilderLayout.length });
+        a.add("r10", "rax");
+        failIf(a, "b", "rt.throwRangeError");
+        a.mov("r11", 0x1ffffffffffffffn);
+        a.cmp("r10", "r11");
+        failIf(a, "a", "rt.throwRangeError");
+        a.call(segmented ? "rt.jsonBuilderReserve" : "rt.builderReserve");
         a.load("rcx", slot(40));
         const bytes = a.unique("bytes"),
             appended = a.unique("appended");
@@ -682,8 +778,8 @@ export function emitJson(b: RuntimeBuilder): void {
     // rt.jsonStringifyBytes (#155, __nonaJsonStringifyBytes of
     // nona:internal/native) is the same with the builder in UTF-8 mode: it
     // returns a Uint8Array of the UTF-8 bytes of what JSON.stringify returns,
-    // or undefined. A throw leaves the builder's raw buffer behind, as it does
-    // for JSON.stringify.
+    // or undefined. A cleanup record owns all temporary buffers until completion,
+    // including exceptions from reentrant user callbacks.
     for (const [name, utf8] of [
         ["rt.JSON.stringify.fn.code", false],
         ["rt.jsonStringifyBytes.code", true],
@@ -691,7 +787,7 @@ export function emitJson(b: RuntimeBuilder): void {
         rootedFn(
             b,
             name,
-            216,
+            248,
             [
                 { kind: "output", register: "rcx" },
                 { kind: "range", register: "r8", count: "rdx" },
@@ -702,8 +798,20 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.store(slot(48), "rdx");
                 a.store(slot(56), "r8");
                 a.mov("rax", 0);
-                for (const offset of [160, 168, 176, 184])
+                for (
+                    let offset = 160;
+                    offset < 160 + JsonBuilderLayout.size;
+                    offset += 8
+                )
                     a.store(slot(offset), "rax");
+                // cleanupHead records with a null object own a JSON builder at +16.
+                a.store(slot(224), "rax");
+                a.lea("rax", slot(160));
+                a.store(slot(232), "rax");
+                a.load("rax", { rip: "rt.cleanupHead" });
+                a.store(slot(216), "rax");
+                a.lea("rax", slot(216));
+                a.store({ rip: "rt.cleanupHead" }, "rax");
                 if (utf8) {
                     a.mov("rax", 1);
                     a.store(slot(160 + BuilderLayout.utf8), "rax");
@@ -788,8 +896,20 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.jcc("e", omitted);
                 a.lea("rcx", slot(160));
                 a.load("rdx", slot(40));
-                a.call(utf8 ? "rt.builderFinishBytes" : "rt.builderFinish");
+                a.call(
+                    segmented
+                        ? utf8
+                            ? "rt.jsonBuilderFinishBytes"
+                            : "rt.jsonBuilderFinish"
+                        : utf8
+                          ? "rt.builderFinishBytes"
+                          : "rt.builderFinish",
+                );
                 a.label(omitted);
+                a.lea("rcx", slot(160));
+                a.call("rt.jsonBuilderDispose");
+                a.load("rax", slot(216));
+                a.store({ rip: "rt.cleanupHead" }, "rax");
             },
         );
 }
