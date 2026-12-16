@@ -171,12 +171,18 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
         ifUtf8Builder(a, "rcx", allocBytes);
         a.shl("r8", 1);
         a.label(allocBytes);
+        if (b.memoryDiagnostics) a.store(slot(80), "r8");
         a.load("rcx", { rip: "rt.heap" });
         a.mov("rdx", 0);
         a.callImport("HeapAlloc");
         a.test("rax", "rax");
         failIf(a, "e");
         a.store(slot(64), "rax");
+        if (b.memoryDiagnostics) {
+            a.load("rcx", slot(40));
+            a.load("r8", slot(80));
+            a.call("rt.memdiag.builderGrow");
+        }
         a.load("rcx", slot(40));
         a.load("r10", { base: "rcx", disp: B.buffer });
         a.store(slot(72), "r10");
@@ -410,6 +416,11 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
         a.shl("rcx", 1);
         a.add("rcx", 8);
         a.call("rt.allocRaw");
+        if (b.memoryDiagnostics) {
+            a.load("r8", slot(56));
+            a.shl("r8", 1);
+            a.call("rt.memdiag.builderFinish");
+        }
         a.store(slot(64), "rax");
         a.load("r9", slot(56));
         a.store({ base: "rax" }, "r9");
@@ -446,6 +457,10 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
         a.load("rcx", { base: "rcx", disp: B.length });
         a.store(slot(56), "rcx");
         a.call("rt.allocRaw");
+        if (b.memoryDiagnostics) {
+            a.load("r8", slot(56));
+            a.call("rt.memdiag.builderFinish");
+        }
         a.store(slot(64), "rax");
         a.mov("rcx", "rax");
         a.load("r10", slot(40));

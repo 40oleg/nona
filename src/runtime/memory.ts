@@ -7,6 +7,7 @@ import {
 } from "../backend/machine/context.js";
 import { HeapLayout as H, HeapKind } from "./heap-layout.js";
 import { ObjectLayout as O } from "./object-layout.js";
+import { emitMemoryDiagnostics } from "./memory-diagnostics.js";
 
 /** The smallest collection threshold, in managed bytes. */
 export const minimumGcThreshold = 8 << 20;
@@ -109,6 +110,7 @@ const times24 = (
 };
 
 export function emitMemory(b: RuntimeBuilder): void {
+    if (b.memoryDiagnostics) emitMemoryDiagnostics(b);
     // rt.fail reports call statistics, so they live with it (call-stats.ts).
     emitCallStats(b);
     emitProcessSignalDefaults(b, currentNativeTarget() ?? "win32-x64");
@@ -217,9 +219,21 @@ export function emitMemory(b: RuntimeBuilder): void {
             a.store({ rip: "rt.heapHigh" }, "r10");
             a.label(high);
         }
+        if (b.memoryDiagnostics) {
+            a.load("r10", { rip: "rt.memdiag.mapped" });
+            a.load("r11", slot(40));
+            a.add("r10", "r11");
+            a.store({ rip: "rt.memdiag.mapped" }, "r10");
+            a.call("rt.memdiag.event");
+        }
     });
     // RCX mapping, RDX bytes: returns the pages to the system.
     b.fn("rt.unmapPages", 40, (a) => {
+        if (b.memoryDiagnostics) {
+            a.load("r10", { rip: "rt.memdiag.mapped" });
+            a.sub("r10", "rdx");
+            a.store({ rip: "rt.memdiag.mapped" }, "r10");
+        }
         a.mov("r8", 0x4000);
         a.callImport("VirtualFree");
     });
@@ -657,6 +671,12 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.load("r11", { rip: "rt.liveBytes" });
         a.add("r11", "r9");
         a.store({ rip: "rt.liveBytes" }, "r11");
+        if (b.memoryDiagnostics) {
+            // This fast allocation entry is normally a leaf without a frame.
+            a.sub("rsp", 40);
+            a.call("rt.memdiag.allocation");
+            a.add("rsp", 40);
+        }
         noteManagedBytes(a, "rt.generatorStackBytes");
         a.load("r11", { rip: "rt.blocks" });
         a.add("r11", 1);
@@ -830,6 +850,7 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.load("r11", { rip: "rt.liveBytes" });
         a.add("r11", "r10");
         a.store({ rip: "rt.liveBytes" }, "r11");
+        if (b.memoryDiagnostics) a.call("rt.memdiag.allocation");
         noteManagedBytes(a, "rt.generatorStackBytes");
         a.load("r11", { rip: "rt.blocks" });
         a.add("r11", 1);
@@ -914,6 +935,7 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.load("r11", { rip: "rt.liveBytes" });
         a.add("r11", "r10");
         a.store({ rip: "rt.liveBytes" }, "r11");
+        if (b.memoryDiagnostics) a.call("rt.memdiag.allocation");
         noteManagedBytes(a, "rt.generatorStackBytes");
         a.load("r11", { rip: "rt.blocks" });
         a.add("r11", 1);

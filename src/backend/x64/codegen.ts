@@ -24,7 +24,11 @@ import type {
 } from "../machine/model.js";
 import type { ModuleIR, FunctionIR } from "../../ir/model.js";
 import { emitRuntime } from "../../runtime/index.js";
-import { RuntimeBuilder, failIf } from "../../runtime/abi.js";
+import {
+    RuntimeBuilder,
+    failIf,
+    memoryDiagnosticsEnabled,
+} from "../../runtime/abi.js";
 import { RootLayout as R } from "../../runtime/heap-layout.js";
 import { StackBudget } from "../../runtime/context-switch.js";
 import { FunctionLayout, FunctionKind } from "../../runtime/functions.js";
@@ -676,6 +680,8 @@ function generateImage(
         hostGlobals.push(base);
     };
     // Windows APIs and the selected POSIX syscalls share the prelude boundary.
+    if (memoryDiagnosticsEnabled())
+        hostGlobal("__nonaMemoryDiagnostic", "rt.memdiag.snapshot.code", 3);
     // On x64, Windows/Linux declarations retain dual PE/ELF linking. Private
     // memory/vector helpers bind directly to original code in the image.
     const hostFfi =

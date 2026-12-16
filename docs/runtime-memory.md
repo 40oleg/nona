@@ -8,6 +8,28 @@
 16 байт: tag и payload. Только String/Object payload считается pointer root;
 числа с похожими битами не удерживают память. Адреса живых объектов не меняются.
 
+## Private JSON memory diagnostics
+
+The [JSON attribution protocol](../bench/README.md#json-memory-attribution-718-opt-in)
+defines the private, disabled-by-default `NONA_MEMORY_DIAGNOSTICS=1` build.
+The benchmark runner relies on allocation-event accounting inside synchronous
+calls and a reversible mark-only traversal of ordinary JSON graphs. The latter
+restores the GC epoch, per-block marks/grey links and mark accounting; it neither
+sweeps nor changes collection thresholds. This guarantee applies only to the
+trusted diagnostic hook and supported JSON graph kinds, not arbitrary host
+objects or weak collections. The collector and optimized property-chain marker
+must both save original metadata before changing it in this mode.
+
+`liveBytes` and `heapUsed` describe allocator accounting, not graph reachability.
+Diagnostic graph totals deduplicate allocation identities, exclude globally
+owned shapes/static strings, and include inline elements in their owning cell.
+Native side tables and string/output subsets must not be counted twice. Explicit
+full-root collection probes run in a separate process from allocation/RSS probes;
+their scheduling and overhead are not production measurements.
+[The focused GC-stress regression](../tests/json-memory.test.ts) checks repeated
+censuses, sharing, cycles and unchanged JSON behavior. The protocol documents
+units, unsupported graphs, host allocator residuals and current hosted evidence.
+
 ## Аллокации и обход графа
 
 Header перед payload: next, payload bytes, kind, marked, greyNext (40 байт).

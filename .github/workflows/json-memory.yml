@@ -1,0 +1,52 @@
+name: json-memory-diagnostics
+on:
+    workflow_dispatch:
+permissions:
+    contents: read
+concurrency:
+    group: json-memory-${{ github.ref }}
+    cancel-in-progress: false
+jobs:
+    baseline:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 60
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - uses: oven-sh/setup-bun@v2
+            - uses: denoland/setup-deno@v2
+            - run: npm ci
+            - run: npm run build
+            - run: node --test --test-concurrency=1 bench/json-memory.test.mjs dist/tests/json-memory.test.js
+            - name: Retain ten untouched fresh-process baselines before diagnostic passes
+              run: node bench/json-memory.mjs --out work/json-memory
+            - name: JSON regressions under GC stress
+              env:
+                  NONA_MEMORY_DIAGNOSTICS: "1"
+              run: node --test --test-concurrency=1 dist/tests/json.test.js dist/tests/json-bytes.test.js
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: json-memory-linux-${{ github.sha }}
+                  path: work/json-memory/
+                  retention-days: 90
+                  if-no-files-found: error
+    windows-regressions:
+        needs: baseline
+        runs-on: windows-latest
+        timeout-minutes: 30
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - run: npm ci
+            - run: npm run build
+            - name: JSON regressions under GC stress
+              env:
+                  NONA_MEMORY_DIAGNOSTICS: "1"
+              run: node --test --test-concurrency=1 bench/json-memory.test.mjs dist/tests/json-memory.test.js dist/tests/json.test.js dist/tests/json-bytes.test.js

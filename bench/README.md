@@ -54,6 +54,165 @@ Every program prints or produces something that is compared between runtimes (th
 
 Third-party code is not kept in the repository: `real/fetch.mjs` unpacks pinned npm packages into `real/vendor/`, `awfy/fetch.mjs` makes a sparse, shallow clone of [smarr/are-we-fast-yet](https://github.com/smarr/are-we-fast-yet) at a pinned commit into `awfy/vendor/` together with its `LICENSE.md` (MIT for the SOM-derived benchmarks, Sun's terms for Richards and DeltaBlue, Apache 2.0 for Havlak). The `game/` programs were written for this repository after the problem descriptions of the [Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/) and are MIT like the rest of Nona; their outputs match the game's expected outputs for the sizes it publishes (n-body 1000, fannkuch-redux 7, spectral-norm 100, binary-trees 10, k-nucleotide and regex-redux on fasta 1000). N and INPUT come from the environment because Nona's `process.argv` has no script path.
 
+## JSON memory attribution (#718, opt-in)
+
+```sh
+npm run build
+node --test --test-concurrency=1 bench/json-memory.test.mjs dist/tests/json-memory.test.js
+node bench/json-memory.mjs --smoke --out work/json-memory-smoke
+# GitHub-hosted Linux x64 only, at SCALE=1:
+node bench/json-memory.mjs --out work/json-memory-baseline
+```
+
+The manual [json-memory workflow](../.github/workflows/json-memory.yml) retains
+the complete initial baseline and diagnostic evidence as an artifact for 90 days.
+It runs commands sequentially, then JSON regressions on hosted Linux and Windows.
+Dispatch it at the implementation commit after the harness publishes the branch.
+The local smoke uses ten records (`SCALE=0.0001`), one production process per
+installed runtime, and is a correctness check only. Full runs are refused on the
+owner's PC. Output directories must be new and inside the checkout.
+
+The runner first compiles the **unchanged** `real/json-big.mjs` with diagnostics
+disabled. It runs ten fresh processes per installed runtime, without warm-ups,
+at `SCALE=1`, before running any diagnostic variant. Nona and Node are required;
+the hosted workflow also installs Bun and Deno. GNU time records each process's
+whole-process peak RSS in KiB, converted to bytes in `baseline.json`; the summary
+uses the mean of the middle two peaks for ten runs. `stdout.txt` retains the
+fixture's original stringify/read/parse/pretty timings and checksum. Every run
+must match Node's checksum, UTF-16 text length and SHA-256 of the UTF-8 file.
+The fixture itself is hashed before and after the experiment. No fixture edits
+or independent-process high-water-mark subtraction are used for attribution.
+
+`identity.json` records the source commit, dirty status, relevant source hashes,
+fixture hash, OS/kernel, CPU list, RAM and actual installed runtime versions.
+The artifact includes the production binary and its hash, compiler logs,
+derived sources, source patch, protocol, individual RSS peaks, raw diagnostic
+stderr/markers, RSS samples and summary JSON. A dirty smoke checkout is never a
+published performance baseline. Preserve the artifact URL and measured commit
+in the issue before a later optimization; download the evidence before expiry.
+
+The runner derives variants by inserting checked phase markers, leaving every
+fixture statement and declaration intact. It adds no wrapper scope, assignments
+to fixture bindings, forced references after their original last use, or fixture
+cleanup. Generation, stringify, file write, file read, parse and pretty printing
+have begin/end markers and elapsed times. Root arguments occur only immediately
+after the corresponding result is created, before its next original use. The
+events variant passes no graph references. Markers and counter snapshots have
+overhead and introduce safepoints: **only the untouched production passes are
+production RSS/throughput measurements**. Diagnostic timing is reported separately.
+Generation and write timings are diagnostic-only; the original fixture does not
+time them. Do not present them as uninstrumented throughput. Divide file bytes by
+the corresponding elapsed seconds for file throughput; do not treat UTF-16
+`text.length` as UTF-8 byte length.
+
+Four separate passes keep perturbations visible:
+
+| Pass      | Evidence                                                                                                                                                       | Perturbation                                                                                 |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `events`  | Current RSS polled externally every 5 ms, same-process phase timestamps, allocation-event peaks inside synchronous calls, builder growth/copy/overlap counters | Private native counters, allocation prefixes and marker logging                              |
+| `census`  | Reversible traversal of each newly created generated/parsed graph or output string                                                                             | Native scratch proportional to allocated block count; excluded from the event pass           |
+| `collect` | Full-root reachability at boundaries, newly unreachable requested/rounded managed storage, remaining caches                                                    | Explicit collections change GC scheduling; never use its peaks/timing as production evidence |
+| `verify`  | FNV-1a hashes over UTF-16 code units of generated, parsed and output values, compared to Node                                                                  | Additional serialization/hashing; excluded from peak attribution                             |
+
+The `verify` pass serializes generated and parsed graphs in full; their hashes
+must also match the compact string and file-read hashes. Pretty output has its
+own cross-runtime hash. The separate JSON regression files cover Unicode,
+surrogates, escapes, numeric edges, replacers, revivers, indentation and thrown
+errors under GC stress. The fixture's own checksum and UTF-8 SHA-256 remain the
+primary unchanged-workload checks. Diagnostic mode does not fix buffer retention
+on exception paths.
+
+### Interpreting the storage counters
+
+Compile with `NONA_MEMORY_DIAGNOSTICS=1` **only** for diagnostics. Normal builds
+emit no hooks, counters, allocation prefixes or private global. Instrumented
+builds expose `__nonaMemoryDiagnostic`; this is an unstable, trusted benchmark
+interface for Linux x64 and Windows x64, not a host API. Its binary field order
+is defined in `src/runtime/memory-diagnostics.ts`.
+
+- `managedAccounted` is the allocator's `liveBytes`, **not reachability**.
+  `managedRequestedTotal` is cumulative requested payload bytes allocated in the
+  phase, not current storage. `managedAllocations` counts allocation events.
+- `allocatedRequested` and `allocatedRounded` scan current-epoch allocations:
+  requested payload bytes, and payload + 40-byte header rounded to 16 bytes.
+  These still include allocations whose last reference has died since the last
+  GC. `staleUnsweptRequested` counts already unmarked chunk payloads awaiting
+  lazy sweep, separate from those current-epoch allocations.
+- In the **collection pass**, `unreachableRequested` and `unreachableRounded`
+  compare identical accounting units immediately before and after one full-root
+  collection in the same native call. No JS allocations intervene. They measure
+  newly proven unreachable storage; they are not a difference of RSS peaks.
+  The remaining allocated bytes are collector-reachable at that boundary,
+  including program roots, globals and runtime roots. They are not all user data.
+- In the **graph census pass**, `graphManaged` is rounded managed storage
+  reachable from that one root, using the collector's actual tracing and
+  allocation identity deduplication. `graphNative` adds exclusively owned dense
+  element and property index tables. Inline elements share their object's cell
+  and are not added again. `graphStrings` is a **subset** of `graphManaged`:
+  managed flat string records reached through string Values and dictionary keys.
+  Static image strings and globally retained shape/key tables are outside this
+  root-owned lower bound. The census supports ordinary JSON data graphs,
+  including cycles/sharing for tests, not weak collections, accessors, proxies,
+  generators or arbitrary host objects. It restores epochs, marks, grey links
+  and accounting before returning; it does not sweep or alter GC scheduling.
+- `nativeRequested` counts outstanding runtime `HeapAlloc` requests (side tables,
+  shapes, scratch and builders). The diagnostic allocator prepends 16 bytes per
+  outstanding allocation; those prefixes and host allocator metadata are not
+  included. `nativeAllocations` is cumulative, so multiplying it by 16 is **not**
+  current overhead. OS heap caches after `HeapFree` remain an RSS residual.
+  `nativePrefixBytes` records outstanding prefixes and `peakPrefixBytes` their
+  size at the accounted peak. Census scratch is reported separately.
+- `mapped`/`mappedPeak` count managed page mappings, including unused chunk cells,
+  page rounding and cached large mappings; `largeCacheBytes` isolates the latter.
+  Mappings overlap managed allocations and must not be added to managed bytes.
+  Free/unswept chunk capacity stays mapped. RSS also includes image, stacks,
+  committed native heap pages and OS bookkeeping; it need not equal requested
+  capacity or mapped virtual memory. The runner makes no claim to partition
+  the host allocator's inaccessible metadata/cache residual exactly.
+- `builderCurrent` is a **subset** of native storage. `builderGrowths` counts
+  native builder allocations (including initial reservations), `builderCopied`
+  counts bytes recopied on growth, and `builderOldNewPeak` includes simultaneously
+  outstanding old/new buffers across nested builders before freeing old storage.
+  `finalCopied` counts output bytes copied into managed storage. The final copy
+  is already in managed allocations; `builderFinalOverlapPeak` records coexistence
+  of native builder storage and final managed payload. Do not add it again.
+- `accountedPeak` records the maximum simultaneous managed accounting + requested
+  native storage at allocation events. Its `peakManaged`, `peakNative` and
+  `peakBuilder` describe **that same event**. This catches short synchronous
+  growth/finish peaks that a 5 ms RSS poll can miss. RSS samples are lower bounds
+  and timestamp/pipe/scheduler precision is finite; they are not event-exact RSS.
+
+`fs-common.js` currently encodes strings before file writes; reads allocate a
+size-hinted byte array, return a copied slice (or concatenation), then decode a
+managed UTF-16 string. The file phases therefore include managed byte backing
+stores and conversion outputs as well as native tables. Buffer backing stores
+are already managed allocations: neither `memoryUsage().external` nor the file
+size should be added to managed storage. JSON serialization uses native builder
+capacity and then a managed UTF-16 copy. Parsing creates a separate object graph.
+
+### Evidence and the live-storage limit
+
+The initial Windows ten-record smoke matched Node and Nona: `bytes=2756`,
+`check=7174`, UTF-8 SHA-256
+`067c5c71d4b0e8e2663ae22cb377e2951326b9deee50cb7370abad686de32cfe`.
+It observed six compact-string builder allocations, 7,124 growth-copy bytes and
+13,704 simultaneous native/final payload bytes. The parsed root census measured
+15,504 rounded managed bytes plus 2,040 owned native bytes, including 4,992 string
+bytes already counted in the managed total. This is smoke evidence, not scale-1
+attribution, a Linux RSS baseline, or evidence for redesigning a shared builder.
+
+The initial hosted 10-run scale-1 measurement is **pending** until this branch's
+manual workflow runs. No dominant scale-1 contributor or 400 MiB result is claimed.
+`attribution.json` reports the largest event-accounted phase and per-root storage
+lower bounds; review it alongside raw RSS, forced-collection and production data.
+At a given marker, `graphManaged + graphNative` is a measured storage lower bound
+for that root; strings are included. Do not sum roots measured at different
+markers/passes, assume the generated graph survives its last use, or infer phase
+ownership by subtracting whole-process peaks. Before step 2 changes the shared
+builder, record the hosted dominant contributor and whether the reachable graph
+alone leaves room for the 400 MiB target. Reservation/growth comparisons and
+optimization are deliberately deferred to step 2.
+
 ## Running the older scripts (`run.mjs`)
 
 ```

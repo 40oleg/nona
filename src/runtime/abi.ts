@@ -19,12 +19,36 @@ export interface RuntimeBundle {
     imports: ImportSymbol[];
     functions: UnwindFunction[];
 }
+/** This private instrumentation uses the x64 native allocation boundary. */
+export function memoryDiagnosticsEnabled(): boolean {
+    if (globalThis.process?.env?.NONA_MEMORY_DIAGNOSTICS !== "1") return false;
+    const target = currentNativeTarget() ?? "win32-x64";
+    if (target !== "win32-x64" && target !== "linux-x64")
+        throw new Error(
+            "Memory diagnostics support only Windows x64 and Linux x64",
+        );
+    return true;
+}
 export class RuntimeBuilder {
     bundle: RuntimeBundle = { fragments: [], imports: [], functions: [] };
     /** The float16 part is linked: Float16Array (element type 12) exists. */
     float16 = true;
-    fn(name: string, size: number, body: (a: Assembler) => void): void {
+    /** Private benchmark build; absent from production machine code. */
+    memoryDiagnostics = memoryDiagnosticsEnabled();
+    private assembler(name: string): Assembler {
         const a = createAssembler(name);
+        if (this.memoryDiagnostics && !name.startsWith("rt.memdiag")) {
+            const callImport = a.callImport.bind(a);
+            a.callImport = (symbol: string) => {
+                if (symbol === "HeapAlloc" || symbol === "HeapFree")
+                    a.call("rt.memdiag." + symbol);
+                else callImport(symbol);
+            };
+        }
+        return a;
+    }
+    fn(name: string, size: number, body: (a: Assembler) => void): void {
+        const a = this.assembler(name);
         a.sub("rsp", size);
         const p = a.offset;
         body(a);
@@ -42,7 +66,7 @@ export class RuntimeBuilder {
     }
     /** A function without a frame of its own (a stub that works on its caller's stack); body ends with a jump. */
     raw(name: string, body: (a: Assembler) => void): void {
-        const a = createAssembler(name);
+        const a = this.assembler(name);
         body(a);
         a.label(name + ".end");
         this.bundle.fragments.push({ ...a.finish(), name, section: ".text" });
