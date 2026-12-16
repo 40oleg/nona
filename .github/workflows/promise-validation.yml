@@ -114,6 +114,10 @@ jobs:
         timeout-minutes: 120
         env:
             PROMISE_BASELINE: "770c677174723c28bfd04390463c7b1f4b1d30ff"
+            # Keep patch receipts identical across both Git object databases.
+            GIT_CONFIG_COUNT: "1"
+            GIT_CONFIG_KEY_0: core.abbrev
+            GIT_CONFIG_VALUE_0: "40"
         steps:
             - uses: actions/checkout@v4
               with:
@@ -132,7 +136,7 @@ jobs:
               shell: bash
               run: |
                   mkdir -p work/promise-comparison
-                  git diff "$PROMISE_BASELINE" -- src/backend/x64/assembler.ts > work/promise-comparison/instrumentation.patch
+                  git diff --full-index "$PROMISE_BASELINE" -- src/backend/x64/assembler.ts > work/promise-comparison/instrumentation.patch
                   test -s work/promise-comparison/instrumentation.patch
                   git -C work/promise-baseline-source apply --check ../promise-comparison/instrumentation.patch
                   git -C work/promise-baseline-source apply ../promise-comparison/instrumentation.patch
