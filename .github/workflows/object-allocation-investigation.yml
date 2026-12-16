@@ -68,6 +68,29 @@ jobs:
               run: node scripts/object-allocation-investigation.mjs measure 1 work/object-allocation
             - name: Verify allocation attribution and retain timing/RSS distributions
               run: node scripts/object-allocation-comparison.mjs work/object-allocation-before work/object-allocation work/object-allocation-comparison.json
+            - name: Write comparison medians to the job log
+              shell: pwsh
+              run: |
+                  $report = Get-Content work/object-allocation-comparison.json -Raw | ConvertFrom-Json
+                  foreach ($name in @('09_gc', 'log-scan', 'sales-summary', 'sales-summary-alias')) {
+                      $case = $report.workloads.$name
+                      [pscustomobject]@{
+                          workload = $name
+                          check = $case.after.check
+                          allocationsBefore = $case.before.allocations
+                          allocationsAfter = $case.after.allocations
+                          medianSecondsBefore = $case.before.runtimes.nona.wallSeconds.median
+                          medianSecondsAfter = $case.after.runtimes.nona.wallSeconds.median
+                          peakRssMiBBefore = $case.before.runtimes.nona.peakRssMiB.median
+                          peakRssMiBAfter = $case.after.runtimes.nona.peakRssMiB.median
+                      } | ConvertTo-Json -Compress
+                  }
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: object-allocation-summary-${{ matrix.os }}-${{ github.sha }}
+                  path: work/object-allocation-comparison.json
+                  retention-days: 90
+                  if-no-files-found: error
             - uses: actions/upload-artifact@v4
               if: always()
               with:

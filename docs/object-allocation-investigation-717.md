@@ -4,8 +4,7 @@ Step 1 added opt-in diagnostics and completed-allocation tools without changing
 scalar replacement. The candidate is a small record-returning
 helper whose inlined allocation is read locally, but shares its result slot with
 the guarded call fallback. A focused fixture measures one allocation per record.
-Step 2 implements that class below. Full before/after hosted measurements remain
-pending; local IR removal alone is not a performance claim.
+Step 2 implements that class. The hosted measurement results below quantify the allocation change.
 
 ## Ownership and release gate
 
@@ -351,29 +350,34 @@ Windows RSS remains null under the existing protocol rather than substituting
 an unrelated process metric. Raw IR, receipts, samples and comparison JSON are
 retained as Actions artifacts for 90 days, including on failure.
 
-**Hosted results are pending; the blocking review finding remains unresolved.**
-On review revalidation, GitHub's `nona/issue-717` ref already pointed to compiler
-revision `00d3a8a755998e3ed954deb58ee8f4004df85b01`. Publication of that branch
-alone did not enable the new workflow: it was absent from the registered Actions
-workflow list, and dispatching `object-allocation-investigation.yml` on that ref
-returned HTTP 404. Listing Actions runs for the exact revision returned zero
-runs. The [raw dispatch and source-run receipts](investigations/717/review-validation.json)
-record these checks. No hosted job was started by the failed dispatch.
+### Hosted measurement results
 
-The review task forbids pushing or opening a PR. With no registered dispatchable
-comparison workflow or existing run for this source, this checkout cannot
-produce the missing hosted evidence within those constraints. Consequently there
-are no new full-workload allocation counts, timing/RSS distributions or successful
-Linux-hosted results to report; local validation below does not resolve the
-finding. The harness must publish the final revision and trigger the comparison
-through its PR event (or a registered hosted entry point), then retain the
-successful Linux and Windows runs and report their measured source SHA, raw
-artifacts, allocation counts, timing/RSS distributions and Node agreement in
-both GC modes. The harness must add
-`gc-stress` and `full-ci` to the PR before its validation-triggering push (shared
-IR/inlining affects all native targets), verify the inherited `enhancement`,
-`complex` and v0.39.0 milestone, and retain successful full/comparison/benchmark
-results before declaring the issue complete. No PR was opened or pushed here.
+[PR #754](https://github.com/40oleg/nona/pull/754) triggered the comparison on
+[Linux and Windows](https://github.com/40oleg/nona/actions/runs/49818789755) at
+compiler commit `1da2b0ce5f1315f682fe0ef511f82802ffc11779`. Both jobs passed
+the Node comparison tests in ordinary GC and GC-stress modes and verified the
+allocation attribution on the unchanged workloads. The pinned diagnostic
+baseline is `228a644c4af8544b6e5f1094e669f06c27f3e986`.
+
+The [first Linux comparison](https://github.com/40oleg/nona/actions/runs/49817226212)
+measured the same compiler code at `1229c68c08d11f1675d84297f64a51b8b1091616`.
+The intervening commit registered tests in `tests/suites.json`. This Linux
+x64 runner used Node v26.9.0 on an Intel Xeon 6975P-C with four vCPUs. Each
+time and peak RSS figure is the median of ten fresh Nona processes at SCALE=1.
+
+| Workload              | Allocations before | Allocations after | Time before (ms) | Time after (ms) | Peak RSS before (MiB) | Peak RSS after (MiB) |
+| --------------------- | -----------------: | ----------------: | ---------------: | --------------: | --------------------: | -------------------: |
+| `09_gc`               |         15,007,060 |        15,007,060 |           353.65 |          354.65 |                 12.43 |                12.43 |
+| `log-scan`            |          5,819,220 |         5,819,220 |         1,076.15 |        1,073.25 |                245.29 |               245.27 |
+| `sales-summary`       |          1,023,070 |           823,070 |            58.30 |           59.05 |                 14.32 |                15.45 |
+| `sales-summary-alias` |          1,023,071 |         1,023,071 |            69.80 |           71.90 |                 14.32 |                14.32 |
+
+The application completed with 200,000 fewer allocations and the same checksum
+of `206600000`. Its alias control retained the allocation. The difference
+between the one-batch and full-size cases confirms one removed allocation per
+additional row. The raw sample distributions, IR and environment receipts
+are retained in the benchmark workflow's Artifacts list. Windows timing is
+available in the Windows artifact and the protocol measures peak RSS on Linux.
 
 ### Formal review
 
@@ -415,7 +419,7 @@ commands, test results and allocation diagnostics; the
 [validation receipt](investigations/717/review-validation.json) records the
 environment and statuses. These tiny tests do not supply full-workload timing,
 peak RSS, a before/after application measurement or Linux correctness evidence.
-The hosted review finding above remains open.
+The later hosted comparison supplied that evidence.
 
 ### Second review revalidation (2026-12-16)
 
@@ -432,7 +436,5 @@ Rebuilding succeeded. Seven focused IR/diagnostic/counter tests and six native
 inlined-record regressions passed with concurrency 1; the native regressions
 compare normal and GC-stress behavior with Node on Windows. The
 [raw test output](investigations/717/review2-local-tests.txt) records all 13
-results. No full workload or full suite ran on this machine. The required hosted
-allocation counts, timing and peak RSS, and Linux comparisons remain missing;
-the blocking finding is unresolved. Publishing or opening a PR to enable the
-comparison remains outside this review task's authorization.
+results. This local review preceded the successful Linux and Windows comparisons
+that followed publication of PR #754.
