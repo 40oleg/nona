@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Use the native reaction path for calls to the original `Promise.prototype.then` when the native
+  reaction guards succeed and async context tracking is inactive
+  ([#721](https://github.com/40oleg/nona/issues/721)).
+
 - Report Promise allocation and dispatch counter differences in paired benchmark
   comparisons instead of rejecting internal allocation reductions. Retain input
   and result validation; observable behavior is checked by semantic tests

@@ -93,6 +93,48 @@ test("721: reused reaction carriers keep fresh object state and independent sett
  next();
 `));
 
+test("a then site keeps its evaluated callee when an argument changes the receiver", () =>
+    expectOracle(`
+        const trace = [];
+        const intrinsic = Promise.prototype.then;
+        let source = Promise.resolve(4);
+        const original = source;
+        Object.defineProperty(original, 'then', {
+            configurable: true,
+            get() { trace.push('get then'); return intrinsic; },
+        });
+        function argument() {
+            trace.push('argument');
+            Object.defineProperty(original, 'then', {
+                value() { trace.push('replacement'); throw new Error('wrong callee'); },
+            });
+            Object.defineProperty(original, 'constructor', {
+                get() { trace.push('get constructor'); return Promise; },
+            });
+            return (value) => value + 1;
+        }
+        source = source.then(argument());
+        source.then((value) => {
+            trace.push(value, source !== original);
+            console.log(JSON.stringify(trace));
+        });
+    `));
+
+test("a sole pending reaction preserves FIFO when its handler queues another job", () =>
+    expectOracle(`
+        const trace = [];
+        const first = Promise.resolve(2).then((x) => { trace.push('first:' + x); return x + 1; });
+        const second = first.then((x) => {
+            trace.push('second:' + x);
+            queueMicrotask(() => trace.push('microtask'));
+            return x + 1;
+        });
+        const third = second.then((x) => { trace.push('third:' + x); return x + 1; });
+        third.then((x) => trace.push('left:' + x));
+        third.then((x) => trace.push('right:' + x));
+        setTimeout(() => console.log(JSON.stringify(trace)), 0);
+    `));
+
 test("721: repeated native handlers restore registers and cleanup after nested throws", () =>
     expectOracle(`
  var log=[],p=Promise.resolve(1),calls=0;

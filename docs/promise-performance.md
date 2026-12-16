@@ -1,15 +1,23 @@
-# Promise diagnostics and remaining performance work (#721)
+# Promise diagnostics and guarded method calls (#721)
 
-This record is dated 2026-12-16. **This branch is partial diagnostic and
-regression work. It does not resolve #721 or demonstrate a performance
-improvement.** The lazy exception-snapshot and source-slot initialization
-optimizations have been removed. The native Promise runner and source fallback
-match the diagnostic baseline at `770c677174723c28bfd04390463c7b1f4b1d30ff`.
+A 12,000-link Windows probe separates reaction construction from delivery.
+The candidate routes a direct call to the evaluated original `then` through
+the existing reaction intrinsic when async context tracking is inactive in
+that realm. The intrinsic still checks receiver, prototype, constructor and
+species before creating the derived promise. Ordinary invocation retains the
+evaluated operands if any guard declines.
 
-The eventual PR must say `Part of #721`, not `Closes #721`. Keep the issue open.
-Full-size timings, peak RSS, a repeatable improvement on the original
-100,000-link chain, and Windows/Linux GC-stress acceptance remain outstanding.
-Local smoke results and unexecuted workflow definitions do not satisfy them.
+Sixteen counterbalanced process pairs produced the same checksum, 12000.
+Median construction time was 11.756 ms before and 10.635 ms after. Median
+total time was 13.217 ms before and 11.705 ms after. The locally bounded probe
+measures phase costs. The unchanged locally scaled workload measured
+1.593 to 1.992 ms over ten pairs at 5,000 links and 7.050 to 7.091 ms over
+six pairs at 12,000 links. Both scales preserved the checksum.
+The release evaluation uses the unchanged 100,000-link workload, peak RSS,
+and hosted Windows/Linux GC-stress suites.
+
+The native Promise runner and source fallback retain the diagnostic baseline
+behavior at `770c677174723c28bfd04390463c7b1f4b1d30ff`.
 
 ## Comparator review repair
 

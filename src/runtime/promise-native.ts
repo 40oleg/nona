@@ -127,9 +127,10 @@ export function emitPromiseNative(b: RuntimeBuilder): void {
     // Nonzero while some realm tracks async contexts (async_hooks): every
     // reaction then runs in the prelude.
     b.data("rt.promiseTracking", new Uint8Array(8), ".data");
-    // Per realm: %Promise%, %Promise.prototype% and the original
-    // %Promise%[@@species] getter (__nonaPromiseConfigInternal).
-    b.data("rt.promiseRealm", new Uint8Array(48), ".data");
+    // The method guard needs the context state of this realm.
+    b.data("rt.promiseThenHasContext", new Uint8Array(8), ".data");
+    // Per realm: %Promise%, its prototype, species getter and original then.
+    b.data("rt.promiseRealm", new Uint8Array(64), ".data");
     // The shape epoch at which the nodes of %Promise.prototype%.constructor and
     // %Promise%[@@species] were found (none yet: all ones), then the nodes.
     const protect = new Uint8Array(24);
@@ -666,7 +667,20 @@ export function emitPromiseNative(b: RuntimeBuilder): void {
         a.label(done);
     });
 
-    // __nonaPromiseConfigInternal(Promise, prototype, speciesGetter) records
+    // A then method site has already checked the original callee and that
+    // contexts are untracked. Build the intrinsic's four Value arguments.
+    // Its rooted entry verifies the receiver and species before allocating.
+    b.fn("rt.promiseThenSite", 104, (a) => {
+        copyValue(a, slot(40), { base: "rdx" });
+        copyValue(a, slot(56), { base: "r8" });
+        copyValue(a, slot(72), { base: "r9" });
+        clearValues(a, "rsp", 88, 1);
+        a.mov("rdx", 4);
+        a.lea("r8", slot(40));
+        a.call("rt.promiseThenInternal.code");
+    });
+
+    // __nonaPromiseConfigInternal(Promise, prototype, speciesGetter, then) records
     // the realm's intrinsics; (tracking) whether reactions must run in the
     // prelude because async contexts are tracked.
     b.fn("rt.promiseConfigInternal.code", 40, (a) => {
@@ -685,11 +699,12 @@ export function emitPromiseNative(b: RuntimeBuilder): void {
         a.load("r10", { base: "r8", disp: 8 });
         a.label(flag);
         a.store({ rip: "rt.promiseTracking" }, "r10");
+        a.store({ rip: "rt.promiseThenHasContext" }, "r10");
         a.jmp(done);
         a.label(realm);
-        a.cmp("rdx", 3);
+        a.cmp("rdx", 4);
         failIf(a, "b", "rt.throwTypeError");
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < 8; i++) {
             a.load("rax", { base: "r8", disp: 8 * i });
             a.store({ rip: "rt.promiseRealm", addend: 8 * i }, "rax");
         }
