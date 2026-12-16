@@ -181,6 +181,7 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.store({ rip: "rt.heap" }, "rax");
         a.test("rax", "rax");
         failIf(a, "e");
+        if (b.gcProfile) a.call("rt.gcProfileInit");
     });
 
     // RCX bytes -> RAX zeroed page mapping (fails the process when exhausted).
@@ -1080,6 +1081,12 @@ export function emitMemory(b: RuntimeBuilder): void {
             push = a.unique("push"),
             done = a.unique("done");
         a.store(slot(40), "rcx");
+        if (b.gcProfile) {
+            a.load("rax", { rip: "rt.gcProfileActive" });
+            a.test("rax", "rax");
+            a.callUnless("ne", "rt.gcProfileSweepBegin");
+            a.load("rcx", slot(40));
+        }
         a.load("rcx", { base: "rcx", disp: C.cellSize });
         a.call("rt.classOf");
         a.shl("rax", 3);
@@ -1179,6 +1186,13 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.jmp(cells);
         a.label(done);
         a.mov("rax", "r8");
+        if (b.gcProfile) {
+            a.store(slot(96), "rax");
+            a.load("rax", { rip: "rt.gcProfileActive" });
+            a.test("rax", "rax");
+            a.callUnless("ne", "rt.gcProfileSweepEnd");
+            a.load("rax", slot(96));
+        }
     });
     // RCX class index: sweeps that class's unswept chunks until one yields a
     // free cell. RAX 1 when the free list has cells, 0 when none is left to sweep.

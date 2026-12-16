@@ -1,4 +1,5 @@
 import { emitGcMark } from "./gc-mark.js";
+import { gcProfileStamp } from "./gc-profile.js";
 import { strictRoots, strictPropertyRoots } from "./strict.js";
 import { errorRoots, errorPropertyRoots } from "./errors.js";
 import { integrityRoots, integrityPropertyRoots } from "./object-integrity.js";
@@ -1404,6 +1405,7 @@ export function emitGc(
             sweepLoop = a.unique("sweepLoop"),
             keep = a.unique("keep"),
             finish = a.unique("finish");
+        if (b.gcProfile) a.call("rt.gcProfileBegin");
         a.load("rax", { rip: "rt.gcCount" });
         a.add("rax", 1);
         a.store({ rip: "rt.gcCount" }, "rax");
@@ -1549,15 +1551,19 @@ export function emitGc(
         a.call("rt.gcMarkRange");
         a.jmp(mark);
         a.label(ephemerons);
+        if (b.gcProfile) gcProfileStamp(a, "rt.gcProfileCollection", 40);
         a.call("rt.gcPendingFree");
         a.call("rt.gcPruneWeakEntries");
+        if (b.gcProfile) gcProfileStamp(a, "rt.gcProfileCollection", 48);
         // Chunk cells are swept lazily (rt.sweepClass, when an allocation finds
         // its class's free list empty): the pause only marks.
         a.label(sweep);
         a.call("rt.gcSweepLarge");
+        if (b.gcProfile) gcProfileStamp(a, "rt.gcProfileCollection", 56);
         a.lea("rax", { rip: "rt.gcFreeBlock" });
         a.store({ rip: "rt.freeBlockHook" }, "rax");
         a.call("rt.gcPrepareSweep");
+        if (b.gcProfile) gcProfileStamp(a, "rt.gcProfileCollection", 64);
         a.load("rax", { rip: "rt.markedBytes" });
         a.store({ rip: "rt.liveBytes" }, "rax");
         a.load("rax", { rip: "rt.markedBlocks" });
@@ -1578,6 +1584,10 @@ export function emitGc(
         a.label(thresholdReady);
         a.store({ rip: "rt.gcThreshold" }, "rax");
         a.storeByte({ rip: "rt.gcNeeded" }, 0);
+        if (b.gcProfile) {
+            gcProfileStamp(a, "rt.gcProfileCollection", 72);
+            a.call("rt.gcProfileEnd");
+        }
     });
     b.fn("rt.safepoint", 40, (a) => {
         a.cmpByte({ rip: "rt.gcNeeded" }, 0);

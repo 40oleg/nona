@@ -87,6 +87,7 @@ export function generate(
         link?: RuntimeLink;
         baseCache?: BaseImageCache;
         callStats?: boolean;
+        gcProfile?: string;
         coverage?: CoverageOptions;
         listing?: boolean;
     } = {},
@@ -177,6 +178,7 @@ function generateImage(
         link?: RuntimeLink;
         baseCache?: BaseImageCache;
         callStats?: boolean;
+        gcProfile?: string;
         coverage?: CoverageOptions;
         listing?: boolean;
     } = {},
@@ -195,6 +197,7 @@ function generateImage(
         prelude: hasPrelude,
         rejectionPolicy,
         gcStress: !!options.gcStress,
+        gcProfile: options.gcProfile ?? null,
         realms,
         regexpLink,
         unicodeNormalization: link.unicodeNormalization,
@@ -269,6 +272,7 @@ function generateImage(
             realms,
             unicodeNormalization: link.unicodeNormalization,
             float16: link.float16,
+            gcProfile: options.gcProfile,
         });
         fragments = [...runtime.fragments];
         functions = [...runtime.functions];
@@ -680,7 +684,20 @@ function generateImage(
     // memory/vector helpers bind directly to original code in the image.
     const hostFfi =
         hasPrelude && linked.includes("process")
-            ? processHostDeclarations(currentNativeTarget() ?? "win32-x64")
+            ? processHostDeclarations(currentNativeTarget() ?? "win32-x64").map(
+                  (host) =>
+                      options.gcProfile !== undefined &&
+                      ["ExitProcess", "sys_exit"].includes(host.name)
+                          ? {
+                                ...host,
+                                declaration: {
+                                    ...host.declaration,
+                                    dll: "nona.internal",
+                                    name: "gcProfileExit",
+                                },
+                            }
+                          : host,
+              )
             : [];
     if (module.ffi?.length || hostFfi.length) {
         const ffi = emitFfi(module.ffi ?? []).bundle;
@@ -693,9 +710,13 @@ function generateImage(
             hostFfi.map((h) => h.declaration),
             { prefix: "hostffi", support: false },
         ).bundle;
-        const internal = hostFfi.filter(
-            (h) => h.declaration.dll === "nona.internal",
-        );
+        const internal = [
+            ...new Map(
+                hostFfi
+                    .filter((h) => h.declaration.dll === "nona.internal")
+                    .map((h) => [ffiImportSymbol(h.declaration), h]),
+            ).values(),
+        ];
         const internalSymbols = new Set(
             internal.map(
                 (h) => "hostffi" + ffiImportSymbol(h.declaration).slice(3),

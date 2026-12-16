@@ -149,6 +149,7 @@
                 "unboxed-numbers",
                 "parse-number-fast",
                 "gc",
+                "gc-profile",
                 "generators",
                 "promise",
                 "atomics"

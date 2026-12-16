@@ -51,6 +51,9 @@ The [HTTP keep-alive verification record](issue-601-verification.md) documents t
 
 The [HTTP and HTTPS drain verification record](issue-615-verification.md) documents the drain propagation repair, reproduced partial-send failure, focused local evidence and pending hosted acceptance for #615.
 
+The [GC profiling contract](gc-profiling.md) defines opt-in collection events,
+phase boundaries, byte accounting, bounded capture and offline pause reports.
+
 The [native GC diagnosis record](native-gc-diagnosis-646.md) documents scoped native execution diagnosis, retained failure evidence and a candidate lookup optimization for #646. Full hosted acceptance remains pending; the evidence does not establish a universal cause or a released fix.
 
 The [bounded hosted startup comparison](issue-638-startup-comparison.md) describes the Windows/Linux environment startup protocol, fixed-sentinel native proof and separate parent/Node full-shape checks for #638. Actual native timing, cleanup verification and full hosted CI remain pending; no timing improvement is established.

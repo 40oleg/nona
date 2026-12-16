@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add opt-in `--gc-profile <path>` collection diagnostics, bounded native event
+  capture, separate collector phases and delayed chunk sweeping, and an offline
+  JSON pause/byte reporter. Compose with coverage and preserve exit status on
+  output failures ([#722](https://github.com/40oleg/nona/issues/722), step 1).
+
 ## v0.38.0 — 2026-12-16
 
 - Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units
