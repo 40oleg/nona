@@ -3,7 +3,7 @@ on:
     workflow_dispatch:
         inputs:
             compare_candidate:
-                description: "Measure an optimization candidate and require repeatable chain improvement"
+                description: "Run the paired hosted performance comparison"
                 type: boolean
                 default: false
     pull_request:
@@ -33,6 +33,7 @@ concurrency:
     cancel-in-progress: false
 jobs:
     promises:
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.compare_candidate }}
         strategy:
             fail-fast: false
             max-parallel: 1
@@ -105,12 +106,10 @@ jobs:
                   path: work/promise-validation/
                   if-no-files-found: error
     comparison:
-        # This branch is diagnostics-only partial work. Run the performance
-        # acceptance gate explicitly when a future optimization is ready.
+        # PR correctness jobs and the opt-in measurement can run independently.
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare_candidate }}
         # Full-size measurements stay hosted. Both revisions run sequentially
         # on this one runner, reversing order in the second block (A B B A).
-        needs: promises
         runs-on: ubuntu-24.04
         timeout-minutes: 120
         env:

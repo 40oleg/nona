@@ -166,11 +166,12 @@ group retains existing exclusions for any, keyed combinators, try, withResolvers
 constructor/realm exclusions. Reports must retain actual harness skips. Hosted
 behavior comparison uses `npm run compare` and `npm run compare:linux`.
 
-PR runs are configured to validate the diagnostic work. The performance comparison job is opt-in
-through manual dispatch with `compare_candidate=true`, once a future
-optimization is ready. It must validate that exact candidate on both platforms
-before measurement. It then builds the baseline plus counter repair and the
-candidate on **one** hosted Linux runner. Every workload runs A B B A, with five
+Pull requests run the hosted correctness checks on both platforms. A manual
+dispatch with `compare_candidate=true` runs the performance comparison
+independently. Acceptance requires both successful correctness runs and a
+passing comparison at the exact candidate commit. The performance job builds
+the baseline plus counter repair and the candidate on **one** hosted Linux
+runner. Every workload runs A B B A, with five
 normal samples per runtime/workload/block plus warmups and separate diagnostics.
 The unchanged `bench/10_async.js` runs at `SCALE=0.1` (100,000 links and 1,000
 timers). Await and rejection chains also have 100,000 iterations, with context
