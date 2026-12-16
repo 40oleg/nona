@@ -40,6 +40,10 @@ and releases native buffers. `rt.throw` processes entries only as far as the
 selected handler's saved boundary. A nested callback that catches its own
 exception therefore keeps the outer serializer's storage and guards intact.
 Disposal does not allocate managed objects, call JS or reach a safepoint.
+The exception transfer preserves the selected handler and its saved nonvolatile
+register state across native disposal; the
+[register regression](../tests/exception-registers.test.ts) throws from a
+replacer after output storage has been allocated.
 Normal completion, omitted roots and exceptions release the output storage;
 this does not claim to free managed intermediate values before the next GC or
 return the host allocator's cached pages to the OS.
@@ -75,7 +79,11 @@ within one compiler process or on disk cannot reuse another strategy's runtime.
 [byte-output tests](../tests/json-bytes.test.ts) and
 [native cleanup accounting](../tests/json-memory.test.ts) exercise all four
 growth/reservation combinations, GC stress, cross-segment omission and
-reentrant throwing callbacks against Node where applicable.
+reentrant throwing callbacks against Node where applicable. Boundary cases
+include long control-only strings, every UTF-8 width and lone surrogates, so
+exact reservation is checked for escape-heavy output as well as ASCII. In a
+diagnostic build the byte-output tests also require zero outstanding builder
+capacity after each repeated callback/cycle/BigInt failure and omitted root.
 
 ## Аллокации и обход графа
 

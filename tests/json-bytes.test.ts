@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runModulesOnHost } from "./helpers/host.js";
+import { memoryDiagnosticFields } from "../src/runtime/memory-diagnostics.js";
 import {
     jsonBufferStrategies,
     withJsonBuffers,
@@ -34,19 +35,40 @@ for(const n of [63,127,2047,2048,4095]){
     const v={s:'a'.repeat(n)+'é中😀\ud800x\udc00"\\\n\u0001',n:[-0,NaN,Infinity,1e-300,1e30]};
     console.log(toBytes(v).equals(Buffer.from(JSON.stringify(v))));
 }
+for(const unit of ['\u0000','\b\t\n\f\r','"\\','é','中','😀','\ud800','\udc00']){
+    // Buffer.from also runs its JavaScript encoder under GC stress. Keep these
+    // controls small; the ASCII-prefix cases above cover segment boundaries.
+    for(const n of [127,128]){
+        const s=unit.repeat(n),b=toBytes(s);
+        console.log(b.length,b.equals(Buffer.from(JSON.stringify(s))));
+    }
+}
 const key='😀'.repeat(9000),v={first:'a'.repeat(4090)};v[key]=undefined;v.last=[1,undefined,Symbol()];
 for(const gap of [2,'é→😀','\ud800']){
     const b=toBytes(v,null,gap);console.log(b.length,b.equals(Buffer.from(JSON.stringify(v,null,gap))));
 }
+const diagnostic=globalThis.__nonaMemoryDiagnostic,storage=new Uint32Array(${memoryDiagnosticFields.length * 2});
+function checkStorage(){
+    if(!diagnostic)return;
+    diagnostic(storage,0);
+    const i=${memoryDiagnosticFields.indexOf("builderCurrent") * 2};
+    if(storage[i]!==0||storage[i+1]!==0)throw new Error('native byte builder leak');
+}
 for(let i=0;i<2;i++){
     const x={s:'é😀'.repeat(1000),n:1};
     try{toBytes(x,(k,v)=>{if(k==='n')throw new RangeError('user');return v})}catch(e){console.log(e.name)}
+    checkStorage();
     x.n=x;try{toBytes(x)}catch(e){console.log(e.name)}
+    checkStorage();
     x.n=1n;try{toBytes(x)}catch(e){console.log(e.name)}
+    checkStorage();
     x.n=1;console.log(toBytes(x).equals(Buffer.from(JSON.stringify(x))));
+    checkStorage();
 }
 const b=toBytes(v,function(k,v){if(k==='last'){try{toBytes({s:'x'.repeat(6000),n:1n})}catch(e){return e.name}}return v},1);
 console.log(b.length,b.toString().endsWith('"TypeError"\n}'));
+checkStorage();
+for(const v of [undefined,Symbol(),()=>1]){run(v);checkStorage();}
 `),
         ));
 

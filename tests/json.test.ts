@@ -18,6 +18,14 @@ for(const n of [0,1,63,127,128,2047,2048,4095,8191]){
     const s='a'.repeat(n)+'é中😀\ud800x\udc00"\\\n\u0001',text=JSON.stringify({s:s});
     console.log(n,text,JSON.parse(text).s===s);
 }
+// Exercise exact-size reservations dominated by escapes and each UTF-8 width,
+// rather than only an ASCII prefix with a short escaped suffix.
+for(const unit of ['\u0000','\b\t\n\f\r','"\\','é','中','😀','\ud800','\udc00']){
+    for(const n of [127,128,2047,2048]){
+        const s=unit.repeat(n),text=JSON.stringify(s);
+        console.log(text.length,text,JSON.parse(text)===s);
+    }
+}
 // A very long omitted key forces rollback over several completed segments.
 const key='x'.repeat(17000),obj={head:'a'.repeat(2040)};
 obj[key]=undefined;obj.tail=[-0,1e-300,1e30,NaN,Infinity,9007199254740991];

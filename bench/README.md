@@ -285,12 +285,12 @@ The retained [Windows smoke receipt](../docs/evidence/json-buffers-step2-smoke.j
 records Node 26.9.0, source hashes, all phase counters/timings and matching
 Node/native fixture hashes. With 32,768 ASCII content bytes and 16 KiB segments:
 
-| Control / measurement              | Contiguous/current | Contiguous/adaptive | Segmented/current | Segmented/adaptive |
-| ---------------------------------- | ------------------ | ------------------- | ----------------- | ------------------ |
-| One field: peak buffer bytes        | 524,544            | 131,328             | 540,672           | 147,456            |
-| One field: growth-copy bytes        | 12                 | 12                  | 0                 | 0                  |
-| 512 fields: peak buffer bytes       | 196,608            | 196,608             | 81,920            | 81,920             |
-| 512 fields: growth-copy bytes       | 124,872            | 130,442             | 0                 | 0                  |
+| Control / measurement         | Contiguous/current | Contiguous/adaptive | Segmented/current | Segmented/adaptive |
+| ----------------------------- | ------------------ | ------------------- | ----------------- | ------------------ |
+| One field: peak buffer bytes  | 524,544            | 131,328             | 540,672           | 147,456            |
+| One field: growth-copy bytes  | 12                 | 12                  | 0                 | 0                  |
+| 512 fields: peak buffer bytes | 196,608            | 196,608             | 81,920            | 81,920             |
+| 512 fields: growth-copy bytes | 124,872            | 130,442             | 0                 | 0                  |
 
 The final managed copy is 65,554 bytes for one field and 75,558 bytes for 512
 fields, in every strategy. For the one-field contiguous control, native/final
