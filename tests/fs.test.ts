@@ -208,6 +208,32 @@ console.log(fs.existsSync('w'));
 `,
     }));
 
+test("binary fs promise reads return Buffers with Buffer subarrays", () =>
+    expectModules(
+        {
+            "main.mjs": `
+import fs from 'node:fs';
+import {Buffer} from 'node:buffer';
+import {readFile} from 'node:fs/promises';
+
+(async () => {
+    fs.writeFileSync('prefix.bin', new Uint8Array([99, 111, 255]));
+    fs.writeFileSync('empty.bin', '');
+    fs.writeFileSync('text.txt', 'co');
+    const data = await readFile('prefix.bin');
+    const head = data.subarray(0, 2);
+    console.log(Buffer.isBuffer(data), Buffer.isBuffer(head), head.equals(Buffer.from('co')));
+    head[0] = 120;
+    console.log(data[0], data[2], (await fs.promises.readFile('prefix.bin', null))[0]);
+    const empty = await fs.promises.readFile('empty.bin', {encoding: null});
+    console.log(Buffer.isBuffer(empty), empty.length, empty.subarray(0).equals(Buffer.alloc(0)));
+    console.log(await readFile('text.txt', 'utf8'), await fs.promises.readFile('text.txt', {encoding: 'utf8'}));
+})();
+`,
+        },
+        true,
+    ));
+
 // node:fs resolves and joins paths with nona:internal/path-core (#439).
 test("fs resolves relative, dot-segment and Unicode paths like Node.js", () =>
     expectModules({

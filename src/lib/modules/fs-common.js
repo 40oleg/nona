@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { resolve, join, dirname } from "nona:internal/path-core";
 import { randomBytes } from "nona:internal/entropy";
 const encoder = new TextEncoder(),
@@ -575,7 +576,11 @@ export function exists(path, callback) {
 }
 /** fs.promises, also the node:fs/promises module (a literal, so unused code can be pruned, #440). */
 export const promises = {
-    readFile: promiseForm(readFileSync),
+    readFile: promiseForm((path, options) => {
+        const result = readFileSync(path, options);
+        if (typeof result === "string") return result;
+        return Buffer.from(result.buffer, result.byteOffset, result.byteLength);
+    }),
     writeFile: promiseForm(writeFileSync),
     appendFile: promiseForm(appendFileSync),
     access: promiseForm(accessSync),
