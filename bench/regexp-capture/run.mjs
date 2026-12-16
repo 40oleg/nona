@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, statSync } from "node:fs";
 import { resolve, join } from "node:path";
@@ -11,6 +10,7 @@ import {
     focusedSource,
     pikeSource,
 } from "./workload.mjs";
+import { verifyCheckout } from "./revisions.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const [baselineArg, candidateArg, outputArg, runsArg = "10"] =
@@ -20,27 +20,36 @@ if (!baselineArg || !candidateArg || !outputArg)
         "Usage: run.mjs BASELINE_CHECKOUT CANDIDATE_CHECKOUT OUTPUT [RUNS>=10]",
     );
 const runs = Number(runsArg);
-if (!Number.isInteger(runs) || runs < 10 || process.env.SCALE !== "1")
-    throw new Error("Require SCALE=1 and at least 10 measured runs");
+if (
+    !Number.isInteger(runs) ||
+    runs < 10 ||
+    runs > 100 ||
+    process.env.SCALE !== "1"
+)
+    throw new Error("Require SCALE=1 and 10 to 100 measured runs");
 if (
     process.platform !== "linux" ||
     process.arch !== "x64" ||
-    !process.env.GITHUB_ACTIONS
+    process.env.GITHUB_ACTIONS !== "true" ||
+    process.env.RUNNER_ENVIRONMENT !== "github-hosted"
 )
     throw new Error("Long measurements must run on hosted Linux x64");
 const output = resolve(outputArg);
 mkdirSync(output, { recursive: true });
-const git = (cwd, args) =>
-    execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const driverCommit = verifyCheckout(
+    resolve(here, "../.."),
+    process.env.REGEXP_CAPTURE_DRIVER_SHA,
+);
 const variants = [];
 for (const [name, directory] of [
     ["baseline", baselineArg],
     ["candidate", candidateArg],
 ]) {
     const checkout = resolve(directory);
-    if (git(checkout, ["status", "--porcelain", "--untracked-files=no"]))
-        throw new Error("Dirty pinned checkout: " + checkout);
-    const commit = git(checkout, ["rev-parse", "HEAD"]);
+    const commit = verifyCheckout(
+        checkout,
+        process.env[`REGEXP_CAPTURE_${name.toUpperCase()}_SHA`],
+    );
     const pkg = JSON.parse(
         readFileSync(join(checkout, "package.json"), "utf8"),
     );
@@ -77,7 +86,7 @@ const metadata = {
     scale: 1,
     runs,
     check: expectedCheck,
-    driverCommit: git(resolve(here, "../.."), ["rev-parse", "HEAD"]),
+    driverCommit,
     logScanSha256: createHash("sha256").update(original).digest("hex"),
     variants: variants.map(({ name, commit, version }) => ({
         name,
@@ -86,6 +95,9 @@ const metadata = {
     })),
     run: process.env.GITHUB_RUN_ID,
     attempt: process.env.GITHUB_RUN_ATTEMPT,
+    event: process.env.GITHUB_EVENT_NAME,
+    runnerEnvironment: process.env.RUNNER_ENVIRONMENT,
+    runUrl: `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
 };
 writeFileSync(join(output, "metadata.json"), JSON.stringify(metadata, null, 2));
 const tasks = [],

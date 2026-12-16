@@ -1,14 +1,28 @@
 name: RegExp capture cost profile
 on:
+    pull_request:
+        branches: [main]
+        types: [opened, synchronize, reopened, ready_for_review]
+        paths:
+            - .github/workflows/regexp-capture-profile.yml
+            - bench/regexp-capture/**
+            - bench/lib/measure.mjs
+            - bench/lib/stats.mjs
+            - bench/real/log-scan.js
+            - src/**
+            - tests/regexp*.test.ts
+            - package.json
+            - package-lock.json
     workflow_dispatch:
         inputs:
             baseline:
                 description: Full baseline commit SHA including step 1 profiling hooks
+                default: "97c7af75fc80585e3d1574fbbeb2fe886ce172bf"
                 required: true
                 type: string
             candidate:
-                description: Full candidate commit SHA including the same diagnostic API
-                required: true
+                description: Full candidate commit SHA (empty uses the selected workflow ref)
+                required: false
                 type: string
             runs:
                 description: Measured runs per variant (minimum 10)
@@ -18,42 +32,79 @@ on:
 permissions:
     contents: read
 concurrency:
-    group: regexp-capture-profile
+    group: regexp-capture-profile-${{ github.event.pull_request.number || github.ref }}
     cancel-in-progress: false
 jobs:
+    revisions:
+        # This expensive experiment is only for the existing harness branch.
+        # Fork code never runs, and pull_request_target is deliberately unused.
+        if: >-
+            github.repository == '40oleg/nona' &&
+            (github.event_name == 'workflow_dispatch' ||
+             (github.event.pull_request.head.repo.full_name == github.repository &&
+              github.event.pull_request.head.ref == 'nona/issue-713'))
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        outputs:
+            baseline: ${{ steps.pins.outputs.baseline }}
+            candidate: ${{ steps.pins.outputs.candidate }}
+            driver: ${{ steps.pins.outputs.driver }}
+            runs: ${{ steps.pins.outputs.runs }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  path: driver
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - name: Resolve and validate all commit pins once
+              id: pins
+              run: node driver/bench/regexp-capture/revisions.mjs resolve driver
     profile:
-        if: github.repository == '40oleg/nona'
+        needs: revisions
         runs-on: ubuntu-24.04
         timeout-minutes: 60
         env:
             SCALE: "1"
-            BASELINE: ${{ inputs.baseline }}
-            CANDIDATE: ${{ inputs.candidate }}
-            RUNS: ${{ inputs.runs }}
+            REGEXP_CAPTURE_BASELINE_SHA: ${{ needs.revisions.outputs.baseline }}
+            REGEXP_CAPTURE_CANDIDATE_SHA: ${{ needs.revisions.outputs.candidate }}
+            REGEXP_CAPTURE_DRIVER_SHA: ${{ needs.revisions.outputs.driver }}
+            RUNS: ${{ needs.revisions.outputs.runs }}
         steps:
-            - name: Require pinned commits and sufficient samples
+            - name: Require a hosted runner
               shell: bash
+              env:
+                  RUNNER_ENVIRONMENT: ${{ runner.environment }}
               run: |
-                  [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]]
-                  [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
-                  [[ "$RUNS" =~ ^[0-9]+$ ]] && (( RUNS >= 10 && RUNS <= 100 ))
+                  test "$RUNNER_ENVIRONMENT" = github-hosted
             - uses: actions/checkout@v4
               with:
+                  ref: ${{ needs.revisions.outputs.driver }}
                   path: driver
                   persist-credentials: false
             - uses: actions/checkout@v4
               with:
-                  ref: ${{ inputs.baseline }}
+                  ref: ${{ needs.revisions.outputs.baseline }}
                   path: baseline
                   persist-credentials: false
             - uses: actions/checkout@v4
               with:
-                  ref: ${{ inputs.candidate }}
+                  ref: ${{ needs.revisions.outputs.candidate }}
                   path: candidate
                   persist-credentials: false
             - uses: actions/setup-node@v4
               with:
                   node-version: "26.9.0"
+            - name: Verify checkouts before building
+              shell: bash
+              run: |
+                  node driver/bench/regexp-capture/revisions.mjs verify driver "$REGEXP_CAPTURE_DRIVER_SHA"
+                  node driver/bench/regexp-capture/revisions.mjs verify baseline "$REGEXP_CAPTURE_BASELINE_SHA"
+                  node driver/bench/regexp-capture/revisions.mjs verify candidate "$REGEXP_CAPTURE_CANDIDATE_SHA"
+            - name: Verify revision selection
+              run: node --test --test-concurrency=1 driver/bench/regexp-capture/revisions.test.mjs
             - name: Build pinned compilers sequentially
               shell: bash
               run: |
@@ -61,6 +112,8 @@ jobs:
                     (cd "$variant" && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
                   done
             - name: Compare on one hosted Linux x64 runner
+              env:
+                  RUNNER_ENVIRONMENT: ${{ runner.environment }}
               run: node driver/bench/regexp-capture/run.mjs baseline candidate driver/bench/results/regexp-capture "$RUNS"
             - name: Publish report in job summary
               if: success()
@@ -74,7 +127,7 @@ jobs:
                   if-no-files-found: error
                   retention-days: 90
     regression:
-        if: github.repository == '40oleg/nona'
+        needs: revisions
         strategy:
             max-parallel: 1
             fail-fast: false
@@ -82,16 +135,41 @@ jobs:
                 os: [ubuntu-24.04, windows-latest]
         runs-on: ${{ matrix.os }}
         timeout-minutes: 30
+        env:
+            REGEXP_CAPTURE_CANDIDATE_SHA: ${{ needs.revisions.outputs.candidate }}
+            REGEXP_CAPTURE_DRIVER_SHA: ${{ needs.revisions.outputs.driver }}
+            REGEXP_CAPTURE_CHECKOUT: candidate
         steps:
             - uses: actions/checkout@v4
               with:
-                  ref: ${{ inputs.candidate }}
+                  ref: ${{ needs.revisions.outputs.candidate }}
+                  path: candidate
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ needs.revisions.outputs.driver }}
+                  path: driver
                   persist-credentials: false
             - uses: actions/setup-node@v4
               with:
                   node-version: "26.9.0"
+            - name: Verify the same candidate and driver as the profile job
+              shell: bash
+              run: |
+                  node driver/bench/regexp-capture/revisions.mjs verify candidate "$REGEXP_CAPTURE_CANDIDATE_SHA"
+                  node driver/bench/regexp-capture/revisions.mjs verify driver "$REGEXP_CAPTURE_DRIVER_SHA"
             - run: npm ci --ignore-scripts --no-audit --no-fund
+              working-directory: candidate
             - run: npm run build
+              working-directory: candidate
             # The new diagnostic native regressions explicitly use gcStress:true.
             - run: node --test --test-concurrency=1 dist/tests/regexp-vm.test.js dist/tests/regexp-scan.test.js
-            - run: node --test --test-concurrency=1 bench/regexp-capture/smoke.test.mjs
+              working-directory: candidate
+            - run: node --test --test-concurrency=1 driver/bench/regexp-capture/smoke.test.mjs
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: regexp-capture-regression-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: candidate/bench/results/regexp-capture-smoke/
+                  if-no-files-found: error
+                  retention-days: 90

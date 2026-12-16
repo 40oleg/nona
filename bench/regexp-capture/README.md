@@ -1,29 +1,78 @@
 # Capturing RegExp cost profile (#713, step 1)
 
 This is profiling infrastructure. The experimental digit matcher is diagnostic
-only; it does not optimize ordinary executables. No hosted performance result is
-claimed by this step. The first hosted run must establish the measured bottleneck
-before step 2 changes successful captures.
+only; it does not optimize ordinary executables. The preserved diagnostic baseline
+is **`97c7af75fc80585e3d1574fbbeb2fe886ce172bf`**. The initial hosted comparison must
+finish before step 2 changes successful captures.
+
+## Initial baseline status
+
+On 2026-12-16 the v0.38.0 release gate was complete: published non-draft release,
+successful [release run](https://github.com/40oleg/nona/actions/runs/49733587336)
+at tag commit `f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c`, eight nonempty native
+archives plus `SHA256SUMS`, and a closed milestone with no open issues. Issue #713
+remains the harness-owned v0.39.0 claim; this step preserves its earlier commit.
+
+There is **no initial hosted result yet**. The workflow was absent from the default
+branch (the workflow API returned 404), and this continuation is restricted to a
+local commit, without pushing or opening a PR. Consequently there is no hosted
+run/artifact, median, spread, allocation count or measured bottleneck to report.
+The earlier 23× observation is motivation only. Tiny local smoke checks verify
+counter/helper receipts and result agreement; they cannot identify the full-scale
+bottleneck. Do not begin the runtime optimization on the strength of these checks.
+After the harness publishes the PR, retain the initial report and record its run
+URL, artifact name/ID/digest, all three SHAs, `execLoop` distributions and ratios,
+allocation distributions, phase medians, candidate-position counts, non-capturing
+control, image sizes and build costs here before step 2.
 
 ## Reproduce and retain evidence
 
-Use the **RegExp capture cost profile** manual workflow
-([workflow source](../../.github/workflows/regexp-capture-profile.yml)). Supply two
-full 40-character commit SHAs: use this step's committed profiling revision as
-`baseline`, and the revision to compare as `candidate`. Both must contain the
-diagnostic export; older historical revisions fail explicitly rather than being
-silently replaced by the candidate's engine. To establish the initial baseline,
-use the same profiling SHA twice. The issue's historical v0.37.0 observations are
-motivation, not measurements reproduced by this driver.
+The **RegExp capture cost profile**
+([workflow source](../../.github/workflows/regexp-capture-profile.yml)) runs before
+merge on a same-repository PR from **`nona/issue-713` to `main`**. Opening, reopening,
+marking ready or synchronizing that PR triggers profiling only when the workflow,
+probe/measurement sources, log scan, compiler/runtime, RegExp tests or package files
+change. Forks and other branches do not run this experiment. The workflow keeps
+`contents: read` and `persist-credentials: false` on every checkout.
+
+The PR run defaults to **10 measured samples at SCALE=1** with the preserved
+`97c7af75` diagnostic baseline. Both candidate and driver are the **exact PR head
+SHA**, never the synthetic merge commit in `github.sha`. One resolution job
+validates all three full commit IDs and the 10–100 sample limit; both profile and
+Linux/Windows regression jobs consume those outputs and verify their checkouts
+before building. The driver's smoke programs are built with the selected
+candidate, including when a manual run pins an older candidate. Both measured
+compilers must contain the diagnostic export; historical revisions without it
+fail explicitly.
+
+After the harness pushes/opens the PR (no merge or label toggle is required), find
+and download its evidence with:
 
 ```sh
-gh workflow run regexp-capture-profile.yml --ref <profiling-workflow-ref> \
-  -f baseline=<full-profiling-sha> -f candidate=<full-candidate-sha> -f runs=10
+gh run list --repo 40oleg/nona --branch nona/issue-713 --event pull_request \
+  --workflow regexp-capture-profile.yml
+gh run view <run-id> --repo 40oleg/nona
+gh run download <run-id> --repo 40oleg/nona \
+  --name regexp-capture-<run-id>-<attempt> --dir bench/results/regexp-capture-hosted
+```
+
+Manual dispatch remains available **after the workflow exists on the default
+branch**, even when `--ref` selects another branch; see
+[GitHub's dispatch requirement](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+Baseline defaults to `97c7af75`; an omitted candidate uses the selected workflow
+commit, which also supplies the driver. To repeat the initial baseline against
+itself with the current driver, explicitly pin `candidate` to the baseline:
+
+```sh
+gh workflow run regexp-capture-profile.yml --repo 40oleg/nona \
+  --ref <profiling-workflow-ref> \
+  -f candidate=97c7af75fc80585e3d1574fbbeb2fe886ce172bf -f runs=10
 ```
 
 The workflow builds both pinned compilers sequentially, then runs all variants
 on **one GitHub-hosted Ubuntu 24.04 x64 runner**, Node.js **26.9.0**, `SCALE=1`.
-Nothing is dispatched automatically on ordinary pushes. The hosted equivalent
+The scoped PR trigger supplies the first pre-merge comparison; an ordinary push
+without that PR does not dispatch it. The hosted equivalent
 after checking out/building both revisions is:
 
 ```sh
@@ -31,7 +80,8 @@ SCALE=1 node bench/regexp-capture/run.mjs baseline candidate \
   bench/results/regexp-capture 10
 ```
 
-The driver refuses long local runs, dirty tracked sources, fewer than ten runs,
+The driver requires `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`.
+It refuses long local runs, dirty tracked sources (including the driver), fewer than ten runs,
 different log-scan sources, checksum mismatches, missing native allocator counts
 and a Pike corpus without a witnessed switch. It uses
 [`measure.mjs`](../lib/measure.mjs) and [`stats.mjs`](../lib/stats.mjs).
@@ -51,7 +101,8 @@ the digits sliced from the full match.
 Download the `regexp-capture-<run>-<attempt>` artifact. It contains:
 
 - `metadata.json`: full source and driver commits, package/runtime versions,
-  machine/kernel/CPU/governor, run/attempt, scale and original-source SHA256.
+  machine/kernel/CPU/governor, event, hosted runner receipt, run URL/attempt, scale
+  and original-source SHA256.
 - `raw.json`: stdout and the measurement helper's stderr tails, statuses, wall/RSS, excluded warm-ups and measured
   samples, including complete Pike evidence. Written after every process, before
   validation; partial runs retain their failure evidence.
@@ -170,8 +221,14 @@ performance conclusion), run:
 
 ```sh
 node --test --test-concurrency=1 bench/regexp-capture/smoke.test.mjs
+node --test --test-concurrency=1 bench/regexp-capture/revisions.test.mjs
 ```
 
 This checks generated public/diagnostic/Pike programs against Node, allocator
-snapshots and native helper aliases. The diagnostic native probe uses GC stress.
+snapshots, capture/substrings/result counts and both native helper aliases.
+Distractor prefixes verify the candidate-position difference between first-unit
+and prefix search. The Pike failure subject is reduced **before** constructing
+the Node oracle; replacing only the generated source still evaluated the full
+28-character pathological expression during a supposedly tiny local check.
+The diagnostic native probe uses GC stress.
 It writes only ignored files under `bench/results/regexp-capture-smoke`.

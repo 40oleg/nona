@@ -46,10 +46,16 @@ console.log(JSON.stringify({records:records${diagnostic ? ",nativeFirstUnit:vm.d
 `;
 }
 
-export function pikeSource(vmSource) {
+export function pikeSource(vmSource, failureLength = 28) {
+    if (
+        !Number.isInteger(failureLength) ||
+        failureLength < 1 ||
+        failureLength > 28
+    )
+        throw new Error("Pike failure length must be 1 to 28");
     const cases = [
         [pattern, "g", "xx took 123ms"],
-        ["(a+)+b", "", "a".repeat(28) + "!"],
+        ["(a+)+b", "", "a".repeat(failureLength) + "!"],
         ["(a|aa)*b", "", "aaaaab"],
         [String.raw`(a)\1`, "", "aa"],
         ["(?=a)a", "", "a"],

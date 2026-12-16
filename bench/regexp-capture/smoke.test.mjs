@@ -4,15 +4,23 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { regexpVmDiagnosticSource } from "../../dist/src/runtime/regexp-vm-source.js";
+import { pathToFileURL } from "node:url";
 import { focusedSource, pikeSource } from "./workload.mjs";
 import { lastJson } from "../lib/stats.mjs";
+import { verifyCheckout } from "./revisions.mjs";
 
-const checkout = resolve(import.meta.dirname, "../..");
+const checkout = process.env.REGEXP_CAPTURE_CHECKOUT
+    ? resolve(process.env.REGEXP_CAPTURE_CHECKOUT)
+    : resolve(import.meta.dirname, "../..");
+if (process.env.REGEXP_CAPTURE_CANDIDATE_SHA)
+    verifyCheckout(checkout, process.env.REGEXP_CAPTURE_CANDIDATE_SHA);
+const { regexpVmDiagnosticSource } = await import(
+    pathToFileURL(join(checkout, "dist/src/runtime/regexp-vm-source.js"))
+);
 const output = join(checkout, "bench/results/regexp-capture-smoke");
 mkdirSync(output, { recursive: true });
 const subject =
-    "const log='took 12ms took 0ms took 345ms';\nlet check = log.length;";
+    "const log='t wrong took xms took 12mx took 12ms took 0ms took 345ms';\nlet check = log.length;";
 const tiny = (vm) =>
     focusedSource(subject, vm)
         .replace("!==99480900", "!==357")
@@ -21,10 +29,9 @@ const sources = {
     focused: tiny(null),
     diagnostics: tiny(regexpVmDiagnosticSource),
     // A small pathological subject still switches with the explicit zero budget.
-    pike: pikeSource(regexpVmDiagnosticSource).replace(
-        "a".repeat(28) + "!",
-        "a".repeat(8) + "!",
-    ),
+    // Shrink BEFORE generating the Node oracle, which otherwise backtracks
+    // exponentially on the full hosted subject even during this tiny smoke.
+    pike: pikeSource(regexpVmDiagnosticSource, 8),
 };
 function execute(command, args) {
     const result = spawnSync(command, args, {
@@ -37,6 +44,10 @@ function execute(command, args) {
     return result.stdout;
 }
 function verify(kind, data, native) {
+    if (kind !== "focused") {
+        assert.equal(data.nativeFirstUnit, native);
+        assert.equal(data.nativeAppend, native);
+    }
     if (kind === "pike") {
         assert.ok(data.pike.every((r) => r.oracleAgreement));
         assert.ok(
@@ -49,6 +60,13 @@ function verify(kind, data, native) {
         );
         assert.ok(data.pike.some((r) => r.switched.counts.pikeSwitches > 0));
         assert.equal(data.pike[0].switched.counts.pikeEntries, 0);
+        for (const record of data.pike) {
+            assert.deepEqual(record.actual, record.ordinary);
+            if (record.eligible) {
+                assert.deepEqual(record.actual, record.forced);
+                assert.ok(record.forcedProfile.counts.pikeActivePeak > 0);
+            }
+        }
     } else {
         assert.ok(
             data.records.every(
@@ -59,11 +77,26 @@ function verify(kind, data, native) {
             ),
         );
         if (kind === "diagnostics") {
-            assert.equal(data.nativeFirstUnit, native);
-            assert.equal(data.nativeAppend, native);
             assert.ok(
-                data.records.every((r) => r.profile.counts.publicResults === 3),
+                data.records.every(
+                    (r) =>
+                        r.profile.counts.publicResults === 3 &&
+                        r.profile.counts.captureCopies ===
+                            (r.mode === "non-capturing" ? 0 : 3) &&
+                        r.profile.counts.captureBounds ===
+                            (r.mode === "non-capturing" ? 0 : 6) &&
+                        r.profile.counts.substrings ===
+                            (r.mode === "non-capturing" ? 3 : 6),
+                ),
             );
+            const counts = (mode) =>
+                data.records.find((r) => r.mode === mode).profile.counts;
+            assert.ok(counts("production").candidatePositions > 3);
+            assert.ok(
+                counts("first-unit").candidatePositions >
+                    counts("production").candidatePositions,
+            );
+            assert.ok(counts("first-unit").firstUnitSearches > 0);
         }
     }
 }

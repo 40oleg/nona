@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Add hosted, pinned RegExp capture-cost profiling with separate VM diagnostics,
+- Add hosted, pinned RegExp capture-cost profiling with a scoped pre-merge PR
+  trigger, shared exact commit validation, separate VM diagnostics,
   completed native allocation counts and explicit Pike fallback witnesses
   ([#713](https://github.com/40oleg/nona/issues/713), step 1).
 
