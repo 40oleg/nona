@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add opt-in per-helper Lodash and Marked-stage profiling, complete-value Node
+  receipts, separate diagnostic compiler builds and a scoped pre-merge hosted
+  experiment. Production optimization and hosted measurements remain pending
+  ([#714](https://github.com/40oleg/nona/issues/714), step 1).
+
 ## v0.38.0 — 2026-12-16
 
 - Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units

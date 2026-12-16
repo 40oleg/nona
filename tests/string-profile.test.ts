@@ -1,0 +1,218 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+    readFileSync,
+    mkdirSync,
+    mkdtempSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
+import { resolve, relative } from "node:path";
+import { pathToFileURL } from "node:url";
+import { spawnSync } from "node:child_process";
+import { runInNewContext } from "node:vm";
+
+const load = (file: string) => import(pathToFileURL(resolve(file)).href);
+
+test("string profile preserves the original deterministic records, including RNG advances", async () => {
+    const { lodashUsers, markdownDocument, logText } = await load(
+        "bench/diagnostics/string-inputs.mjs",
+    );
+    const users = lodashUsers(0.00006);
+    let seed = 11;
+    const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648);
+    const expected = [];
+    for (let i = 0; i < 3; i++)
+        expected.push({
+            id: i,
+            name: "user_" + (next() % 5000),
+            age: 18 + (next() % 60),
+            city: "city" + (next() % 50),
+            scores: [next() % 100, next() % 100, next() % 100],
+            profile: {
+                active: i % 2 === 0,
+                tags: ["a", "b", "c"].slice(0, i % 3),
+            },
+        });
+    assert.deepEqual(users, expected);
+    const originalLodash = readFileSync("bench/real/lodash.mjs", "utf8");
+    const generatedUsers = runInNewContext(
+        originalLodash.slice(
+            originalLodash.indexOf("const SCALE"),
+            originalLodash.indexOf("let check = 0"),
+        ) + ";JSON.stringify(users)",
+        { process: { env: { SCALE: "0.00006" } } },
+    );
+    assert.deepEqual(users, JSON.parse(generatedUsers));
+    assert.equal(lodashUsers(1).length, 50000);
+    assert.ok(markdownDocument().includes("const x = 199;"));
+    const originalMarked = readFileSync("bench/real/marked.mjs", "utf8");
+    assert.equal(
+        markdownDocument(),
+        runInNewContext(
+            originalMarked.slice(
+                originalMarked.indexOf('let doc = ""'),
+                originalMarked.indexOf("let t ="),
+            ) + ";doc",
+        ),
+    );
+    assert.ok(markdownDocument().startsWith(markdownDocument(1)));
+    assert.equal(
+        logText(0.000005),
+        "2026-10-18T12:00:00 INFO [auth] request 69070 took 0ms",
+    );
+});
+
+test("profile summaries retain spread and reject bad samples and source pins", async () => {
+    const { summarize, sourcePin, compareReceipt } = await load(
+        "scripts/string-profile.mjs",
+    );
+    assert.deepEqual(summarize([10, 1, 3, 2]), {
+        n: 4,
+        median: 2.5,
+        min: 1,
+        q1: 1.75,
+        q3: 4.75,
+        max: 10,
+    });
+    assert.throws(() => summarize([]));
+    assert.throws(() => summarize([NaN]));
+    assert.throws(() => sourcePin("main"));
+    assert.equal(
+        sourcePin("f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c"),
+        "f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c",
+    );
+    assert.throws(() =>
+        compareReceipt({ strings: ["ab"] }, { strings: ["cd"] }),
+    );
+    compareReceipt({ strings: ["İ", "😀", ""] }, { strings: ["İ", "😀", ""] });
+});
+
+test("diagnostic transforms fail closed on source drift and leave their input untouched", async () => {
+    const { instrumentSources } = await load(
+        "scripts/string-profile-instrument.mjs",
+    );
+    const files = [
+        "runtime/abi.js",
+        "runtime/memory.js",
+        "runtime/strings.js",
+        "runtime/string-builder.js",
+        "runtime/string-builtins.js",
+        "runtime/process-memory.js",
+        "runtime/process-source.js",
+    ];
+    const sources = Object.fromEntries(
+        files.map((file) => [
+            file,
+            readFileSync(resolve("dist/src", file), "utf8"),
+        ]),
+    );
+    const before = structuredClone(sources);
+    const patched = instrumentSources(sources);
+    assert.deepEqual(sources, before);
+    assert.match(patched["runtime/memory.js"], /profile\.allocCalls/);
+    assert.match(patched["runtime/strings.js"], /profile\.copyUnits/);
+    assert.match(
+        patched["runtime/process-memory.js"],
+        /process\.profileSnapshot\.code/,
+    );
+    assert.throws(
+        () =>
+            instrumentSources({
+                ...sources,
+                "runtime/memory.js": "unexpected source",
+            }),
+        /anchor/,
+    );
+});
+
+test(
+    "diagnostic native smoke preserves output and counts callbacks, Unicode mapping and managed allocation",
+    {
+        skip:
+            process.arch !== "x64" ||
+            !["win32", "linux"].includes(process.platform),
+    },
+    async (t) => {
+        const { diagnosticCompiler, hookSource } = await load(
+            "scripts/string-profile-instrument.mjs",
+        );
+        mkdirSync(resolve("work"), { recursive: true });
+        const dir = mkdtempSync(resolve("work/string-profile-test-"));
+        t.after(() => rmSync(dir, { recursive: true, force: true }));
+        const cli = await diagnosticCompiler(
+            process.cwd(),
+            resolve(dir, "compiler"),
+        );
+        const hooks = resolve(dir, "hooks.mjs");
+        writeFileSync(hooks, hookSource);
+        const source = resolve(dir, "smoke.mjs");
+        const receiptImport =
+            "./" +
+            relative(
+                dir,
+                resolve("bench/diagnostics/string-receipts.mjs"),
+            ).replaceAll("\\", "/");
+        writeFileSync(
+            source,
+            `import './hooks.mjs';
+import {replacementReceipts} from ${JSON.stringify(receiptImport)};
+globalThis.__stringProfileStart();
+const strings=['a1 a2'.replace(/a(\\d)/g,(m,d)=>d+'!'), 'ΟΣ İ ß 😀'.toLowerCase(), 'Straße'.toUpperCase()];
+globalThis.__stringProfileEnd();console.log(JSON.stringify(strings));console.log(JSON.stringify(replacementReceipts()));`,
+        );
+        const executable = resolve(
+            dir,
+            process.platform === "win32" ? "smoke.exe" : "smoke",
+        );
+        const build = spawnSync(
+            process.execPath,
+            [
+                cli,
+                "build",
+                source,
+                "--target",
+                process.platform === "win32" ? "win32-x64" : "linux-x64",
+                "-o",
+                executable,
+            ],
+            { encoding: "utf8", timeout: 60000 },
+        );
+        assert.equal(build.status, 0, build.stdout + build.stderr);
+        const run = spawnSync(executable, [], {
+            encoding: "utf8",
+            timeout: 60000,
+        });
+        assert.equal(run.status, 0, run.stdout + run.stderr);
+        const [stats, strings, receipt] = run.stdout
+            .trim()
+            .split("\n")
+            .map((s) => JSON.parse(s));
+        assert.deepEqual(strings, [
+            "1! 2!",
+            "ΟΣ İ ß 😀".toLowerCase(),
+            "Straße".toUpperCase(),
+        ]);
+        assert.equal(stats.diagnostic.delta.source.callbacks, 2);
+        assert.equal(stats.diagnostic.delta.source.resultArrays, 2);
+        assert.equal(stats.diagnostic.delta.source.captureArrays, 2);
+        assert.ok(stats.diagnostic.delta.native.allocCalls > 0);
+        assert.ok(stats.diagnostic.delta.native.allocPayloadBytes > 0);
+        assert.ok(stats.diagnostic.delta.native.copyUnits > 0);
+        assert.ok(stats.diagnostic.delta.native.concatCopyUnits > 0);
+        assert.ok(stats.diagnostic.delta.native.builderUnitStores > 0);
+        assert.equal(
+            stats.diagnostic.delta.native.caseInputUnits,
+            "ΟΣ İ ß 😀".length + "Straße".length,
+        );
+        assert.ok(stats.diagnostic.delta.native.caseCodePoints > 0);
+        assert.equal(
+            stats.diagnostic.delta.native.caseCodePoints,
+            [..."ΟΣ İ ß 😀"].length + [..."Straße"].length,
+        );
+        const { replacementReceipts } = await load(
+            "bench/diagnostics/string-receipts.mjs",
+        );
+        assert.deepEqual(receipt, replacementReceipts());
+    },
+);

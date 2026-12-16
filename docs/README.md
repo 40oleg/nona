@@ -1,5 +1,9 @@
 # Nona documentation
 
+The [string profiling experiment](string-profiling-714.md) defines isolated
+Lodash/Marked workloads, independent diagnostic builds and hosted evidence
+required before selecting #714's optimization.
+
 The [virtual GUI reference](gui-virtual.md) documents bounded lists, log batches,
 SQL cells, stable row identity, navigation and validation (#699).
 

@@ -1,0 +1,80 @@
+name: Issue 714 string profiles
+on:
+    pull_request:
+        types: [opened, synchronize, reopened]
+        paths:
+            - "bench/diagnostics/**"
+            - "scripts/string-profile*.mjs"
+            - "scripts/profile-runtime.mjs"
+            - ".github/workflows/string-profile.yml"
+            - "src/**"
+    workflow_dispatch:
+permissions:
+    contents: read
+concurrency:
+    group: string-profile-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: true
+jobs:
+    profile:
+        if: >-
+            github.repository == '40oleg/nona' && github.actor == '40oleg' &&
+            ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == '40oleg/nona' &&
+            github.event.pull_request.head.ref == 'nona/issue-714') ||
+            (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/nona/issue-714'))
+        runs-on: ubuntu-24.04
+        timeout-minutes: 120
+        env:
+            UV_THREADPOOL_SIZE: "1"
+            OMP_NUM_THREADS: "1"
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  path: candidate
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  ref: f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c
+                  path: baseline
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - name: Install bounded profiling tools
+              run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user binutils time
+            - name: Build baseline compiler
+              working-directory: baseline
+              run: |
+                  npm ci --no-audit --no-fund
+                  npm run build
+            - name: Build and check diagnostic harness
+              working-directory: candidate
+              run: |
+                  npm ci --no-audit --no-fund
+                  npm run build
+                  node --test --test-concurrency=1 dist/tests/string-profile.test.js dist/tests/suites.test.js
+                  node bench/real/fetch.mjs
+            - name: Measure original baseline and Node on this runner
+              working-directory: candidate
+              run: node scripts/string-profile.mjs --baseline-root ../baseline --out work/string-profile --runs 10
+            - uses: actions/upload-artifact@v4
+              id: evidence
+              if: always()
+              with:
+                  name: string-profile-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: candidate/work/string-profile/
+                  if-no-files-found: error
+                  retention-days: 30
+            - name: Link raw measurements
+              if: always()
+              env:
+                  ARTIFACT_URL: ${{ steps.evidence.outputs.artifact-url }}
+                  ARTIFACT_ID: ${{ steps.evidence.outputs.artifact-id }}
+                  ARTIFACT_DIGEST: ${{ steps.evidence.outputs.artifact-digest }}
+              run: |
+                  if test -f candidate/work/string-profile/report.md; then
+                    cat candidate/work/string-profile/report.md >> "$GITHUB_STEP_SUMMARY"
+                  fi
+                  printf '\n[Raw string profile artifact](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
+                  printf '\nArtifact ID: %s; SHA-256: %s\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"

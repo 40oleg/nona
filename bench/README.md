@@ -32,6 +32,24 @@ The larger size is not yet calibrated against VI Toolkit's unavailable graph.
 
 ## The report (`report.mjs`)
 
+The opt-in [string profiling experiment](../docs/string-profiling-714.md) (#714)
+separates Lodash helpers and Marked lexing/prebuilt-token rendering, retains the
+unchanged originals and plain-string `replaceAll`, and compares complete values
+with Node. Its [scoped PR workflow](../.github/workflows/string-profile.yml) runs
+the pinned baseline and Node 26.9.0 on one hosted Linux x64 runner at `SCALE=1`,
+with one process warm-up and ten samples. Artifacts retain medians/spread, RSS,
+checksums, full receipts, separate native/source counters and QEMU profiles.
+Hosted measurements and measured priorities await branch publication; the
+focused report documents the evidence gap, source/library pins and raw links.
+
+```sh
+# Hosted only, after building the pinned baseline in ../baseline:
+node bench/real/fetch.mjs
+node scripts/string-profile.mjs --baseline-root ../baseline --out work/string-profile --runs 10
+# Targeted local validation, after npm run build:
+node --test --test-concurrency=1 dist/tests/string-profile.test.js dist/tests/suites.test.js
+```
+
 ```
 npm run build
 node bench/real/fetch.mjs      # acorn, marked, lodash, prettier (pinned versions)
