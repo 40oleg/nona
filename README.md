@@ -92,6 +92,8 @@ nona --help | --version
 `--gc-profile path` records opt-in native collection, allocation-kind, survival,
 storage and allocation-latency diagnostics for the
 [offline GC profile reporter](docs/gc-profiling.md).
+The [hosted GC comparison](docs/gc-profile-bench-2026-12-16.md) reproduces paired
+off/on overhead and prechange disabled-size checks; measured results are pending.
 
 `.mjs` inputs (or `--module`) are compiled as ES modules, together with the modules they import. A CommonJS input is compiled with everything it `require`s, and a package directory builds its `"bin"` command or `"main"` module. `--full-runtime` links every runtime part instead of only the reachable ones; `--link part,...` adds single parts and `--print-link` shows what was linked and why. `--print-asm` prints the x86-64 assembly generated for the program's own functions (`-o` may then be omitted). The [CLI reference](https://40oleg.github.io/nona/reference/cli) describes every option, and the `examples` directory has more programs, including a [matrix calculator](docs/matrix-calculator.md).
 

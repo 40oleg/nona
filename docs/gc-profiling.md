@@ -204,10 +204,11 @@ regions. Disabled builds emit no profiler wrappers, instructions, data, name
 records, exit adapter or profiler-only imports. Runtime/image caches distinguish
 configuration and output paths.
 
-There are no enabled/disabled workload overhead or disabled executable-size
-claims yet. Reproducible hosted `bench/09_gc.js`, json-big and sustained HTTP
-profiles, size/overhead comparisons and a conclusion about generations versus
-incremental sweeping belong to step 3 of [#722](https://github.com/40oleg/nona/issues/722).
+The [hosted comparison protocol and evidence record](gc-profile-bench-2026-12-16.md)
+uses `bench/09_gc.js`, json-big and sustained HTTP, with a prechange off baseline
+and interleaved current off/on builds. It preserves raw profiles, paired overhead,
+disabled-size comparisons and sampling limitations. Hosted numerical results and
+collector-design conclusions remain pending for [#722](https://github.com/40oleg/nona/issues/722).
 
 The writer composes with `rt.exitHook` and coverage, once before disposal on
 normal return, `process.exit`, `process.exitCode`, reported errors and `rt.fail`.

@@ -63,7 +63,8 @@
                 "source-budget",
                 "top-level-await",
                 "bench-report",
-                "compiler-benchmark"
+                "compiler-benchmark",
+                "gc-profile-bench"
             ]
         },
         "native-packaging": {

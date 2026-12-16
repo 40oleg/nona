@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add a hosted three-arm GC profiling benchmark for GC churn, json-big and
+  sustained HTTP, with controlled exit/drain, paired overhead/size reports,
+  retained raw evidence and focused evidence/cleanup tests. Document the
+  reproducible protocol and pending hosted measurements
+  ([#722](https://github.com/40oleg/nona/issues/722), step 3).
+
 - Attribute GC profiles to final allocation kinds and bounded function/site IDs;
   report survival by epoch, inclusive allocation latency and delayed sweep cost,
   occupied/surviving bytes, mapping caches, side tables, generator stacks and
