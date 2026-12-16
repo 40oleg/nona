@@ -11,6 +11,25 @@ Full-size timings, peak RSS, a repeatable improvement on the original
 100,000-link chain, and Windows/Linux GC-stress acceptance remain outstanding.
 Local smoke results and unexecuted workflow definitions do not satisfy them.
 
+## Comparator review repair
+
+The comparator now measures internal allocation and dispatch differences instead
+of requiring identical `event.promise.*` counts. Both paired blocks retain the
+union of diagnostic counters with `before`, `after` and signed `difference`
+values; absent entries represent zero executed calls. The Markdown report lists
+changed counters. Malformed counts, wrong results and mismatched measurement
+inputs still fail validation. Observable identity, ordering and exactly-once
+settlement remain the responsibility of the Node-oracle semantic tests.
+
+The review repair also tested direct four-argument native registration, first
+with a specialized reaction helper and then with allocation emitted inside the
+guarded caller's existing rooted frame. The latter bounded A B B A experiment
+(5,000 links and 50 timers, 12 samples per revision) measured medians of
+1.58615 ms before and 1.89900 ms after. It established no improvement, so both
+variants were removed. No runtime optimization or completed hosted acceptance
+is claimed by this repair. Full-size timings, RSS and successful Windows/Linux
+GC-stress acceptance still require a future measured candidate and hosted runs.
+
 ## Retained scope
 
 The branch retains the opt-in allocation and queue diagnostics, measurement
@@ -151,9 +170,10 @@ tracking on and off. GNU time measures peak process RSS; the original's RSS
 includes startup and timers.
 
 The [comparator](../bench/promise-compare.mjs) rejects mismatched drivers,
-workloads, lockfiles, runtime versions, event counts, patches, missing RSS and
+workloads, lockfiles, runtime versions, patches, missing RSS and
 incomplete samples. It retains median/min/max times, RSS, timer phases, Node
-controls and regressions in `comparison.json`/`comparison.md`. It fails unless
+controls, allocation/dispatch counter differences and regressions in
+`comparison.json`/`comparison.md`. It fails unless
 the original chain improves in **both** blocks. Keep that acceptance threshold
 for future optimization candidates. The `promise-comparison-linux` artifact
 retains every raw result and diagnostic output.

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Report Promise allocation and dispatch counter differences in paired benchmark
+  comparisons instead of rejecting internal allocation reductions. Retain input
+  and result validation; observable behavior is checked by semantic tests
+  (part of [#721](https://github.com/40oleg/nona/issues/721)).
+
 - Correct conditional call-statistics instrumentation so it preserves branch
   flags and counts only executed calls. Retain Promise measurement tools and
   delivery regressions as partial work; remove the unproven runner and source

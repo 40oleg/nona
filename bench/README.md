@@ -68,9 +68,13 @@ all workloads in order A B B A on **one** GitHub-hosted Linux runner, with five
 normal samples per runtime/workload/block plus retained warmups and separate
 instrumented runs. No GC stress is enabled for performance measurements.
 `node bench/promise-compare.mjs work/promise-comparison` verifies identical
-drivers, workloads, versions, lockfiles, sample counts and Promise events;
+drivers, workloads, versions, lockfiles and sample counts;
 it writes `comparison.json` (median/min/max, RSS and separate timer phases)
-and `comparison.md`, including regressions. It fails unless the original
+and `comparison.md`, including regressions and before/after/difference values
+for allocation and dispatch counters. Missing counter entries mean zero calls.
+Counters may change as internal allocations or dispatch are optimized; the
+Node-oracle semantic tests enforce observable identity, ordering and settlement.
+It fails unless the original
 100,000-link chain improves in both blocks. Both Node control runs and all raw
 outputs, diagnostic counts, source patches and metadata remain in the
 `promise-comparison-linux` artifact. Smoke reports can exercise the comparator
