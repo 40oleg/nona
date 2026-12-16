@@ -506,8 +506,10 @@ from those bounds. For a mandatory literal prefix, one greedy captured `\d+`
 and a nonempty literal suffix starting with a non-digit, compilation records a
 specialized search shape. It excludes modifiers, `i/m/s/u/v`, alternatives,
 lookarounds, backreferences, lazy/bounded/optional captures and missing literals.
-The non-digit suffix makes backing up through digits unnecessary. The specialized
-public path consumes per-call scalar bounds without an intermediate capture array
+The non-digit suffix makes backing up through digits unnecessary. After a rejected
+run, search skips prefix starts whose captures would reach the same suffix or start
+at the non-digit boundary. Prefixes that cross the boundary into a later run remain
+eligible. The specialized public path consumes per-call scalar bounds without an intermediate capture array
 or VM register preparation. Named captures, `d`, global and sticky matches use the
 same result materialization and lastIndex behavior as the general path; unsupported
 patterns retain the general matcher and its Pike fallback. Non-capturing matches

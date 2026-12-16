@@ -123,6 +123,36 @@ test("ordinary digit capture exec skips VM preparation and intermediate bounds",
     assert.equal(counts.captureBounds, 0);
 });
 
+test("digit capture search makes one scan per rejected digit run", () => {
+    const vm = new Function("return " + regexpVmDiagnosticSource)();
+    const repeated = vm.compile(String.raw`1(\d+)x`, "");
+    const overlap = vm.compile(String.raw`11a(\d+)x`, "d");
+    for (const mode of ["production", "digits"]) {
+        vm.diagnostics.setSearchMode(mode);
+        for (const size of [16, 128]) {
+            vm.diagnostics.reset();
+            assert.equal(
+                vm.execute(repeated, "1".repeat(size) + "!", 0, false),
+                null,
+            );
+            assert.equal(
+                vm.diagnostics.snapshot().counts.candidatePositions,
+                1,
+            );
+        }
+
+        const subject = "11a111a22x";
+        const expected = /11a(\d+)x/d.exec(subject)!;
+        const match = vm.execute(overlap, subject, 0, false);
+        assert.equal(match.start, expected.index);
+        assert.equal(match.end, expected.index + expected[0].length);
+        assert.deepEqual(
+            Array.from(match.captures).slice(2),
+            expected.indices![1],
+        );
+    }
+});
+
 test("ordinary digit capture search agrees with Node and forced general execution", () => {
     const vm = new Function(`return ${regexpVmSource}`)();
     const patterns = [

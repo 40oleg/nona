@@ -32,6 +32,8 @@ test("public capturing exec handles digit hits, near misses and overlapping pref
 const cases = [
   [/took (\d+)ms/dg, 'took xms took 12mx took 0ms took 345ms took 99m'],
   [/aba(\d+)x/dg, 'ababa12x aba3y ababa004x aba9'],
+  [/11a(\d+)x/dg, '11a111a22x'],
+  [/1(\d+)x/dg, '11111111!12x'],
   [/took (\d+)ms/g, '😀 took ١ms took ９ms took 42ms'],
   [/took (\d+)1/dg, 'took 121 took 1 took 991'],
   [/took (\d+?)ms/dg, 'took 12mx took 345ms'],

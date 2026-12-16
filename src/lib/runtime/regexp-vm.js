@@ -370,9 +370,10 @@
         // An own captures field also prevents reads through prototype hooks.
         return {start:at,end:end+shape.suffix.length,captures:undefined,captureStart:from,captureEnd:end}
       }
-      // Advance from the candidate, not the digit run: a later prefix can
-      // overlap either the rejected prefix or the digits we just examined.
-      if(sticky)return null
+      if(sticky)return null;
+      // A later capture beginning inside this run reaches the same rejected
+      // suffix. Resume at the first prefix whose capture can begin past it.
+      at=end-shape.prefix.length
     }
     return null
   }
@@ -1979,7 +1980,8 @@
         var captures=new PositionArray(4);captures[2]=from;captures[3]=end;diagnosticLeave(frame);
         return matchRecord(at,end+shape.suffix.length,captures)
       }
-      if(sticky)return null
+      if(sticky)return null;
+      at=end-shape.prefix.length
     }
     return null
   }

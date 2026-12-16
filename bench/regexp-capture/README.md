@@ -31,7 +31,9 @@ Compilation recognizes a mandatory literal prefix, one greedy captured `\d+`
 and a nonempty literal suffix starting with a non-digit. Production search uses
 captured string intrinsics to locate the prefix, scan ASCII digits and test the
 suffix. The suffix cannot consume a digit, so no digit-run backtracking is needed.
-Near misses resume at the next candidate start, preserving overlapping prefixes.
+After a rejected run, search resumes at the first prefix whose capture could start
+past the run. This skips repeated scans of those digits and preserves overlapping
+prefixes that can reach a different suffix.
 Public `exec` consumes per-call scalar bounds without preparing VM registers or
 copying them into a typed array. Private `execute` still returns fresh, independently
 owned capture bounds. Unsupported shapes retain the general matcher and Pike
