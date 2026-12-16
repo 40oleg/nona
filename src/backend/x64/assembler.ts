@@ -477,6 +477,10 @@ export class Assembler {
         // inc qword [rip+counter]: no register changes.
         if (counter !== undefined) this.incrementMemory({ rip: counter });
     }
+    /** Diagnostic event in --call-stats builds only. Clobbers flags, no registers. */
+    countEvent(name: string): void {
+        this.countCall("event." + name);
+    }
     jumpRegister(register: Reg): void {
         this.instruction([0xff], 4, register, false);
     }

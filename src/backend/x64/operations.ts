@@ -178,7 +178,11 @@ export interface EmitContext {
         allocationCodeOffset?: number,
         savedRegisters?: UnwindFunction["savedRegisters"],
     ) => void;
-    options: { gcStress?: boolean; coverage?: CoverageOptions };
+    options: {
+        gcStress?: boolean;
+        coverage?: CoverageOptions;
+        callStats?: boolean;
+    };
     globalProperties: NonNullable<ModuleIR["globalProperties"]>;
     /** Symbols whose per-realm addresses realmFunction reads. */
     realmCodeTables: Set<string>;
@@ -347,6 +351,32 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
     a.call(enterFrameStub(fn.parameterCount, clear, allocation, copyThis));
     const entered = fn.id + ".entered";
     a.label(entered);
+    // Count allocation sites in Promise bookkeeping without introducing JS
+    // counters, closures or prelude globals. User functions with these names
+    // are excluded. These categories describe sites, not total heap bytes.
+    const promiseDiagnostic =
+        options.callStats && fn.id.startsWith("js.regexpVm.")
+            ? fn.name === "resolving"
+                ? "resolving"
+                : fn.name === "capability"
+                  ? "capability"
+                  : fn.blocks.some((block) =>
+                          block.operations.some(
+                              (op) =>
+                                  op.kind === "newFunction" &&
+                                  (op.name === "step" ||
+                                      op.name === "resumeNext"),
+                          ),
+                      )
+                    ? "continuation"
+                    : undefined
+            : undefined;
+    if (
+        options.callStats &&
+        fn.id.startsWith("js.regexpVm.") &&
+        (fn.name === "awaitValue" || fn.name === "runCapturedUnary")
+    )
+        a.countEvent("promise." + fn.name);
     // For the unwind information the frame exists once the stub has returned.
     const allocated = a.offset,
         prologSize = a.offset;
@@ -1468,6 +1498,22 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         let fusedGuard:
             Extract<Operation, { kind: "isFunctionCode" }> | undefined;
         for (const [index, op] of block.operations.entries()) {
+            if (promiseDiagnostic) {
+                const allocation =
+                    op.kind === "newCell"
+                        ? "cell"
+                        : op.kind === "newFunction"
+                          ? "function"
+                          : op.kind === "newObject"
+                            ? op.array
+                                ? "array"
+                                : "record"
+                            : undefined;
+                if (allocation)
+                    a.countEvent(
+                        "promise." + promiseDiagnostic + "." + allocation,
+                    );
+            }
             const live = liveness.get(block.id)!.before[index]!,
                 dests = destinations(op).filter(
                     (d) => d >= floor && !staticConstant(d),

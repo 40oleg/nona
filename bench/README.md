@@ -30,6 +30,135 @@ It exercises package exports/self-reference, shared JSON, subpath imports,
 optional resolution misses and a CommonJS cycle; it has no third-party dependency.
 The larger size is not yet calibrated against VI Toolkit's unavailable graph.
 
+## Promise allocation and scheduling baseline (#721)
+
+`promise.mjs` is opt-in and runs each build/process sequentially. Build the
+compiler first. A bounded local smoke checks the driver and accounting; its
+numbers are not the 100,000-link baseline:
+
+```sh
+npm run build
+node bench/promise.mjs --smoke --out work/promise-smoke
+# Optionally select a subset; exact scenario names appear in report.json:
+node bench/promise.mjs --smoke --cases settled-plain,pending-plain,await-context --out work/promise-probes
+```
+
+Dispatch [promise-validation](../.github/workflows/promise-validation.yml) on the
+implementation branch for hosted Windows/Linux GC-stress validation and the
+long Linux baseline. Before a CI-triggering push, the coordinator must apply
+and read back `gc-stress` and `full-ci` on the implementation PR; this step's
+worker does not push or open a PR. The serial release gate still applies.
+The baseline command on hosted Linux is:
+
+```sh
+node bench/promise.mjs --samples 5 --out work/promise-baseline
+```
+
+The full driver requires `CI=true` on Linux with GNU `/usr/bin/time`. It runs
+the **unchanged** `10_async.js` at `SCALE=0.1`: 100,000 `.then()` links followed
+by 1,000 timers, with expected `check=101000`. `promise1M` retains the historical
+field name but measures the 100,000-link Promise phase here. `timeout10k` is
+the separate timer phase; never attribute whole-process wall time or timer
+time to Promise throughput. Process RSS covers both phases and startup.
+
+The await loop and rejection chain each have 100,000 iterations, without timers.
+The 64-reaction probes compare settled/pending promises, throwing `then`
+getters/bodies and foreign species capabilities. Each generated workload runs with context tracking inactive and
+with `AsyncLocalStorage.enterWith` active; callbacks verify their store.
+Startup/module initialization and context setup precede the Promise phase clock.
+Both generated variants compile as modules; the unchanged original chain stays
+context-free and compiles as a script. Local smoke sizes are 8 loop
+iterations and 4 probes (the original's timer count rounds to zero, but it still
+executes its first timer). Do not compare these smoke timings with full runs.
+
+Each workload runs under Node and Nona on the same machine, with one retained
+warmup per runtime, then every elapsed sample and GNU time peak RSS in MiB.
+`report.json` records machine/OS/CPU/memory, runtime versions, full source SHA,
+dirty status, workload and executable SHA-256, checked output, compiler results,
+and hosted run identity. Per-process JSON files retain stdout/stderr, return
+code/signal, wall time and RSS. An unavailable RSS is `null`, never zero.
+`source.patch`, generated workloads and `protocol.md` retain local modifications
+and protocol; published comparisons must use clean, exact source commits.
+The workflow uploads the entire directory, including binaries and raw counts,
+even after failure. A failed build/check/accounting identity fails the driver;
+inspect `report.error` and retained samples before using any result.
+Compiler disk caching is disabled and subprocess temporary files stay in the
+output directory. Compiler build times are diagnostic, separate from execution.
+
+Normal builds supply elapsed/RSS samples. A separate `--call-stats` build runs
+once per workload and retains the **complete** stderr table. Its timing/RSS are
+diagnostic overhead and never pooled with the normal samples. Existing `rt.*`
+counts describe allocator/generator/property/dispatch calls. New `event.promise.*`
+counters distinguish sites that call counts alone cannot classify:
+
+| Counter                                                      | Interpretation                                                                                                                                            |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `allocation.standalone`                                      | Native Promise objects created outside reaction allocation                                                                                                |
+| `allocation.reactionTotal`                                   | Every reaction carrier allocation, visible or hidden                                                                                                      |
+| `allocation.derivedReaction`                                 | Carriers that are themselves observable derived promises                                                                                                  |
+| `resolving.function`, `.cell`, `.array`                      | Two resolving closures, their shared already-resolved cell, and their argument array per successful resolving-pair construction                           |
+| `capability.record`, `.function`, `.cell`                    | Capability record, executor closure and captured resolve/reject cells; includes combinators using the native constructor and species/foreign constructors |
+| `continuation.function`, `.cell`                             | Async-function step closure, lazily created resume callbacks and captured bookkeeping cells; not the coroutine or its result objects                      |
+| `awaitValue`, `runCapturedUnary`                             | Await registrations and context scope dispatches; neither is an allocation count                                                                          |
+| `queue.pendingAppend`, `.readyAppend`, `.splice`, `.dequeue` | Pending-list insertions, direct ready insertions, batch moves on settlement, and actual ready removals                                                    |
+| `delivery.native`                                            | Reactions whose handler/pass-through ran natively, including an object result handed back for assimilation                                                |
+| `handoff.prelude`, `.objectResult`                           | All returns of a job to the prelude, and the subset whose native handler already ran                                                                      |
+
+Hidden carriers are `reactionTotal - derivedReaction`; do not add derived
+promises to the total again. Capability records are separate from their
+Promise/hidden carrier allocations. For the foreign-species regression one
+capability record and one hidden reaction are counted separately. Total heap
+allocation calls include these events, so do not sum `rt.alloc` and site counts.
+Bookkeeping counters count logical allocation sites, not allocator backing
+blocks, closure environments, coroutine objects or bytes; retain the full
+runtime table for those costs. These diagnostics do not assert an ECMAScript
+allocation guarantee. Queue splices count batches, not jobs; a node can enter a
+pending list and later move ready without a second carrier allocation.
+For these workloads `dequeue = native + preludeHandoffs - objectResultHandoffs`:
+the subtraction prevents counting a native handler and its assimilation handoff
+as two deliveries. Counts cover the whole process, not only the phase clock.
+
+Only `--call-stats` emits event counter instructions/data; normal builds create
+no diagnostic objects, functions or prelude globals. The native event sites are
+in `src/runtime/promise-native.ts`; prelude allocation-site classification is in
+`src/backend/x64/operations.ts` and must be reviewed if these helpers change.
+`tests/call-stats.test.ts` checks the categories and uninstrumented output.
+
+For a bounded instruction attribution on hosted Linux with QEMU/binutils:
+
+```sh
+node scripts/profile-runtime.mjs bench/10_async.js --scale 0.000008 --group --json work/promise-profile.json
+```
+
+Retain that JSON and tool versions alongside the baseline, label it diagnostic,
+and never compare QEMU elapsed time with native measurements. It profiles the
+whole process including timers. Use a generated context-free await/rejection
+workload for Promise-only instruction attribution; keep it small since traces
+are large. Profiling is optional and runs separately from timing.
+
+The hosted validation job runs focused tests sequentially with GC stress enabled
+and skips the existing unbounded 100,000/200,000-chain tests and long-chain test.
+It runs the pinned Promise Test262 directory with the existing `check.yml`
+exclusions verbatim, then `built-ins/Promise/any` separately (retaining the
+constructor/realm exclusions). Keyed combinators, `try` and `withResolvers`
+remain excluded from this gate. Async/raw/negative harness limitations still
+appear as skips in reports. `TEST262_GC_STRESS=1` opts script **and** module
+compilation into GC stress and records it in report/progress metadata; default
+is off. No full groups or long baselines run on the owner's PC.
+
+The bounded Node-oracle traces cover immediate results versus deferred reaction
+delivery, nested thenables and repeated settlement, rejection/finally/species,
+Promise identity, nextTick/nested microtasks/timers and asynchronous storage.
+The storage trace starts in a timer callback so Node's ESM evaluation microtask
+does not change the entry boundary; ESM startup ordering itself is not claimed.
+Promise.any rejects inputs out of order while checking input-ordered errors.
+The finalization trace checks that cleanup cannot interrupt synchronous JS and
+makes no assertion about cleanup by a deadline. Hook comparisons use the
+[documented host boundaries](../docs/host-apis.md): automatic Node Promise
+resource hooks are outside Nona's contract. This step establishes tools and
+regressions; an optimization/improvement claim requires the later paired,
+same-machine baseline/candidate measurements and hosted artifact links.
+
 ## The report (`report.mjs`)
 
 ```

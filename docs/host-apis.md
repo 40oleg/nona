@@ -266,7 +266,12 @@ If a callback changes its store, the calling context is still restored.
 
 Boundaries: hooks describe explicitly created resources; native Promise and timer
 resource creation, Promise resolution hooks, GC-triggered destruction and Node's
-async resource type catalog are not emitted. Timer callbacks preserve captured
+async resource type catalog are not emitted. Promise scheduling and storage
+regressions compare callback traces and stores with Node, without requiring
+its automatic `PROMISE` init/before/after/promiseResolve notifications. Internal
+allocation diagnostics (`--call-stats`; see the [Promise measurement protocol](../bench/README.md#promise-allocation-and-scheduling-baseline-721))
+are not resource hooks and must not create observable async resources.
+Timer callbacks preserve captured
 context IDs rather than creating Node timer IDs. `AbortSignal.timeout` uses an
 unreferenced timer: it can fire while ordinary timers keep the loop active, but
 neither the signal nor its abort listeners keep the process alive. Event dispatch

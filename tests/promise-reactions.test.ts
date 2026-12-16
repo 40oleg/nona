@@ -10,13 +10,51 @@ import { runOnHost } from "./helpers/host.js";
 function expectOracle(source: string | ((gcStress: boolean) => string)): void {
     for (const gcStress of [true, false]) {
         const program = typeof source === "string" ? source : source(gcStress);
-        const expected = runOracle(program).stdout;
+        const oracle = runOracle(program);
+        assert.equal(oracle.status, 0, oracle.stderr);
+        const expected = oracle.stdout;
         const run = runOnHost(program, { gcStress });
         assert.equal(run.error, undefined);
         assert.equal(run.status, 0, run.stderr);
         assert.equal(run.stdout, expected, `gcStress ${gcStress}`);
     }
 }
+
+test("721: immediate results defer delivery across nextTick, nested jobs and timers", () =>
+    expectOracle(`
+ var log=[],resolve;
+ var pending=new Promise(function(r){resolve=r}),settled=Promise.resolve('ready');
+ log.push('identity '+(Promise.resolve(settled)===settled)+' '+(settled.then()!==settled));
+ var getter={get then(){log.push('getter');throw 'getter-error'}};
+ var nested={then:function(r,j){log.push('outer');r({then:function(y,n){log.push('inner');y('ok');n('ignored');y('again');throw 'ignored'}});j('ignored')}};
+ Promise.resolve(getter).catch(function(e){log.push(e)});
+ Promise.resolve({then:function(){log.push('body');throw 'body-error'}}).catch(function(e){log.push(e)});
+ Promise.resolve(nested).then(function(v){log.push(v)});
+ settled.then(function(){log.push('settled');process.nextTick(function(){log.push('tick-from-promise')});queueMicrotask(function(){log.push('nested-micro')})});
+ pending.then(function(){log.push('pending')});
+ process.nextTick(function(){log.push('tick');resolve();queueMicrotask(function(){log.push('tick-micro')})});
+ queueMicrotask(function(){log.push('micro');Promise.resolve().then(function(){log.push('micro-promise')});queueMicrotask(function(){log.push('micro-micro')})});
+ log.push('sync-end');
+ setTimeout(function(){log.push('timer');console.log(log.join('|'))},0);
+`));
+
+test("721: rejection, finally and foreign species preserve identity and settlement", () =>
+    expectOracle(`
+ var log=[],foreign,resolve;
+ function Foreign(executor){foreign=this;executor(function(v){log.push('foreign resolve '+v)},function(e){log.push('foreign reject '+e)})}
+ var p=Promise.resolve(4),ctor={};ctor[Symbol.species]=Foreign;p.constructor=ctor;
+ var result=p.then(function(v){return {then:function(r,j){log.push('unassimilated');r(v);j('ignored')}}});
+ log.push('foreign identity '+(result===foreign)+' '+(result instanceof Foreign)+' '+(result instanceof Promise));
+ class Sub extends Promise{};
+ var sub=Sub.resolve(5);log.push('sub identity '+(Sub.resolve(sub)===sub)+' '+(Promise.resolve(sub)!==sub)+' '+(sub.then() instanceof Sub));
+ var once=new Promise(function(r,j){resolve=r;r({then:function(y,n){log.push('then-once');y(7);n(8);y(9);throw 10}});j(11);r(12)});
+ once.finally(function(){log.push('finally');return Promise.resolve('ignored')}).then(function(v){log.push('value '+v)});
+ Promise.reject('reason').then().finally(function(){log.push('reject-finally')}).catch(function(e){log.push('reason '+e);throw 'next'}).catch(function(e){log.push(e)});
+ Promise.resolve('replaced').finally(function(){throw 'finally-error'}).catch(function(e){log.push(e)});
+ Promise.reject('replaced').finally(function(){return Promise.reject('cleanup-error')}).catch(function(e){log.push(e)});
+ resolve('late');log.push('sync-end');
+ setTimeout(function(){console.log(log.join('|'))},0);
+`));
 
 test("reactions on pending and settled promises run in registration order", () =>
     expectOracle(`
