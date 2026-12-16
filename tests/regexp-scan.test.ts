@@ -41,7 +41,10 @@ console.log(vm.exec(sticky,subject,0,true,${pattern},'y')===null,sticky.lastInde
     );
     const expected =
         ["production", "first-unit", "digits"]
-            .map((mode) => `${mode} ${values} 0\n2 4 4 2 true\n`)
+            .map(
+                (mode) =>
+                    `${mode} ${values} 0\n${mode === "production" ? "0 0" : "2 4"} 4 2 true\n`,
+            )
             .join("") +
         "true\nfalse\nfalse\nfalse\nfalse\nfalse\nfalse\ntrue 0\n";
     let output = "";

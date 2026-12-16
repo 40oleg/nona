@@ -17,7 +17,7 @@
   var diagnosticCounts,diagnosticTimes,diagnosticCalls,diagnosticStack=[],diagnosticMode='production';
   function diagnosticReset(){
     diagnosticCounts={candidatePositions:0,prefixSearches:0,firstUnitSearches:0,captureCopies:0,captureBounds:0,substrings:0,substringUnits:0,publicResults:0,indexPairs:0,
-      pikeEligible:0,pikeIneligible:0,pikeEntries:0,pikeSwitches:0,switchBacktracks:0,pikeActiveSamples:0,pikeActiveTotal:0,pikeActivePeak:0,pikeRegisterCopies:0,pikeRegisterSlots:0};
+      digitSearches:0,digitHits:0,captureBuffersSaved:0,pikeEligible:0,pikeIneligible:0,pikeEntries:0,pikeSwitches:0,switchBacktracks:0,pikeActiveSamples:0,pikeActiveTotal:0,pikeActivePeak:0,pikeRegisterCopies:0,pikeRegisterSlots:0};
     diagnosticTimes={};diagnosticCalls={}
   }
   function diagnosticEnter(name){var frame={name:name,start:performance.now(),child:0};append(diagnosticStack,frame);return frame}
@@ -327,6 +327,54 @@
     }
     lastPattern=pattern;lastFlags=flags;lastCompiled=compiled;
     return compiled
+  }
+  // A mandatory literal prefix, one captured greedy ASCII digit run and a
+  // literal suffix starting with a non-digit. The suffix cannot consume a
+  // digit, so a failed suffix never needs to backtrack through the run.
+  // All other trees and character modes keep the general VM.
+  function digitCaptureShape(compiled){
+    if(compiled.groups!==1||compiled.modifiers||indexOf(compiled.flags,'i')>=0||indexOf(compiled.flags,'m')>=0||indexOf(compiled.flags,'s')>=0||isUnicode(compiled.flags)||compiled.tree.kind!=='sequence')return null;
+    var nodes=compiled.tree.value,prefix='',suffix='',found=false;
+    for(var i=0;i<nodes.length;i++){
+      var node=nodes[i];
+      if(node.kind==='char'){if(found)suffix+=node.value;else prefix+=node.value;continue}
+      if(found||node.kind!=='group'||node.capture!==1)return null;
+      var inner=node.value;
+      if(inner.kind==='sequence'&&inner.value.length===1)inner=inner.value[0];
+      if(inner.kind!=='repeat'||inner.min!==1||inner.max!==Infinity||inner.lazy||inner.value.kind!=='classEscape'||inner.value.value!=='d')return null;
+      found=true
+    }
+    if(!found||!prefix||!suffix||suffix[0]>='0'&&suffix[0]<='9')return null;
+    return {prefix:prefix,suffix:suffix}
+  }
+  function usesDigitCapture(compiled){
+    /*@@DIAGNOSTICS{*/if(diagnosticMode!=='production')return false;/*}@@DIAGNOSTICS*/
+    return compiled.digitCapture!==null
+  }
+  function digitCaptureSearch(shape,subject,start,sticky){
+    /*@@DIAGNOSTICS{*/diagnosticCounts.digitSearches++;/*}@@DIAGNOSTICS*/
+    for(var at=start;at<=subject.length;at++){
+      /*@@DIAGNOSTICS{*/var prefixFrame=diagnosticEnter('prefixSearch');diagnosticCounts.prefixSearches++;/*}@@DIAGNOSTICS*/
+      var begin=sticky?(safeStartsWith.call(subject,shape.prefix,at)?at:-1):safeIndexOf.call(subject,shape.prefix,at);
+      /*@@DIAGNOSTICS{*/diagnosticLeave(prefixFrame);/*}@@DIAGNOSTICS*/
+      if(begin<0)return null;at=begin;
+      /*@@DIAGNOSTICS{*/diagnosticCounts.candidatePositions++;var digitFrame=diagnosticEnter('digitRun');/*}@@DIAGNOSTICS*/
+      var from=at+shape.prefix.length,end=from;
+      while(end<subject.length){var unit=charCodeAt(subject,end);if(unit<48||unit>57)break;end++}
+      var hit=end>from&&safeStartsWith.call(subject,shape.suffix,end);
+      /*@@DIAGNOSTICS{*/diagnosticLeave(digitFrame);/*}@@DIAGNOSTICS*/
+      if(hit){
+        /*@@DIAGNOSTICS{*/diagnosticCounts.digitHits++;/*}@@DIAGNOSTICS*/
+        // These scalar bounds belong to this call. Public exec consumes them
+        // directly; execute materializes its independently owned bounds array.
+        // An own captures field also prevents reads through prototype hooks.
+        return {start:at,end:end+shape.suffix.length,captures:undefined,captureStart:from,captureEnd:end}
+      }
+      // Advance from the candidate, not the digit run: a later prefix can
+      // overlap either the rejected prefix or the digits we just examined.
+      if(sticky)return null
+    }
+    return null
   }
   function compileUncached(pattern,flags){
     var at=0,groups=0,names=[],totalGroups=0,inClass=0,hasNamedGroup=false,modifiers=false;
@@ -896,6 +944,7 @@
         compiled.firstUnits=text
       }
     }
+    compiled.digitCapture=digitCaptureShape(compiled);
     return compiled
   }
   // The literal characters every match of node starts with: {text, whole},
@@ -1690,6 +1739,14 @@
   var searched=null,searchPrefix=null,searchAnchored=false,searchScan,searchLiterals,searchCount=0,searchUnits,searchLast=0,searchWhole=false,searchGroups=0;
   function execute(compiled,subject,start,sticky){
     backtracks=0;
+    if(usesDigitCapture(compiled)){
+      var matched=digitCaptureSearch(compiled.digitCapture,subject,start,sticky);
+      if(matched===null)return null;
+      /*@@DIAGNOSTICS{*/var copyFrame=diagnosticEnter('captureCopy');diagnosticCounts.captureCopies++;diagnosticCounts.captureBounds+=2;/*}@@DIAGNOSTICS*/
+      var captures=new PositionArray(4);captures[2]=matched.captureStart;captures[3]=matched.captureEnd;
+      /*@@DIAGNOSTICS{*/diagnosticLeave(copyFrame);/*}@@DIAGNOSTICS*/
+      return {start:matched.start,end:matched.end,captures:captures}
+    }
     var stateSize=prepare(compiled,subject);
     var result=search(compiled,stateSize,start,sticky);
     input=undefined;current=null;
@@ -1836,16 +1893,18 @@
   // and a groups object (or undefined).
   function indices(result,compiled,matched){
     if(!compiled.hasIndices)return;
-    /*@@DIAGNOSTICS{*/diagnosticCounts.indexPairs++;for(var pair=1;pair<=compiled.groups;pair++)if(matched.captures[pair*2]!==NONE)diagnosticCounts.indexPairs++;for(var namedPair=0;namedPair<compiled.names.length;namedPair++)if(matched.captures[compiled.names[namedPair].index*2]!==NONE)diagnosticCounts.indexPairs++;/*}@@DIAGNOSTICS*/
+    /*@@DIAGNOSTICS{*/diagnosticCounts.indexPairs++;for(var pair=1;pair<=compiled.groups;pair++)if(matched.captures===undefined||matched.captures[pair*2]!==NONE)diagnosticCounts.indexPairs++;for(var namedPair=0;namedPair<compiled.names.length;namedPair++)if(matched.captures===undefined||matched.captures[compiled.names[namedPair].index*2]!==NONE)diagnosticCounts.indexPairs++;/*}@@DIAGNOSTICS*/
     var captures=matched.captures,pairs=[],groups=undefined;
     append(pairs,[matched.start,matched.end]);
-    for(var i=1;i<=compiled.groups;i++)append(pairs,captures[i*2]===4294967295?undefined:[captures[i*2],captures[i*2+1]]);
+    if(captures===undefined)append(pairs,[matched.captureStart,matched.captureEnd]);
+    else for(var i=1;i<=compiled.groups;i++)append(pairs,captures[i*2]===4294967295?undefined:[captures[i*2],captures[i*2+1]]);
     if(compiled.names.length){
       groups=Object.create(null);
       for(var i=0;i<compiled.names.length;i++){
         var at=compiled.names[i].index*2;
         // A repeated name keeps the pair of the group that participated.
-        if(captures[at]!==4294967295)groups[compiled.names[i].name]=[captures[at],captures[at+1]];
+        if(captures===undefined)groups[compiled.names[i].name]=[matched.captureStart,matched.captureEnd];
+        else if(captures[at]!==4294967295)groups[compiled.names[i].name]=[captures[at],captures[at+1]];
         else if(!(compiled.names[i].name in groups))groups[compiled.names[i].name]=undefined
       }
     }
@@ -1857,7 +1916,8 @@
   // or after start, lastIndex, and the result array, or null.
   function exec(re,subject,start,sticky,pattern,flags){
     var compiled=compile(pattern,flags);
-    var matched=execute(compiled,subject,start,sticky);
+    var fast=usesDigitCapture(compiled);
+    var matched=fast?digitCaptureSearch(compiled.digitCapture,subject,start,sticky):execute(compiled,subject,start,sticky);
     if(matched===null){
       if(compiled.updatesLastIndex)re.lastIndex=0;
       return null
@@ -1867,7 +1927,10 @@
     var result=[slice(subject,matched.start,matched.end)],captures=matched.captures;
     // The captures go at the end of the fresh array: CreateDataProperty
     // natively, without a descriptor per element.
-    for(var i=1;i<=compiled.groups;i++){
+    if(fast){
+      /*@@DIAGNOSTICS{*/diagnosticCounts.captureBuffersSaved++;/*}@@DIAGNOSTICS*/
+      append(result,slice(subject,matched.captureStart,matched.captureEnd))
+    }else for(var i=1;i<=compiled.groups;i++){
       var begin=captures[i*2];
       append(result,begin===NONE?undefined:slice(subject,begin,captures[i*2+1]))
     }
@@ -1876,8 +1939,8 @@
       groups=objectCreate(null);
       for(var i=0;i<compiled.names.length;i++){
         // A duplicate name (ES2025) keeps the value of the group that participated.
-        var named=compiled.names[i],first=captures[named.index*2];
-        if(first!==NONE)groups[named.name]=slice(subject,first,captures[named.index*2+1]);
+        var named=compiled.names[i],first=fast?matched.captureStart:captures[named.index*2];
+        if(first!==NONE)groups[named.name]=slice(subject,first,fast?matched.captureEnd:captures[named.index*2+1]);
         else if(!(named.name in groups))groups[named.name]=undefined
       }
     }
@@ -1897,19 +1960,7 @@
   // Mandatory literal prefix + one captured greedy ASCII digit run + literal
   // suffix beginning with a non-digit. No flags that alter character matching.
   function diagnosticDigits(compiled){
-    if(compiled.groups!==1||indexOf(compiled.flags,'i')>=0||indexOf(compiled.flags,'m')>=0||indexOf(compiled.flags,'s')>=0||isUnicode(compiled.flags)||compiled.tree.kind!=='sequence')return null;
-    var nodes=compiled.tree.value,prefix='',suffix='',found=false;
-    for(var i=0;i<nodes.length;i++){
-      var node=nodes[i];
-      if(node.kind==='char'){if(found)suffix+=node.value;else prefix+=node.value;continue}
-      if(found||node.kind!=='group'||node.capture!==1)return null;
-      var inner=node.value;
-      if(inner.kind==='sequence'&&inner.value.length===1)inner=inner.value[0];
-      if(inner.kind!=='repeat'||inner.min!==1||inner.max!==Infinity||inner.lazy||inner.value.kind!=='classEscape'||inner.value.value!=='d')return null;
-      found=true
-    }
-    if(!found||!prefix||!suffix||suffix[0]>='0'&&suffix[0]<='9')return null;
-    return {prefix:prefix,suffix:suffix}
+    return compiled.digitCapture
   }
   function diagnosticDigitSearch(compiled,start,sticky){
     var shape=compiled.diagnosticDigitShape;
@@ -1942,6 +1993,7 @@
   }
   compile=diagnosticWrap(compile,'compile');prepare=diagnosticWrap(prepare,'prepare');
   search=diagnosticWrap(search,'search');run=diagnosticWrap(run,'run');
+  digitCaptureSearch=diagnosticWrap(digitCaptureSearch,'search');
   exec=diagnosticWrap(exec,'exec');indices=diagnosticWrap(indices,'indices');slice=diagnosticWrap(slice,'substring');
   pikeCompile=diagnosticWrap(pikeCompile,'pikeCompile');pikeSearch=diagnosticWrap(pikeSearch,'pikeSearch');
   /*}@@DIAGNOSTICS*/

@@ -82,9 +82,17 @@ function verify(kind, data, native) {
                     (r) =>
                         r.profile.counts.publicResults === 3 &&
                         r.profile.counts.captureCopies ===
-                            (r.mode === "non-capturing" ? 0 : 3) &&
+                            (r.mode === "non-capturing" ||
+                            (r.mode === "production" &&
+                                r.profile.counts.captureBuffersSaved === 3)
+                                ? 0
+                                : 3) &&
                         r.profile.counts.captureBounds ===
-                            (r.mode === "non-capturing" ? 0 : 6) &&
+                            (r.mode === "non-capturing" ||
+                            (r.mode === "production" &&
+                                r.profile.counts.captureBuffersSaved === 3)
+                                ? 0
+                                : 6) &&
                         r.profile.counts.substrings ===
                             (r.mode === "non-capturing" ? 3 : 6),
                 ),

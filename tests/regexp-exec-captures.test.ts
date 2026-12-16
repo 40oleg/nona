@@ -54,7 +54,7 @@ test("public exec retains captures, unmatched groups and indices across later ca
     expectOracle(
         shape +
             String.raw`
-for (const re of [/took (\d+)ms/dg, /took (?<duration>\d+)(?<unit>ms)?|(z)/dg]) {
+for (const re of [/took (\d+)ms/dg, /took (?<duration>\d+)ms/dg, /took (?<duration>\d+)(?<unit>ms)?|(z)/dg]) {
   const subject = 'took 12ms took 345 z';
   const first = re.exec(subject), before = JSON.stringify(shape(first));
   const second = re.exec(subject), secondBefore = JSON.stringify(shape(second));
@@ -142,6 +142,7 @@ const re = /took (\d+)ms/g;
 re.exec('took 1ms'); re.lastIndex = 0;
 const push = Array.prototype.push, slice = String.prototype.slice;
 const indexOf = String.prototype.indexOf, charCodeAt = String.prototype.charCodeAt;
+const startsWith = String.prototype.startsWith;
 let result;
 function poisoned() { throw new Error('prototype hook'); }
 try {
@@ -149,13 +150,17 @@ try {
   String.prototype.slice = poisoned;
   String.prototype.indexOf = poisoned;
   String.prototype.charCodeAt = poisoned;
+  String.prototype.startsWith = poisoned;
+  Object.defineProperty(Object.prototype, 'captures', {get: poisoned, configurable: true});
   for (const key of ['1', 'index', 'input', 'groups'])
     Object.defineProperty(Array.prototype, key, {set: poisoned, configurable: true});
   result = re.exec('x took 42ms');
 } finally {
+  delete Object.prototype.captures;
   for (const key of ['1', 'index', 'input', 'groups']) delete Array.prototype[key];
   Array.prototype.push = push; String.prototype.slice = slice;
   String.prototype.indexOf = indexOf; String.prototype.charCodeAt = charCodeAt;
+  String.prototype.startsWith = startsWith;
 }
 console.log(JSON.stringify(shape(result)), re.lastIndex);
 for (const key of ['index', 'input', 'groups']) {

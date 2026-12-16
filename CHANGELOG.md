@@ -2,11 +2,13 @@
 
 ## Unreleased
 
-- Add public capturing `RegExp.exec` Node-oracle regressions with explicit GC
-  stress, retained private capture-bound checks and a serial hosted inventory of
-  all RegExp test files on Linux and Windows. Production optimization and measured
-  improvement still await the initial hosted baseline
-  ([#713](https://github.com/40oleg/nona/issues/713), step 2 preparation).
+- Specialize capturing `RegExp.exec` for a literal prefix, one greedy `\d+`
+  capture and a literal suffix starting with a non-digit. Avoid VM preparation
+  and intermediate capture-bound arrays on eligible public calls, retaining the
+  general fallback and independently owned private `execute` bounds. Add Node,
+  forced-general and native GC-stress regressions. Hosted baseline/candidate
+  measurements and performance acceptance remain pending
+  ([#713](https://github.com/40oleg/nona/issues/713)).
 
 - Add hosted, pinned RegExp capture-cost profiling with a scoped pre-merge PR
   trigger, shared exact commit validation, separate VM diagnostics,

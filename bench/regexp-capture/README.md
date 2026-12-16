@@ -1,9 +1,10 @@
 # Capturing RegExp cost profile (#713)
 
-This is profiling infrastructure. The experimental digit matcher is diagnostic
-only; it does not optimize ordinary executables. The preserved diagnostic baseline
-is **`97c7af75fc80585e3d1574fbbeb2fe886ce172bf`**. The initial hosted comparison must
-finish before step 2 changes successful captures.
+The branch contains a production candidate and profiling infrastructure. Ordinary
+executables now specialize eligible digit captures and avoid the intermediate
+capture-bound array in public `exec`. The preserved diagnostic baseline is
+**`97c7af75fc80585e3d1574fbbeb2fe886ce172bf`**. The candidate is **not performance
+accepted**: no hosted baseline or final comparison is available yet.
 
 ## Initial baseline status
 
@@ -13,29 +14,31 @@ at tag commit `f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c`, eight nonempty native
 archives plus `SHA256SUMS`, and a closed milestone with no open issues. Issue #713
 remains the harness-owned v0.39.0 claim; this step preserves its earlier commit.
 
-There is **no initial hosted result yet**. The workflow was absent from the default
-branch (the workflow API returned 404), and this continuation is restricted to a
-local commit, without pushing or opening a PR. Consequently there is no hosted
-run/artifact, median, spread, allocation count or measured bottleneck to report.
-The earlier 23× observation is motivation only. Tiny local smoke checks verify
-counter/helper receipts and result agreement; they cannot identify the full-scale
-bottleneck. Do not begin the runtime optimization on the strength of these checks.
-After the harness publishes the PR, retain the initial report and record its run
-URL, artifact name/ID/digest, all three SHAs, `execLoop` distributions and ratios,
-allocation distributions, phase medians, candidate-position counts, non-capturing
-control, image sizes and build costs here before step 2.
+The revision audit on 2026-12-16 again found **zero Actions runs for
+`nona/issue-713` and no PR for this issue**. The workflow API returned 404 for
+`regexp-capture-profile.yml` on the default branch. This task permits a local
+commit but prohibits pushing or opening a PR. Consequently the hosted evidence
+finding remains unresolved; there is no run/artifact, median, spread, allocation
+distribution or measured bottleneck to report. The earlier 23× observation is
+motivation only. Tiny local probes verify semantics and counters, and cannot
+establish a performance improvement. The requested baseline-first experiment
+could not be completed in this revision. The production change is prepared for
+that experiment, rather than selected from hosted measurements.
 
-### Step 2 prerequisite audit
+### Production candidate and remaining acceptance
 
-The 2026-12-16 continuation verified that the branch still has **zero Actions
-runs and no PR**, and the workflow API still returns 404. Commit `d201bf72` enables
-the pre-merge trigger but contains no hosted baseline. No production optimization
-has been selected: successful local oracles cannot substitute for the requested
-profiling evidence. The continuation is explicitly prohibited from pushing or
-opening a PR, so the harness must publish the branch to obtain that evidence.
+Compilation recognizes a mandatory literal prefix, one greedy captured `\d+`
+and a nonempty literal suffix starting with a non-digit. Production search uses
+captured string intrinsics to locate the prefix, scan ASCII digits and test the
+suffix. The suffix cannot consume a digit, so no digit-run backtracking is needed.
+Near misses resume at the next candidate start, preserving overlapping prefixes.
+Public `exec` consumes per-call scalar bounds without preparing VM registers or
+copying them into a typed array. Private `execute` still returns fresh, independently
+owned capture bounds. Unsupported shapes retain the general matcher and Pike
+fallback; non-capturing patterns retain their path. This changes neither named
+index-pair identity (#742) nor the cache policy (#744).
 
-The independent preparation adds public native `exec` oracles with explicit
-`gcStress: true` in
+Public native `exec` oracles use explicit `gcStress: true` in
 [`regexp-exec-captures.test.ts`](../../tests/regexp-exec-captures.test.ts).
 They cover digit matches, near misses, overlapping prefixes, unsupported shapes
 and flags, optional/named/unmatched groups, empty matches, Unicode, sticky starts,
@@ -43,10 +46,10 @@ and flags, optional/named/unmatched groups, empty matches, Unicode, sticky start
 coercion and prototype hooks. A private `execute` witness retains capture bounds
 across subsequent success and failure; see the
 [ownership reference](../../docs/runtime-memory.md#regexp-capture-result-ownership).
-The six new native cases passed locally on Windows x64 with Node.js 26.9.0 and
-requested GC stress. This is semantic evidence only, with no Linux receipt or
-full-scale timing claim. Named index-pair identity and cache churn remain outside
-this change (#742 and #744).
+Ordinary-source VM tests independently compare the specialized path with Node
+and forced general execution, check eligibility boundaries and assert that
+eligible public calls prepare no VM program or capture-bound buffer. These are
+semantic/mechanism checks, with no full-scale timing claim.
 
 The hosted regression jobs now select **all `dist/tests/regexp*.test.js` files**
 on both hosts and retain `suite.log` alongside smoke artifacts. New native semantic
@@ -56,13 +59,38 @@ controls (including large Unicode/property workloads and timing controls).
 does **not** force an explicit `gcStress: false` test into stress mode. A successful
 mixed-mode suite therefore is not evidence that every legacy case ran stressed.
 
-Still required before completing step 2: initial hosted bottleneck evidence,
-measurement-selected production implementation, any further stress coverage needed
-by that implementation, exact-final-candidate hosted comparison and Linux/Windows
-validation, required full checks/comparison, and a report with run/artifact/source
-links and all original acceptance metrics. Add `full-ci` and `gc-stress` to the PR
-before its functional candidate push. There is currently no PR to label. Neither
-the 5× target nor the allocation/size/build-time effects have been demonstrated.
+The harness must publish the branch to obtain the remaining evidence. Preserve
+the raw baseline diagnostics and review their bottleneck attribution before
+accepting or revising this candidate. Record the run URL, artifact name/ID/digest
+and exact baseline/candidate/driver SHAs here, together with:
+
+- At least ten `SCALE=1` baseline/candidate/Node samples on one hosted Linux x64
+  runner, `execLoop` medians, Q1/Q3, IQR and range, checksum **124766569**, and an
+  explicit assessment of the **≤5× Node** target.
+- Native allocation distributions, separated search/copy/substring/materialization
+  costs, candidate positions and Pike eligibility/switch/state/agreement evidence.
+- Linux and Windows GC-stress results with their actual coverage, non-capturing
+  timing effects, generated image sizes and serial build costs.
+
+All those hosted measurements remain **pending**. Node allocation counts remain
+unavailable, as explained below. Full checks stay hosted; local validation is
+limited to focused files. Add `full-ci` and `gc-stress` to the PR before its
+functional candidate push. There is currently no PR to label.
+
+### Local revision validation (Windows x64, Node.js 26.9.0)
+
+Fourteen focused checks passed across `regexp-exec-captures`, `regexp-vm`,
+`regexp-scan` and `regexp-match-fast` (selected cases only). These include all six
+public capture cases with explicit GC stress, diagnostic GC-stress oracles,
+Node/forced-general agreement, Pike fallback agreement and a non-capturing global
+match control. The scanner's old copy-count expectation was updated to zero for
+the specialized production path and rerun successfully. The legacy non-capturing
+and Pike controls retain their chosen GC modes.
+
+All four revision-selection checks and six tiny generated/native smoke checks
+also passed serially. They verify three matches and their allocator/VM counters,
+not the full-scale acceptance checksum or a timing distribution. No local full
+suite or full-scale benchmark was run.
 
 ## Reproduce and retain evidence
 
@@ -215,6 +243,13 @@ successful public match arrays, not internal match records or auxiliary objects;
 `indexPairs` counts actual allocated pairs, including the existing separate named
 pairs. Pair identity (#742) and cache churn (#744) remain separate work.
 
+The candidate also records `digitSearches`, `digitHits` and
+`captureBuffersSaved`. Eligible public calls increment the last counter instead
+of `captureCopies`/`captureBounds`; private `execute` still counts its fresh bounds
+array. The old diagnostic `digits` experiment and forced `first-unit` control
+continue to allocate bounds. `digitRun` is included in the matching phase of the
+report; both production search implementations contribute to `search`.
+
 Every diagnostic statement in the runtime template has `@@DIAGNOSTICS` markers.
 `vmCore` strips these regions for ordinary compiler validation and native
 preludes; no environment variable or runtime branch enables them. Only the
@@ -227,9 +262,11 @@ GC-stress execution. This is a bench/test contract, not a public RegExp API.
 All three diagnostic capture modes run the identical subject and public result
 materialization:
 
-- `production`: existing literal-prefix search and general matcher.
+- `production`: the selected compiler's ordinary path. The baseline uses the
+  general matcher; the candidate specializes eligible captures without an
+  intermediate capture-bound array.
 - `first-unit`: scan for the literal prefix's first unit, then use the same
-  matcher/filter. Native runs use the actual allocation-free first-unit scanner
+  general matcher/filter, bypassing the production specialization. Native runs use the actual allocation-free first-unit scanner
   in [`regexp-scan.ts`](../../src/runtime/regexp-scan.ts); a scalar host substitute
   exists for direct test cores without diagnostic aliases. The benchmark requires
   `nativeFirstUnit` and `nativeAppend` to be true.
@@ -252,7 +289,7 @@ epsilon visits. This separates pathological fallback cost from capture success.
 
 Hosted regression jobs run all RegExp test files on Linux and Windows with
 concurrency 1; diagnostic and new public capture cases explicitly enable GC stress.
-See the prerequisite audit above for remaining mixed-mode coverage limits and
+See the acceptance status above for remaining mixed-mode coverage limits and
 pending optimization acceptance.
 
 For a small local correctness check after `npm run build` (three matches, no

@@ -311,7 +311,7 @@ const bottlenecks = variants.map((v) => {
         prepare: phase("prepare"),
         search:
             phase("search") + phase("prefixSearch") + phase("firstUnitSearch"),
-        matching: phase("run"),
+        matching: phase("run") + phase("digitRun"),
         copying: phase("captureCopy"),
         substrings: phase("substring"),
         materialization: phase("exec") + phase("indices"),
