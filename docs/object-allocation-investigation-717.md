@@ -228,8 +228,9 @@ iteration measurement and establish no before/after improvement.
 
 The step-1 version of the
 [hosted workflow](../.github/workflows/object-allocation-investigation.yml)
-ran serially on Linux and Windows, pinned Node 26.9.0, validated focused fixtures,
-and measures the **unchanged** two scripts at SCALE=1. It retains full IR, hashes,
+was configured to run serially on Linux and Windows, pin Node 26.9.0, validate
+focused fixtures, and measure the **unchanged** two scripts at SCALE=1. Its planned
+artifacts include full IR, hashes,
 outputs, builds, ten uninstrumented samples, Linux GNU-time peak RSS and separate
 allocation receipts. Windows RSS is null under the existing measurement convention.
 Fixtures run ordinary/stressed; full unchanged workloads run ordinary GC only.
@@ -415,3 +416,23 @@ commands, test results and allocation diagnostics; the
 environment and statuses. These tiny tests do not supply full-workload timing,
 peak RSS, a before/after application measurement or Linux correctness evidence.
 The hosted review finding above remains open.
+
+### Second review revalidation (2026-12-16)
+
+GitHub now publishes this branch at `609de689f46375c331f775c9794d6cc3873ccddc`.
+Only documentation differs from implementation revision `00d3a8a`; the compiler,
+inputs and tests are unchanged. The exact published revision still has zero
+Actions runs, and the comparison workflow is absent from all 30 registered
+workflows. A new dispatch returned HTTP 404 at 14:09 UTC and started no job.
+The existing registered workflows provide no entry point for this comparison.
+The [second review receipt](investigations/717/review2-validation.json) retains
+the request, response and fresh release-gate, ownership and source checks.
+
+Rebuilding succeeded. Seven focused IR/diagnostic/counter tests and six native
+inlined-record regressions passed with concurrency 1; the native regressions
+compare normal and GC-stress behavior with Node on Windows. The
+[raw test output](investigations/717/review2-local-tests.txt) records all 13
+results. No full workload or full suite ran on this machine. The required hosted
+allocation counts, timing and peak RSS, and Linux comparisons remain missing;
+the blocking finding is unresolved. Publishing or opening a PR to enable the
+comparison remains outside this review task's authorization.
