@@ -1,7 +1,8 @@
 name: Issue 714 string profiles
 on:
-    pull_request:
-        types: [opened, synchronize, reopened]
+    # Bootstrap this branch-only workflow before the harness opens its PR.
+    push:
+        branches: ["nona/issue-714"]
         paths:
             - "bench/diagnostics/**"
             - "scripts/string-profile*.mjs"
@@ -12,16 +13,13 @@ on:
 permissions:
     contents: read
 concurrency:
-    group: string-profile-${{ github.event.pull_request.number || github.ref }}
+    group: string-profile-${{ github.ref }}
     cancel-in-progress: true
 jobs:
     profile:
         if: >-
             github.repository == '40oleg/nona' && github.actor == '40oleg' &&
-            ((github.event_name == 'pull_request' &&
-            github.event.pull_request.head.repo.full_name == '40oleg/nona' &&
-            github.event.pull_request.head.ref == 'nona/issue-714') ||
-            (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/nona/issue-714'))
+            github.ref == 'refs/heads/nona/issue-714'
         runs-on: ubuntu-24.04
         timeout-minutes: 180
         env:
@@ -30,7 +28,7 @@ jobs:
         steps:
             - uses: actions/checkout@v4
               with:
-                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  ref: ${{ github.sha }}
                   path: candidate
                   persist-credentials: false
             - uses: actions/checkout@v4
@@ -99,7 +97,7 @@ jobs:
         steps:
             - uses: actions/checkout@v4
               with:
-                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  ref: ${{ github.sha }}
                   persist-credentials: false
             - uses: actions/setup-node@v4
               with:

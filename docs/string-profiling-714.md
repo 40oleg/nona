@@ -9,21 +9,38 @@ This records the step 1 experiment and a bounded step 2 candidate for
 
 **Step 2 acceptance remains incomplete: hosted measurements and full-workload
 optimization priorities are pending.** This
-task allows a local commit but forbids pushing or opening a PR. The new workflow
-therefore cannot run during implementation. The harness must publish the branch,
-run the scoped PR workflow and record its run URL, raw artifact URL/ID and digest
+task allows a local commit but forbids pushing or opening a PR. The harness must
+publish the revised branch, let its scoped push workflow run and record its run URL, raw artifact URL/ID and digest
 here before selecting further workload optimizations. Step 2 evaluates a narrow
 ASCII casing candidate with a small local probe, documented below. That probe
 does not establish the dominant Lodash cost or satisfy hosted acceptance.
 
-The review revision checked GitHub on 2026-12-16: the remote branch still points
-to `e027028903b7a333eb90119d6271b25f3e649377`, its Actions run list is empty,
-and there is no PR for the branch. No exact-candidate measurements or artifact
-links are available to publish. The blocking request for hosted before/after
-helper timings, original workload results, RSS and allocation deltas therefore
-remains open. Publishing the revised harness and running it is required; local
-checks cannot substitute for that evidence. No further production optimization
-is selected without those measurements.
+The second review revision checked GitHub on 2026-12-16: before its edits, both local HEAD and
+the remote branch pointed to `88d4f894dfea50aa98389f4ec47f8ba043daf06f`, its Actions
+run list is empty, and there is no PR for the branch. An actual dispatch attempt
+failed before creating a run:
+
+```text
+gh workflow run string-profile.yml --repo 40oleg/nona --ref nona/issue-714
+HTTP 404: workflow string-profile.yml not found on the default branch
+```
+
+The workflow lookup API also returned 404. The published branch alone did not
+start the old PR-only trigger, and this new workflow has never run. GitHub
+documents the [manual-dispatch registration requirement](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch).
+The revision replaces the PR trigger with a path-filtered push trigger on
+`nona/issue-714`, retaining the owner/repository/ref restrictions, read-only
+permissions and serial jobs. A [push can start an unmerged workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push),
+so the harness's next publication can bootstrap profiling without opening a PR
+or changing `main`. Opening a PR will not launch a duplicate profiling run.
+Both compiler and regression checkouts use the pushed commit's `github.sha`.
+
+No exact-candidate measurements or artifact links are available to publish.
+The blocking request for hosted before/after helper timings, original workload
+results, RSS and allocation deltas remains open. This revision repairs the
+launch path; it does not establish any performance result. Publishing the revised
+harness and running it is required; local checks cannot substitute for that
+evidence. No further production optimization is selected without those measurements.
 
 The preceding release gate was checked on 2026-12-16: the non-draft
 [v0.38.0 release](https://github.com/40oleg/nona/releases/tag/v0.38.0) is published,
@@ -38,10 +55,10 @@ existing worker labels are preserved.
 ## Reproduction and pins
 
 The [hosted workflow](../.github/workflows/string-profile.yml) admits only the
-owner's same-repository `nona/issue-714` PR, or manual dispatch on that branch.
-Its `pull_request` trigger permits the initial experiment before merge. One
+owner's same-repository `nona/issue-714` branch pushes, or manual dispatch on that branch
+once GitHub recognizes the workflow. Its `push` trigger permits the initial experiment before a PR or merge. One
 Ubuntu 24.04 Linux x64 runner uses Node **26.9.0**, sequential child processes,
-the pinned baseline and a separate checkout of the exact PR head. It builds both
+the pinned baseline and a separate checkout of the exact pushed commit. It builds both
 compilers and rotates Node, baseline and candidate process order. Permissions
 are read-only; partial evidence uploads even on failure.
 
@@ -197,7 +214,7 @@ Record these after the first successful exact-source run:
 
 | Evidence                                                     | Current state                                                |
 | ------------------------------------------------------------ | ------------------------------------------------------------ |
-| Run / raw artifact URL, ID and SHA-256                       | Pending branch publication                                   |
+| Run / raw artifact URL, ID and SHA-256                       | Dispatch returned 404; pending publication of push trigger   |
 | Helper medians, spread, checksums and peak RSS               | Pending hosted measurement                                   |
 | Unchanged Lodash, replaceAll, Markdown and log-scan controls | Pending hosted measurement                                   |
 | Allocation totals and operation/instruction correlation      | Pending hosted measurement                                   |
@@ -334,6 +351,19 @@ original workload files still match the pinned baseline. Changed-file Prettier,
 `git diff --check` and `npm run check:doc-links` passed (2,276 links). Full workload
 measurements remain hosted and have not run for this revision.
 
-The review revision's staging attempt was also denied: Git could not create
+The first review revision's staging attempt was also denied: Git could not create
 `clone/.git/worktrees/issue-714/index.lock` outside this checkout. The checked
-changes remain uncommitted for the harness; no push or PR was attempted.
+changes were subsequently committed by the harness as `88d4f894`; no push or PR
+was attempted by that revision.
+
+Second review revision local validation on 2026-12-16: `npm run build` and all
+eight focused profile/registry tests passed with `--test-concurrency=1`, including
+the native diagnostic smoke. Changed-file Prettier and document links passed
+(2,276 links). The actionlint download timed out, so semantic workflow lint was
+not run. Manual dispatch returned 404 before any hosted job started. Hosted
+acceptance remains incomplete until the revised workflow is published and its
+exact-source results are reviewed.
+
+The second review revision's commit attempt was blocked at staging: Git could
+not create the external worktree's `index.lock` (permission denied). These
+changes await the harness's commit and publication; no push or PR was attempted.
