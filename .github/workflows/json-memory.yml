@@ -1,5 +1,10 @@
 name: json-memory-diagnostics
 on:
+    # The harness publishes this branch before opening its PR. A new workflow
+    # cannot be manually dispatched until it exists on the default branch.
+    push:
+        branches: ["nona/issue-718"]
+        paths-ignore: ["**/*.md"]
     # PR activation collects evidence before a new workflow reaches main.
     pull_request:
         types: [opened, synchronize, reopened, ready_for_review]
@@ -8,14 +13,15 @@ on:
 permissions:
     contents: read
 concurrency:
-    group: json-memory-${{ github.event.pull_request.number || github.ref }}
+    # A push and PR update for the same branch must not benchmark in parallel.
+    group: json-memory-${{ github.event.pull_request.head.ref || github.ref_name }}
     cancel-in-progress: false
 env:
     NODE_VERSION: "26.9.0"
     BEFORE_SHA: ef9583026ca2e8d3a7711ebc92959e4f84ad934b
 jobs:
     comparison:
-        if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-718')
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nona/issue-718' || contains(github.head_ref, 'issue-718')
         runs-on: ubuntu-24.04
         timeout-minutes: 180
         defaults:

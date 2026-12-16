@@ -8,21 +8,28 @@ scale-1 live-storage limit and no hosted regression/full-CI receipt for this
 branch. The historical 769 MiB observation motivates the issue; it is not a
 paired baseline and cannot establish an improvement.
 
-The [machine-readable status receipt](evidence/json-memory-step3-status.json)
-records the attempted launch, source/fixture identities and bounded local
-verification. The GitHub dispatch returned:
+The [original status receipt](evidence/json-memory-step3-status.json) records
+source/fixture identities and bounded local verification. The
+[review follow-up receipt](evidence/json-memory-review-status.json) records the
+new exact-head queries, dispatch attempt and local checks. Dispatch still returns:
 
 ```text
 HTTP 404: workflow json-memory.yml not found on the default branch
 ```
 
-The workflow exists on `nona/issue-718`, whose published head was
-`d99b8cc02a81405dab86f7633d017d6593ba1bfd`, but is absent from `main`.
-The Actions query for that exact head returned zero runs. No hosted job started,
-so there is no benchmark/regression artifact link to cite. This task prohibits
-pushing or opening a PR; the harness must publish this commit and open its PR
-before the new PR trigger can run. No successful dispatch, pending job or local
-smoke is counted as hosted evidence.
+At review follow-up, the published `nona/issue-718` head is
+`53fbcc57ca7959a14a577ed626e2bf5af7b05ef4`. The workflow is absent from `main`,
+the Actions query for that exact head returns zero runs, and the branch has no
+open or closed PR. No hosted job started, so there is no benchmark/regression
+artifact link to cite. This task prohibits pushing or opening a PR.
+
+The follow-up adds a push trigger scoped to `nona/issue-718`, so the harness's
+next publication can start the paired workflow before opening a PR and without
+installing the workflow on `main`. The job condition accepts that push, and
+push/PR runs for the same branch share a concurrency group. This is a startup
+repair, not a measurement receipt. The blocking review finding remains unresolved
+until the hosted results below exist; #718 must remain open. No successful
+dispatch, pending job or local smoke is counted as hosted evidence.
 
 The preceding release gate was verified: [v0.38.0 is published](https://github.com/40oleg/nona/releases/tag/v0.38.0),
 the [release workflow succeeded](https://github.com/40oleg/nona/actions/runs/49733587336)
@@ -137,6 +144,12 @@ and overhead; the latter may miss peaks shorter than 5 ms.
 
 ## Receipts to attach after the harness publishes
 
+Commit and publish the follow-up to the existing branch to activate the push
+trigger. Verify that `json-memory-diagnostics` starts with that exact head SHA;
+do not retry manual dispatch while the workflow is absent from `main`. If the
+harness opens or updates the PR too, the concurrency group serializes its run
+with the push run. A Markdown-only publication does not trigger this workflow.
+
 The workflow uploads `json-acceptance-linux-<head-sha>-<attempt>` even on
 failure. Its `report.md` and `report.json` reduce the complete raw before/after
 samples, verification outputs and four-way comparison; logs and raw failures
@@ -154,8 +167,9 @@ them. Link the exact-head check runs and their conclusions as well as the JSON
 artifacts here, then replace the pending rows with measured results. A failed,
 cancelled or missing result remains an explicit acceptance gap.
 
-Local validation is intentionally bounded: tooling unit tests, the smoke
-diagnostic runner, the four-way smoke controls and two focused native diagnostic
-checks (ordinary-build exclusion and GC-stress semantics). Formatting and
-documentation-link checks also run locally. No full/long test suite or scale-1
-benchmark runs on the owner's PC.
+The original local validation covers tooling unit tests, the smoke diagnostic
+runner, the four-way smoke controls and two focused native diagnostic checks.
+The review follow-up reruns the tooling and native diagnostic test files with
+concurrency 1; exact results are in its receipt. Local checks cannot supply hosted
+Linux/Windows acceptance. No full/long suite or scale-1 benchmark runs on the
+owner's PC.

@@ -109,10 +109,13 @@ node bench/json-memory.mjs --smoke --out work/json-memory-smoke
 node bench/json-memory.mjs --out work/json-memory-baseline
 ```
 
-The manual [json-memory workflow](../.github/workflows/json-memory.yml) retains
-the complete initial baseline and diagnostic evidence as an artifact for 90 days.
-It runs commands sequentially, then JSON regressions on hosted Linux and Windows.
-Dispatch it at the implementation commit after the harness publishes the branch.
+The [json-memory workflow](../.github/workflows/json-memory.yml) retains paired
+baseline and diagnostic evidence as an artifact for 90 days. It runs commands
+sequentially, then JSON regressions on hosted Linux and Windows. A non-Markdown
+push to `nona/issue-718` starts it before a PR exists; PR updates also activate it,
+and both events share a branch concurrency group. Manual dispatch is available
+only once the workflow exists on the default branch. Verify the run's exact head
+SHA after the harness publishes; a successful publication alone is not evidence.
 The local smoke uses ten records (`SCALE=0.0001`), one production process per
 installed runtime, and is a correctness check only. Full runs are refused on the
 owner's PC. Output directories must be new and inside the checkout.
@@ -120,8 +123,9 @@ owner's PC. Output directories must be new and inside the checkout.
 The runner first compiles the **unchanged** `real/json-big.mjs` with diagnostics
 disabled. It runs ten fresh processes per installed runtime, without warm-ups,
 at `SCALE=1`, before running any diagnostic variant. Nona and Node are required;
-the hosted workflow also installs Bun and Deno. GNU time records each process's
-whole-process peak RSS in KiB, converted to bytes in `baseline.json`; the summary
+the paired hosted workflow installs Node and records any other runtimes present.
+GNU time records each process's whole-process peak RSS in KiB, converted to bytes
+in `baseline.json`; the summary
 uses the mean of the middle two peaks for ten runs. `stdout.txt` retains the
 fixture's original stringify/read/parse/pretty timings and checksum. Every run
 must match Node's checksum, UTF-16 text length and SHA-256 of the UTF-8 file.

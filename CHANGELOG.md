@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Start the paired JSON acceptance workflow on harness pushes to its existing
+  issue branch before a PR exists, and serialize push/PR runs for that branch.
+  Hosted measurements remain required before closing
+  [#718](https://github.com/40oleg/nona/issues/718).
+
 - Add paired hosted JSON memory acceptance measurements, complete byte-for-byte
   value verification, small-document throughput, retained failure evidence and
   sequential Linux/Windows regression coverage. The [acceptance record](docs/issue-718-json-memory.md)
