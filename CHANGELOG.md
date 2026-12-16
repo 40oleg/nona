@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add opt-in scalar-replacement rejection diagnostics, completed-allocation
+  probes and an investigation of guarded inlined records, with unchanged-workload
+  baseline evidence and a hosted measurement workflow
+  ([#717](https://github.com/40oleg/nona/issues/717)).
+
 ## v0.38.0 — 2026-12-16
 
 - Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units

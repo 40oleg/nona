@@ -45,6 +45,8 @@ const current = 1;
 const other = 2;
 /** The dead-zone marker. */
 const uninit = 4;
+/** Diagnostic mode distinguishes a prior instance from other definitions. */
+const stale = 8;
 /** Array literals with more elements keep their allocation. */
 const maxElements = 32;
 
@@ -66,6 +68,117 @@ interface Index {
     uses: Map<number, Site[]>;
     /** Slots read by a terminator or written by a handler. */
     pinned: Set<number>;
+}
+
+export type ScalarRejectionCause =
+    | "unsupported-literal-metadata"
+    | "mapped-arguments"
+    | "unknown-call"
+    | "conflicting-definition"
+    | "stale-loop-alias"
+    | "non-current-alias"
+    | "capture"
+    | "identity-observation"
+    | "missing-own-key"
+    | "dynamic-key"
+    | "exceptional-path"
+    | "mutation-or-escape";
+export interface ScalarRejection {
+    cause: ScalarRejectionCause;
+    block: number;
+    /** Zero-based operation index; operations.length denotes a terminator. */
+    operation: number;
+    detail: string;
+}
+export interface ScalarSiteDiagnostic {
+    function: string;
+    name: string;
+    block: number;
+    operation: number;
+    slot: number;
+    keys?: string[];
+    array: boolean;
+    aliases: number[];
+    rejections: ScalarRejection[];
+}
+type Reject = (site: Site, cause: ScalarRejectionCause, detail: string) => void;
+
+function supported(op: NewObject): boolean {
+    return !!(
+        (op.keys && !op.array) ||
+        (op.array && op.elements && op.length <= maxElements)
+    );
+}
+
+/** Read-only, opt-in inventory of a particular IR snapshot. Uses the production
+ * eligibility checks; it neither rewrites IR nor changes compilation options.
+ * A site with no rejections qualifies on this snapshot (it may have become
+ * eligible during the last cleanup round). Locations are snapshot-local.
+ */
+export function diagnoseScalarReplacement(
+    fn: FunctionIR,
+): ScalarSiteDiagnostic[] {
+    const index: Index = {
+        definitions: new Map(),
+        uses: new Map(),
+        pinned: new Set(),
+    };
+    const sites: Site[] = [];
+    let argumentsSite: Site | undefined;
+    for (const [block, b] of fn.blocks.entries()) {
+        for (const [i, op] of b.operations.entries()) {
+            const site = { block, index: i, op };
+            for (const d of definitions(op)) push(index.definitions, d, site);
+            for (const u of operationUses(op)) push(index.uses, u, site);
+            if (op.kind === "pushHandler") index.pinned.add(op.error);
+            if (op.kind === "newArguments") argumentsSite = site;
+            if (op.kind === "newObject") sites.push(site);
+        }
+        index.pinned.add(terminatorUse(b.terminator));
+    }
+    return sites.map((site) => {
+        const op = site.op as NewObject;
+        const c: Candidate = { op, tracked: new Set(), fields: [] };
+        const rejections: ScalarRejection[] = [];
+        const reject: Reject = (at, cause, detail) => {
+            const entry = {
+                cause,
+                block: fn.blocks[at.block]!.id,
+                operation: at.index,
+                detail,
+            };
+            if (
+                !rejections.some(
+                    (r) => JSON.stringify(r) === JSON.stringify(entry),
+                )
+            )
+                rejections.push(entry);
+        };
+        if (!supported(op))
+            reject(
+                site,
+                "unsupported-literal-metadata",
+                "Requires static own data keys or a dense array of at most 32 elements",
+            );
+        if (argumentsSite)
+            reject(
+                argumentsSite,
+                "mapped-arguments",
+                "newArguments disables this pass for the whole function",
+            );
+        if (supported(op)) qualifies(fn, index, c, reject);
+        return {
+            function: fn.id,
+            name: fn.name,
+            block: fn.blocks[site.block]!.id,
+            operation: site.index,
+            slot: op.dest,
+            keys: op.keys,
+            array: op.array,
+            aliases: [...c.tracked].sort((a, b) => a - b),
+            rejections,
+        };
+    });
 }
 
 function push(map: Map<number, Site[]>, slot: number, site: Site): void {
@@ -121,11 +234,7 @@ export function replaceScalars(fn: FunctionIR): FunctionIR {
             for (const d of definitions(op)) push(index.definitions, d, site);
             for (const u of operationUses(op)) push(index.uses, u, site);
             if (op.kind === "pushHandler") index.pinned.add(op.error);
-            if (
-                op.kind === "newObject" &&
-                ((op.keys && !op.array) ||
-                    (op.array && op.elements && op.length <= maxElements))
-            )
+            if (op.kind === "newObject" && supported(op))
                 candidates.push({ op, tracked: new Set(), fields: [] });
         }
         index.pinned.add(terminatorUse(block.terminator));
@@ -134,31 +243,102 @@ export function replaceScalars(fn: FunctionIR): FunctionIR {
     return replaced.length ? rewrite(fn, replaced) : fn;
 }
 
-function qualifies(fn: FunctionIR, index: Index, c: Candidate): boolean {
+function qualifies(
+    fn: FunctionIR,
+    index: Index,
+    c: Candidate,
+    reject?: Reject,
+): boolean {
     const { tracked, op: literal } = c;
+    let valid = true;
     // The slots that may hold the object: closed under copies.
     const work = [literal.dest];
     while (work.length) {
         const slot = work.pop()!;
         if (tracked.has(slot)) continue;
-        if (index.pinned.has(slot)) return false;
+        if (index.pinned.has(slot)) {
+            if (!reject) return false;
+            valid = false;
+            for (const [b, block] of fn.blocks.entries()) {
+                if (terminatorUse(block.terminator) === slot)
+                    reject(
+                        {
+                            block: b,
+                            index: block.operations.length,
+                            op: literal,
+                        },
+                        block.terminator.kind === "throw"
+                            ? "exceptional-path"
+                            : "identity-observation",
+                        `Slot ${slot} observed by ${block.terminator.kind} terminator`,
+                    );
+                for (const [i, op] of block.operations.entries())
+                    if (op.kind === "pushHandler" && op.error === slot)
+                        reject(
+                            { block: b, index: i, op },
+                            "exceptional-path",
+                            `Handler overwrites slot ${slot}`,
+                        );
+            }
+        }
         tracked.add(slot);
         for (const { op } of index.uses.get(slot) ?? [])
             if (op.kind === "copy" && op.source === slot) work.push(op.dest);
     }
     // Every definition and use of them is one the rewrite understands.
     for (const slot of tracked) {
-        for (const { op } of index.definitions.get(slot)!)
+        for (const site of index.definitions.get(slot) ?? []) {
+            const { op } = site;
             if (
                 op !== literal &&
                 !(op.kind === "copy" && tracked.has(op.source)) &&
                 op.kind !== "uninitialized"
-            )
-                return false;
+            ) {
+                if (!reject) return false;
+                valid = false;
+                reject(
+                    site,
+                    "conflicting-definition",
+                    `Alias slot ${slot} also defined by ${op.kind}${op.kind === "invoke" ? " (including guarded fallback/join results)" : ""}`,
+                );
+            }
+        }
         for (const site of index.uses.get(slot) ?? [])
-            if (!allowedUse(fn, site, c)) return false;
+            if (!allowedUse(fn, site, c)) {
+                if (!reject) return false;
+                valid = false;
+                const op = site.op;
+                let cause: ScalarRejectionCause = "mutation-or-escape";
+                if (
+                    op.kind === "invoke" ||
+                    op.kind === "invokeArray" ||
+                    op.kind === "call"
+                )
+                    cause = "unknown-call";
+                else if (
+                    op.kind === "newCell" ||
+                    op.kind === "writeCell" ||
+                    op.kind === "newFunction"
+                )
+                    cause = "capture";
+                else if (
+                    op.kind === "binary" ||
+                    op.kind === "unary" ||
+                    op.kind === "isFunctionCode"
+                )
+                    cause = "identity-observation";
+                else if (op.kind === "property" && op.operation === "get")
+                    cause = constantKey(fn, site)
+                        ? "missing-own-key"
+                        : "dynamic-key";
+                reject(site, cause, `Alias slot ${slot} used by ${op.kind}`);
+            }
     }
-    return everyReadSeesCurrent(fn, index, c);
+    // Diagnostic mode also follows conflicting definitions as 'other', to
+    // expose non-current loop aliases hidden by an earlier structural rejection.
+    const flow =
+        valid || reject ? everyReadSeesCurrent(fn, index, c, reject) : false;
+    return valid && flow;
 }
 
 function allowedUse(fn: FunctionIR, site: Site, c: Candidate): boolean {
@@ -199,6 +379,7 @@ function everyReadSeesCurrent(
     fn: FunctionIR,
     index: Index,
     c: Candidate,
+    reject?: Reject,
 ): boolean {
     const slots = [...c.tracked],
         position = new Map(slots.map((s, i) => [s, i])),
@@ -233,14 +414,22 @@ function everyReadSeesCurrent(
     const step = (state: number[], op: Operation): boolean => {
         switch (op.kind) {
             case "newObject":
+                if (op !== c.op) {
+                    if (position.has(op.dest)) state[at(op.dest)] = other;
+                    return true;
+                }
                 // Slots holding the previous object now hold an older one.
                 for (let i = 0; i < state.length; i++)
                     if (state[i]! & current)
-                        state[i] = (state[i]! & ~current) | other;
+                        state[i] =
+                            (state[i]! & ~current) | (reject ? stale : other);
                 state[at(op.dest)] = current;
                 return true;
             case "copy":
-                state[at(op.dest)] = state[at(op.source)]!;
+                if (position.has(op.dest))
+                    state[at(op.dest)] = position.has(op.source)
+                        ? state[at(op.source)]!
+                        : other;
                 return true;
             case "uninitialized":
                 state[at(op.dest)] = uninit;
@@ -250,9 +439,16 @@ function everyReadSeesCurrent(
                 return true;
             case "setProperty":
             case "property":
-                return state[at(op.object)] === current;
+                if (position.has(op.object) && state[at(op.object)] !== current)
+                    return false;
+                for (const d of definitions(op))
+                    if (position.has(d)) state[at(d)] = other;
+                return true;
             default:
-                return false;
+                if (!reject) return false;
+                for (const d of definitions(op))
+                    if (position.has(d)) state[at(d)] = other;
+                return true;
         }
     };
     const first = fn.blocks[0]!;
@@ -261,21 +457,44 @@ function everyReadSeesCurrent(
         slots.map(() => other),
     );
     const work = [first.id];
+    let valid = true;
     while (work.length) {
         const b = blockIndex.get(work.pop()!)!,
             block = fn.blocks[b]!,
             state = [...entry.get(block.id)!],
             handler = block.exceptionTarget;
-        for (const { op } of relevant.get(b) ?? []) {
+        for (const site of relevant.get(b) ?? []) {
+            const { op } = site;
+            const observed = "object" in op ? (state[at(op.object)] ?? 0) : 0;
             if (handler !== undefined && merge(handler, state))
                 work.push(handler);
-            if (!step(state, op)) return false;
+            if (!step(state, op)) {
+                if (!reject) return false;
+                valid = false;
+                reject(
+                    site,
+                    observed & stale ? "stale-loop-alias" : "non-current-alias",
+                    observed & stale
+                        ? "Read may see an object from a previous execution of this allocation site"
+                        : "Read may see initial undefined or a conflicting definition (including a guarded fallback result)",
+                );
+                if (
+                    fn.blocks.some(
+                        (block) => block.exceptionTarget !== undefined,
+                    )
+                )
+                    reject?.(
+                        site,
+                        "exceptional-path",
+                        "Flow proof includes exceptional edges before definitions; handler paths may see the previous value",
+                    );
+            }
         }
         if (handler !== undefined && merge(handler, state)) work.push(handler);
         for (const target of terminatorTargets(block.terminator))
             if (merge(target, state)) work.push(target);
     }
-    return true;
+    return valid;
 }
 
 function rewrite(fn: FunctionIR, replaced: Candidate[]): FunctionIR {
