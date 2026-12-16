@@ -268,6 +268,19 @@ Large parts of the built-ins are JavaScript: the RegExp engine, Promise machiner
 
 Promises are split the same way (#44). The semantics live in `src/lib/runtime/promise.js`. A promise is a native object kind, though (`PromiseKind`, `src/runtime/promise-layout.ts`) whose state, value and pending reaction list sit in the object. A reaction is a promise object too: `then` allocates one object that is both the derived promise and the reaction carrying the handlers, the async context and the source. The job queue and the lists of rejections to report are agent-wide linked lists shared by every realm. `src/runtime/promise-native.ts` implements the hot path natively. `then` on a promise whose species constructor is the unmodified `%Promise%` builds the reaction without running JavaScript. Settling splices the pending list into the queue. The job runner calls each handler directly and settles the derived promise for a primitive result or a thrown error. Everything else goes back to the prelude: thenable results, foreign or subclass capabilities, jobs such as `queueMicrotask`, and async context tracking.
 
+The native runner uses a fixed frame and changes only volatile registers (#721).
+It lazily snapshots nonvolatile registers, stack and catch destination once per
+drain, relying on the calling convention and `rt.throw` restoring that snapshot
+without modifying it. It still refreshes the outer handler, roots and cleanup
+chain before each callback. No layout or queue ownership changes. An immediate
+internal result still enters the shared deferred queue; thenable assimilation
+still has its own job. Native locals remain rooted across allocating calls.
+The source fallback uses the same initial slot values and avoids overwriting
+newly initialized handler slots. See the [Promise measurement record](promise-performance.md)
+for scope and pending hosted evidence, and the bounded
+[reaction regressions](../tests/promise-reactions.test.ts) for delivery, cleanup,
+reuse, foreign capabilities and cross-realm ordering.
+
 Optional runtime parts are linked only when the program can reach them. While a program is parsed (`collectSourceUsage`), `recordProgramUsage` (`src/frontend/link-usage.ts`) walks the AST with its scopes and records free identifiers, property names and the strings in key positions, and `src/link.ts` maps trigger names to preludes; `--full-runtime` links everything. A local binding or an ordinary string selects nothing (#438). The rules are documented in the site's compatibility guide; [runtime-linking.md](runtime-linking.md) records the decision (#182, superseded in part by #438), with `--link` and `--print-link`. The compiled runtime and prelude image is cached on disk (`BaseImageCache`, `src/cache.ts`), so a build only compiles the program.
 
 ## Tests and verification

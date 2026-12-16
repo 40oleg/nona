@@ -408,9 +408,13 @@ export class Assembler {
     }
     /** Calls `s` unless the condition holds: a short jump over the call. */
     callUnless(c: Condition, s: string): void {
-        this.countCall(s);
-        this.emit([0x70 + conditionCodes[c], 5]);
-        this.rel32(0xe8, s);
+        // Test the caller's flags before the optional counter increment, which
+        // clobbers them. A skipped call must not be counted either.
+        const branch = this.offset;
+        this.emit([0x70 + conditionCodes[c], 0]);
+        this.call(s);
+        // Five bytes normally, twelve with the RIP-relative counter increment.
+        this.bytes[branch + 1] = this.offset - branch - 2;
     }
     private shift(d: Reg, c: number | "cl", g: number): void {
         if (c !== "cl" && (!Number.isInteger(c) || c < 0 || c > 63))

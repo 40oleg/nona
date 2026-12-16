@@ -73,6 +73,40 @@ test("reactions on pending and settled promises run in registration order", () =
  setTimeout(function(){console.log(log.join(' '))},0);
 `));
 
+test("721: reused reaction carriers keep fresh object state and independent settlements", () =>
+    expectOracle(`
+ var log=[];
+ async function batch(n){
+  var resolve,pending=new Promise(function(r){resolve=r}),chain=Promise.resolve(n);
+  for(var i=0;i<6;i++)chain=chain.then(function(v){return v+1});
+  log.push(Object.getOwnPropertyNames(chain).length,Object.isExtensible(chain),Object.getPrototypeOf(chain)===Promise.prototype);
+  chain.marker=n;Object.preventExtensions(chain);
+  pending.then(function(v){log.push('pending '+v)});
+  resolve(n);resolve('ignored');
+  log.push('chain '+await chain);
+  log.push('primitive '+await n);
+  log.push('thenable '+await {then:function(r,j){r(n);j('ignored')}});
+  try{await Promise.reject(n)}catch(e){log.push('reject '+e)}
+ }
+ var n=0;
+ function next(){batch(n++).then(function(){if(n<3)setTimeout(next,0);else console.log(log.join('|'))})}
+ next();
+`));
+
+test("721: repeated native handlers restore registers and cleanup after nested throws", () =>
+    expectOracle(`
+ var log=[],p=Promise.resolve(1),calls=0;
+ function work(v){var a=v+1,b=v+2,c=v+3,d=v+4,e=v+5,f=v+6,g=v+7,h=v+8;
+  var cycle={};cycle.self=cycle;
+  try{JSON.stringify(cycle)}catch(error){log.push(error instanceof TypeError)}
+  try{[3,2,1].sort(function(){throw 'sort'})}catch(error){log.push(error)}
+  if(++calls%2)throw {value:a+b+c+d+e+f+g+h};
+  return a+b+c+d+e+f+g+h;
+ }
+ for(var i=0;i<4;i++)p=p.then(work).catch(function(e){return e.value});
+ p.then(function(v){log.push(v);console.log(log.join('|'))});
+`));
+
 test("handler results, thrown errors, thenables and self resolution propagate through chains", () =>
     expectOracle(`
  var log=[];

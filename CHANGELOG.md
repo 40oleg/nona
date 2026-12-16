@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Reuse the native Promise runner's invariant exception snapshot across handler
+  deliveries, preserving derived promise identity and deferred delivery. Avoid
+  redundant source-fallback slot writes, add bounded delivery coverage and a hosted
+  same-runner baseline/candidate comparison. Hosted timing/RSS and full
+  validation remain pending; see the [scoped report](docs/promise-performance.md)
+  ([#721](https://github.com/40oleg/nona/issues/721), step 2).
+
 - Add an opt-in Promise allocation and scheduling baseline driver, diagnostic
   call-statistics events, bounded Node-oracle scheduling regressions and hosted
   Windows/Linux GC-stress Promise validation, including a separate Promise.any

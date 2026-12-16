@@ -50,10 +50,29 @@ var __nonaPromiseDrainJobs = (function () {
             else getSlots(tail)[4] = first;
             lists[2 * list + 1] = last;
         };
-        var newSlots = function (prototype, bits) {
+        var newSlots = function (
+            prototype,
+            bits,
+            onFulfilled,
+            onRejected,
+            context,
+            capability,
+        ) {
             var promise = objectCreate(isObject(prototype) ? prototype : null);
-            var slots = [bits];
-            for (var i = 1; i < 10; i++) slots[i] = undefined;
+            // Initialize the supplied reaction fields once. All other slots
+            // start empty before the node is linked.
+            var slots = [
+                bits,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                onFulfilled,
+                onRejected,
+                context,
+                capability,
+                undefined,
+            ];
             setSlots(promise, slots);
             return promise;
         };
@@ -83,13 +102,16 @@ var __nonaPromiseDrainJobs = (function () {
             context,
             capability,
         ) {
-            var node = newSlots(prototype, isObject(prototype) ? 16 : 0),
+            var node = newSlots(
+                    prototype,
+                    isObject(prototype) ? 16 : 0,
+                    onFulfilled,
+                    onRejected,
+                    context,
+                    capability,
+                ),
                 slots = getSlots(node),
                 from = isObject(source) ? getSlots(source) : undefined;
-            slots[5] = onFulfilled;
-            slots[6] = onRejected;
-            slots[7] = context;
-            slots[8] = capability;
             if (from === undefined) {
                 slots[0] |= 5;
                 slots[1] = source;

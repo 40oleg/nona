@@ -43,16 +43,37 @@ node bench/promise.mjs --smoke --out work/promise-smoke
 node bench/promise.mjs --smoke --cases settled-plain,pending-plain,await-context --out work/promise-probes
 ```
 
-Dispatch [promise-validation](../.github/workflows/promise-validation.yml) on the
-implementation branch for hosted Windows/Linux GC-stress validation and the
-long Linux baseline. Before a CI-triggering push, the coordinator must apply
+[promise-validation](../.github/workflows/promise-validation.yml) runs on the
+implementation PR or by manual dispatch for hosted Windows/Linux GC-stress
+validation and the paired Linux comparison. Before a CI-triggering push, the coordinator must apply
 and read back `gc-stress` and `full-ci` on the implementation PR; this step's
 worker does not push or open a PR. The serial release gate still applies.
-The baseline command on hosted Linux is:
+The individual baseline command on hosted Linux is:
 
 ```sh
 node bench/promise.mjs --samples 5 --out work/promise-baseline
 ```
+
+The comparison job builds the diagnostic baseline at
+`770c677174723c28bfd04390463c7b1f4b1d30ff` and the exact candidate head. It runs
+the baseline with only the identical x64 conditional-counter repair applied;
+the retained `instrumentation.patch` and `source.patch` must match exactly.
+Previously, `callUnless` instrumentation clobbered condition flags before the
+branch, forcing extra collections. Those earlier diagnostic counts cannot
+establish allocator or GC costs. Normal binaries were unaffected.
+The corrected job runs
+all workloads in order A B B A on **one** GitHub-hosted Linux runner, with five
+normal samples per runtime/workload/block plus retained warmups and separate
+instrumented runs. No GC stress is enabled for performance measurements.
+`node bench/promise-compare.mjs work/promise-comparison` verifies identical
+drivers, workloads, versions, lockfiles, sample counts and Promise events;
+it writes `comparison.json` (median/min/max, RSS and separate timer phases)
+and `comparison.md`, including regressions. It fails unless the original
+100,000-link chain improves in both blocks. Both Node control runs and all raw
+outputs, diagnostic counts, source patches and metadata remain in the
+`promise-comparison-linux` artifact. Smoke reports can exercise the comparator
+but cannot produce a performance conclusion. See the
+[scoped report](../docs/promise-performance.md) for current evidence and limits.
 
 The full driver requires `CI=true` on Linux with GNU `/usr/bin/time`. It runs
 the **unchanged** `10_async.js` at `SCALE=0.1`: 100,000 `.then()` links followed
@@ -155,9 +176,9 @@ Promise.any rejects inputs out of order while checking input-ordered errors.
 The finalization trace checks that cleanup cannot interrupt synchronous JS and
 makes no assertion about cleanup by a deadline. Hook comparisons use the
 [documented host boundaries](../docs/host-apis.md): automatic Node Promise
-resource hooks are outside Nona's contract. This step establishes tools and
-regressions; an optimization/improvement claim requires the later paired,
-same-machine baseline/candidate measurements and hosted artifact links.
+resource hooks are outside Nona's contract. A timing improvement claim requires
+successful paired same-machine baseline/candidate measurements and hosted
+artifact links; local smoke results establish accounting only.
 
 ## The report (`report.mjs`)
 
