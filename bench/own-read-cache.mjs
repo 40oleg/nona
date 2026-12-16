@@ -51,6 +51,25 @@ for(let caseIndex=0;caseIndex<sequence.length;caseIndex++) {
     }
     console.log(JSON.stringify({shapes,sum,times}));
 }`;
+function retainProcess(name, run, sequence) {
+    writeFileSync(join(directory, name + ".stdout.txt"), run.stdout ?? "");
+    writeFileSync(join(directory, name + ".stderr.txt"), run.stderr ?? "");
+    writeFileSync(
+        join(directory, name + ".process.json"),
+        JSON.stringify(
+            {
+                sequence,
+                status: run.status,
+                signal: run.signal,
+                error: run.error
+                    ? { code: run.error.code, message: run.error.message }
+                    : null,
+            },
+            null,
+            2,
+        ) + "\n",
+    );
+}
 const sourceFiles = spawnSync(
     "git",
     ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "src"],
@@ -82,6 +101,12 @@ const report = {
     cpu: cpus()[0].model,
     node: process.version,
     target: requireHostTarget(),
+    runnerEnvironment: process.env.NONA_RUNNER_ENVIRONMENT ?? "local",
+    workflowRun: process.env.GITHUB_RUN_ID ?? null,
+    workflowAttempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
+    richardsRevision: richards
+        ? readFileSync("bench/awfy/vendor/REVISION", "utf8").trim()
+        : null,
     diagnostics,
     richards,
     runs: [],
@@ -102,10 +127,12 @@ console.log(JSON.stringify({check,times}));`
         propertyCache: { strategy, diagnostics },
     });
     if (!compiled.ok) throw new Error(JSON.stringify(compiled));
+    const name = `cache-${strategy}${richards ? "-richards" : ""}${diagnostics ? "-diagnostics" : ""}`;
     const executable = join(
         directory,
-        `cache-${strategy}${richards ? "-richards" : ""}${diagnostics ? "-diagnostics" : ""}${process.platform === "win32" ? ".exe" : ""}`,
+        name + (process.platform === "win32" ? ".exe" : ""),
     );
+    writeFileSync(join(directory, name + ".js"), input);
     writeFileSync(executable, compiled.image);
     if (process.platform !== "win32") chmodSync(executable, 0o755);
     const sequences = richards
@@ -119,6 +146,7 @@ console.log(JSON.stringify({check,times}));`
             maxBuffer: 16 * 1024 * 1024,
             env: { ...process.env, CACHE_SEQUENCE: JSON.stringify(sequence) },
         });
+        retainProcess(name + "-" + index, run, sequence);
         if (run.error || run.status !== 0)
             throw new Error(`${run.status}: ${run.error ?? run.stderr}`);
         const cases = run.stdout
@@ -136,6 +164,10 @@ console.log(JSON.stringify({check,times}));`
             mode: index === 0 ? "history" : "isolated",
             sequence,
             executableBytes: statSync(executable).size,
+            executableSha256: createHash("sha256")
+                .update(compiled.image)
+                .digest("hex"),
+            workloadSha256: createHash("sha256").update(input).digest("hex"),
             cases,
             ...(diagnostics
                 ? {
@@ -160,7 +192,7 @@ console.log(JSON.stringify({check,times}));`
     }
 }
 // Alternate process order to expose shared-host drift in the timing matrix.
-// Each fresh process returns to the same site after the eight-shape phase.
+// Each fresh process uses one then three shapes at the same read site.
 if (args.includes("--paired") && !diagnostics && !richards) {
     report.pairs = [];
     for (let pair = 0; pair < 6; pair++)
@@ -175,6 +207,7 @@ if (args.includes("--paired") && !diagnostics && !richards) {
                 timeout: 60000,
                 env: { ...process.env, CACHE_SEQUENCE: JSON.stringify([1, 3]) },
             });
+            retainProcess(`cache-${strategy}-pair-${pair}`, run, [1, 3]);
             if (run.error || run.status !== 0)
                 throw new Error(`${run.status}: ${run.error ?? run.stderr}`);
             const cases = run.stdout

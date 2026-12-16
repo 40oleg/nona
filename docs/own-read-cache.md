@@ -133,9 +133,43 @@ getters, method calls, out-of-line storage and both GC modes. Tests also
 exercise nine-shape eviction, diagnostic-set overflow and composition with
 call statistics. Every 2/4/8/adaptive diagnostic layout links as PE and ELF.
 
-**Linux native execution and Linux timing remain for hosted validation.**
-WSL is not installed on this machine. Cross-linking ELF is not Linux runtime
-evidence. Run the portable tests with GC stress on a Linux host before
-approving the issue's cross-platform acceptance criterion. Future CI pushes
-need `gc-stress` and `full-ci` labels because this changes native runtime
-code shared by target backends. No long/full local suites were run.
+**Linux native execution and Linux timing remain unverified; #715 is not
+complete.** WSL is not installed on this machine. Cross-linking ELF is not
+Linux runtime evidence. No Linux measurements are inferred from the Windows
+archive.
+
+The [Own-read cache validation workflow](../.github/workflows/own-read-cache.yml)
+runs on relevant pull request changes and supports manual dispatch once
+available on the default branch. It checks out the exact candidate SHA on
+GitHub-hosted Ubuntu 24.04 and Windows, with matrix parallelism and test
+concurrency both **1**. It runs the focused polymorphic and function/typed-array
+native regressions, including explicit GC-stress and non-stress cases, then
+the four-strategy production history/isolated/paired matrix, a separate
+diagnostic matrix and the pinned Richards workload. Timing builds do not
+enable GC stress or diagnostics.
+
+Each platform uploads `own-read-cache-<os>-<source SHA>-<run>-<attempt>` for
+90 days, even on failure. The artifact retains host/source identity, native
+regression TAP and execution evidence, raw timing samples and checksums,
+source-attributed counters, workload/image SHA-256 hashes, native images and
+stdout/stderr plus exit/signal records for every benchmark process. The
+Richards vendor revision is retained with the report. The
+[report validator](../scripts/verify-own-read-cache.mjs) rejects incomplete
+strategy/history/isolated/paired matrices, mismatched source or platform,
+dirty source, invalid samples or checksums, and missing capacity diagnostics.
+It also requires image/workload hashes, a pinned Richards source revision and
+consistent GitHub-hosted run identity across the three reports.
+Its summary compares adaptive/fixed-two times for one/three shapes and Richards;
+`completeMatrix` confirms measurement coverage only. Performance acceptance
+still requires review of the raw samples, the monomorphic result and any
+Richards regression.
+
+The review follow-up adds this execution path but contains **no hosted run
+receipt**: the session permits a local commit and forbids pushing or opening
+a PR. After the harness pushes, inspect the successful Linux and Windows
+jobs and their exact source SHA, retain the reports under `docs/measurements/`
+with their run/artifact links, and add Linux timing, cache-counter and Richards
+tables here before approving the cross-platform criterion. A missing, failed
+or partial run leaves acceptance open. Future CI pushes need `gc-stress` and
+`full-ci` labels because the underlying change affects native runtime code
+shared by target backends. No long/full local suites were run.
