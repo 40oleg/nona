@@ -1,10 +1,53 @@
 # GC profiling evidence — 2026-12-16
 
-Status: **hosted measurements pending** for [#722](https://github.com/40oleg/nona/issues/722).
+Status: **hosted measurements blocked; acceptance criterion 3 remains incomplete**
+for [#722](https://github.com/40oleg/nona/issues/722).
 This record specifies the reproducible comparison and its publication gate.
 It contains no measured overhead, executable-size result or collector-design
-recommendation. The implementation has not been pushed from this checkout, so
-there is no profile run or raw artifact link to cite yet.
+recommendation. The implementation is published at
+[`1aaa7ff3`](https://github.com/40oleg/nona/commit/1aaa7ff35268ae8b1bac4ad18962068814ff7935),
+but there is no profile run or raw artifact link to cite yet.
+
+## Hosted execution attempt
+
+On 2026-12-16, the review follow-up verified that remote branch `nona/issue-722`
+points to the source commit above and contains the profiling workflow. There is
+no PR for that branch and no Actions run for it. The following attempt to start
+the existing comparison without pushing or opening a PR failed:
+
+```text
+gh workflow run gc-profile.yml --repo 40oleg/nona --ref nona/issue-722
+HTTP 404: workflow gc-profile.yml not found on the default branch
+```
+
+The workflow is not registered on the default branch, so its presence on the
+implementation branch does not make manual dispatch available. No measurements
+were started. The review task prohibits pushing or opening a PR, and long
+measurements must remain hosted; local timings cannot replace this evidence.
+
+The harness must publish the PR with `full-ci` and `gc-stress` before the
+CI-triggering push, then retain the successful comparison and validation runs
+at the exact measured source. The PR event can start this workflow; manual
+dispatch requires the workflow to be available on the default branch. After a
+successful run, complete the publication steps below. This execution blocker
+does not satisfy the review finding or justify any performance conclusion.
+
+## Local review validation
+
+On Windows x64 with Node.js 26.9.0, `node scripts/build.mjs` succeeded, followed
+by this focused serial check:
+
+```text
+node --test --test-concurrency=1 dist/tests/gc-profile.test.js dist/tests/gc-profile-bench.test.js dist/tests/suites.test.js
+```
+
+Result: **37 passed, 0 failed, 1 skipped** (the POSIX-only descendant cleanup
+test). Native Windows execution covered allocation/storage accounting,
+collection correctness under GC stress, unchanged stdout and exit statuses,
+output failures and disabled emission. All supported native targets linked;
+targets other than Windows x64 were not executed locally. Both new test files
+are registered in exactly one hosted suite. These correctness checks do not
+measure overhead or supply collector-design evidence.
 
 ## Sources and execution
 
