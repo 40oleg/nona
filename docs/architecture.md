@@ -180,6 +180,12 @@ For annotated addition, it uses `emitKnownNumberBinary()` to emit arithmetic
 without operand tag checks or the generic runtime fallback. An unproven addition
 must retain generic JavaScript behavior, including string concatenation.
 
+The [numeric loop diagnosis for #720](numeric-loop-proof-720.md) records the
+current boundary: property, global and cell loads do not establish Number
+facts. Typed-loop `unchecked` proves guarded element access, not numeric element
+kind or arithmetic annotations; mutable captured counters require cell-aware
+invalidation. These are characterization results, not extended IR guarantees.
+
 ```js
 function guarded(x) {
     if (typeof x !== "number") return 0;

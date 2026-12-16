@@ -664,6 +664,12 @@ without merging; its theorem claims are not part of the checked model above.
 
 ## Production validation remains required
 
+The [#720 loop proof diagnosis](numeric-loop-proof-720.md#lean-statement-production-guard-and-regression-map)
+maps numeric admission and move-rule obligations to the existing loop guards
+and new characterization tests. Loop induction, typed bounds-check elimination,
+heap-cell invalidation and nested register allocation remain outside the checked
+Lean model; this investigation changes no theorem or production rule.
+
 [`tests/ir-move-rules.test.ts`](../tests/ir-move-rules.test.ts) calls the actual
 TypeScript move passes on hand-built IR. It checks forwarding, invalidation,
 operand/destination aliasing, observed temporaries (including a successor

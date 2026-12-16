@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { compile } from "../src/compiler.js";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
+import {
+    capturedCounter,
+    nestedMatrix,
+} from "./helpers/numeric-loop-fixtures.js";
 
 // Register loops (#424, src/backend/x64/register-loops.ts): int32 counters in
 // GPRs, proven Number accumulators in XMM registers, written back as boxed
@@ -73,6 +77,66 @@ console.log(chain(t, 5000), mulx4(t, 4000), dbl(50), negz(10), nan(3), inf(5));
 console.log(big(2147483650), big(2147483648.5), sum(100), sum(10.5), sum(NaN), sum("12"), sum(2 ** 31 + 3 > 0 ? 7 : 0));
 console.log(half(10), down(100), down(-3), brk(100), thr(100), alloc(300));
 console.log(chain([1, 2, 3], 10), chain("abc", 3), chain(t, 0));`;
+    const run = runOnHost(source);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
+test("720: the nested matrix register copy keeps k but still checks every receiver", () => {
+    const loop = registerCopy(nestedMatrix);
+    assert.match(loop, /cmp r12, r13/);
+    assert.match(loop, /add r12, 1\n/);
+    assert.equal(
+        (loop.match(/cmp rax, 0xd\n/g) ?? []).length,
+        4,
+        "four typed receiver probes for a[row][k] * b[k][column]",
+    );
+    assert.equal(
+        (loop.match(/cmp rax, r9\n/g) ?? []).length,
+        4,
+        "four inline bounds tests",
+    );
+    assert.match(loop, /mulsd xmm0, /);
+    assert.match(loop, /addsd xmm0, /);
+    assert.match(
+        loop,
+        /cmp rax, 3\n/,
+        "element and accumulator tags are still reloaded",
+    );
+    assert.match(
+        loop,
+        /cvtsi2sd xmm5, r12/,
+        "live counter write-back at the safepoint",
+    );
+    assert.match(loop, /call rt.collect/);
+});
+
+test("720: a call changing the captured counter observes the same cell as the loop", () => {
+    const source = capturedCounter + "\nconsole.log(f());";
+    const run = runOnHost(source);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, "5\n");
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
+test("720: nested matrix values and row mutations retain generic semantics", () => {
+    const source =
+        nestedMatrix +
+        `
+function show(a,b,n){try{const r=f(a,b,n);console.log(r,Object.is(r,-0))}catch(e){console.log(e.name)}}
+show([[1,2],[3,4]],[[5,6],[7,8]],2);
+show([[1,2],[3,4]],[[5,6],[7,8]],1.5);
+show([new Float64Array([1,-0]),[NaN,1]],[[1,2],[3,4]],2);
+show([[-0]],[[1]],1);
+show([[2**31]],[[2**32]],1);
+show([[1],[2]],[[3],[4]],2);
+show([[1]],[[2]],3);
+const a=[[1,2],[3,4]],b=[[5,6],[7,8]];
+Object.defineProperty(a,0,{get(){b[1]=[9,10];return [1,2]}});
+show(a,b,2);
+const right=[[1,2],[3,4]],left=[[{valueOf(){right[1].length=0;return 2}},1],[1,2]];
+show(left,right,2);
+`;
     const run = runOnHost(source);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, runOracle(source).stdout);

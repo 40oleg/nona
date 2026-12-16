@@ -3,6 +3,11 @@ import assert from "node:assert/strict";
 import { compile, compileToIR } from "../src/compiler.js";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
+import {
+    capturedCounter,
+    flatTypedLoop,
+    nestedMatrix,
+} from "./helpers/numeric-loop-fixtures.js";
 
 // Counted typed array loops are versioned (src/ir/typed-loops.ts, #240): a
 // guard on entry selects a copy whose element accesses have no receiver and
@@ -58,6 +63,69 @@ test("which loops are versioned", () => {
         ),
         1,
     );
+});
+
+test("720: stable flat receivers version, nested rows, header constants and calls do not", () => {
+    assert.equal(versioned(flatTypedLoop), 1);
+    assert.equal(
+        versioned(flatTypedLoop.replace("i<n", "i<8")),
+        0,
+        "the bound source recognizer rejects a constant defined in the header",
+    );
+    assert.equal(
+        versioned(nestedMatrix),
+        0,
+        "different keys and row receivers defined inside the loop",
+    );
+    assert.equal(versioned(capturedCounter), 0);
+    assert.equal(
+        versioned(flatTypedLoop.replace("s+=a[i]*a[i];", "{s+=a[i]*a[i];g()}")),
+        0,
+    );
+    assert.equal(
+        versioned(flatTypedLoop.replace("a[i]*a[i]", "a[i+1]*a[i]")),
+        0,
+    );
+});
+
+test("720: aliasing, changed lengths and buffer-invalidating calls keep observable checks", () => {
+    expectOracle(`
+function scan(a,n,change){let s=0;for(let i=0;i<n;i++){if(i===1)change();s+=a[i]===undefined?100:a[i]}return s}
+const a=[1,2,3,4], alias=a;
+console.log(scan(a,4,()=>{alias.length=1}),a.length);
+const rows=[[2,3],[4,5]];
+Object.defineProperty(rows[0],0,{get(){rows[1].length=0;return 2}});
+console.log(rows[0][0]*rows[1][0]);
+const t=new Uint8Array([1,2,3,4]);
+console.log(scan(t,4,()=>{t.buffer.transfer()}),t.length);
+const rab=new ArrayBuffer(8,{maxByteLength:16});
+const tracking=new Uint8Array(rab), fixed=new Uint8Array(rab,4,4);
+tracking.fill(2);
+console.log(scan(tracking,8,()=>{rab.resize(2)}),tracking.length,fixed.length);
+rab.resize(8);tracking.fill(3);
+console.log(scan(fixed,4,()=>{rab.resize(0)}),fixed.length);
+function shifted(a,b,n){for(let i=0;i<n;i++)b[i]=a[i]+1;return a.join()+':'+b.join()}
+const shared=new Uint8Array([1,2,3,4]);
+console.log(shifted(shared.subarray(0,3),shared.subarray(1),3));
+`);
+});
+
+test("720: small index and byte arithmetic fixtures cross 2^31 and 2^32 without allocation", () => {
+    expectOracle(`
+function address(offset,index,width,length){return offset+index*width+':'+(index<length)+':'+(length*width)+':'+((length-1)*width)}
+for(const n of [2**31-1,2**31,2**31+1,2**32-1,2**32,2**32+1]){
+ console.log(address(n-1,1,8,n));
+ console.log(address(8,n-1,8,n));
+ console.log(n|0,n>>>0);
+}
+const a=new Float64Array([1,-0,NaN,4]);
+for(const i of [-0,-1,0.5,NaN,Infinity,2**31,2**32-1,2**32]){
+ a[i]=9;console.log(String(i),String(a[i]),a.length);
+}
+console.log(Object.is(a[1],-0),Number.isNaN(a[2]));
+function last(start,end){let s=0;for(let i=start;i<end;i++)s+=i;return s}
+console.log(last(2**31-2,2**31+2),last(2**32-2,2**32+2),last(0.5,3),last(NaN,3));
+`);
 });
 
 const helpers = `

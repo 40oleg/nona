@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { compileToIR } from "../src/compiler.js";
+import {
+    capturedCounter,
+    nestedMatrix,
+    flatTypedLoop,
+} from "./helpers/numeric-loop-fixtures.js";
 import type {
     FunctionIR,
     InductionVariableIR,
@@ -10,8 +16,8 @@ import type {
 
 // Representation facts (src/ir/representations.ts, #424): int32 induction
 // variables, int32/uint32 results of bit operations and the slots a loop may
-// keep unboxed, with their escapes. The code generator does not use them
-// yet; these checks pin the proofs on the IR.
+// keep unboxed, with their escapes. The register-loop planner consumes
+// these facts; these checks pin the producer's proofs on the IR.
 const fn = (source: string, name = "f"): FunctionIR =>
     compileToIR(source).functions.find((f) => f.name === name)!;
 const loops = (f: FunctionIR): LoopRepresentationIR[] =>
@@ -195,5 +201,93 @@ test("unboxed slots record where their values escape", () => {
     assert.ok(
         !tl.unboxed.some((u) => u.slot === 2),
         "s (slot 2) may hold any value",
+    );
+});
+
+test("720: nested matrix induction survives but property values have no Number proof", () => {
+    const f = fn(nestedMatrix);
+    assert.equal(loops(f).length, 3);
+    assert.ok(loops(f).every((l) => l.induction.length === 1));
+    assert.ok(
+        loops(f).every((l) => {
+            const check = l.induction[0]?.entryCheck;
+            return check && "max" in check && check.max === 2 ** 31 - 1;
+        }),
+    );
+    const inner = loops(f).reduce((a, b) =>
+        a.blocks.length < b.blocks.length ? a : b,
+    );
+    const ops = f.blocks
+        .filter((b) => inner.blocks.includes(b.id))
+        .flatMap((b) => b.operations);
+    const product = ops.find((o) => o.kind === "binary" && o.operator === "*");
+    const sum = ops.find((o) => o.kind === "binary" && o.operator === "+");
+    assert.ok(product?.kind === "binary" && sum?.kind === "binary");
+    assert.equal(product.numeric, undefined);
+    assert.equal(sum.numeric, undefined);
+    assert.ok(!inner.unboxed.some((u) => u.slot === sum.left));
+    assert.equal(
+        ops.filter((o) => o.kind === "property" && o.numericKey).length,
+        4,
+    );
+
+    // In the real script N is a loadGlobal in each header, rather than the
+    // stable parameter above; the corpus reads right.length each time.
+    for (const file of [
+        "bench/08_numeric.js",
+        "programs/008-matrix-multiply.js",
+    ]) {
+        const ir = compileToIR(readFileSync(file, "utf8"));
+        const matrix = ir.functions.find(
+            (f) =>
+                f.name === (file.startsWith("bench") ? "<main>" : "multiply"),
+        )!;
+        assert.ok(loops(matrix).length >= 3);
+        assert.ok(loops(matrix).every((l) => l.induction.length === 0));
+    }
+});
+
+test("720: unchecked typed elements do not feed Number facts back into arithmetic", () => {
+    const f = fn(flatTypedLoop);
+    const ops = f.blocks.flatMap((b) => b.operations);
+    assert.equal(
+        ops.filter((o) => o.kind === "property" && o.unchecked).length,
+        2,
+    );
+    assert.ok(
+        ops.every(
+            (o) =>
+                o.kind !== "binary" ||
+                !["*", "+"].includes(o.operator) ||
+                !o.numeric,
+        ),
+    );
+    assert.ok(loops(f).every((l) => l.unboxed.length === 1));
+});
+
+test("720: a closure writing the counter cell prevents a slot induction proof", () => {
+    const ir = compileToIR(capturedCounter);
+    const f = ir.functions.find((f) => f.name === "f")!;
+    const ops = f.blocks.flatMap((b) => b.operations);
+    const cell = ops.find((o) => o.kind === "newCell");
+    assert.ok(cell?.kind === "newCell");
+    const closure = ops.find((o) => o.kind === "newFunction");
+    assert.ok(
+        closure?.kind === "newFunction" &&
+            closure.captures?.includes(cell.dest),
+    );
+    const writer = ir.functions.find((f) => f.id === closure.target)!;
+    assert.ok(
+        writer.blocks
+            .flatMap((b) => b.operations)
+            .some((o) => o.kind === "writeCell"),
+    );
+    assert.ok(ops.some((o) => o.kind === "readCell" && o.cell === cell.dest));
+    assert.ok(ops.some((o) => o.kind === "invoke"));
+    assert.ok(loops(f).every((l) => l.induction.length === 0));
+    assert.equal(
+        inductions("function f(){let s=0;for(let i=0;i<5;i++)s+=i;return s}")
+            .length,
+        1,
     );
 });
