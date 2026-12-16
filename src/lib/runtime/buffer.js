@@ -2244,7 +2244,6 @@
     /*}@@BUFFER_EXTRAS*/
     __nonaRegexpVm.bufferModule = {
         Buffer: Buffer,
-        INSPECT_MAX_BYTES: 50,
         /*@@BUFFER_EXTRAS{*/
         SlowBuffer: SlowBuffer,
         Blob: Blob,
@@ -2255,6 +2254,9 @@
         atob: atob,
         btoa: btoa,
         transcode: transcode,
+        /*}@@BUFFER_EXTRAS*/
+        INSPECT_MAX_BYTES: 50,
+        /*@@BUFFER_EXTRAS{*/
         kMaxLength: maxLength,
         kStringMaxLength: maxLength,
         constants: { MAX_LENGTH: maxLength, MAX_STRING_LENGTH: maxLength },
