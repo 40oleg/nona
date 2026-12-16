@@ -107,9 +107,10 @@ shows these mechanisms at small sizes; it does not show which dominates at
 scale 1. A matrix row with `current` reservation also retains the after revision's
 exception cleanup, so it cannot replace the actual before revision.
 
-Production remains contiguous/adaptive. The shared string-builder policy is
-unchanged. No hosted result yet justifies enabling segmentation or claiming that
-the fixture's largest contributor has been reduced.
+The hosted buffer comparison supports contiguous/adaptive growth for the
+original fixture. Median peak RSS was 769.12 MiB with that combination and
+792.29 MiB with segmented/adaptive growth. Adaptive reservation also increased
+the long-ASCII median stringify time on this host.
 
 ## Live storage and outstanding results
 
@@ -120,35 +121,28 @@ for the parsed graph: **17,544 bytes**, including the 4,992-byte string subset.
 This cannot be extrapolated to 100,000 records: sharing, shapes, allocation
 rounding, collector scheduling and allocator residency differ.
 
-The hosted report will subtract that same-marker scale-1 root lower bound from
-the 400 MiB budget, and separately state measured production RSS, the remaining
-gap and percentage reduction. A negative remaining root budget would identify a
-live-storage obstacle even with no builder capacity. A positive budget is not
-proof that the target can be met. Native builder capacity is a subset of native
-storage; the final copy is already managed storage. The report never sums
-different-root censuses or subtracts different-process RSS peaks to assign
-phase ownership. Event-accounted peaks and sampled RSS have different units
-and overhead; the latter may miss peaks shorter than 5 ms.
+The [hosted comparison](https://github.com/40oleg/nona/actions/runs/49867123965/job/153671807467)
+measured baseline `ef958302` and candidate `cdd2f0e7`. Ten fresh scale-1
+processes per revision gave median peak RSS of 769.197 and 769.078 MiB,
+respectively. The candidate exceeded the 400 MiB target by 369.078 MiB.
+Its parsed-root lower bound was 176,495,688 bytes, leaving 242,934,712
+bytes of the target budget for other storage.
 
-| Required evidence                                                     | Before                    | After                |
-| --------------------------------------------------------------------- | ------------------------- | -------------------- |
-| Ten fresh scale-1 production RSS samples / median                     | Pending                   | Pending              |
-| Production phase throughput; diagnostic generation/write throughput   | Pending                   | Pending              |
-| Complete values, compact/pretty SHA-256 and original checksum         | Pending                   | Smoke only           |
-| Scale-1 parsed-root storage and intra-phase peaks                     | Pending                   | Pending              |
-| `11_json.mjs` and small-document throughput                           | Pending                   | Smoke only           |
-| Four-way growth/reservation comparison                                | Not a baseline substitute | Smoke only           |
-| Hosted Linux and Windows JSON/direct UTF-8/shared-builder regressions | Not run                   | Pending              |
-| Required hosted full checks at final head                             | Not run                   | Pending              |
-| At most 400 MiB                                                       | Not demonstrated          | **Not demonstrated** |
+Pretty printing had the highest accounted peak in the diagnostic passes.
+At that event the candidate accounted for 560,990,032 managed bytes and
+165,797,448 native bytes, including 134,217,728 bytes of builder capacity.
+The final copy belongs to managed storage. The separate parsed-root
+census establishes a lower bound for that root. Attribute phase peaks
+using the synchronous allocation counters and the same process's RSS samples.
 
-## Receipts to attach after the harness publishes
+## Evidence and remaining work
 
-Commit and publish the follow-up to the existing branch to activate the push
-trigger. Verify that `json-memory-diagnostics` starts with that exact head SHA;
-do not retry manual dispatch while the workflow is absent from `main`. If the
-harness opens or updates the PR too, the concurrency group serializes its run
-with the push run. A Markdown-only publication does not trigger this workflow.
+The [paired artifact](https://github.com/40oleg/nona/actions/runs/49867123965/artifacts/17036901442),
+SHA-256 `93763d19f9b6ed844214c7c05c0b6e952b94d566797338c1a9997621d6a927c9`,
+contains the phase and small-workload medians, both revisions' raw samples,
+and the four-way buffer comparison. Complete compact and pretty output
+matched Node. This receipt predates the module-root change described in the
+[runtime memory reference](runtime-memory.md#module-evaluation-roots).
 
 The workflow uploads `json-acceptance-linux-<head-sha>-<attempt>` even on
 failure. Its `report.md` and `report.json` reduce the complete raw before/after
@@ -158,14 +152,11 @@ remain beside them. Regression artifacts are named
 execution evidence. Artifacts are retained for 90 days; preserve a durable copy
 and SHA-256 before expiry.
 
-Before the relevant CI-triggering push, the harness must apply `full-ci` and
-`gc-stress` to the PR and read back its labels/milestone. The runtime/ABI and
-exception changes from step 2 require this coverage. This task has no PR to
-label, and does not alter the existing issue claim. Standard PR validation
-supplies the required full checks; the focused JSON workflow does not replace
-them. Link the exact-head check runs and their conclusions as well as the JSON
-artifacts here, then replace the pending rows with measured results. A failed,
-cancelled or missing result remains an explicit acceptance gap.
+The module-root change needs exact hosted scale-1 measurements, direct UTF-8
+and shared-builder regressions on Linux and Windows with GC stress, and
+integrated validation from the PR's `full-ci` and `gc-stress` labels. The
+JSON comparison runs on pushes to the existing issue branch, with the push
+and PR workflow runs serialized for that branch.
 
 The original local validation covers tooling unit tests, the smoke diagnostic
 runner, the four-way smoke controls and two focused native diagnostic checks.
