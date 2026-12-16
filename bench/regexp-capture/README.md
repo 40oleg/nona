@@ -1,4 +1,4 @@
-# Capturing RegExp cost profile (#713, step 1)
+# Capturing RegExp cost profile (#713)
 
 This is profiling infrastructure. The experimental digit matcher is diagnostic
 only; it does not optimize ordinary executables. The preserved diagnostic baseline
@@ -24,6 +24,45 @@ After the harness publishes the PR, retain the initial report and record its run
 URL, artifact name/ID/digest, all three SHAs, `execLoop` distributions and ratios,
 allocation distributions, phase medians, candidate-position counts, non-capturing
 control, image sizes and build costs here before step 2.
+
+### Step 2 prerequisite audit
+
+The 2026-12-16 continuation verified that the branch still has **zero Actions
+runs and no PR**, and the workflow API still returns 404. Commit `d201bf72` enables
+the pre-merge trigger but contains no hosted baseline. No production optimization
+has been selected: successful local oracles cannot substitute for the requested
+profiling evidence. The continuation is explicitly prohibited from pushing or
+opening a PR, so the harness must publish the branch to obtain that evidence.
+
+The independent preparation adds public native `exec` oracles with explicit
+`gcStress: true` in
+[`regexp-exec-captures.test.ts`](../../tests/regexp-exec-captures.test.ts).
+They cover digit matches, near misses, overlapping prefixes, unsupported shapes
+and flags, optional/named/unmatched groups, empty matches, Unicode, sticky starts,
+`lastIndex` coercion/reset/read-only failures, retained public results, reentrant
+coercion and prototype hooks. A private `execute` witness retains capture bounds
+across subsequent success and failure; see the
+[ownership reference](../../docs/runtime-memory.md#regexp-capture-result-ownership).
+The six new native cases passed locally on Windows x64 with Node.js 26.9.0 and
+requested GC stress. This is semantic evidence only, with no Linux receipt or
+full-scale timing claim. Named index-pair identity and cache churn remain outside
+this change (#742 and #744).
+
+The hosted regression jobs now select **all `dist/tests/regexp*.test.js` files**
+on both hosts and retain `suite.log` alongside smoke artifacts. New native semantic
+cases explicitly request stress; existing tests retain their documented non-stress
+controls (including large Unicode/property workloads and timing controls).
+`NONA_GC_STRESS=on` prevents inheriting the ordinary PR shard's `off` override; it
+does **not** force an explicit `gcStress: false` test into stress mode. A successful
+mixed-mode suite therefore is not evidence that every legacy case ran stressed.
+
+Still required before completing step 2: initial hosted bottleneck evidence,
+measurement-selected production implementation, any further stress coverage needed
+by that implementation, exact-final-candidate hosted comparison and Linux/Windows
+validation, required full checks/comparison, and a report with run/artifact/source
+links and all original acceptance metrics. Add `full-ci` and `gc-stress` to the PR
+before its functional candidate push. There is currently no PR to label. Neither
+the 5× target nor the allocation/size/build-time effects have been demonstrated.
 
 ## Reproduce and retain evidence
 
@@ -211,10 +250,10 @@ not establish fallback entry; an ordinary successful digit match can have zero
 entries. Active states are consuming/MATCH threads at each input position, not
 epsilon visits. This separates pathological fallback cost from capture success.
 
-Hosted regression jobs run the two changed RegExp test files on Linux and Windows
-with concurrency 1; diagnostic native cases explicitly enable GC stress. Further
-optimization acceptance, including wider RegExp suites and measured improvement,
-belongs to step 2.
+Hosted regression jobs run all RegExp test files on Linux and Windows with
+concurrency 1; diagnostic and new public capture cases explicitly enable GC stress.
+See the prerequisite audit above for remaining mixed-mode coverage limits and
+pending optimization acceptance.
 
 For a small local correctness check after `npm run build` (three matches, no
 performance conclusion), run:

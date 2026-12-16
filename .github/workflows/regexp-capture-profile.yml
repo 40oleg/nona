@@ -134,11 +134,14 @@ jobs:
             matrix:
                 os: [ubuntu-24.04, windows-latest]
         runs-on: ${{ matrix.os }}
-        timeout-minutes: 30
+        timeout-minutes: 120
         env:
             REGEXP_CAPTURE_CANDIDATE_SHA: ${{ needs.revisions.outputs.candidate }}
             REGEXP_CAPTURE_DRIVER_SHA: ${{ needs.revisions.outputs.driver }}
             REGEXP_CAPTURE_CHECKOUT: candidate
+            # Do not inherit the ordinary PR shard's NONA_GC_STRESS=off policy.
+            # Individual legacy non-stress controls still keep their own mode.
+            NONA_GC_STRESS: "on"
         steps:
             - uses: actions/checkout@v4
               with:
@@ -162,14 +165,23 @@ jobs:
               working-directory: candidate
             - run: npm run build
               working-directory: candidate
-            # The new diagnostic native regressions explicitly use gcStress:true.
-            - run: node --test --test-concurrency=1 dist/tests/regexp-vm.test.js dist/tests/regexp-scan.test.js
+            # Include every RegExp regression, including the public exec ownership
+            # and coercion cases, which explicitly generate with gcStress:true.
+            # Bash expands the same inventory on Linux and Windows.
+            - name: Run the RegExp regression suite serially
+              shell: bash
+              run: |
+                  mkdir -p bench/results/regexp-capture-regression
+                  set -o pipefail
+                  node --test --test-concurrency=1 dist/tests/regexp*.test.js 2>&1 | tee bench/results/regexp-capture-regression/suite.log
               working-directory: candidate
             - run: node --test --test-concurrency=1 driver/bench/regexp-capture/smoke.test.mjs
             - uses: actions/upload-artifact@v4
               if: always()
               with:
                   name: regexp-capture-regression-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-                  path: candidate/bench/results/regexp-capture-smoke/
+                  path: |
+                      candidate/bench/results/regexp-capture-smoke/
+                      candidate/bench/results/regexp-capture-regression/
                   if-no-files-found: error
                   retention-days: 90

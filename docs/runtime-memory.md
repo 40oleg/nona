@@ -488,3 +488,21 @@ identity descriptor. Управляемые дескрипторы имеют `H
 а source/iterator/next/result Values в вызовах пользовательских методов имеют
 точные временные корни. Lowering хранит iterator и next в отдельных IR slots;
 выход из тела цикла закрывает итератор, а исключение из next не закрывает его.
+
+## RegExp capture result ownership
+
+The [RegExp VM](../src/lib/runtime/regexp-vm.js) reuses private matching registers
+between searches. Its `execute(compiled, subject, start, sticky)` API currently
+copies successful capture bounds into an independently owned `Uint32Array` before
+returning. Internal consumers may retain that result across another successful or
+failed `execute` call; the new search must not overwrite its bounds. Slots 0/1 are
+unused, and `4294967295` marks a group that did not participate. This guarantee
+concerns results with captures, not identity of the shared empty capture buffer.
+
+The public `RegExp.exec` consumer materializes strings and, for `d`, index arrays
+from those bounds. Retained public results must remain stable across later calls,
+collection and input/`lastIndex` coercion that reenters `exec`. Private buffer reuse
+must preserve these independently observable values. The explicit native
+GC-stress [capture oracles](../tests/regexp-exec-captures.test.ts) check these
+ownership boundaries on the host target. They do not specify named index-pair
+identity (#742), cache eviction policy (#744), or a performance improvement.

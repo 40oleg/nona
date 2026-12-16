@@ -220,6 +220,22 @@ describe invocation and required evidence; the
 pinning and input rejection. Local smoke success alone does not establish a
 measured bottleneck or authorize step 2's optimization.
 
+The regression job selects all `dist/tests/regexp*.test.js` files serially on
+Linux and Windows and retains the TAP transcript as `suite.log` in its regression
+artifact. The [public capture cases](../tests/regexp-exec-captures.test.ts) use
+`runOnHost(source, { gcStress: true })`, including retained results, coercion,
+reentrancy and prototype hooks; this tests the native dispatcher as well as the
+VM. Private `execute` results retain independently owned capture bounds across
+later success and failure, which callers of that internal API rely on.
+
+The dedicated job sets `NONA_GC_STRESS=on` so the code generator does not suppress
+requested stress. This value does not override explicit non-stress builds.
+Legacy Unicode/property and timing controls keep their documented modes; running
+the full file inventory does not establish forced GC for every legacy case.
+The harness must retain the actual hosted transcript and acceptance report before
+claiming successful validation or a measured optimization. Adding the pre-merge
+trigger to a local branch without publishing its PR creates no run.
+
 ## How a Windows job picks its runner
 
 `check.yml` (the `windows` shards and `windows-compare`) and `program-corpus.yml` (the Windows half of
