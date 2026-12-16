@@ -8,10 +8,11 @@ This records the baseline, measurement tools and guarded method inlining for
 
 The existing hosted baseline below is measured. The new focused matrix and
 per-source-site trace jobs are prepared, **but their hosted results are pending**.
-This checkout must be committed without pushing, so GitHub cannot execute its new
-workflow during this step. Windows local smoke results establish correctness,
-not performance. WSL is not installed, so real QEMU traces were not collected
-locally. Synthetic reader tests do not establish real cache or guard miss counts.
+The blocking performance review finding remains unresolved until both hosted x64
+receipts exist and their results have been investigated. Windows local smoke
+results establish correctness, not performance. WSL is not installed, so real QEMU
+traces were not collected locally. Synthetic reader tests do not establish real
+cache or guard miss counts.
 Do not treat step 1's attribution gate or step 2's performance acceptance as
 complete until those artifacts exist. Step 2 implements the selected candidate
 for review and paired hosted evaluation; it does not claim a demonstrated speedup.
@@ -193,14 +194,49 @@ compile medians and IQRs, executable/text sizes, and changes in a Markdown/JSON
 report. Required inherited/polymorphic cases must improve with separated IQRs;
 regressions over 10% with separated IQRs fail the job for investigation.
 
-**Paired results and raw artifact links are pending.** The workflow has not been
-pushed, so it cannot run in this task. The artifact's `comparison.md` will contain
+**Paired results and raw artifact links are pending.** The artifact's
+`comparison.md` will contain
 the six acceptance phases (`calls10M`, `closures1M`, `callApply4M`, `mono5M`,
 `poly5M`, `new1M`) and every isolated method/direct-call row; the step summary
 records its raw archive URL and SHA-256. Copy these measured tables, machine,
 source commit, run URL, artifact ID/digest and source-site miss counts here after
 the run, investigate regressions, and only then complete #716. Historical numbers
 above and local semantic smoke runs cannot supply the missing after measurements.
+
+## Review follow-up: hosted startup blocker (2026-12-16)
+
+At the review check, the published branch `nona/issue-716` pointed to candidate
+commit
+`d8fbf2cc151692af114098521296a239f9c19111`, but has no PR or Actions runs.
+GitHub does not yet list `call-benchmark.yml` as a registered workflow.
+An attempt to run
+`gh workflow run call-benchmark.yml --repo 40oleg/nona --ref nona/issue-716`
+failed with `HTTP 404: workflow call-benchmark.yml not found on the default branch`.
+Publishing a branch alone did not start this PR/manual-only workflow.
+
+The review instructions prohibit pushing or opening a PR. This follow-up adds a
+push trigger restricted to the existing harness branch and relevant paths, so the
+harness's next push of this workflow can start hosted validation and measurement
+without waiting for a PR or default-branch workflow registration. The measurement
+matrix also keeps the second host running when the first reports a regression.
+This is a startup fix, not performance evidence: after that push, collect both
+artifacts, record the measured tables and per-site traces above, and investigate
+every reported regression before completing #716. No hosted job was started by
+this follow-up, and no after medians or real per-site counts are available yet.
+
+Local follow-up validation used Windows x64 and Node v26.9.0, with every command
+and test file run serially:
+
+- `node node_modules/typescript/bin/tsc -p tsconfig.json --singleThreaded` passed.
+- All seven `bench/calls/calls.test.mjs` tests passed with concurrency 1.
+- All twelve tests selected by `--test-name-pattern='#716'` in the five affected
+  native/IR files passed with concurrency 1. These include GC rooting, unwind,
+  override/getter mutation, receiver/arity and 15/16/17-argument checks.
+  `TMP` and `TEMP` pointed inside `work/review-716-tmp`, avoiding the previous
+  sandbox failure creating temporary directories outside this checkout.
+- Targeted Prettier, documentation links and `git diff --check` passed.
+
+These local checks supply no Linux execution, QEMU counts or hosted timings.
 
 ## Step-1 local validation on 2026-12-16
 

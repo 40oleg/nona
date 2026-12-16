@@ -101,9 +101,12 @@ It is a bounded fixture diagnostic, independent of profiler #743.
 The [`call-benchmark` workflow](../.github/workflows/call-benchmark.yml) runs the
 matrix on GitHub-hosted Ubuntu x64 and Windows x64, with `max-parallel: 1` and
 Node 26.9.0. Linux additionally collects traces. It uploads raw evidence for
-90 days even on failure. After the harness pushes the commit, use its PR trigger
-or manual dispatch, then retain the run URL and artifact digest in the
-investigation record. This unpushed checkout cannot provide that hosted receipt.
+90 days even on failure. The harness's next relevant push to `nona/issue-716`
+starts this workflow, including before a PR exists. PR triggers remain enabled;
+manual dispatch requires the workflow to be registered on the default branch.
+Retain the run URL and artifact digest in the investigation record. Preparing
+the workflow locally does not supply a hosted receipt; see the recorded
+[startup blocker](../docs/call-performance.md#review-follow-up-hosted-startup-blocker-2026-12-16).
 
 ## The report (`report.mjs`)
 
