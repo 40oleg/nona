@@ -177,6 +177,8 @@ release measurements through the existing
 [`release-benchmark` manual dispatch](../.github/workflows/release-benchmark.yml)
 on the intended source revision; retain the measured commit and raw artifacts
 under the [benchmark protocol](../bench/README.md#protocol-for-a-release-update).
+In the public performance report, link to the workflow run and identify the raw
+archive by name, ID and SHA-256. GitHub requires sign-in to download the archive.
 
 Keep all skip directives out of the release PR title and the entire merge commit
 message, including copied head-commit text. Use a merge commit rather than

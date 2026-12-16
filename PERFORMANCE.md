@@ -8,7 +8,7 @@ Node.js v26.9.0, Deno 2.9.9, Bun 1.4.5, hyperfine 1.18.0 and Valgrind 3.22.0.
 
 The benchmark uses ten fresh-process runs for corpus, micro, real programs and the Benchmarks Game after warm-up. Startup uses 30 samples after five warm-ups, five RSS samples and three Nona builds. Are-We-Fast-Yet uses ten in-process iterations. The profiling suite records QEMU instruction counts and Node.js Callgrind measurements. Timing tables show the median and IQR. [Benchmark protocol](bench/README.md)
 
-The full artifact retains the suite reports, raw timing samples, both HTTP generator traces and all 432 HTTP sample records. The hosted validator recorded Deno’s documented lodash default-import limitation. Artifact `16936137731`, SHA-256 `c488a18c9271f48a89c12a21f6fc14627bde26cfeb063c9d6f27ff1b7341c2ea`. [Raw benchmark archive](https://github.com/40oleg/nona/actions/runs/49651390669/artifacts/16936137731)
+The full artifact retains the suite reports, raw timing samples, both HTTP generator traces and all 432 HTTP sample records. The hosted validator recorded Deno’s documented lodash default-import limitation. Sign in to GitHub and select `release-benchmark-3e7e241763ff2467c4f87fc3302d918ff642fc21-1` in the hosted run's Artifacts list. Artifact ID `16936137731`, SHA-256 `c488a18c9271f48a89c12a21f6fc14627bde26cfeb063c9d6f27ff1b7341c2ea`.
 
 ### Summary
 
