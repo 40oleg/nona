@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Eliminate local records returned by guarded inlined helpers while preserving
+  fallback property effects, aliases and observable materialization
+  ([#717](https://github.com/40oleg/nona/issues/717)).
+
 - Add opt-in scalar-replacement rejection diagnostics, completed-allocation
   probes and an investigation of guarded inlined records, with unchanged-workload
   baseline evidence and a hosted measurement workflow

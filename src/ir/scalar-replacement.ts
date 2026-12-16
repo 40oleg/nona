@@ -2,6 +2,7 @@ import {
     terminatorTargets,
     terminatorUse,
     type Constant,
+    type BlockIR,
     type FunctionIR,
     type Operation,
 } from "./model.js";
@@ -33,6 +34,8 @@ import { operationUses } from "./liveness.js";
  * fresh slot, set to undefined where the object was created. Copies between
  * the object's slots become `undefined` constants (dead-zone markers and
  * checks keep working) that later passes drop. Initializers run as before.
+ * The narrow guarded-record extension below instead retains materialized
+ * fallback Values and dispatches reads using per-alias provenance slots (#717).
  *
  * Functions with a mapped `arguments` object are left alone. Captured
  * bindings, `with` and direct eval reach locals through cells and calls,
@@ -47,6 +50,8 @@ const other = 2;
 const uninit = 4;
 /** Diagnostic mode distinguishes a prior instance from other definitions. */
 const stale = 8;
+/** The materialized result of the recognized guarded call fallback. */
+const fallbackObject = 16;
 /** Array literals with more elements keep their allocation. */
 const maxElements = 32;
 
@@ -61,6 +66,8 @@ interface Candidate {
     tracked: Set<number>;
     /** Slots of the properties (keys or elements), filled when replaced. */
     fields: number[];
+    /** Only the guarded extension admits this additional reaching definition. */
+    fallback?: Extract<Operation, { kind: "invoke" }>;
 }
 /** Where each slot is defined and read, built once per function. */
 interface Index {
@@ -166,7 +173,12 @@ export function diagnoseScalarReplacement(
                 "mapped-arguments",
                 "newArguments disables this pass for the whole function",
             );
-        if (supported(op)) qualifies(fn, index, c, reject);
+        if (supported(op)) {
+            if (!qualifies(fn, index, c))
+                c.fallback = guardedFallback(fn, index, c);
+            c.tracked.clear();
+            qualifies(fn, index, c, reject);
+        }
         return {
             function: fn.id,
             name: fn.name,
@@ -240,7 +252,93 @@ export function replaceScalars(fn: FunctionIR): FunctionIR {
         index.pinned.add(terminatorUse(block.terminator));
     }
     const replaced = candidates.filter((c) => qualifies(fn, index, c));
-    return replaced.length ? rewrite(fn, replaced) : fn;
+    if (replaced.length) return rewrite(fn, replaced);
+    // A joined inline result is not an ordinary nonescaping literal: its
+    // fallback may return getters, a Proxy, a primitive or a shared object.
+    // Keep that value, and dispatch at each original read instead of projecting
+    // fields eagerly at the join. Handler-visible records remain materialized.
+    const guarded: Candidate[] = [],
+        occupied = new Set<number>();
+    for (const c of candidates) {
+        const fallback = guardedFallback(fn, index, c);
+        if (!fallback || [...c.tracked].some((s) => occupied.has(s))) continue;
+        c.fallback = fallback;
+        c.tracked.clear();
+        if (!qualifies(fn, index, c)) continue;
+        guarded.push(c);
+        for (const s of c.tracked) occupied.add(s);
+    }
+    return guarded.reduce(rewriteGuarded, fn);
+}
+
+/** Recognize just the measured class, not arbitrary conflicting definitions. */
+function guardedFallback(fn: FunctionIR, index: Index, c: Candidate) {
+    if (
+        c.op.array ||
+        !c.op.literal ||
+        fn.generator ||
+        fn.handlerCount ||
+        fn.blocks.some(
+            (b) =>
+                b.exceptionTarget !== undefined ||
+                b.operations.some((op) => op.kind === "pushHandler"),
+        ) ||
+        [...c.tracked].some((s) => index.pinned.has(s))
+    )
+        return undefined;
+    const conflicts = new Set<Site>();
+    let reads = 0;
+    for (const s of c.tracked) {
+        for (const site of index.definitions.get(s) ?? []) {
+            const op = site.op;
+            if (
+                op !== c.op &&
+                op.kind !== "uninitialized" &&
+                !(op.kind === "copy" && c.tracked.has(op.source))
+            )
+                conflicts.add(site);
+        }
+        for (const site of index.uses.get(s) ?? [])
+            if (site.op.kind === "property") reads++;
+    }
+    // Bound branch/code growth; ordinary scalar replacement has no such cap.
+    if (conflicts.size !== 1 || reads > 8) return undefined;
+    const site = [...conflicts][0]!,
+        op = site.op;
+    if (op.kind !== "invoke" || !op.direct || op.construct || op.tail)
+        return undefined;
+    const allocation = fn.blocks.find((b) => b.operations.includes(c.op))!;
+    const reachable = (start: number): boolean => {
+        const seen = new Set<number>(),
+            work = [start];
+        while (work.length) {
+            const id = work.pop()!;
+            if (id === allocation.id) return true;
+            if (seen.has(id) || id === fn.blocks[site.block]!.id) continue;
+            seen.add(id);
+            work.push(
+                ...terminatorTargets(
+                    fn.blocks.find((b) => b.id === id)!.terminator,
+                ),
+            );
+        }
+        return false;
+    };
+    return fn.blocks.some((b) => {
+        const guard = b.operations.at(-1),
+            t = b.terminator;
+        return (
+            guard?.kind === "isFunctionCode" &&
+            guard.target === op.direct &&
+            guard.callee === op.callee &&
+            t.kind === "branch" &&
+            t.condition === guard.dest &&
+            t.no === fn.blocks[site.block]!.id &&
+            reachable(t.yes)
+        );
+    })
+        ? op
+        : undefined;
 }
 
 function qualifies(
@@ -291,6 +389,7 @@ function qualifies(
             const { op } = site;
             if (
                 op !== literal &&
+                op !== c.fallback &&
                 !(op.kind === "copy" && tracked.has(op.source)) &&
                 op.kind !== "uninitialized"
             ) {
@@ -422,7 +521,8 @@ function everyReadSeesCurrent(
                 for (let i = 0; i < state.length; i++)
                     if (state[i]! & current)
                         state[i] =
-                            (state[i]! & ~current) | (reject ? stale : other);
+                            (state[i]! & ~current) |
+                            (reject || c.fallback ? stale : other);
                 state[at(op.dest)] = current;
                 return true;
             case "copy":
@@ -439,12 +539,22 @@ function everyReadSeesCurrent(
                 return true;
             case "setProperty":
             case "property":
-                if (position.has(op.object) && state[at(op.object)] !== current)
-                    return false;
+                if (position.has(op.object)) {
+                    const bits = state[at(op.object)]!;
+                    const allowed =
+                        op.kind === "property" && c.fallback
+                            ? current | fallbackObject
+                            : current;
+                    if (!bits || bits & ~allowed) return false;
+                }
                 for (const d of definitions(op))
                     if (position.has(d)) state[at(d)] = other;
                 return true;
             default:
+                if (op === c.fallback) {
+                    state[at(op.dest)] = fallbackObject;
+                    return true;
+                }
                 if (!reject) return false;
                 for (const d of definitions(op))
                     if (position.has(d)) state[at(d)] = other;
@@ -495,6 +605,80 @@ function everyReadSeesCurrent(
             if (merge(target, state)) work.push(target);
     }
     return valid;
+}
+
+/** A true tag means this slot holds the virtual current generation; false
+ * means its actual Value is used. The flow proof excludes stale/uninitialized
+ * reads, while copies snapshot both the Value and its tag. No handler edges
+ * are admitted here. Existing copy/liveness passes see ordinary CFG and slots.
+ */
+function rewriteGuarded(fn: FunctionIR, c: Candidate): FunctionIR {
+    let slotCount = fn.slotCount,
+        nextBlock = 1 + Math.max(...fn.blocks.map((b) => b.id));
+    c.fields = c.op.keys!.map(() => slotCount++);
+    const tags = new Map([...c.tracked].map((s) => [s, slotCount++])),
+        bySlot = new Map([...c.tracked].map((s) => [s, c])),
+        blocks: BlockIR[] = [];
+    const tag = (slot: number, value: boolean): Operation => ({
+        kind: "constant",
+        dest: tags.get(slot)!,
+        value,
+    });
+    for (const [b, original] of fn.blocks.entries()) {
+        let block: BlockIR = { ...original, operations: [] };
+        if (b === 0)
+            for (const s of c.tracked) block.operations.push(tag(s, false));
+        for (const [index, op] of original.operations.entries()) {
+            const site = { block: b, index, op };
+            if (op.kind === "property" && c.tracked.has(op.object)) {
+                const yes = nextBlock++,
+                    no = nextBlock++,
+                    join = nextBlock++;
+                block.terminator = {
+                    kind: "branch",
+                    condition: tags.get(op.object)!,
+                    yes,
+                    no,
+                };
+                blocks.push(
+                    block,
+                    {
+                        id: yes,
+                        operations: [replace(fn, site, bySlot) as Operation],
+                        terminator: { kind: "jump", target: join },
+                    },
+                    {
+                        id: no,
+                        operations: [op],
+                        terminator: { kind: "jump", target: join },
+                    },
+                );
+                block = { ...original, id: join, operations: [] };
+            } else if (op === c.op) {
+                block.operations.push(
+                    ...(replace(fn, site, bySlot) as Operation[]),
+                    tag(op.dest, true),
+                );
+            } else if (op.kind === "setProperty" && c.tracked.has(op.object)) {
+                block.operations.push(replace(fn, site, bySlot) as Operation);
+            } else {
+                block.operations.push(op);
+                if (op.kind === "copy" && c.tracked.has(op.dest))
+                    block.operations.push({
+                        kind: "copy",
+                        dest: tags.get(op.dest)!,
+                        source: tags.get(op.source)!,
+                    });
+                else if (
+                    op === c.fallback ||
+                    (op.kind === "uninitialized" && c.tracked.has(op.dest))
+                )
+                    block.operations.push(tag(op.dest, false));
+            }
+        }
+        blocks.push(block);
+    }
+    return { ...fn, slotCount, blocks, representations: undefined };
 }
 
 function rewrite(fn: FunctionIR, replaced: Candidate[]): FunctionIR {

@@ -3,6 +3,90 @@ import assert from "node:assert/strict";
 import { compileToIR } from "../src/compiler.js";
 import { diagnoseScalarReplacement } from "../src/ir/scalar-replacement.js";
 import { replaceScalars } from "../src/ir/scalar-replacement.js";
+import type { FunctionIR } from "../src/ir/model.js";
+
+test("scalar diagnostics and rewriting agree on a raw guarded record join", () => {
+    const fn: FunctionIR = {
+        id: "js.fn.test",
+        name: "raw",
+        parameterCount: 1,
+        localCount: 1,
+        slotCount: 7,
+        maxArguments: 0,
+        blocks: [
+            {
+                id: 0,
+                operations: [
+                    { kind: "constant", dest: 4, value: "x" },
+                    {
+                        kind: "isFunctionCode",
+                        dest: 1,
+                        callee: 0,
+                        target: "helper",
+                    },
+                ],
+                terminator: { kind: "branch", condition: 1, yes: 1, no: 2 },
+            },
+            {
+                id: 1,
+                operations: [
+                    { kind: "constant", dest: 2, value: 42 },
+                    {
+                        kind: "newObject",
+                        dest: 3,
+                        array: false,
+                        length: 0,
+                        keys: ["x"],
+                        literal: { keys: [4], values: [2], strict: false },
+                    },
+                    { kind: "copy", dest: 5, source: 3 },
+                ],
+                terminator: { kind: "jump", target: 3 },
+            },
+            {
+                id: 2,
+                operations: [
+                    {
+                        kind: "invoke",
+                        dest: 5,
+                        callee: 0,
+                        direct: "helper",
+                        arguments: [],
+                    },
+                ],
+                terminator: { kind: "jump", target: 3 },
+            },
+            {
+                id: 3,
+                operations: [
+                    {
+                        kind: "property",
+                        operation: "get",
+                        dest: 6,
+                        object: 5,
+                        key: 4,
+                        keyName: "x",
+                    },
+                ],
+                terminator: { kind: "return", value: 6 },
+            },
+        ],
+    };
+    const snapshot = structuredClone(fn);
+    assert.deepEqual(diagnoseScalarReplacement(fn)[0]!.rejections, []);
+    const optimized = replaceScalars(fn);
+    assert.equal(
+        optimized.blocks
+            .flatMap((b) => b.operations)
+            .filter((op) => op.kind === "newObject").length,
+        0,
+    );
+    assert.deepEqual(
+        fn,
+        snapshot,
+        "analysis and rewriting leave input IR unchanged",
+    );
+});
 
 function inspect(source: string, inline = true) {
     const ir = compileToIR(source, undefined, undefined, undefined, { inline });
@@ -67,7 +151,7 @@ test("scalar diagnostics classify surviving sites and preserve default compilati
     );
 });
 
-test("scalar diagnostics inspect inlined caller, fallback and join definitions", () => {
+test("scalar diagnostics inspect the optimized caller after guarded scalar replacement", () => {
     const source = `function pair(x){return {x,y:x+1};}
 function work(n){let s=0;for(let i=0;i<n;i++){const p=pair(i);s+=p.x+p.y;}return s;}
 console.log(work(20));`;
@@ -75,25 +159,14 @@ console.log(work(20));`;
         enabled = inspect(source, true);
     assert.equal(disabled.sites.filter((s) => s.name === "work").length, 0);
     const caller = enabled.ir.functions.find((f) => f.name === "work")!;
-    const site = enabled.sites.find((s) => s.name === "work")!;
-    assert.ok(
-        site,
-        "inlined allocation must be inspected in the optimized caller",
-    );
-    assert.ok(
-        site.rejections.some(
-            (r) =>
-                r.cause === "conflicting-definition" &&
-                r.detail.includes("invoke"),
-        ),
-    );
+    assert.equal(enabled.sites.filter((s) => s.name === "work").length, 0);
     const operations = caller.blocks.flatMap((b) => b.operations);
     assert.ok(operations.some((op) => op.kind === "isFunctionCode"));
     assert.ok(operations.some((op) => op.kind === "invoke"));
     assert.equal(
         replaceScalars(caller),
         caller,
-        "diagnosis agrees with production rejection",
+        "the optimized caller has no remaining candidate",
     );
 });
 

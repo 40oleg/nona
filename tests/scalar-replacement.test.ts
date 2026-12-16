@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
 import { compileToIR } from "../src/compiler.js";
+import {
+    record,
+    alias,
+    exceptional,
+    guardedNegativeCases,
+} from "./helpers/object-allocation-cases.js";
 
 // Scalar replacement of non-escaping object and array literals (#236): a
 // literal only read through constant own keys becomes slots. The IR checks
@@ -31,6 +37,33 @@ function allocations(source: string): Record<string, number> {
         );
     return result;
 }
+
+test("scalar replacement: guarded inline records lose only the caller allocation", () => {
+    const counts = allocations(record);
+    assert.equal(counts.work, 0, "the inlined record is virtual");
+    assert.equal(
+        counts.pair,
+        1,
+        "the callable helper still materializes its return",
+    );
+});
+
+test("scalar replacement: guarded records keep observable materialization", () => {
+    for (const [name, source] of Object.entries({
+        alias,
+        exceptional,
+        ...guardedNegativeCases,
+    })) {
+        const counts = allocations(source);
+        assert.ok(counts.pair! >= 1, name);
+        if (name !== "getter") assert.ok(counts.work! >= 1, name);
+    }
+});
+
+test("scalar replacement: guarded negative fixtures agree with Node in both GC modes", () => {
+    for (const source of Object.values(guardedNegativeCases))
+        expectProgram(source);
+});
 
 const replaced = `
 function getArea(width, height) { const rectangle = { width, height }; return rectangle.width * rectangle.height; }

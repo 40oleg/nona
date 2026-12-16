@@ -65,11 +65,16 @@ save("environment.json", {
     target,
     machine: machine(),
     versions: versions(),
+    optimizationEnvironment: {
+        NONA_NO_INLINE: process.env.NONA_NO_INLINE ?? null,
+        NONA_GC_STRESS: process.env.NONA_GC_STRESS ?? null,
+    },
     inputs: Object.fromEntries(
         [
             "package-lock.json",
             "scripts/object-allocation-investigation.mjs",
             "src/ir/scalar-replacement.ts",
+            "src/ir/inline.ts",
             "tests/helpers/gui-allocation-counter.ts",
             "tests/helpers/object-allocation-counter.ts",
             "tests/helpers/object-allocation-cases.ts",
@@ -95,9 +100,17 @@ if (mode === "ir") {
 } else {
     if (process.env.GITHUB_ACTIONS !== "true")
         throw new Error("Full measurements must run on GitHub-hosted runners");
+    if (process.env.NONA_NO_INLINE || process.env.NONA_GC_STRESS === "off")
+        throw new Error(
+            "Measurements require default inlining and enabled GC-stress fixtures",
+        );
     const scale = Number(input);
     if (!(scale > 0)) throw new Error("SCALE must be positive");
     const env = { SCALE: String(scale) };
+    const salesSource = readFileSync(
+        resolve(root, "bench/real/sales-summary.js"),
+        "utf8",
+    );
     const cases = [
         {
             name: "09_gc",
@@ -109,6 +122,38 @@ if (mode === "ir") {
             file: resolve(root, "bench/real/log-scan.js"),
             cwd: resolve(root, "bench/real"),
         },
+        {
+            name: "sales-summary",
+            file: resolve(root, "bench/real/sales-summary.js"),
+            cwd: resolve(root, "bench/real"),
+        },
+        ...[
+            { name: "sales-summary0", alias: false, zero: true },
+            { name: "sales-summary-alias", alias: true, zero: false },
+            { name: "sales-summary-alias0", alias: true, zero: true },
+            { name: "sales-summary1", alias: false, firstBatch: true },
+            { name: "sales-summary-alias1", alias: true, firstBatch: true },
+        ].map(({ name, alias, zero, firstBatch }) => {
+            let source = salesSource;
+            if (alias)
+                source = source.replace(
+                    "quantity += sale.quantity;",
+                    "globalThis.observedSale = sale; quantity += sale.quantity;",
+                );
+            if (zero)
+                source = source.replace(
+                    "Math.max(1, Math.round(100 * SCALE))",
+                    "0",
+                );
+            if (firstBatch)
+                source = source.replace(
+                    "Math.max(1, Math.round(100 * SCALE))",
+                    "1",
+                );
+            const file = resolve(out, name + ".js");
+            writeFileSync(file, source);
+            return { name, file, cwd: out };
+        }),
         ...Object.entries({
             record,
             scalar,

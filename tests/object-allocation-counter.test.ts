@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync, chmodSync } from "node:fs";
+import {
+    mkdirSync,
+    mkdtempSync,
+    writeFileSync,
+    chmodSync,
+    readFileSync,
+} from "node:fs";
 import { resolve, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { compileToIR } from "../src/compiler.js";
@@ -33,6 +39,16 @@ test(
     (t) => {
         mkdirSync("work", { recursive: true });
         const directory = mkdtempSync(resolve("work/record-witness-"));
+        const application = readFileSync("bench/real/sales-summary.js", "utf8")
+            .replace("i < 2000", "i < 4")
+            .replace("100 * SCALE", "1 * SCALE");
+        const sales =
+            application.slice(0, application.lastIndexOf("console.log(")) +
+            "console.log(check);";
+        const salesAlias = sales.replace(
+            "quantity += sale.quantity;",
+            "globalThis.observedSale = sale; quantity += sale.quantity;",
+        );
         try {
             for (const gcStress of [false, true]) {
                 const counts: Record<string, number> = {};
@@ -43,6 +59,18 @@ test(
                     exceptional,
                     record0: record.replace("work(20)", "work(0)"),
                     scalar0: scalar.replace("work(20)", "work(0)"),
+                    sales,
+                    salesAlias,
+                    sales1: sales.replace("i < rows.length", "i < 1"),
+                    salesAlias1: salesAlias.replace("i < rows.length", "i < 1"),
+                    sales0: sales.replace(
+                        "Math.max(1, Math.round(1 * SCALE))",
+                        "0",
+                    ),
+                    salesAlias0: salesAlias.replace(
+                        "Math.max(1, Math.round(1 * SCALE))",
+                        "0",
+                    ),
                 })) {
                     const expected = runOracle(source).stdout;
                     const { result: ir, usage } = collectSourceUsage(() =>
@@ -89,14 +117,31 @@ test(
                 }
                 assert.ok(
                     counts.record! > counts.scalar!,
-                    "source scalarization witness must reduce completed allocations",
+                    "the record helper still has process setup allocations",
                 );
                 assert.equal(
                     counts.record! -
                         counts.record0! -
                         (counts.scalar! - counts.scalar0!),
+                    0,
+                    "the optimized loop allocates no records after subtracting setup",
+                );
+                assert.equal(
+                    counts.alias! - counts.record!,
                     20,
-                    "twenty records account for twenty completed allocations after subtracting setup",
+                    "alias mutation retains twenty records",
+                );
+                assert.equal(
+                    counts.exceptional! - counts.record!,
+                    20,
+                    "handler observation retains twenty records",
+                );
+                assert.equal(
+                    counts.salesAlias! -
+                        counts.salesAlias1! -
+                        (counts.sales! - counts.sales1!),
+                    3,
+                    "observable application alias retains one allocation per additional row, excluding first-use setup",
                 );
             }
         } finally {

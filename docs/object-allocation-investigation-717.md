@@ -1,10 +1,11 @@
-# Surviving object allocations (#717, step 1)
+# Surviving object allocations (#717)
 
-This investigation adds opt-in diagnostics and completed-allocation tools. It
-does not extend scalar replacement. The candidate is a small record-returning
+Step 1 added opt-in diagnostics and completed-allocation tools without changing
+scalar replacement. The candidate is a small record-returning
 helper whose inlined allocation is read locally, but shares its result slot with
 the guarded call fallback. A focused fixture measures one allocation per record.
-Application benefit and new hosted allocation counts remain unverified.
+Step 2 implements that class below. Full before/after hosted measurements remain
+pending; local IR removal alone is not a performance claim.
 
 ## Ownership and release gate
 
@@ -225,8 +226,9 @@ micro suite: `report.mjs` separately defaults `real-scale` to 1. All selected
 samples exited zero and matched checks. These are not the original five-million-
 iteration measurement and establish no before/after improvement.
 
-The [hosted workflow](../.github/workflows/object-allocation-investigation.yml)
-runs serially on Linux and Windows, pins Node 26.9.0, validates focused fixtures,
+The step-1 version of the
+[hosted workflow](../.github/workflows/object-allocation-investigation.yml)
+ran serially on Linux and Windows, pinned Node 26.9.0, validated focused fixtures,
 and measures the **unchanged** two scripts at SCALE=1. It retains full IR, hashes,
 outputs, builds, ten uninstrumented samples, Linux GNU-time peak RSS and separate
 allocation receipts. Windows RSS is null under the existing measurement convention.
@@ -253,3 +255,131 @@ assumptions in [ProductionMoves.lean](../verification/Nona/ProductionMoves.lean)
 and matching production tests if it changes those rules. A heap/provenance proof
 must state its model and production correspondence; existing move theorems do
 not prove the proposed allocation transformation.
+
+## Step 2: guarded local records
+
+The implementation keeps the original escape/identity/own-key restrictions and
+adds just the guarded-call reaching definition described above. The precise
+[production contract](architecture.md#guarded-record-scalar-replacement-717)
+records eligibility, the eight-read growth cap, provenance tags and generation
+invalidation. Arrays, arbitrary conflicting definitions and handler-visible
+records do not enter the new path. Initializers, including duplicate-key
+expressions, stay before allocation/field publication. Each fallback read stays
+at its original execution point; it is never hoisted to the join.
+
+The analysis invariant is: a slot marked current refers only to this site's
+latest virtual generation; a fallback state holds an actual Value; stale,
+undefined/other and uninitialized states cannot reach a replaced get. A new
+allocation converts all current aliases to stale, then defines its own current
+slot. A copy transfers the incoming state, and joins union states. The rewrite
+mirrors this with one field set and per-alias Boolean tags, copying both tag and
+Value on aliases. Thus a successful fast read uses freshly defined fields,
+whereas a fallback read uses the unchanged object/primitive. This is a design
+argument backed by IR and native tests, not a mechanized heap proof.
+
+### A removed IR site must actually execute
+
+The initial extension removed `work`'s inlined allocation, but the native counter
+still reported **1090** completed allocations for 20 records. Investigation of
+the executable path found that `main` had inlined the old `work` body, which still
+called `pair`. Inline depth one intentionally prevents inlining `pair` again
+inside that copy. Reporting only `work`'s removed site would have been wrong.
+
+`inline.ts` now previews small consumers of literal-returning helpers. If their
+own inline/cleanup removes an allocation, calls to those consumers are kept
+instead of copying their older body. The consumer itself still receives its
+normal guarded inlining and cleanup. Inline depth and final growth budgets do
+not change; neither `optimize.ts`, lowering nor `model.ts` needed changes.
+The native allocation regression detects a recurrence of this bypass.
+
+The unchanged 20-record fixture now reports **1070** in both GC modes, the same
+as its zero-iteration control, while alias mutation and handler observation
+remain **1090**. Output remains `400`, `2210` and `400` respectively, matching
+Node. The handwritten scalar control remains 1064: helper setup accounts for
+the residual six allocations, not local records. Comparing the unchanged
+record with the step-1 receipt gives 20 fewer completed allocations, and
+subtracting setup gives zero per-iteration record allocations.
+
+[Step-2 local receipts](investigations/717/step2-local-fixtures.json) retain
+source hashes, unchanged step-1 fixture hashes, optimized caller summaries and
+both GC modes. The four-row CSV fixture reports 8386 allocations; its observable
+alias control reports 8396. One-row controls report 8375 and 8382 respectively:
+`(8396-8382)-(8386-8375)=3`, exactly one allocation per additional row. Zero-row
+controls (8371/8376) expose the separate first-use overhead. All fixture outputs
+match Node; these small counts are validation, not application timing samples.
+
+### Application and hosted comparison
+
+The new [CSV sales aggregation fixture](../bench/real/sales-summary.js) parses
+2000 deterministic input rows over 100 batches at SCALE=1. `parseSale` returns
+`{quantity,cents}`; `summarize` consumes only those fields. Its optimized caller
+has no `newObject` with those keys, while the callable parser, function-code
+guard, call fallback and fallback property reads remain. The ordinary and
+GC-stress native regression uses four rows/one batch to keep local work small.
+A paired application control publishes each parsed record through a global
+alias and retains materialization. It is an explicit control, not the input
+used to claim an optimizer before/after result.
+
+The unchanged `09_gc` and log scanner inputs still lack an accepted user-IR
+site. In particular, the nested graph retained by `keep` remains unsupported;
+no reduction or speedup on `09_gc` is claimed. The earlier release timings
+above cannot stand in for a new comparison.
+
+The [hosted workflow](../.github/workflows/object-allocation-investigation.yml)
+now builds baseline `228a644c4af8544b6e5f1094e669f06c27f3e986` and the PR head
+on the **same runner**, serially on Linux and Windows with Node 26.9.0. It copies
+the exact measurement driver, fixture table and application input into the
+baseline checkout. Counts use unchanged completed-allocation wrappers and
+separate images; ordinary timings use one warmup and ten fresh-process samples
+per runtime, with source/input/tool hashes and verified outputs. Full inputs
+stay at SCALE=1. Zero-batch controls isolate process setup; one-batch controls
+also include first-use overhead. The local four-row application control exposed
+an extra first-use allocation beyond its four records, so subtracting zero rows
+alone would incorrectly attribute five allocations to four records. Comparing
+one row with four locally, or one batch with 100 hosted, isolates the per-row
+reduction without that assumption.
+
+[`object-allocation-comparison.mjs`](../scripts/object-allocation-comparison.mjs)
+retains before/after counts, min/p10/median/p90/max wall-time and peak-RSS
+distributions, plus Node samples. It verifies unchanged workload hashes and
+conditions, removal of the exact `quantity,cents` IR site, and one fewer
+completed allocation per additional application row after subtracting first-use
+setup. The observable
+alias control must retain that allocation. Linux uses GNU time for peak RSS;
+Windows RSS remains null under the existing protocol rather than substituting
+an unrelated process metric. Raw IR, receipts, samples and comparison JSON are
+retained as Actions artifacts for 90 days, including on failure.
+
+**Hosted results are pending.** This step is restricted to committing without
+pushing or opening a PR. The workflow cannot run the new compiler until the
+harness publishes it. Consequently there are no new full-workload allocation
+counts, timing/RSS distributions or successful Linux-hosted results to report
+yet; #717's hosted acceptance criteria remain open. The harness must add
+`gc-stress` and `full-ci` to the PR before its validation-triggering push (shared
+IR/inlining affects all native targets), verify the inherited `enhancement`,
+`complex` and v0.39.0 milestone, and retain successful full/comparison/benchmark
+results before declaring the issue complete. No PR was opened or pushed here.
+
+### Formal review
+
+Reviewed `docs/formal-verification.md` and
+[`ProductionMoves.lean`](../verification/Nona/ProductionMoves.lean), especially
+`invalidate_valid`, `copy_update_valid`, `transfer_correct`,
+`continuation_handlers` and `boundary_observations`. The new slots and branches
+use unchanged operation read/write, copy snapshot, pure-operation and liveness
+contracts. Materialized property operations remain effectful; the new path
+admits no handlers. No covered statement or production move rule changes, so no
+Lean theorem was edited. Existing move/handler models do not prove this escape
+analysis, its generation fixed point, the heap transformation or GC correctness.
+
+### Local validation
+
+`npm run build`, all scalar-replacement/inlining behavioral and IR regressions,
+the scalar diagnostics and completed-allocation tests passed, serially. New
+fixtures run both ordinary and GC-stress modes against Node; this includes
+managed string fields surviving an allocating call on fast/fallback paths.
+The counter regression first caught the inliner bypass above; the application
+counter also caught the invalid zero-row-only attribution assumption before its
+first-use control was added. Both were corrected and the affected tests rerun.
+`npm run format:check` and `npm run check:doc-links` passed. No full `check`,
+comparison suite or long benchmark was run locally.
