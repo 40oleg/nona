@@ -5,8 +5,10 @@ import { rootedFn } from "./root-scope.js";
 import { stringLiteral } from "./value.js";
 import type { Assembler } from "../backend/machine/context.js";
 
-const stringCacheEntries = 64;
-export const jsonStringCacheBytes = 8 * (1 + stringCacheEntries);
+const keyCacheEntries = 64,
+    valueCacheEntries = 256;
+export const jsonKeyCacheBytes = 8 * (1 + keyCacheEntries),
+    jsonValueCacheBytes = 8 * (1 + valueCacheEntries);
 export const largeJsonInputUnits = minimumGcThreshold / 2;
 
 /**
@@ -248,7 +250,7 @@ export function emitJsonParser(b: RuntimeBuilder): void {
             a.cmp("rax", largeJsonInputUnits);
             a.jcc("b", decodeValue);
             a.load("r9", slot(168));
-            a.add("r9", jsonStringCacheBytes);
+            a.add("r9", jsonKeyCacheBytes);
             a.call("rt.jsonParseShortValueAt");
             a.jmp(valueReady);
             a.label(decodeValue);
@@ -792,8 +794,8 @@ export function emitJsonParser(b: RuntimeBuilder): void {
         b.data("rt.json.powersOfTen", powers, ".rdata");
     }
 
-    emitJsonStringCache(b, "rt.jsonParseKeyAt", null);
-    emitJsonStringCache(b, "rt.jsonParseShortValueAt", 8);
+    emitJsonStringCache(b, "rt.jsonParseKeyAt", keyCacheEntries, null);
+    emitJsonStringCache(b, "rt.jsonParseShortValueAt", valueCacheEntries, 8);
 }
 
 // RCX output Value*, RDX rooted source Value*, R8 opening quote position and
@@ -803,6 +805,7 @@ export function emitJsonParser(b: RuntimeBuilder): void {
 function emitJsonStringCache(
     b: RuntimeBuilder,
     name: string,
+    entries: number,
     maxUnits: number | null,
 ): void {
     b.fn(name, 88, (a) => {
@@ -828,7 +831,7 @@ function emitJsonStringCache(
             a.jcc("e", fresh);
             a.store({ base: "r9" }, "r8");
             a.mov("r10", 0);
-            a.mov("rcx", stringCacheEntries);
+            a.mov("rcx", entries);
             const zero = a.unique("zero");
             a.label(zero);
             a.store({ base: "r9", disp: 8 }, "r10");
@@ -873,7 +876,7 @@ function emitJsonStringCache(
         // RCX closing quote, RAX hash; slot 72 = entry address, slot 80 = end.
         a.label(found);
         a.store(slot(80), "rcx");
-        a.and("rax", stringCacheEntries - 1);
+        a.and("rax", entries - 1);
         a.shl("rax", 3);
         a.store(slot(72), "rax");
         resetIfStale();

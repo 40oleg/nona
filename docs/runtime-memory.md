@@ -62,7 +62,7 @@ storage, dead-zone checks and later access through exports and closures.
 
 ## JSON parsing and input retention
 
-Large JSON inputs use a separate 64-entry cache for unescaped string values
+Large JSON inputs use a separate 256-entry cache for unescaped string values
 of up to eight UTF-16 code units. A hit shares the immutable string record.
 Longer or escaped values go through the ordinary decoder. The parser keeps
 the value cache on its stack beside the key cache. Both caches check the

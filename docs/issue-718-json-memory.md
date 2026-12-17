@@ -72,12 +72,24 @@ Two bounded Windows runs with the first-request policy sampled 95.85 and
 107.51 MB, with matching workload checks. The release target still needs
 an exact hosted measurement.
 
-On the same bounded fixture, caching recurring short string values reduced
+The [paired Linux run](https://github.com/40oleg/nona/actions/runs/50006010218/job/154155173208)
+at `2bebe728` measured 769.172 to 417.309 MiB peak RSS on the unchanged
+fixture, a reduction of 45.746%. The candidate exceeded the target by
+17.309 MiB. All ten runs per revision verified identical outputs. The
+whole-process medians were 2,392.576 and 2,964.733 ms. The
+[raw artifact](https://github.com/40oleg/nona/actions/runs/50006010218/artifacts/17096452483)
+has SHA-256 `254f06fc4b6ea290ff072f58bc744a70373cb1adc502968665bf5b8145172e48`.
+
+On the same bounded fixture, an initial 64-entry cache for short string values reduced
 sampled RSS after pretty printing from 95.84–95.87 MB to 92.54–93.09 MB.
 All four runs returned the same checksum and output length. The phase
 timings overlap. The short-value cache keeps its records separate from
 property keys and only applies to large inputs. This observation is from a
 scale-0.20 Windows diagnostic.
+
+Increasing the value cache to 256 entries on that same Windows fixture
+reduced the sampled post-pretty RSS from 92.53–92.59 MB to 91.63–92.15 MB
+across two runs per size. These runs returned the same workload checks.
 
 ## Initial workflow setup
 

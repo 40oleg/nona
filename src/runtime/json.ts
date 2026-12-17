@@ -1,6 +1,10 @@
 import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
 import { emitJsonBuilder, JsonBuilderLayout } from "./json-builder.js";
-import { jsonStringCacheBytes, largeJsonInputUnits } from "./json-parser.js";
+import {
+    jsonKeyCacheBytes,
+    jsonValueCacheBytes,
+    largeJsonInputUnits,
+} from "./json-parser.js";
 import { rootedFn } from "./root-scope.js";
 import {
     ObjectLayout as O,
@@ -22,7 +26,7 @@ import type { Assembler } from "../backend/machine/context.js";
 
 const latin1BuilderArrayThreshold = 4096;
 const jsonParseCacheOffset = 168;
-const jsonParseValueCacheOffset = jsonParseCacheOffset + jsonStringCacheBytes;
+const jsonParseValueCacheOffset = jsonParseCacheOffset + jsonKeyCacheBytes;
 
 export const jsonRoots = [
     "rt.JSON",
@@ -503,7 +507,7 @@ export function emitJson(b: RuntimeBuilder): void {
     rootedFn(
         b,
         "rt.JSON.parse.fn.code",
-        jsonParseValueCacheOffset + jsonStringCacheBytes + 16,
+        jsonParseValueCacheOffset + jsonValueCacheBytes + 16,
         [
             { kind: "output", register: "rcx" },
             { kind: "range", register: "r8", count: "rdx" },
