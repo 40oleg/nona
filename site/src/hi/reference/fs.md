@@ -30,6 +30,8 @@ Node.js के `fs` मॉड्यूल का एक सिंक्रोन
 
 `readFile`, `writeFile`, `appendFile`, `access`, `stat`, `lstat`, `readlink`, `realpath` (`realpath.native` सहित), `readdir`, `mkdir`, `mkdtemp`, `rm`, `rmdir`, `unlink`, `rename`, `truncate`, `copyFile`, `symlink`, `chmod`, `utimes` और `exists` Node.js शैली का कॉलबैक लेते हैं (`(error, result)`; `exists` केवल एक बूलियन देता है)। `exists` के बिना यही फ़ंक्शन `fs.promises` से और `node:fs/promises` मॉड्यूल (`fs/promises`, `nona:fs/promises`) से प्रॉमिस लौटाते हैं, जो `fs.promises` का ही ऑब्जेक्ट है। दोनों रूप कॉल होते ही सिंक्रोनस ऑपरेशन चलाते हैं और केवल कॉलबैक को अगले टिक तक टालते हैं या प्रॉमिस को सेटल करते हैं: वे फ़ाइल सिस्टम के काम को अन्य कोड के साथ ओवरलैप नहीं करते।
 
+एन्कोडिंग दिए बिना `fs.promises.readFile()` और `node:fs/promises` का `readFile()` एक `Buffer` लौटाते हैं। `subarray()` उन्हीं बाइटों का व्यू बनाता है और `Buffer` के मेथड बनाए रखता है। UTF-8 में पढ़ने पर स्ट्रिंग मिलती है।
+
 ## TextEncoder और TextDecoder {#textencoder-and-textdecoder}
 
 `TextEncoder` और `TextDecoder` ग्लोबल हैं और WHATWG Encoding मानक के अनुसार UTF-8 लागू करते हैं: `encode(string)`, `decode(bufferSource)`, `fatal` और `ignoreBOM` विकल्प, अमान्य अनुक्रमों और अकेले सरोगेट का U+FFFD से प्रतिस्थापन। अन्य एन्कोडिंग `RangeError` फेंकती हैं।
