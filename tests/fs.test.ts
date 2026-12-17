@@ -208,6 +208,65 @@ console.log(fs.existsSync('w'));
 `,
     }));
 
+test("binary fs promise reads return Buffers with Buffer subarrays", () =>
+    expectModules(
+        {
+            "main.mjs": `
+import fs from 'node:fs';
+import {Buffer} from 'node:buffer';
+import {readFile} from 'node:fs/promises';
+
+(async () => {
+    fs.writeFileSync('prefix.bin', new Uint8Array([99, 111, 255]));
+    fs.writeFileSync('empty.bin', '');
+    fs.writeFileSync('text.txt', 'co');
+    const symbolFor = Symbol.for;
+    let data;
+    try {
+        Symbol.for = () => { throw new Error('replacement Symbol.for'); };
+        data = await readFile('prefix.bin');
+    } finally {
+        Symbol.for = symbolFor;
+    }
+    const head = data.subarray(0, 2);
+    console.log(Buffer.isBuffer(data), Buffer.isBuffer(head), head.equals(Buffer.from('co')));
+    head[0] = 120;
+    console.log(data[0], data[2], (await fs.promises.readFile('prefix.bin', null))[0]);
+    const empty = await fs.promises.readFile('empty.bin', {encoding: null});
+    console.log(Buffer.isBuffer(empty), empty.length, empty.subarray(0).equals(Buffer.alloc(0)));
+    console.log(await readFile('text.txt', 'utf8'), await fs.promises.readFile('text.txt', {encoding: 'utf8'}));
+})();
+`,
+        },
+        true,
+    ));
+
+test("binary fs promise reads link the Buffer implementation on demand", () => {
+    const source = `
+import {writeFileSync} from 'node:fs';
+import {readFile} from 'node:fs/promises';
+
+(async () => {
+    writeFileSync('prefix.bin', new Uint8Array([99, 111, 255]));
+    const result = await readFile('prefix.bin');
+    const prefix = result.subarray(0, 2);
+    console.log(prefix.equals(new Uint8Array([99, 111])), result[2]);
+    console.log(result.subarray(1).toString('base64'), result.subarray(1).toString('base64url'));
+})();
+`;
+    const result = compile(source, {
+        fileName: "main.mjs",
+        target: "win32-x64",
+        module: true,
+        reportLink: true,
+    });
+    assert.ok(result.ok);
+    const parts = result.linked?.map(({ part }) => part);
+    assert.ok(parts?.includes("bufferCore"));
+    assert.ok(!parts?.includes("buffer"));
+    expectModules({ "main.mjs": source });
+});
+
 // node:fs resolves and joins paths with nona:internal/path-core (#439).
 test("fs resolves relative, dot-segment and Unicode paths like Node.js", () =>
     expectModules({

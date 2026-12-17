@@ -90,6 +90,7 @@ export const preludeTriggers = {
     ],
     encoding: ["TextEncoder", "TextDecoder"],
     url: ["URL", "URLSearchParams"],
+    bufferCore: ["nona.buffer.fromOwnedBytes"],
     buffer: [
         "Buffer",
         "Blob",
@@ -216,6 +217,7 @@ export const preludeDependencies: Partial<
     Record<OptionalPrelude, readonly OptionalPrelude[]>
 > = {
     process: ["encoding", "proxy", "timers", "eventEmitter", "binaryData"],
+    bufferCore: ["encoding", "binaryData"],
     buffer: ["encoding", "url", "binaryData", "events"],
     url: ["encoding"],
     encoding: ["binaryData"],
