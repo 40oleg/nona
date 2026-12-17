@@ -99,7 +99,7 @@ Every measured process starts fresh. json-big's generated file and `check`/`byte
 must agree across every measured arm and round; its files stay inside each run.
 
 Every HTTP process uses the existing soak runner for 15 minutes including a
-two-minute warm-up, 32 workers, no pacing, ten-second samples, and the existing
+two-minute warm-up, 32 workers, no pacing, five-second samples, and the existing
 eight-route mix (35/28/5/12/10/4/3/3). Each worker owns the same deterministic
 LCG32 route/body stream, seeded with 722. Closed-loop, duration-limited load
 executes a different-length prefix when throughput differs; it cannot send an

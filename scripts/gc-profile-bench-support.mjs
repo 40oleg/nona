@@ -9,6 +9,18 @@ import { parseGcProfile } from "./gc-profile-report.mjs";
 import { evaluateRun, postWarmupSummary } from "./http-soak-support.mjs";
 
 export const arms = ["baseline", "off", "on"];
+export const gcProfileSoakEnv = {
+    NONA_SOAK_MINUTES: "15",
+    NONA_SOAK_WARMUP_MINUTES: "2",
+    // Five-second samples fit the 195-second post-warm-up comparison windows.
+    NONA_SOAK_SAMPLE_SECONDS: "5",
+    NONA_SOAK_CONNECTIONS: "32",
+    NONA_SOAK_PAUSE_MS: "0",
+    NONA_SOAK_MIX:
+        "text=35,json=28,big=5,echo=12,close=10,slow=4,missing=3,throw=3",
+    NONA_SOAK_SEED: "722",
+    NONA_SOAK_CONTROLLED_EXIT: "1",
+};
 export const workloads = {
     gc: { source: "bench/09_gc.js", module: false },
     "json-big": { source: "bench/real/json-big.mjs", module: true },

@@ -133,17 +133,43 @@ function native(
     const program: NativeProgram = { ...runtime, entry: "entry" };
     let clock = "test.clock";
     if (options.posixClockFailure) {
-        clock = "linux.QueryPerformanceCounter.code";
+        clock = "test.posixClock";
         const shim = linuxShims([], {
             syscall: (a) => a.mov("rax", -1),
-        }).find((fragment) => fragment.name === clock);
+        }).find(
+            (fragment) =>
+                fragment.name === "linux.QueryPerformanceCounter.code",
+        );
         assert.ok(shim);
-        program.fragments.push(shim);
+        // The ELF linker also emits the production shim.
+        const aliases = new Map(
+            Object.keys(shim.symbols).map((symbol, index) => [
+                symbol,
+                `${clock}.label.${index}`,
+            ]),
+        );
+        aliases.set(shim.name, clock);
+        program.fragments.push({
+            ...shim,
+            name: clock,
+            symbols: Object.fromEntries(
+                Object.entries(shim.symbols).map(([symbol, offset]) => [
+                    aliases.get(symbol)!,
+                    offset,
+                ]),
+            ),
+            fixups: shim.fixups.map((fixup) => ({
+                ...fixup,
+                target: aliases.get(fixup.target) ?? fixup.target,
+            })),
+        });
     }
     replaceImport(program, "QueryPerformanceCounter", clock);
     replaceImport(program, "QueryPerformanceFrequency", "test.frequency");
     if (options.outputFailure)
         replaceImport(program, "WriteFile", "test.write");
+    if (options.posixClockFailure && hostTarget === "win32-x64")
+        linkHost(program, "linux-x64");
     const run = runNative(linkHost(program));
     assert.equal(run.error, undefined);
     assert.equal(run.status, options.status ?? 0, run.stderr.toString());

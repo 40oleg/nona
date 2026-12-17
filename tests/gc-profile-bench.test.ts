@@ -10,6 +10,7 @@ const source = (name: string) =>
     import(pathToFileURL(resolve("scripts", name)).href);
 const {
     checkedProfile,
+    gcProfileSoakEnv,
     profileSummary,
     comparisons,
     order,
@@ -288,6 +289,64 @@ test("missing/duplicate rows, failed processes and mismatching checks are reject
         check: 42,
         bytes: 100,
     });
+});
+
+test("GC profile HTTP sampling covers both comparison windows with a clipped final observation", () => {
+    const config = readConfig(gcProfileSoakEnv, false);
+    const loadSeconds = config.minutes * 60;
+    const handles = { rss: 4096, openSockets: 1, fds: 2, activeResources: 3 };
+    const baseline = { phase: "baseline", ...handles };
+    const after = { phase: "after", ...handles };
+    const samplingPeriod = config.sampleSeconds + 0.003;
+    const load = Array.from(
+        { length: Math.ceil(loadSeconds / samplingPeriod) },
+        (_, i) => {
+            const start = i * samplingPeriod;
+            const end = Math.min(loadSeconds, (i + 1) * samplingPeriod);
+            return {
+                ...handles,
+                phase: "load",
+                observation:
+                    end - start < config.sampleSeconds
+                        ? "terminal-partial"
+                        : "complete",
+                t: end,
+                intervalStart: start,
+                intervalEnd: end,
+                requests: 1,
+                failed: 0,
+            };
+        },
+    );
+    assert.equal(load.at(-1)?.observation, "terminal-partial");
+    const samples = [baseline, ...load, after];
+    const histograms = samples.map(({ phase }) => {
+        const histogram = newHistogram();
+        if (phase === "load") record(histogram, 1);
+        return histogram;
+    });
+    const result = evaluateRun({
+        config,
+        samples,
+        histograms,
+        crash: null,
+        baseline,
+        after,
+        loadSeconds,
+        counters: {
+            ok: load.length,
+            failed: 0,
+            deliberate: { missing: 0, throw: 0, slowAborted: 0 },
+            failures: {},
+            nearCrash: {},
+        },
+    });
+    const coverage = result.criteria.find(
+        (criterion: { name: string }) =>
+            criterion.name === "comparison sample coverage",
+    );
+    assert.equal(coverage?.pass, true, JSON.stringify(coverage));
+    assert.equal(result.summary.pass, true);
 });
 
 test("HTTP comparisons require the existing soak checks, input identity and successful drain", () => {

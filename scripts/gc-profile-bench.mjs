@@ -22,6 +22,7 @@ import {
 } from "./http-soak-evidence.mjs";
 import {
     arms,
+    gcProfileSoakEnv as soakEnv,
     workloads,
     order,
     checkedProfile,
@@ -106,17 +107,6 @@ export async function main(args = process.argv.slice(2)) {
             "Baseline is not the pinned pre-profiler source commit",
         );
     git(["merge-base", "--is-ancestor", prechangeCommit, sourceCommit]);
-    const soakEnv = {
-        NONA_SOAK_MINUTES: "15",
-        NONA_SOAK_WARMUP_MINUTES: "2",
-        NONA_SOAK_SAMPLE_SECONDS: "10",
-        NONA_SOAK_CONNECTIONS: "32",
-        NONA_SOAK_PAUSE_MS: "0",
-        NONA_SOAK_MIX:
-            "text=35,json=28,big=5,echo=12,close=10,slow=4,missing=3,throw=3",
-        NONA_SOAK_SEED: "722",
-        NONA_SOAK_CONTROLLED_EXIT: "1",
-    };
     const settings = {
         runs,
         scale,
