@@ -22,6 +22,19 @@
   Windows/Linux GC-stress Promise validation workflow, including a separate
   Promise.any group ([#721](https://github.com/40oleg/nona/issues/721), step 1).
 
+- Extend guarded typed-array loop specialization to numeric header constants,
+  preserving the original loop on guard failure and bounding repeated
+  versioning after inlining. Add wide production bounds fixtures, arithmetic
+  proof statements and hosted paired numeric/typed-array validation
+  ([#720](https://github.com/40oleg/nona/issues/720), step 2).
+
+- Characterize numeric matrix and typed-array loop proof boundaries with IR,
+  x64 assembly, focused invalidation tests and a reproducible inspection command
+  ([#720](https://github.com/40oleg/nona/issues/720), step 1).
+
+- Keep native validation aligned with the GC-stressed numeric loop probe's
+  timeout and ELF page layout ([#764](https://github.com/40oleg/nona/issues/764)).
+
 ## v0.38.0 — 2026-12-16
 
 - Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units

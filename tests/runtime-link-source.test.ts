@@ -196,14 +196,15 @@ test("the emoji data of \\p{RGI_Emoji} is linked only when a source names a prop
     );
     for (const target of ["win32-x64", "linux-x64"] as const) {
         const size = (source: string) => image(source, {}, target).length;
-        const hello = size('console.log("hi");'),
+        // Equal-length literals avoid a page boundary caused by ordinary data.
+        const plain = size('console.log("plainText");'),
             named = size('console.log("RGI_Emoji");'),
             letters = size('console.log(/\\p{L}/u.test("a"));'),
             emoji = size('console.log(/\\p{RGI_Emoji}/v.test("a"));');
         // Without the RegExp engine the name alone links nothing.
         assert.ok(
-            Math.abs(named - hello) < 1_000,
-            `${target}: ${named} vs ${hello}`,
+            Math.abs(named - plain) < 1_000,
+            `${target}: ${named} vs ${plain}`,
         );
         assert.ok(
             emoji - letters > 30_000,
