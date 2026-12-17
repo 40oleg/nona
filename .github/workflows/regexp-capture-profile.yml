@@ -39,7 +39,7 @@ jobs:
         # This expensive experiment is only for the existing harness branch.
         # Fork code never runs, and pull_request_target is deliberately unused.
         if: >-
-            github.repository == '40oleg/nona' &&
+            github.repository == 'nona-friends/nona' && github.repository_id == '1386264067' &&
             (github.event_name == 'workflow_dispatch' ||
              (github.event.pull_request.head.repo.full_name == github.repository &&
               github.event.pull_request.head.ref == 'nona/issue-713'))

@@ -118,10 +118,10 @@ After the harness pushes/opens the PR (no merge or label toggle is required), fi
 and download its evidence with:
 
 ```sh
-gh run list --repo 40oleg/nona --branch nona/issue-713 --event pull_request \
+gh run list --repo nona-friends/nona --branch nona/issue-713 --event pull_request \
   --workflow regexp-capture-profile.yml
-gh run view <run-id> --repo 40oleg/nona
-gh run download <run-id> --repo 40oleg/nona \
+gh run view <run-id> --repo nona-friends/nona
+gh run download <run-id> --repo nona-friends/nona \
   --name regexp-capture-<run-id>-<attempt> --dir bench/results/regexp-capture-hosted
 ```
 
@@ -133,7 +133,7 @@ commit, which also supplies the driver. To repeat the initial baseline against
 itself with the current driver, explicitly pin `candidate` to the baseline:
 
 ```sh
-gh workflow run regexp-capture-profile.yml --repo 40oleg/nona \
+gh workflow run regexp-capture-profile.yml --repo nona-friends/nona \
   --ref <profiling-workflow-ref> \
   -f candidate=97c7af75fc80585e3d1574fbbeb2fe886ce172bf -f runs=10
 ```

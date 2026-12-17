@@ -15,8 +15,10 @@ export function selectRevisions(eventName, event, workflowSha) {
     if (eventName === "pull_request") {
         const pr = event.pull_request;
         if (
-            event.repository?.full_name !== "40oleg/nona" ||
-            pr?.head.repo.full_name !== "40oleg/nona" ||
+            event.repository?.id !== 1386264067 ||
+            event.repository.full_name !== "nona-friends/nona" ||
+            pr?.head.repo?.id !== event.repository.id ||
+            pr.head.repo.full_name !== event.repository.full_name ||
             pr.head.ref !== "nona/issue-713" ||
             pr.base.ref !== "main"
         )

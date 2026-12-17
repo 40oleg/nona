@@ -11,12 +11,12 @@ import {
 const head = "1".repeat(40),
     merge = "2".repeat(40);
 const pr = () => ({
-    repository: { full_name: "40oleg/nona" },
+    repository: { id: 1386264067, full_name: "nona-friends/nona" },
     pull_request: {
         head: {
             sha: head,
             ref: "nona/issue-713",
-            repo: { full_name: "40oleg/nona" },
+            repo: { id: 1386264067, full_name: "nona-friends/nona" },
         },
         base: { ref: "main" },
     },
@@ -64,6 +64,15 @@ test("reject forks, unrelated branches and malformed pins or sample counts", () 
         const event = pr();
         event.pull_request.head[field] =
             field === "repo" ? { full_name: "fork/nona" } : "main";
+        assert.throws(() => selectRevisions("pull_request", event, merge));
+    }
+    for (const repo of ["repository", "head"]) {
+        const event = pr();
+        const identity =
+            repo === "repository"
+                ? event.repository
+                : event.pull_request.head.repo;
+        identity.id += 1;
         assert.throws(() => selectRevisions("pull_request", event, merge));
     }
     for (const inputs of [
