@@ -187,7 +187,7 @@ import {
  * buffers (a server receiving request bodies) collect every few hundred
  * kilobytes of garbage.
  */
-import { minimumGcThreshold } from "./memory.js";
+import { chunkTrimThreshold, minimumGcThreshold } from "./memory.js";
 export { minimumGcThreshold };
 
 /** No allocation and no recursive graph walk. Called only at compiler safepoints. */
@@ -1340,6 +1340,9 @@ export function emitGc(
             a.cmp("rcx", 8 * classCount);
             a.jcc("b", clear);
         }
+        a.load("rax", { rip: "rt.liveBytes" });
+        a.cmp("rax", chunkTrimThreshold);
+        a.callUnless("b", "rt.trimEmptyChunks");
         {
             const chunks = a.unique("chunks"),
                 listed = a.unique("listed");

@@ -134,6 +134,9 @@ jobs:
                       dist/tests/fs.test.js dist/tests/exceptions.test.js \
                       dist/tests/modules.test.js dist/tests/top-level-await.test.js \
                       "${pe_strings[@]}" 2>&1 | tee work/json-regressions/tests.log
+                  node --test --test-concurrency=1 \
+                      --test-name-pattern='a large collection releases empty retired chunks' \
+                      dist/tests/gc.test.js 2>&1 | tee work/json-regressions/chunks.log
             - uses: actions/upload-artifact@v4
               if: always()
               with:

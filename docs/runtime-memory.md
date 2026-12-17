@@ -8,6 +8,19 @@
 16 байт: tag и payload. Только String/Object payload считается pointer root;
 числа с похожими битами не удерживают память. Адреса живых объектов не меняются.
 
+## Returning empty chunks to the operating system
+
+After marking a collection entered with at least 32 MiB of accounted managed
+storage, the allocator checks retired 64 KiB size-class chunks for marked
+cells. It keeps the current carve chunk of each class and every chunk
+containing a survivor. For a wholly dead retired chunk, the ordinary sweep
+releases owned native side tables. The allocator discards that chunk's free
+list, removes its page-map entry and releases the whole mapping. It builds
+the lazy-sweep lists from the remaining chunks. The page-map removal lets
+interior-pointer lookup reject addresses in mappings that no longer belong to
+the heap. [Allocator tests](../tests/gc.test.ts) cover the live, retired and
+current-chunk cases across a collection and the next allocation.
+
 ## Private JSON memory diagnostics
 
 The [JSON attribution protocol](../bench/README.md#json-memory-attribution-718-opt-in)

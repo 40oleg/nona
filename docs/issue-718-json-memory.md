@@ -40,8 +40,22 @@ RSS on this input remains unmeasured.
 The follow-up keeps one byte per Latin-1 code unit and promotes the buffer
 to UTF-16 before appending other Unicode code units. In the same bounded
 probe, ASCII used 11.97 MiB of peak accounted storage with the promoting
-builder. CJK used 15.97 MiB in both buffer paths. The follow-up still needs a
-fresh hosted scale-1 comparison and integrated validation.
+builder. CJK used 15.97 MiB in both buffer paths. At `6cf6a72f`, the
+[paired hosted run](https://github.com/40oleg/nona/actions/runs/49992155454)
+measured 769.201 MiB before and 615.910 MiB after, with ten fresh executions
+per revision and matching compact, read and pretty outputs. The
+[raw artifact](https://github.com/40oleg/nona/actions/runs/49992155454/artifacts/17087488014)
+has SHA-256
+`be142567e5176e91e74a72324f5e7af6dd7f4a8a7cff3050630f64eb473d9dfa`.
+The target remains 215.910 MiB away from that measurement.
+
+At scale 0.20, a separate Windows diagnostic found 31.6 MiB of wholly empty
+managed chunks before pretty printing. This counts mapped capacity whose
+cells carry no current-epoch marks. It does not establish their Linux RSS
+contribution. The allocator now
+[returns retired empty chunks](runtime-memory.md#returning-empty-chunks-to-the-operating-system)
+after sufficiently large collections. An exact hosted rerun determines the
+impact on the original fixture and on small documents.
 
 ## Initial workflow setup
 

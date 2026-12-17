@@ -11,6 +11,8 @@ import { emitMemoryDiagnostics } from "./memory-diagnostics.js";
 
 /** The smallest collection threshold, in managed bytes. */
 export const minimumGcThreshold = 8 << 20;
+/** Skip the empty-chunk scan in collections below this managed heap size. */
+export const chunkTrimThreshold = 32 << 20;
 
 /**
  * Managed heap: size-classed cells carved from fixed chunks.
@@ -23,7 +25,7 @@ export const minimumGcThreshold = 8 << 20;
  * cost tens of milliseconds and allocation-heavy code spent half its time
  * in the collector.
  *
- * Now a block lives in a cell of a chunk: a 256 KiB page mapping that holds
+ * Now a block lives in a cell of a chunk: a 64 KiB page mapping that holds
  * cells of a single size class, carved from its front as needed. Freed cells
  * go on their class's free list and are reused before new ones are carved;
  * their payload is zeroed on reuse, so every allocation still starts cleared.
@@ -234,7 +236,10 @@ export function emitMemory(b: RuntimeBuilder): void {
             a.sub("r10", "rdx");
             a.store({ rip: "rt.memdiag.mapped" }, "r10");
         }
-        a.mov("r8", 0x4000);
+        if (currentNativeTarget()?.startsWith("win32-")) {
+            a.mov("rdx", 0);
+            a.mov("r8", 0x8000); // MEM_RELEASE also releases the reservation.
+        } else a.mov("r8", 0x4000);
         a.callImport("VirtualFree");
     });
 
@@ -1226,6 +1231,68 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.jmp(done);
         a.label(none);
         a.mov("rax", 0);
+        a.label(done);
+    });
+    // Only called after marking and after clearing the sweep lists. Retain the
+    // current carve chunk for each class. Entirely dead older chunks can give
+    // back their pages once their objects' native backing has been released.
+    b.fn("rt.trimEmptyChunks", 72, (a) => {
+        const chunk = a.unique("chunk");
+        const cell = a.unique("cell");
+        const release = a.unique("release");
+        const keep = a.unique("keep");
+        const done = a.unique("done");
+        a.lea("rax", { rip: "rt.chunks" });
+        a.store(slot(40), "rax");
+        a.label(chunk);
+        a.load("rax", slot(40));
+        a.load("rcx", { base: "rax" });
+        a.test("rcx", "rcx");
+        a.jcc("e", done);
+        a.store(slot(48), "rcx");
+        a.load("rcx", { base: "rcx", disp: C.cellSize });
+        a.call("rt.classOf");
+        a.shl("rax", 3);
+        a.lea("r10", { rip: "rt.classState" });
+        a.add("r10", "rax");
+        a.store(slot(56), "r10");
+        a.load("rcx", slot(48));
+        a.load("r11", { base: "r10", disp: 24 * classCount });
+        a.cmp("r11", "rcx");
+        a.jcc("e", keep);
+        a.load("rdx", { base: "rcx", disp: C.cells });
+        a.load("r8", { base: "rcx", disp: C.carved });
+        a.load("r9", { base: "rcx", disp: C.cellSize });
+        a.load("r11", { rip: "rt.gcEpoch" });
+        a.label(cell);
+        a.cmp("rdx", "r8");
+        a.jcc("ae", release);
+        a.load("r10", { base: "rdx", disp: H.marked });
+        a.cmp("r10", "r11");
+        a.jcc("e", keep);
+        a.add("rdx", "r9");
+        a.jmp(cell);
+        a.label(release);
+        a.call("rt.sweepChunk");
+        // No other cells have been queued for reuse. Drop the free list
+        // produced by this sweep before unregistering its pages.
+        a.load("r10", slot(56));
+        a.mov("rax", 0);
+        a.store({ base: "r10" }, "rax");
+        a.load("rcx", slot(48));
+        a.load("r10", { base: "rcx", disp: C.next });
+        a.load("rax", slot(40));
+        a.store({ base: "rax" }, "r10");
+        a.call("rt.pageMapRemove");
+        a.load("rcx", slot(48));
+        a.mov("rdx", chunkBytes);
+        a.call("rt.unmapPages");
+        a.jmp(chunk);
+        a.label(keep);
+        a.load("rax", slot(48));
+        a.add("rax", C.next);
+        a.store(slot(40), "rax");
+        a.jmp(chunk);
         a.label(done);
     });
     // Releases every mapping (process exit, tests).

@@ -18,6 +18,7 @@ import { expectProgram } from "./helpers/program.js";
 import { RuntimeBuilder } from "../src/runtime/abi.js";
 import { emitProcessMemory } from "../src/runtime/process-memory.js";
 import { HeapLayout as H, HeapKind } from "../src/runtime/heap-layout.js";
+import { chunkTrimThreshold } from "../src/runtime/memory.js";
 import {
     ArrayBufferKind,
     ArrayBufferLayout as B,
@@ -472,6 +473,35 @@ test("interior string roots retain the containing allocation then release it", (
         a.store({ rip: "test.roots" }, "rax");
         a.call("rt.collect");
         equal(a, "rt.liveBytes", 0);
+    }));
+test("a large collection releases empty retired chunks and preserves current and live chunks", () =>
+    native((a) => {
+        // One cell per chunk. Keep the middle cell live, leave the oldest
+        // fully dead, and keep the newest chunk available as the carve chunk.
+        for (const offset of [40, 48, 56]) {
+            a.mov("rcx", 60000);
+            a.call("rt.alloc");
+            a.store({ base: "rsp", disp: offset }, "rax");
+        }
+        a.load("rax", { base: "rsp", disp: 48 });
+        a.store({ rip: "test.roots", addend: 8 }, "rax");
+        a.mov("rax", 4);
+        a.store({ rip: "test.roots" }, "rax");
+        equal(a, "rt.chunkCount", 3);
+        // Exercise the large-heap policy without allocating that much memory.
+        a.mov("rax", chunkTrimThreshold);
+        a.store({ rip: "rt.liveBytes" }, "rax");
+        a.call("rt.collect");
+        equal(a, "rt.chunkCount", 2);
+        equal(a, "rt.blocks", 1);
+        blockAt(a, 40, 0, false);
+        blockAt(a, 48, 1);
+        a.mov("rcx", 60000);
+        a.call("rt.alloc");
+        a.load("r10", { base: "rsp", disp: 56 });
+        a.cmp("rax", "r10");
+        a.jcc("ne", "test.fail");
+        equal(a, "rt.chunkCount", 2);
     }));
 test("numeric bits that resemble heap pointers are not roots", () =>
     native((a) => {
