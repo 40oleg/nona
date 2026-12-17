@@ -6,8 +6,8 @@
   capture and a literal suffix starting with a non-digit. Avoid VM preparation
   and intermediate capture-bound arrays on eligible public calls, retaining the
   general fallback and independently owned private `execute` bounds. Add Node,
-  forced-general and native GC-stress regressions. Hosted baseline/candidate
-  measurements and performance acceptance remain pending
+  forced-general and native GC-stress regressions. The paired hosted comparison
+  measured the original capture fixture at 3.87 times the Node.js median
   ([#713](https://github.com/40oleg/nona/issues/713)).
 
 - Add hosted, pinned RegExp capture-cost profiling with a scoped pre-merge PR
