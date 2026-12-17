@@ -35,6 +35,10 @@
   protocol without changing the published workload
   ([#718](https://github.com/40oleg/nona/issues/718), step 1).
 
+- Return a `Buffer` from binary `fs.promises.readFile()` and `node:fs/promises`
+  reads. Its `subarray()` retains Buffer methods such as `equals()`
+  ([#690](https://github.com/40oleg/nona/issues/690)).
+
 - Extend guarded typed-array loop specialization to numeric header constants,
   preserving the original loop on guard failure and bounding repeated
   versioning after inlining. Add wide production bounds fixtures, arithmetic
