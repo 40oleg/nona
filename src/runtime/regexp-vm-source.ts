@@ -90,8 +90,15 @@ export const regexpVmDiagnosticSource = vmCore(fullRegExpLink, true);
  * the intrinsics other preludes use) are always present; the engine itself
  * (__nonaRegexpVm.core, created on the first match) only when linked.
  */
+const digitExecPreludeRegion =
+    /^\/\*@@REGEXP_DIGIT_EXEC\{\*\/\r?\n([\s\S]*?)^\/\*\}@@REGEXP_DIGIT_EXEC\*\/\r?\n/m;
+
 export function regexpVmPrelude(link: RegExpLink): string {
-    return regexpVmPreludeTemplate.replace("@@CORE@@", () => vmCore(link));
+    return regexpVmPreludeTemplate
+        .replace(digitExecPreludeRegion, (_region, capture: string) =>
+            link.regexp ? capture : "",
+        )
+        .replace("@@CORE@@", () => vmCore(link));
 }
 
 /**
