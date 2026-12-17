@@ -30,6 +30,8 @@
 
 تقبل الدوال `readFile` و`writeFile` و`appendFile` و`access` و`stat` و`lstat` و`readlink` و`realpath` (مع `realpath.native`) و`readdir` و`mkdir`, `mkdtemp` و`rm` و`rmdir` و`unlink` و`rename`, `truncate` و`copyFile`, `symlink`, `chmod`, `utimes` و`exists` دالة رد نداء بنمط Node.js (`(error, result)`؛ أما `exists` فتمرّر قيمة منطقية فقط). وتعيد الدوال نفسها دون `exists` وعودًا من `fs.promises` ومن الوحدة `node:fs/promises` (`fs/promises` و`nona:fs/promises`)، وهي الكائن نفسه `fs.promises`. تنفّذ الصيغتان العملية المتزامنة عند الاستدعاء، وتؤجّلان فقط استدعاء رد النداء إلى دورة لاحقة أو تحسمان الوعد: فهما لا تُداخلان عمل نظام الملفات مع شيفرة أخرى.
 
+عند عدم تحديد ترميز، تعيد `fs.promises.readFile()` ودالة `readFile()` من `node:fs/promises` كائن `Buffer`. تُنشئ `subarray()` عرضًا يشارك وحدات البايت نفسها ويحتفظ بتوابع `Buffer`. تُعيد القراءة بترميز UTF-8 سلسلة نصية.
+
 ## TextEncoder وTextDecoder {#textencoder-and-textdecoder}
 
 ‏`TextEncoder` و`TextDecoder` كائنان عامّان ينفّذان UTF-8 كما يحدده معيار WHATWG Encoding: ‏`encode(string)` و`decode(bufferSource)`، والخياران `fatal` و`ignoreBOM`، واستبدال U+FFFD بالتسلسلات غير الصالحة وأنصاف الأزواج البديلة المنفردة. أما الترميزات الأخرى فترمي `RangeError`.
