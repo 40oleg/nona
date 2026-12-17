@@ -80,9 +80,10 @@ outputs, diagnostic counts, source patches and metadata remain in the
 `promise-comparison-linux` artifact. Smoke reports can exercise the comparator
 but cannot produce a performance conclusion. See the
 [scoped report](../docs/promise-performance.md) for current evidence and limits.
-The retained local candidate reports describe removed experiments, not the
-current branch. This partial work does not resolve #721; use `Part of #721` in
-its PR description and keep the issue open until all acceptance gates pass.
+The retained local reports describe earlier experiments. The report also records
+the paired results for the current method-site candidate and the dedicated
+Windows and Linux checks. #721 closes after the integrated checks pass and the
+pull request merges.
 
 The full driver requires `CI=true` on Linux with GNU `/usr/bin/time`. It runs
 the **unchanged** `10_async.js` at `SCALE=0.1`: 100,000 `.then()` links followed

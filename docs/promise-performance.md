@@ -114,10 +114,9 @@ Earlier rejected experiments also had worse bounded medians:
   [samples](../bench/promise-evidence/2026-12-16-rejected-eager-chain.json) and
   [patch](../bench/promise-evidence/2026-12-16-rejected-eager.patch).
 
-All experiments remain historical evidence. Production reaction allocation uses
-`rt.alloc`, exception records initialize before each native callback, and source
-slots use the original initialization path. No throughput or memory reduction
-is claimed.
+These historical experiments left reaction allocation on `rt.alloc`, exception
+records initialized before each native callback, and source slots on the original
+initialization path. The hosted measurements above cover the later method site.
 
 ## Historical smoke evidence
 
@@ -157,8 +156,8 @@ counts remain unchanged.
 
 Earlier step-1 instrumented allocator/GC counts are invalid attribution evidence
 because they predate the conditional-counter repair. The historical reports
-above use the same repair on both revisions. The future hosted baseline must
-also receive only that repair, with its exact patch checked against both
+above use the same repair on both revisions. The hosted comparison applies
+that repair to the baseline and checks the full-index patch against both
 baseline `source.patch` files.
 
 ## Validation and remaining acceptance
