@@ -66,6 +66,8 @@ interface Candidate {
     tracked: Set<number>;
     /** Slots of the properties (keys or elements), filled when replaced. */
     fields: number[];
+    /** Own fields resolved before CFG rewriting can separate a read from its key. */
+    reads: Map<Operation, number | "length">;
     /** Only the guarded extension admits this additional reaching definition. */
     fallback?: Extract<Operation, { kind: "invoke" }>;
 }
@@ -143,9 +145,15 @@ export function diagnoseScalarReplacement(
         }
         index.pinned.add(terminatorUse(b.terminator));
     }
+    const canGuard = hasGuardedFallbacks(fn);
     return sites.map((site) => {
         const op = site.op as NewObject;
-        const c: Candidate = { op, tracked: new Set(), fields: [] };
+        const c: Candidate = {
+            op,
+            tracked: new Set(),
+            fields: [],
+            reads: new Map(),
+        };
         const rejections: ScalarRejection[] = [];
         const reject: Reject = (at, cause, detail) => {
             const entry = {
@@ -174,7 +182,7 @@ export function diagnoseScalarReplacement(
                 "newArguments disables this pass for the whole function",
             );
         if (supported(op)) {
-            if (!qualifies(fn, index, c))
+            if (!qualifies(fn, index, c) && canGuard)
                 c.fallback = guardedFallback(fn, index, c);
             c.tracked.clear();
             qualifies(fn, index, c, reject);
@@ -247,12 +255,18 @@ export function replaceScalars(fn: FunctionIR): FunctionIR {
             for (const u of operationUses(op)) push(index.uses, u, site);
             if (op.kind === "pushHandler") index.pinned.add(op.error);
             if (op.kind === "newObject" && supported(op))
-                candidates.push({ op, tracked: new Set(), fields: [] });
+                candidates.push({
+                    op,
+                    tracked: new Set(),
+                    fields: [],
+                    reads: new Map(),
+                });
         }
         index.pinned.add(terminatorUse(block.terminator));
     }
     const replaced = candidates.filter((c) => qualifies(fn, index, c));
     if (replaced.length) return rewrite(fn, replaced);
+    if (!hasGuardedFallbacks(fn)) return fn;
     // A joined inline result is not an ordinary nonescaping literal: its
     // fallback may return getters, a Proxy, a primitive or a shared object.
     // Keep that value, and dispatch at each original read instead of projecting
@@ -271,18 +285,28 @@ export function replaceScalars(fn: FunctionIR): FunctionIR {
     return guarded.reduce(rewriteGuarded, fn);
 }
 
+function hasGuardedFallbacks(fn: FunctionIR): boolean {
+    return (
+        !fn.generator &&
+        !fn.handlerCount &&
+        fn.blocks.some(
+            (block) =>
+                block.terminator.kind === "branch" &&
+                block.operations.at(-1)?.kind === "isFunctionCode",
+        ) &&
+        !fn.blocks.some(
+            (block) =>
+                block.exceptionTarget !== undefined ||
+                block.operations.some((op) => op.kind === "pushHandler"),
+        )
+    );
+}
+
 /** Recognize just the measured class, not arbitrary conflicting definitions. */
 function guardedFallback(fn: FunctionIR, index: Index, c: Candidate) {
     if (
         c.op.array ||
         !c.op.literal ||
-        fn.generator ||
-        fn.handlerCount ||
-        fn.blocks.some(
-            (b) =>
-                b.exceptionTarget !== undefined ||
-                b.operations.some((op) => op.kind === "pushHandler"),
-        ) ||
         [...c.tracked].some((s) => index.pinned.has(s))
     )
         return undefined;
@@ -348,6 +372,7 @@ function qualifies(
     reject?: Reject,
 ): boolean {
     const { tracked, op: literal } = c;
+    c.reads.clear();
     let valid = true;
     // The slots that may hold the object: closed under copies.
     const work = [literal.dest];
@@ -461,7 +486,11 @@ function allowedUse(fn: FunctionIR, site: Site, c: Candidate): boolean {
         case "property": {
             if (op.operation !== "get" || tracked.has(op.key)) return false;
             const key = constantKey(fn, site);
-            return key !== undefined && field(literal, key.key) !== undefined;
+            if (key === undefined) return false;
+            const ownField = field(literal, key.key);
+            if (ownField === undefined) return false;
+            c.reads.set(op, ownField);
+            return true;
         }
         default:
             return false;
@@ -628,8 +657,7 @@ function rewriteGuarded(fn: FunctionIR, c: Candidate): FunctionIR {
         let block: BlockIR = { ...original, operations: [] };
         if (b === 0)
             for (const s of c.tracked) block.operations.push(tag(s, false));
-        for (const [index, op] of original.operations.entries()) {
-            const site = { block: b, index, op };
+        for (const op of original.operations) {
             if (op.kind === "property" && c.tracked.has(op.object)) {
                 const yes = nextBlock++,
                     no = nextBlock++,
@@ -644,7 +672,7 @@ function rewriteGuarded(fn: FunctionIR, c: Candidate): FunctionIR {
                     block,
                     {
                         id: yes,
-                        operations: [replace(fn, site, bySlot) as Operation],
+                        operations: [replace(op, bySlot) as Operation],
                         terminator: { kind: "jump", target: join },
                     },
                     {
@@ -656,11 +684,11 @@ function rewriteGuarded(fn: FunctionIR, c: Candidate): FunctionIR {
                 block = { ...original, id: join, operations: [] };
             } else if (op === c.op) {
                 block.operations.push(
-                    ...(replace(fn, site, bySlot) as Operation[]),
+                    ...(replace(op, bySlot) as Operation[]),
                     tag(op.dest, true),
                 );
             } else if (op.kind === "setProperty" && c.tracked.has(op.object)) {
-                block.operations.push(replace(fn, site, bySlot) as Operation);
+                block.operations.push(replace(op, bySlot) as Operation);
             } else {
                 block.operations.push(op);
                 if (op.kind === "copy" && c.tracked.has(op.dest))
@@ -689,30 +717,28 @@ function rewrite(fn: FunctionIR, replaced: Candidate[]): FunctionIR {
         for (let i = 0; i < count; i++) c.fields.push(slotCount++);
         for (const s of c.tracked) bySlot.set(s, c);
     }
-    const blocks = fn.blocks.map((block, b) => {
+    const blocks = fn.blocks.map((block) => {
         let changed = false;
         const operations: Operation[] = [];
-        block.operations.forEach((op, index) => {
-            const out = replace(fn, { block: b, index, op }, bySlot);
+        for (const op of block.operations) {
+            const out = replace(op, bySlot);
             if (out !== op) changed = true;
             operations.push(...(Array.isArray(out) ? out : [out]));
-        });
+        }
         return changed ? { ...block, operations } : block;
     });
     return { ...fn, slotCount, blocks };
 }
 
 function replace(
-    fn: FunctionIR,
-    site: Site,
+    op: Operation,
     bySlot: ReadonlyMap<number, Candidate>,
 ): Operation | Operation[] {
-    const op = site.op,
-        undefinedIn = (dest: number): Operation => ({
-            kind: "constant",
-            dest,
-            value: undefined,
-        });
+    const undefinedIn = (dest: number): Operation => ({
+        kind: "constant",
+        dest,
+        value: undefined,
+    });
     switch (op.kind) {
         case "newObject": {
             const c = bySlot.get(op.dest);
@@ -746,7 +772,7 @@ function replace(
         case "property": {
             const c = bySlot.get(op.object);
             if (!c) return op;
-            const at = field(c.op, constantKey(fn, site)!.key)!;
+            const at = c.reads.get(op)!;
             return at === "length"
                 ? { kind: "constant", dest: op.dest, value: c.op.length }
                 : { kind: "copy", dest: op.dest, source: c.fields[at]! };
