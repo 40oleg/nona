@@ -264,8 +264,10 @@ export function emitRuntime(
     emitHttpNative(b);
     emitHttpHeadersNative(b);
     emitHttpFieldCache(b);
-    emitRegExpScan(b);
-    emitRegExpDigitExec(b);
+    if (request.regexpEngine !== false) {
+        emitRegExpScan(b);
+        emitRegExpDigitExec(b);
+    }
     emitArrayBuiltins(b);
     emitArraySplice(b);
     emitArrayOf(b);
@@ -277,7 +279,7 @@ export function emitRuntime(
     emitArrayUnscopables(b);
     emitStringBuiltins(b);
     emitStringSplit(b);
-    emitStringReplaceAll(b);
+    if (request.regexpReplaceAll !== false) emitStringReplaceAll(b);
     emitStringReplace(b);
     emitStringNormalize(b, request.unicodeNormalization !== false);
     emitStringLocaleCompare(b);

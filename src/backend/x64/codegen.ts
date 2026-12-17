@@ -189,6 +189,9 @@ function generateImage(
     const linked = linkedPreludes(link);
     const regexpLink = runtimeRegExpLink(link, linked);
     const hasPrelude = !!module.runtimePrelude;
+    const regexpEngine = hasPrelude && regexpLink.regexp;
+    const regexpReplaceAll =
+        hasPrelude && (regexpLink.regexp || linked.includes("regexpProtocol"));
     const realms = hasPrelude ? (options.realms ?? 0) : 0;
     const baseKey = JSON.stringify({
         target: currentNativeTarget(),
@@ -266,6 +269,8 @@ function generateImage(
     } else {
         const runtime = emitRuntime({
             operations: new Set(),
+            regexpEngine,
+            regexpReplaceAll,
             realms,
             unicodeNormalization: link.unicodeNormalization,
             float16: link.float16,
@@ -846,12 +851,12 @@ function generateImage(
         functions.push(...helpers.functions);
         hostGlobal("__nonaGcCount", "rt.gcCountValue.code", 0);
     }
-    if (hasPrelude && regexpLink.regexp) {
+    if (regexpEngine) {
         // First-unit scan of the RegExp engine (#258), captured and removed by the prelude.
         hostGlobal("__nonaRegexpScan", "rt.regexpScan.code", 3);
         hostGlobal("__nonaRegexpDigitExec", "rt.regexpDigitExec.code", 7);
     }
-    if (hasPrelude && (regexpLink.regexp || linked.includes("regexpProtocol")))
+    if (regexpReplaceAll)
         // Literal replaceAll (#387), captured and removed by the RegExp protocol prelude.
         hostGlobal("__nonaReplaceAllInternal", "rt.replaceAllUnits.code", 3);
     if (hasPrelude && linked.includes("network")) {
