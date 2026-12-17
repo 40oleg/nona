@@ -54,6 +54,7 @@ export function emitGcStorageProfile(b: RuntimeBuilder): void {
     ])
         b.data(name, new Uint8Array(8), ".data");
     b.data("rt.gcProfileSideTables", new Uint8Array(24), ".data");
+    b.data("rt.gcProfileSharedCapacity", new Uint8Array(8), ".data");
     b.data("rt.gcProfileSharedBytes", new Uint8Array(8), ".data");
     b.data("rt.gcProfileCollectorPeak", new Uint8Array(8), ".data");
     b.data(
@@ -210,7 +211,7 @@ export function emitGcStorageProfile(b: RuntimeBuilder): void {
             ["rt.generatorStackPoolCount", 96, GeneratorStack.bytes],
             ["rt.chunkCapacity", 128, 24],
             ["rt.gcPendingCapacity", 136, 16],
-            ["rt.sharedArrayBufferBytes", 168, 1],
+            ["rt.gcProfileSharedCapacity", 168, 1],
             ["rt.gcProfileSharedBytes", 176, 1],
             ["rt.gcProfileCollectorPeak", 192, 1],
         ] as const) {

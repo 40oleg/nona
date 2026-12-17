@@ -33,7 +33,7 @@ import {
     runBounded,
 } from "./gc-profile-bench-support.mjs";
 
-export const prechangeCommit = "f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c";
+export const prechangeCommit = "9ec4bf9e4725680503f4a26b95dee555501843af";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const json = (path, value) =>
     writeFileSync(path, JSON.stringify(value, null, 2) + "\n");
@@ -322,6 +322,7 @@ export async function main(args = process.argv.slice(2)) {
                             settings.http,
                             report.workloads.http.sha256,
                             report.builds.http[arm].sha256,
+                            report.builds.http[arm].compilerCommit,
                         );
                         shutdown = soak.shutdown;
                         rssBytes = Math.max(

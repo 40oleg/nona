@@ -488,9 +488,8 @@ function generateImage(
             savedRegisters,
         });
     }
-    function emitFunction(fn: FunctionIR): void {
+    function emitFunction(fn: FunctionIR, profileIndex = -1): void {
         recordName(fn);
-        const profileIndex = module.functions.indexOf(fn);
         // Only the linker-owned builtin module body captures these primitives.
         // Load the original callable directly: no global property exists before
         // evaluation, after evaluation, or in programs without these modules.
@@ -535,7 +534,7 @@ function generateImage(
     if (options.listing) {
         setAssemblyListing(true);
         try {
-            module.functions.forEach((fn) => emitFunction(fn));
+            module.functions.forEach((fn, index) => emitFunction(fn, index));
         } finally {
             setAssemblyListing(false);
         }
@@ -546,7 +545,7 @@ function generateImage(
                 return renderListing(fn.id, f.bytes, f.listing ?? []);
             })
             .join("\n");
-    } else module.functions.forEach((fn) => emitFunction(fn));
+    } else module.functions.forEach((fn, index) => emitFunction(fn, index));
     // Per-realm addresses of the code and intrinsics realmFunction uses.
     for (const symbol of realmCodeTables)
         fragments.push({

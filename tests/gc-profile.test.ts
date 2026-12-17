@@ -35,6 +35,7 @@ import { MapKind, MapLayout } from "../src/runtime/map-layout.js";
 import { linkHost } from "./helpers/program.js";
 import { replaceImport, runNative } from "./helpers/native.js";
 import { baseImages } from "../src/backend/x64/base-image.js";
+import { linuxShims } from "../src/backend/linux/shims.js";
 import { fileBaseImageCache } from "../src/cache.js";
 import { supportedNativeTargets } from "../src/target.js";
 
@@ -61,6 +62,7 @@ function native(
     options: {
         eager?: boolean;
         clockFailure?: boolean;
+        posixClockFailure?: boolean;
         frequencyFailure?: boolean;
         status?: number;
         outputFailure?: "short" | "failed";
@@ -129,7 +131,16 @@ function native(
         savedRegisters: [],
     });
     const program: NativeProgram = { ...runtime, entry: "entry" };
-    replaceImport(program, "QueryPerformanceCounter", "test.clock");
+    let clock = "test.clock";
+    if (options.posixClockFailure) {
+        clock = "linux.QueryPerformanceCounter.code";
+        const shim = linuxShims([], {
+            syscall: (a) => a.mov("rax", -1),
+        }).find((fragment) => fragment.name === clock);
+        assert.ok(shim);
+        program.fragments.push(shim);
+    }
+    replaceImport(program, "QueryPerformanceCounter", clock);
     replaceImport(program, "QueryPerformanceFrequency", "test.frequency");
     if (options.outputFailure)
         replaceImport(program, "WriteFile", "test.write");
@@ -583,7 +594,7 @@ test("GC profile: map index resizing and explicit free account successful host r
 test("GC profile: all realms share allocation attribution and external store ownership", () =>
     fixture((_directory, path) => {
         const source =
-            "var other=__nonaCreateRealm();var a=new other.SharedArrayBuffer(7),b=new SharedArrayBuffer(11);var raw=new other.ArrayBuffer(8),view=new Uint8Array(raw);view[0]=4;console.log(a.byteLength,b.byteLength,view[0]);";
+            "var other=__nonaCreateRealm();var before=process.memoryUsage().arrayBuffers;var a=new other.SharedArrayBuffer(7),b=new SharedArrayBuffer(11);console.log(process.memoryUsage().arrayBuffers-before);var raw=new other.ArrayBuffer(8),view=new Uint8Array(raw);view[0]=4;console.log(a.byteLength,b.byteLength,view[0]);";
         const options = {
             fileName: "realm-profile.js",
             target: hostTarget,
@@ -595,7 +606,7 @@ test("GC profile: all realms share allocation attribution and external store own
         assert.equal(plain.status, 0, plain.stderr.toString());
         assert.equal(profiled.status, plain.status, profiled.stderr.toString());
         assert.deepEqual(profiled.stdout, plain.stdout);
-        assert.equal(profiled.stdout.toString(), "7 11 4\n");
+        assert.equal(profiled.stdout.toString(), "11\n7 11 4\n");
         const report = parseGcProfile(readFileSync(path));
         assert.equal(report.storage.final.sharedCapacityBytes, 18);
         assert.equal(report.externallyOwnedBytes, 18 + 2 * 8);
@@ -820,6 +831,18 @@ test("GC profile: clock failures, truncation and invalid formats are explicit", 
         assert.equal(JSON.parse(cli.stdout).outputComplete, false);
     }));
 
+test("GC profile: the POSIX clock shim reports a failed clock read", () =>
+    fixture((_directory, path) => {
+        const report = parseGcProfile(
+            native(path, (a) => a.call("rt.collect"), {
+                posixClockFailure: true,
+            }),
+        );
+        assert.equal(report.clockFailures, 6);
+        assert.equal(report.invalidTimings, 1);
+        assert.equal(report.collections[0].durationNs, null);
+    }));
+
 test("GC profile: failed and short native writes never change exit status", () =>
     fixture((_directory, path) => {
         for (const outputFailure of ["short", "failed"] as const) {
@@ -999,7 +1022,7 @@ test("GC profile: disabled emission is empty and runtime/image caches isolate bo
                     );
             }
         }
-        const secondPath = join(directory, "other профиль.bin");
+        const secondPath = join(directory, "other профиль 🚀.bin");
         compiled("", { ...options, gcProfile: secondPath });
         assert.ok(existsSync(secondPath));
         assert.equal(

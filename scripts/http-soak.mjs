@@ -752,6 +752,13 @@ async function main() {
         summary,
         criteria,
         samples,
+        ...(process.env.NONA_SOAK_CONTROLLED_EXIT === "1" && {
+            loadSeconds,
+            histograms: histograms.map(({ counts, n }) => ({
+                counts: Array.from(counts),
+                n,
+            })),
+        }),
         serverLog,
         loadInput: receipt.loadInput,
         shutdown: receipt.shutdown ?? null,

@@ -67,7 +67,7 @@ jobs:
                   persist-credentials: false
             - uses: actions/checkout@v4
               with:
-                  ref: f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c
+                  ref: 9ec4bf9e4725680503f4a26b95dee555501843af
                   path: work/gc-baseline
                   persist-credentials: false
             - uses: actions/setup-node@v4
@@ -79,6 +79,7 @@ jobs:
             - run: npm ci
             - run: npm run build
             - run: node --test --test-concurrency=1 dist/tests/gc-profile-bench.test.js scripts/http-soak.test.mjs scripts/http-soak-completion.test.mjs
+            - run: node --test --test-concurrency=1 --test-name-pattern='zero collections|disabled emission|all realms share allocation|POSIX clock shim' dist/tests/gc-profile.test.js
             - run: npm ci
               working-directory: work/gc-baseline
             - run: npm run build

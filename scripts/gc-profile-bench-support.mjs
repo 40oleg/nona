@@ -6,6 +6,7 @@ import {
     fmtSpread,
 } from "../bench/lib/stats.mjs";
 import { parseGcProfile } from "./gc-profile-report.mjs";
+import { evaluateRun, postWarmupSummary } from "./http-soak-support.mjs";
 
 export const arms = ["baseline", "off", "on"];
 export const workloads = {
@@ -118,7 +119,13 @@ export function workloadCheck(stdout) {
     };
 }
 
-export function validateHttp(report, settings, sourceHash, imageHash) {
+export function validateHttp(
+    report,
+    settings,
+    sourceHash,
+    imageHash,
+    sourceCommit,
+) {
     if (
         report.test !== "http-soak" ||
         report.crash !== null ||
@@ -133,6 +140,7 @@ export function validateHttp(report, settings, sourceHash, imageHash) {
         report.shutdown?.signal !== null ||
         report.workloadSource?.sha256 !== sourceHash ||
         report.server?.imageSha256 !== imageHash ||
+        report.server?.measuredSourceCommit !== sourceCommit ||
         report.loadInput?.seed !== settings.seed ||
         report.loadInput?.algorithm !== "per-worker-lcg32-v1"
     )
@@ -147,6 +155,65 @@ export function validateHttp(report, settings, sourceHash, imageHash) {
         )
     )
         throw new Error("HTTP workload mix/coverage mismatch");
+    const workers = report.loadInput.workers;
+    if (
+        !Array.isArray(workers) ||
+        workers.length !== settings.config.connections ||
+        new Set(workers.map((worker) => worker.index)).size !==
+            workers.length ||
+        workers.some(
+            ({ index, requests, draws, routes }) =>
+                !Number.isInteger(index) ||
+                index < 0 ||
+                index >= workers.length ||
+                !Number.isSafeInteger(requests) ||
+                requests <= 0 ||
+                !Number.isSafeInteger(draws) ||
+                draws < requests ||
+                !routes ||
+                Object.entries(routes).some(
+                    ([route, count]) =>
+                        !Object.hasOwn(settings.mix, route) ||
+                        !Number.isSafeInteger(count) ||
+                        count < 0,
+                ) ||
+                Object.values(routes).reduce((sum, count) => sum + count, 0) !==
+                    requests,
+        ) ||
+        workers.reduce((sum, { requests }) => sum + requests, 0) !==
+            report.summary.requests
+    )
+        throw new Error("Incomplete HTTP worker evidence");
+    const { samples, histograms, loadSeconds } = report;
+    if (
+        !Array.isArray(samples) ||
+        !Array.isArray(histograms) ||
+        samples.length !== histograms.length ||
+        !Number.isFinite(loadSeconds) ||
+        loadSeconds < settings.config.minutes * 60 ||
+        !report.summary.deliberate
+    )
+        throw new Error("Incomplete HTTP interval evidence");
+    const baseline = samples.find((sample) => sample.phase === "baseline"),
+        after = samples.find((sample) => sample.phase === "after");
+    if (!baseline || !after) throw new Error("Incomplete HTTP handle evidence");
+    const reproduced = evaluateRun({
+        config: settings.config,
+        samples,
+        histograms,
+        crash: null,
+        counters: report.summary,
+        baseline,
+        after,
+        loadSeconds,
+    });
+    if (
+        !reproduced.summary.pass ||
+        report.criteria.at(-1)?.name !== "configured routes covered" ||
+        JSON.stringify(report.criteria.slice(0, -1)) !==
+            JSON.stringify(reproduced.criteria)
+    )
+        throw new Error("HTTP criteria mismatch");
     const measured = report.summary.postWarmup;
     if (
         !(measured?.successfulRps > 0) ||
@@ -159,7 +226,15 @@ export function validateHttp(report, settings, sourceHash, imageHash) {
             measured.successfulRps -
                 measured.successfulRequests / measured.seconds,
         ) > 1e-9 ||
-        ["p50", "p95", "p99"].some((key) => !(measured.latencyMs?.[key] > 0))
+        ["p50", "p95", "p99"].some((key) => !(measured.latencyMs?.[key] > 0)) ||
+        JSON.stringify(measured) !==
+            JSON.stringify(
+                postWarmupSummary(
+                    samples,
+                    histograms,
+                    settings.config.warmupMinutes,
+                ),
+            )
     )
         throw new Error("Missing HTTP throughput/latency evidence");
     return measured;

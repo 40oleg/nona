@@ -25,9 +25,8 @@ const { attributionBytes, storageBytes } = await source(
 const { controlledShutdown, seededRandom, readConfig } = await source(
     "http-soak-evidence.mjs",
 );
-const { postWarmupSummary, newHistogram, record, quantile } = await source(
-    "http-soak-support.mjs",
-);
+const { evaluateRun, postWarmupSummary, newHistogram, record, quantile } =
+    await source("http-soak-support.mjs");
 
 test("measurement CLI refuses local execution before creating output", async () => {
     const out = resolve("work/gc-profile-local-refusal");
@@ -293,37 +292,99 @@ test("missing/duplicate rows, failed processes and mismatching checks are reject
 
 test("HTTP comparisons require the existing soak checks, input identity and successful drain", () => {
     const settings = {
-        config: readConfig({}, false),
+        config: readConfig(
+            {
+                NONA_SOAK_MINUTES: "1",
+                NONA_SOAK_WARMUP_MINUTES: "0.1",
+                NONA_SOAK_SAMPLE_SECONDS: "1",
+                NONA_SOAK_CONNECTIONS: "2",
+            },
+            false,
+        ),
         mix: { text: 1 },
         seed: 722,
     };
+    const handles = { rss: 4096, openSockets: 1, fds: 2, activeResources: 3 };
+    const baseline = { phase: "baseline", ...handles };
+    const after = { phase: "after", ...handles };
+    const samples = [
+        baseline,
+        ...Array.from({ length: 60 }, (_, i) => ({
+            ...handles,
+            phase: "load",
+            observation: "complete",
+            t: i + 1,
+            intervalStart: i,
+            intervalEnd: i + 1,
+            requests: 2,
+            failed: 0,
+        })),
+        after,
+    ];
+    const histograms = samples.map(({ phase }) => {
+        const histogram = newHistogram();
+        if (phase === "load") {
+            record(histogram, 1);
+            record(histogram, 2);
+        }
+        return { counts: Array.from(histogram.counts), n: histogram.n };
+    });
+    const result = evaluateRun({
+        config: settings.config,
+        samples,
+        histograms,
+        crash: null,
+        baseline,
+        after,
+        loadSeconds: 60,
+        counters: {
+            ok: 120,
+            failed: 0,
+            deliberate: { missing: 0, throw: 0, slowAborted: 0 },
+            failures: {},
+            nearCrash: {},
+        },
+    });
+    const commit = "1".repeat(40);
     const fixture = {
         test: "http-soak",
         crash: null,
         config: settings.config,
         mix: settings.mix,
-        routeCounts: { text: 1 },
+        routeCounts: { text: 120 },
         summary: {
-            pass: true,
-            failed: 0,
-            postWarmup: {
-                seconds: 10,
-                requests: 100,
-                failed: 0,
-                successfulRequests: 100,
-                successfulRps: 10,
-                latencyMs: { p50: 1, p95: 2, p99: 3 },
-            },
+            ...result.summary,
+            postWarmup: postWarmupSummary(
+                samples,
+                histograms,
+                settings.config.warmupMinutes,
+            ),
         },
-        criteria: [{ pass: true }],
+        criteria: [
+            ...result.criteria,
+            { name: "configured routes covered", pass: true },
+        ],
         shutdown: { code: 0, signal: null },
         workloadSource: { sha256: "source" },
-        server: { imageSha256: "image" },
-        loadInput: { seed: 722, algorithm: "per-worker-lcg32-v1" },
+        server: { imageSha256: "image", measuredSourceCommit: commit },
+        samples,
+        histograms,
+        loadSeconds: 60,
+        loadInput: {
+            seed: 722,
+            algorithm: "per-worker-lcg32-v1",
+            workers: [0, 1].map((index) => ({
+                index,
+                requests: 60,
+                draws: 60,
+                routes: { text: 60 },
+            })),
+        },
     };
     assert.equal(
-        validateHttp(fixture, settings, "source", "image").successfulRps,
-        10,
+        validateHttp(fixture, settings, "source", "image", commit)
+            .successfulRps,
+        2,
     );
     for (const change of [
         { shutdown: null },
@@ -332,6 +393,11 @@ test("HTTP comparisons require the existing soak checks, input identity and succ
         { routeCounts: {} },
         { mix: { json: 1 } },
         { loadInput: { seed: 1 } },
+        { loadInput: { ...fixture.loadInput, workers: [] } },
+        { loadSeconds: 10 },
+        { histograms: [] },
+        { criteria: [{ name: "configured routes covered", pass: true }] },
+        { server: { ...fixture.server, measuredSourceCommit: "different" } },
         { criteria: [{ pass: false }] },
         { failure: { message: "truncated" } },
     ])
@@ -342,6 +408,7 @@ test("HTTP comparisons require the existing soak checks, input identity and succ
                     settings,
                     "source",
                     "image",
+                    commit,
                 ),
             /evidence|mismatch/,
         );

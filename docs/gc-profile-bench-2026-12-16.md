@@ -66,8 +66,8 @@ measure overhead or supply collector-design evidence.
 ## Sources and execution
 
 The prechange diagnostics-off compiler is pinned to
-[`f7839e01`](https://github.com/40oleg/nona/commit/f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c),
-the pre-profiler v0.38.0 source. The current compiler must be a clean
+[`9ec4bf9e`](https://github.com/40oleg/nona/commit/9ec4bf9e4725680503f4a26b95dee555501843af),
+the repaired main base of this candidate before profiling. The current compiler must be a clean
 descendant. Each compiler is built with Node.js 26.9.0 and its locked
 dependencies. All three arms compile the **same current workload source files**:
 `bench/09_gc.js`, `bench/real/json-big.mjs` and `bench/http/soak-server.mjs`.
@@ -83,6 +83,11 @@ check out the exact pull request head. The standard integrated PR workflow
 provides the full check and the `full-ci` native-platform matrix. Manual
 dispatch invokes native-platform validation after the dedicated Windows tests.
 Retain the successful validation and comparison links when publishing the results.
+
+The HTTP comparison records the measured compiler commit and the image hash
+for each arm. The report retains the worker request receipts and the interval
+histograms. Its acceptance check reproduces the soak criteria and post-warm-up
+latency percentiles from those observations.
 
 The focused [driver](../scripts/gc-profile-bench.mjs) follows the
 [benchmark protocol](../bench/README.md), reusing its statistics and workload
