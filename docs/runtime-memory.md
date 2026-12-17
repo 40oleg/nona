@@ -60,7 +60,15 @@ requires its persistent slot. Modules using top-level `await` keep their
 persistent slots. [Module tests](../tests/modules.test.ts) cover the frame
 storage, dead-zone checks and later access through exports and closures.
 
-## JSON output ownership and reservation
+## JSON parsing and input retention
+
+Large JSON inputs use a separate 64-entry cache for unescaped string values
+of up to eight UTF-16 code units. A hit shares the immutable string record.
+Longer or escaped values go through the ordinary decoder. The parser keeps
+the value cache on its stack beside the key cache. Both caches check the
+collector's epoch before reusing a record, since a collection can reclaim
+records held only by the cache. [JSON memory tests](../tests/json-memory.test.ts)
+cover colliding values, escaped strings and revivers under GC stress.
 
 After parsing an input of at least 4,194,304 UTF-16 code units, the
 parser requests collection at the next existing safepoint. The caller's
@@ -71,6 +79,8 @@ reclamation path with ordinary collection scheduling. Across realms, at least
 one further collection separates parse requests for collection. Repeated parses
 of a retained large input still follow the allocator's ordinary threshold
 between requests.
+
+## JSON output ownership and reservation
 
 `JSON.stringify` and `nona:json` byte serialization own their native output
 buffers in a per-invocation stack record. They publish a cleanup-chain entry

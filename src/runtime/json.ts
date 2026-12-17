@@ -1,6 +1,6 @@
 import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
 import { emitJsonBuilder, JsonBuilderLayout } from "./json-builder.js";
-import { minimumGcThreshold } from "./memory.js";
+import { jsonStringCacheBytes, largeJsonInputUnits } from "./json-parser.js";
 import { rootedFn } from "./root-scope.js";
 import {
     ObjectLayout as O,
@@ -21,6 +21,8 @@ import {
 import type { Assembler } from "../backend/machine/context.js";
 
 const latin1BuilderArrayThreshold = 4096;
+const jsonParseCacheOffset = 168;
+const jsonParseValueCacheOffset = jsonParseCacheOffset + jsonStringCacheBytes;
 
 export const jsonRoots = [
     "rt.JSON",
@@ -501,7 +503,7 @@ export function emitJson(b: RuntimeBuilder): void {
     rootedFn(
         b,
         "rt.JSON.parse.fn.code",
-        696,
+        jsonParseValueCacheOffset + jsonStringCacheBytes + 16,
         [
             { kind: "output", register: "rcx" },
             { kind: "range", register: "r8", count: "rdx" },
@@ -534,13 +536,14 @@ export function emitJson(b: RuntimeBuilder): void {
                 invalid = a.unique("invalid"),
                 trailing = a.unique("trailing"),
                 complete = a.unique("complete");
-            // Slots 168…687: the key cache of rt.jsonParseKeyAt (epoch, 64 records).
+            // Initialize the epochs of the separate key and short-value caches.
             a.mov("rax", -1);
-            a.store(slot(168), "rax");
+            a.store(slot(jsonParseCacheOffset), "rax");
+            a.store(slot(jsonParseValueCacheOffset), "rax");
             a.load("rcx", slot(40));
             a.lea("rdx", slot(64));
             a.mov("r8", 0);
-            a.lea("r9", slot(168));
+            a.lea("r9", slot(jsonParseCacheOffset));
             a.call("rt.jsonParseAt");
             a.store(slot(80), "rax");
             a.load("r10", slot(72));
@@ -610,7 +613,7 @@ export function emitJson(b: RuntimeBuilder): void {
             // subsequent allocations can reuse that storage.
             const defer = a.unique("defer");
             a.load("rax", slot(88));
-            a.cmp("rax", minimumGcThreshold / 2);
+            a.cmp("rax", largeJsonInputUnits);
             a.jcc("b", defer);
             a.load("rax", { rip: "rt.gcCount" });
             a.cmpMemory("rax", { rip: "rt.jsonParseHintAfterGc" });

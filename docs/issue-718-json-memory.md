@@ -72,6 +72,13 @@ Two bounded Windows runs with the first-request policy sampled 95.85 and
 107.51 MB, with matching workload checks. The release target still needs
 an exact hosted measurement.
 
+On the same bounded fixture, caching recurring short string values reduced
+sampled RSS after pretty printing from 95.84–95.87 MB to 92.54–93.09 MB.
+All four runs returned the same checksum and output length. The phase
+timings overlap. The short-value cache keeps its records separate from
+property keys and only applies to large inputs. This observation is from a
+scale-0.20 Windows diagnostic.
+
 ## Initial workflow setup
 
 The [original status receipt](evidence/json-memory-step3-status.json) records

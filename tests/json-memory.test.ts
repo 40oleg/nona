@@ -210,6 +210,18 @@ test("large JSON.parse inputs can be reclaimed at the next safepoint", () => {
     assert.equal(run.stdout, "42 true\n");
 });
 
+test("large JSON inputs preserve short string values across cache collisions", () => {
+    const source = String.raw`
+        const rows = '{"key":"Aa","Aa":"BB","BB":"Aa","eight":"12345678","nine":"123456789","escape":"a\\u00e9","slash":"a\\/b","wide":"日本"}';
+        const text = "[" + rows + ("," + rows).repeat(23) + "]" + " ".repeat(4 * 1024 * 1024);
+        const values = JSON.parse(text, (key, value) => key === "BB" ? value + "!" : value);
+        console.log(values.length, JSON.stringify(values[0]), JSON.stringify(values[23]));
+    `;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
 test("instrumented JSON preserves Unicode, numeric edges, replacers, revivers, indentation and errors", () => {
     const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
     process.env.NONA_MEMORY_DIAGNOSTICS = "1";

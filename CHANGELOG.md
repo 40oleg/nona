@@ -12,6 +12,10 @@
   when every cell in a chunk is dead
   ([#718](https://github.com/40oleg/nona/issues/718)).
 
+- Reuse recurring short strings in large JSON inputs and request garbage
+  collection after large parses
+  ([#718](https://github.com/40oleg/nona/issues/718)).
+
 - Start the paired JSON acceptance workflow on harness pushes to its existing
   issue branch before a PR exists, and serialize push/PR runs for that branch
   ([#718](https://github.com/40oleg/nona/issues/718)).
