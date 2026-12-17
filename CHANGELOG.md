@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add a bounded native background worker pool for internal Linux x64 and
+  Windows x64 providers, with event-loop delivery, cancellation, shutdown and
+  queue statistics ([#723](https://github.com/40oleg/nona/issues/723)).
+
 - Return a `Buffer` from binary `fs.promises.readFile()` and `node:fs/promises`
   reads. Its `subarray()` retains Buffer methods such as `equals()`
   ([#690](https://github.com/40oleg/nona/issues/690)).
