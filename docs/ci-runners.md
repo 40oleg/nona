@@ -57,8 +57,9 @@ then refresh its head on the merged base. The final Integrated check
 identifies the base SHA. A new base, head or stress selection invalidates
 old results. Never treat the quick job alone as merge evidence.
 
-[Admitted PR suites](../.github/workflows/pr-suites.yml) queues one heavy
-PR at a time using GitHub's multi-entry concurrency queue. Independent jobs
+[Admitted PR suites](../.github/workflows/pr-suites.yml) queues heavy suites separately for each PR using GitHub's
+multi-entry concurrency queue. Different PRs can run heavy suites concurrently,
+subject to hosted runner limits. Independent jobs
 within a PR still run in parallel. Main, release, manual diagnostics and
 the separate Pages deployment workflow stay outside this queue.
 
