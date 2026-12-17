@@ -90,7 +90,9 @@ export async function main(args = process.argv.slice(2)) {
     if (existsSync(out))
         throw new Error("Refusing to reuse benchmark output directory");
     const sourceCommit = git(["rev-parse", "HEAD"]);
-    if (sourceCommit !== process.env.GITHUB_SHA)
+    const expectedCommit =
+        process.env.GC_PROFILE_SOURCE_COMMIT ?? process.env.GITHUB_SHA;
+    if (sourceCommit !== expectedCommit)
         throw new Error("Checkout does not match the workflow source commit");
     if (
         git(["status", "--porcelain", "--untracked-files=no"]) ||

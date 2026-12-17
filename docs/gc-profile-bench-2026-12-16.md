@@ -1,36 +1,29 @@
 # GC profiling evidence — 2026-12-16
 
-Status: **hosted measurements blocked; acceptance criterion 3 remains incomplete**
-for [#722](https://github.com/40oleg/nona/issues/722).
-This record specifies the reproducible comparison and its publication gate.
-It contains no measured overhead, executable-size result or collector-design
-recommendation. The implementation is published at
-[`1aaa7ff3`](https://github.com/40oleg/nona/commit/1aaa7ff35268ae8b1bac4ad18962068814ff7935),
-but there is no profile run or raw artifact link to cite yet.
+Hosted measurements are pending for
+[#722](https://github.com/40oleg/nona/issues/722). The comparison uses the exact
+source from [draft PR #762](https://github.com/40oleg/nona/pull/762). Acceptance
+requires measured overhead, executable sizes, raw results and a recommendation
+grounded in the profile.
 
 ## Hosted execution attempt
 
 On 2026-12-16, the review follow-up verified that remote branch `nona/issue-722`
-points to the source commit above and contains the profiling workflow. There is
-no PR for that branch and no Actions run for it. The following attempt to start
-the existing comparison without pushing or opening a PR failed:
+at [`1aaa7ff3`](https://github.com/40oleg/nona/commit/1aaa7ff35268ae8b1bac4ad18962068814ff7935)
+contained the profiling workflow. At that time the branch had no PR and no
+Actions run. The attempt to start the comparison returned:
 
 ```text
 gh workflow run gc-profile.yml --repo 40oleg/nona --ref nona/issue-722
 HTTP 404: workflow gc-profile.yml not found on the default branch
 ```
 
-The workflow is not registered on the default branch, so its presence on the
-implementation branch does not make manual dispatch available. No measurements
-were started. The review task prohibits pushing or opening a PR, and long
-measurements must remain hosted; local timings cannot replace this evidence.
+GitHub required the workflow on the default branch for manual dispatch.
+The prior review was limited to local verification. The pull request event now
+launches the hosted comparison.
 
-The harness must publish the PR with `full-ci` and `gc-stress` before the
-CI-triggering push, then retain the successful comparison and validation runs
-at the exact measured source. The PR event can start this workflow; manual
-dispatch requires the workflow to be available on the default branch. After a
-successful run, complete the publication steps below. This execution blocker
-does not satisfy the review finding or justify any performance conclusion.
+The PR retains `full-ci` and `gc-stress`. Publish the comparison and the
+validation links for the exact measured source after they pass.
 
 ### Blocking-review revalidation
 
@@ -50,12 +43,8 @@ at tag commit `f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c`, and
 [milestone 33](https://github.com/40oleg/nona/milestone/33) is closed with zero
 open issues. The release gate does not prevent this comparison.
 
-The blocking review finding remains unresolved. A local documentation commit
-cannot register or trigger the unpublished workflow. The next required action
-belongs to the harness: publish the PR with the labels specified above, wait for
-successful hosted validation and measurements, then publish and interpret their
-raw evidence. Until those results exist, keep acceptance criterion 3 incomplete
-and describe this branch as **Part of #722**, rather than `Closes #722`.
+Acceptance criterion 3 remains incomplete until the hosted measurements
+and their interpretation are published.
 
 ## Local review validation
 
@@ -78,8 +67,8 @@ measure overhead or supply collector-design evidence.
 
 The prechange diagnostics-off compiler is pinned to
 [`f7839e01`](https://github.com/40oleg/nona/commit/f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c),
-the source immediately before the two profiling implementation commits. The current compiler must
-be a clean descendant. Each compiler is built with Node.js 26.9.0 and its locked
+the pre-profiler v0.38.0 source. The current compiler must be a clean
+descendant. Each compiler is built with Node.js 26.9.0 and its locked
 dependencies. All three arms compile the **same current workload source files**:
 `bench/09_gc.js`, `bench/real/json-big.mjs` and `bench/http/soak-server.mjs`.
 The baseline differs only in compiler source; diagnostics-off/on share the exact
@@ -89,13 +78,11 @@ The [GC profile workflow](../.github/workflows/gc-profile.yml) runs only on
 GitHub-hosted machines. Before the PR-triggering push, the harness must add
 **both `full-ci` and `gc-stress`** to the PR. The workflow requires those labels
 on PR events; manual dispatch is also available after the workflow is published.
-It first obtains hosted `npm run check` with test concurrency 1 and all GC stress,
-and formatting/document-link checks. Manual dispatch then invokes the existing
-native-platform workflow before measurements. PRs reuse the usual `full-ci`
-native-platform checks instead of launching a competing reusable workflow with
-the same concurrency group. Retain all validation and measurement run
-links at the same tested source when publishing; a scheduled workflow is not
-successful validation evidence.
+The comparison and focused Windows GC-stress tests run independently and
+check out the exact pull request head. The standard integrated PR workflow
+provides the full check and the `full-ci` native-platform matrix. Manual
+dispatch invokes native-platform validation after the dedicated Windows tests.
+Retain the successful validation and comparison links when publishing the results.
 
 The focused [driver](../scripts/gc-profile-bench.mjs) follows the
 [benchmark protocol](../bench/README.md), reusing its statistics and workload
