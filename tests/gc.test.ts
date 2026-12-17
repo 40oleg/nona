@@ -77,7 +77,10 @@ function native(body: (a: Assembler) => void, failPageRelease = false): void {
     if (failPageRelease) {
         const name = "test.rejectPageRelease";
         const stub = createAssembler(name);
-        stub.mov("rax", 0);
+        stub.mov(
+            "rax",
+            currentNativeTarget()?.startsWith("win32-") ? 0x100000000n : 0,
+        );
         stub.ret();
         program.fragments.push({ ...stub.finish(), name, section: ".text" });
         replaceImport(program, "VirtualFree", name);

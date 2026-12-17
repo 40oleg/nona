@@ -229,14 +229,21 @@ export function emitMemory(b: RuntimeBuilder): void {
             a.call("rt.memdiag.event");
         }
     });
-    // RCX mapping, RDX bytes: returns the pages to the system.
+    // RCX mapping, RDX bytes: returns the pages to the system. RAX is nonzero
+    // on success.
     b.fn("rt.unmapPages", b.memoryDiagnostics ? 56 : 40, (a) => {
         if (b.memoryDiagnostics) a.store(slot(40), "rdx");
-        if (currentNativeTarget()?.startsWith("win32-")) {
+        const win32 = currentNativeTarget()?.startsWith("win32-");
+        if (win32) {
             a.mov("rdx", 0);
             a.mov("r8", 0x8000); // MEM_RELEASE also releases the reservation.
         } else a.mov("r8", 0x4000);
         a.callImport("VirtualFree");
+        if (win32) {
+            // Win32 returns a 32-bit BOOL, with unspecified upper bits.
+            a.shl("rax", 32);
+            a.shr("rax", 32);
+        }
         if (b.memoryDiagnostics) {
             const done = a.unique("done");
             a.test("rax", "rax");
