@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { measure } from "../scripts/ci-metrics.mjs";
@@ -180,4 +181,23 @@ test("TypedArray reassembly preserves order, outcomes, metadata and exact post-f
         corrupt(bad[1]);
         assert.throws(() => combine(bad));
     }
+});
+
+test("heavy CI concurrency groups are scoped to each pull request", () => {
+    const suites = readFileSync(
+        new URL("../.github/workflows/pr-suites.yml", import.meta.url),
+        "utf8",
+    );
+    const caller = readFileSync(
+        new URL("../.github/workflows/pr.yml", import.meta.url),
+        "utf8",
+    );
+    assert.ok(
+        suites.includes(
+            "    group: nona-hosted-pr-suites-${{ github.event.pull_request.number || github.run_id }}",
+        ),
+        "unrelated pull requests must not share a heavy CI group",
+    );
+    assert.match(suites, /^    queue: max\r?$/m);
+    assert.match(caller, /^    cancel-in-progress: true\r?$/m);
 });
