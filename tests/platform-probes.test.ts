@@ -110,6 +110,7 @@ test("BSD cross-compilation under an ARM64 emission scope also scopes OS service
         assert.equal(
             probe.timeoutMs,
             probe.name.startsWith("buffer") ||
+                probe.name === "numeric-loops-720" ||
                 probe.name === "child-process" ||
                 probe.name === "process-network-stream-integration" ||
                 probe.name.startsWith("stream-") ||
