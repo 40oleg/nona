@@ -1,5 +1,5 @@
 import { emitGcMark } from "./gc-mark.js";
-import { gcProfileStamp } from "./gc-profile.js";
+import { gcProfileStamp } from "./gc-profile-clock.js";
 import { strictRoots, strictPropertyRoots } from "./strict.js";
 import { errorRoots, errorPropertyRoots } from "./errors.js";
 import { integrityRoots, integrityPropertyRoots } from "./object-integrity.js";

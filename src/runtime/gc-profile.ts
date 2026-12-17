@@ -9,30 +9,15 @@ import {
     attribution,
 } from "./gc-profile-allocation.js";
 import { RuntimeBuilder, appendExitHook, slot } from "./abi.js";
-import type { Assembler } from "../backend/machine/context.js";
+import {
+    gcProfileHeader as header,
+    gcProfileStamp,
+} from "./gc-profile-clock.js";
 
 // Version 2: little-endian uint64 words. See docs/gc-profiling.md.
 export const gcProfileCapacity = 4096;
 export const gcProfileRecordBytes = 80;
 const headerBytes = 80;
-const header = "rt.gcProfileHeader";
-
-/** Only emit at boundaries with no live volatile registers. No managed allocation. */
-export function gcProfileStamp(
-    a: Assembler,
-    record: string,
-    offset: number,
-): void {
-    const ok = a.unique("clockOk");
-    a.lea("rcx", { rip: record, addend: offset });
-    a.callImport("QueryPerformanceCounter");
-    a.test("rax", "rax");
-    a.jcc("ne", ok);
-    a.incrementMemory({ rip: header, addend: 48 });
-    a.mov("rax", 0);
-    a.store({ rip: record, addend: offset }, "rax");
-    a.label(ok);
-}
 
 export function emitGcProfile(b: RuntimeBuilder, path: string): void {
     if (!path || path.includes("\0"))

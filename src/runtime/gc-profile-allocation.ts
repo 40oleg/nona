@@ -1,5 +1,5 @@
 import { RuntimeBuilder, slot } from "./abi.js";
-import { gcProfileStamp } from "./gc-profile.js";
+import { gcProfileStamp } from "./gc-profile-clock.js";
 import { HeapLayout as H, HeapKind } from "./heap-layout.js";
 import { largestClass, LargeLayout as L } from "./memory.js";
 
