@@ -1,7 +1,8 @@
 import { resolve, join, dirname } from "nona:internal/path-core";
 import { randomBytes } from "nona:internal/entropy";
 const encoder = new TextEncoder(),
-    decoder = new TextDecoder();
+    decoder = new TextDecoder(),
+    internalSymbolFor = Symbol.for;
 const descriptions = {
     ENOENT: "no such file or directory",
     EEXIST: "file already exists",
@@ -578,7 +579,9 @@ export const promises = {
     readFile: promiseForm((path, options) => {
         const result = readFileSync(path, options);
         if (typeof result === "string") return result;
-        return Uint8Array[Symbol.for("nona.buffer.fromOwnedBytes")](result);
+        return Uint8Array[internalSymbolFor("nona.buffer.fromOwnedBytes")](
+            result,
+        );
     }),
     writeFile: promiseForm(writeFileSync),
     appendFile: promiseForm(appendFileSync),

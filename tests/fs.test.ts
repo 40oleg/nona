@@ -220,7 +220,14 @@ import {readFile} from 'node:fs/promises';
     fs.writeFileSync('prefix.bin', new Uint8Array([99, 111, 255]));
     fs.writeFileSync('empty.bin', '');
     fs.writeFileSync('text.txt', 'co');
-    const data = await readFile('prefix.bin');
+    const symbolFor = Symbol.for;
+    let data;
+    try {
+        Symbol.for = () => { throw new Error('replacement Symbol.for'); };
+        data = await readFile('prefix.bin');
+    } finally {
+        Symbol.for = symbolFor;
+    }
     const head = data.subarray(0, 2);
     console.log(Buffer.isBuffer(data), Buffer.isBuffer(head), head.equals(Buffer.from('co')));
     head[0] = 120;
@@ -234,9 +241,8 @@ import {readFile} from 'node:fs/promises';
         true,
     ));
 
-test("binary fs promise reads link the Buffer implementation on demand", () =>
-    expectModules({
-        "main.mjs": `
+test("binary fs promise reads link the Buffer implementation on demand", () => {
+    const source = `
 import {writeFileSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 
@@ -247,8 +253,19 @@ import {readFile} from 'node:fs/promises';
     console.log(prefix.equals(new Uint8Array([99, 111])), result[2]);
     console.log(result.subarray(1).toString('base64'), result.subarray(1).toString('base64url'));
 })();
-`,
-    }));
+`;
+    const result = compile(source, {
+        fileName: "main.mjs",
+        target: "win32-x64",
+        module: true,
+        reportLink: true,
+    });
+    assert.ok(result.ok);
+    const parts = result.linked?.map(({ part }) => part);
+    assert.ok(parts?.includes("bufferCore"));
+    assert.ok(!parts?.includes("buffer"));
+    expectModules({ "main.mjs": source });
+});
 
 // node:fs resolves and joins paths with nona:internal/path-core (#439).
 test("fs resolves relative, dot-segment and Unicode paths like Node.js", () =>
