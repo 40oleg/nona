@@ -11,6 +11,10 @@
   baseline evidence and a hosted measurement workflow
   ([#717](https://github.com/40oleg/nona/issues/717)).
 
+- Return a `Buffer` from binary `fs.promises.readFile()` and `node:fs/promises`
+  reads. Its `subarray()` retains Buffer methods such as `equals()`
+  ([#690](https://github.com/40oleg/nona/issues/690)).
+
 - Extend guarded typed-array loop specialization to numeric header constants,
   preserving the original loop on guard failure and bounding repeated
   versioning after inlining. Add wide production bounds fixtures, arithmetic
@@ -20,6 +24,9 @@
 - Characterize numeric matrix and typed-array loop proof boundaries with IR,
   x64 assembly, focused invalidation tests and a reproducible inspection command
   ([#720](https://github.com/40oleg/nona/issues/720), step 1).
+
+- Keep native validation aligned with the GC-stressed numeric loop probe's
+  timeout and ELF page layout ([#764](https://github.com/40oleg/nona/issues/764)).
 
 ## v0.38.0 — 2026-12-16
 
