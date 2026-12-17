@@ -5,10 +5,10 @@ on:
             routes:
                 required: true
                 type: string
-# Serialize heavy PRs without discarding queued siblings. The caller cancels
-# only obsolete revisions of the same PR. Main and release runs never wait here.
+# Serialize heavy suites within each PR, not across PRs. The caller cancels
+# obsolete revisions of the same PR. Main and release runs never wait here.
 concurrency:
-    group: nona-hosted-pr-suites
+    group: nona-hosted-pr-suites-${{ github.event.pull_request.number || github.run_id }}
     queue: max
 jobs:
     check:
