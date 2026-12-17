@@ -92,6 +92,11 @@ function run() {
             bytes === undefined
                 ? native(TAKE, id, 1)
                 : native(TAKE, id, 0, bytes);
+        if (bytes !== undefined && status === -8) {
+            // A rejected destination leaves the ready descriptor owned by the pool.
+            native(TAKE, id, 1);
+            bytes = undefined;
+        }
         if (status !== 0) error = errorFor(status);
     } catch (allocationError) {
         native(TAKE, id, 1);

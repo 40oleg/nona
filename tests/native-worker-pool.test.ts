@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import { compile } from "../src/compiler.js";
+import { modulesWorkerPool } from "../src/lib/sources.generated.js";
 import { detectHostTarget } from "../src/target.js";
 import { timersPreludeSource } from "../src/runtime/timers-source.js";
 import { runNative } from "./helpers/native.js";
@@ -233,4 +234,89 @@ test("timerless native I/O keeps polling signal watches before it closes", () =>
     runInContext("__nonaPromiseDrainJobs()", context);
     assert.deepEqual(waits, [0, 5]);
     assert.equal(closed, 1);
+});
+
+test("worker pool discards a ready descriptor when copying its result fails", async () => {
+    const id = 1;
+    let descriptorOwned = false;
+    let joined = false;
+    let poller: { poll(timeout: number): number; run(): void } | undefined;
+    const context = createContext({
+        Uint8Array: function (length: number) {
+            return new Uint8Array(length - 1);
+        },
+        __nonaIoLoop: (registered: typeof poller) => {
+            poller = registered;
+        },
+        __nonaWorkerPool: (
+            command: number,
+            arg?: number,
+            discard?: number,
+            bytes?: Uint8Array,
+        ) => {
+            switch (command) {
+                case 1: // SUBMIT
+                    descriptorOwned = true;
+                    return id;
+                case 2: // NEXT
+                    return descriptorOwned ? id : 0;
+                case 3: // MEASURE
+                    assert.equal(arg, id);
+                    return 2;
+                case 4: // TAKE
+                    assert.equal(arg, id);
+                    assert.ok(descriptorOwned);
+                    if (!discard) {
+                        assert.equal(bytes?.byteLength, 1);
+                        return -8;
+                    }
+                    descriptorOwned = false;
+                    return 0;
+                case 6: // CLOSE
+                    return 0;
+                case 7: // JOIN
+                    assert.ok(
+                        !descriptorOwned,
+                        "join must follow descriptor reclamation",
+                    );
+                    joined = true;
+                    return 0;
+                default:
+                    assert.fail("unexpected pool command " + command);
+            }
+        },
+    });
+    const { submit, shutdown } = runInContext(
+        modulesWorkerPool.replace(/^export /gm, "") +
+            "\n({ submit, shutdown })",
+        context,
+    );
+    let callbacks = 0;
+    submit(
+        1,
+        new Uint8Array([3, 4]),
+        (
+            error: {
+                code: string;
+                nativeStatus: number;
+            },
+            bytes: Uint8Array | undefined,
+        ) => {
+            assert.ok(
+                !descriptorOwned,
+                "ownership must be released before callback",
+            );
+            assert.equal(error.code, "ERR_NATIVE_POOL_ARGUMENT");
+            assert.equal(error.nativeStatus, -8);
+            assert.equal(bytes, undefined);
+            callbacks++;
+        },
+    );
+    const closing = shutdown();
+    assert.ok(poller);
+    assert.equal(poller.poll(0), 1);
+    poller.run();
+    await closing;
+    assert.equal(callbacks, 1);
+    assert.ok(joined);
 });
