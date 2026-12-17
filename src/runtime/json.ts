@@ -1,5 +1,6 @@
 import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
 import { emitJsonBuilder, JsonBuilderLayout } from "./json-builder.js";
+import { minimumGcThreshold } from "./memory.js";
 import { rootedFn } from "./root-scope.js";
 import {
     ObjectLayout as O,
@@ -603,6 +604,15 @@ export function emitJson(b: RuntimeBuilder): void {
             a.lea("r9", slot(112));
             a.call("rt.jsonRevive");
             a.label(noWalk);
+            // A many-megabyte input may become unreachable once the parser
+            // returns. Request collection at the next existing safepoint so
+            // subsequent allocations can reuse that storage.
+            const defer = a.unique("defer");
+            a.load("rax", slot(88));
+            a.cmp("rax", minimumGcThreshold / 2);
+            a.jcc("b", defer);
+            a.storeByte({ rip: "rt.gcNeeded" }, 1);
+            a.label(defer);
         },
     );
 

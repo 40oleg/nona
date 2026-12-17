@@ -54,8 +54,19 @@ managed chunks before pretty printing. This counts mapped capacity whose
 cells carry no current-epoch marks. It does not establish their Linux RSS
 contribution. The allocator now
 [returns retired empty chunks](runtime-memory.md#returning-empty-chunks-to-the-operating-system)
-after sufficiently large collections. An exact hosted rerun determines the
-impact on the original fixture and on small documents.
+after sufficiently large collections.
+
+At `e9f8d03f`, the [paired Linux measurement](https://github.com/40oleg/nona/actions/runs/50000279843/job/154124988426)
+reduced peak RSS from 769.207 to 473.207 MiB, or 38.481%, with ten fresh
+executions per revision and byte-for-byte agreement. The whole-process median
+rose from 1,503.547 to 1,743.430 ms on that runner. The
+[raw artifact](https://github.com/40oleg/nona/actions/runs/50000279843/artifacts/17092438259)
+has SHA-256 `59d1a6f932aa8278300638ac281527f9e807ced9aa8a0668f7d25d79f0461e76`.
+The result exceeds the target by 73.207 MiB. A bounded scale-0.20 diagnostic
+with the allocator change showed that a collection after the last use of
+the parse source releases a further 11.7 MB of mapped storage before pretty
+printing. The follow-up requests collection at the next existing safepoint
+after a large parse. The release target still needs an exact hosted measurement.
 
 ## Initial workflow setup
 

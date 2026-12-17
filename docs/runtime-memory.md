@@ -62,6 +62,13 @@ storage, dead-zone checks and later access through exports and closures.
 
 ## JSON output ownership and reservation
 
+After parsing an input of at least 4,194,304 UTF-16 code units, the
+parser requests collection at the next existing safepoint. The caller's
+normal root map protects both the result and any input that is still in use.
+This lets later work reuse storage for a large input whose last use was the
+parse call. [JSON memory tests](../tests/json-memory.test.ts) exercise the
+reclamation path with ordinary collection scheduling.
+
 `JSON.stringify` and `nona:json` byte serialization own their native output
 buffers in a per-invocation stack record. They publish a cleanup-chain entry
 before any user callback. An ordinary cleanup entry is `[next, object]` and

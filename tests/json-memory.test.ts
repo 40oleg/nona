@@ -196,6 +196,20 @@ for (const growth of ["contiguous", "segmented"] as const)
         }
     });
 
+test("large JSON.parse inputs can be reclaimed at the next safepoint", () => {
+    const run = runOnHost(
+        `
+        const value = JSON.parse("[" + " ".repeat(4 * 1024 * 1024) + "42]");
+        let heapUsed;
+        for (let i = 0; i < 2; i++) heapUsed = process.memoryUsage().heapUsed;
+        console.log(value[0], heapUsed < 8 * 1024 * 1024);
+        `,
+        { gcStress: false },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, "42 true\n");
+});
+
 test("instrumented JSON preserves Unicode, numeric edges, replacers, revivers, indentation and errors", () => {
     const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
     process.env.NONA_MEMORY_DIAGNOSTICS = "1";
