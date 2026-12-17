@@ -28,7 +28,10 @@ import {
     withStatementPreludeSource,
 } from "../../runtime/promise-source.js";
 import { encodingPreludeSource } from "../../runtime/encoding-source.js";
-import { bufferPreludeSource } from "../../runtime/buffer-source.js";
+import {
+    bufferCorePreludeSource,
+    bufferPreludeSource,
+} from "../../runtime/buffer-source.js";
 import { urlPreludeSource } from "../../runtime/url-source.js";
 import { processPreludeForTarget } from "../../runtime/process-source.js";
 import { eventsPreludeSource } from "../../runtime/events-source.js";
@@ -121,6 +124,10 @@ export function lowerRuntimePrelude(
             ["topLevelAwait", topLevelAwaitPreludeSource],
             ["encoding", encodingPreludeSource],
             ["url", urlPreludeSource],
+            [
+                "bufferCore",
+                linked.includes("buffer") ? "" : bufferCorePreludeSource,
+            ],
             [
                 "buffer",
                 currentNativeTarget()?.startsWith("win32")
