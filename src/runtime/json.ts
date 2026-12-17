@@ -14,11 +14,12 @@ import { stringLiteral } from "./value.js";
 import {
     BuilderLayout,
     emitUtf8Sequence,
-    ifUtf8Builder,
+    ifByteBuilder,
+    latin1BuilderMode,
 } from "./string-builder.js";
 import type { Assembler } from "../backend/machine/context.js";
 
-const byteBuilderArrayThreshold = 4096;
+const latin1BuilderArrayThreshold = 4096;
 
 export const jsonRoots = [
     "rt.JSON",
@@ -214,7 +215,7 @@ function emitQuoteUnits(a: Assembler): void {
  * \uXXXX escape. At most six bytes per unit. Uses the same slots and
  * registers.
  */
-function emitQuoteBytes(a: Assembler): void {
+function emitQuoteBytes(a: Assembler, allowLatin1: boolean): void {
     const emit = (code: number) => {
         a.mov("r10", code);
         a.store({ base: "r9" }, "r10", 8);
@@ -317,6 +318,12 @@ function emitQuoteBytes(a: Assembler): void {
     a.jcc("b", control);
     a.cmp("r11", 0x80);
     a.jcc("b", plain);
+    if (allowLatin1) {
+        a.load("r10", slot(40));
+        a.load("r10", { base: "r10", disp: BuilderLayout.mode });
+        a.cmp("r10", latin1BuilderMode);
+        a.jcc("e", plain);
+    }
     a.cmp("r11", 0x800);
     a.jcc("b", two);
     a.cmp("r11", 0xd800);
@@ -638,8 +645,8 @@ export function emitJson(b: RuntimeBuilder): void {
         a.cmp("r11", 0xdfff);
         a.jcc("a", lone);
         a.add("rax", 2);
-        a.test("rdx", "rdx");
-        a.jcc("e", pair);
+        a.cmp("rdx", 1);
+        a.jcc("ne", pair);
         a.add("rax", 2);
         a.label(pair);
         a.add("rcx", 2);
@@ -647,8 +654,8 @@ export function emitJson(b: RuntimeBuilder): void {
         a.jmp(next);
         a.label(plain);
         a.add("rax", 1);
-        a.test("rdx", "rdx");
-        a.jcc("e", next);
+        a.cmp("rdx", 1);
+        a.jcc("ne", next);
         a.cmp("r10", 0x80);
         a.jcc("b", next);
         a.add("rax", 1);
@@ -683,6 +690,41 @@ export function emitJson(b: RuntimeBuilder): void {
         a.mov("r10", 0x1fffffffffffffn);
         a.cmp("rax", "r10");
         failIf(a, "a", "rt.throwRangeError");
+        if (!segmented) {
+            const scan = a.unique("latin1Scan"),
+                tail = a.unique("latin1Tail"),
+                promote = a.unique("wideQuote"),
+                checked = a.unique("quoteChecked");
+            a.load("r10", { base: "rcx", disp: BuilderLayout.mode });
+            a.cmp("r10", latin1BuilderMode);
+            a.jcc("ne", checked);
+            a.mov("r8", "rax");
+            a.lea("r9", { base: "rdx", disp: 8 });
+            a.mov("r11", 0xff00ff00ff00ff00n);
+            a.label(scan);
+            a.cmp("r8", 4);
+            a.jcc("b", tail);
+            a.load("r10", { base: "r9" });
+            a.test("r10", "r11");
+            a.jcc("ne", promote);
+            a.add("r9", 8);
+            a.sub("r8", 4);
+            a.jmp(scan);
+            a.label(tail);
+            a.test("r8", "r8");
+            a.jcc("e", checked);
+            a.load("r10", { base: "r9" }, 16);
+            a.cmp("r10", 0xff);
+            a.jcc("a", promote);
+            a.add("r9", 2);
+            a.sub("r8", 1);
+            a.jmp(tail);
+            a.label(promote);
+            a.call("rt.builderPromoteLatin1");
+            a.load("rcx", slot(40));
+            a.label(checked);
+            a.load("rax", slot(96));
+        }
         a.mov("r10", 6);
         a.imul("rax", "r10");
         a.add("rax", 2);
@@ -693,7 +735,7 @@ export function emitJson(b: RuntimeBuilder): void {
             a.cmp("rax", "r10");
             const fits = a.unique("fits");
             a.jcc("be", fits);
-            a.load("rdx", { base: "rcx", disp: BuilderLayout.utf8 });
+            a.load("rdx", { base: "rcx", disp: BuilderLayout.mode });
             a.load("rcx", slot(72));
             a.call("rt.jsonQuotedLength");
             a.load("rcx", slot(40));
@@ -710,7 +752,7 @@ export function emitJson(b: RuntimeBuilder): void {
         a.load("rcx", slot(40));
         const bytes = a.unique("bytes"),
             appended = a.unique("appended");
-        ifUtf8Builder(a, "rcx", bytes);
+        ifByteBuilder(a, "rcx", bytes);
         a.load("rax", { base: "rcx", disp: BuilderLayout.length });
         a.shl("rax", 1);
         a.load("r9", { base: "rcx", disp: BuilderLayout.buffer });
@@ -721,13 +763,13 @@ export function emitJson(b: RuntimeBuilder): void {
         a.sub("r9", "r10");
         a.shr("r9", 1);
         a.jmp(appended);
-        // A UTF-8 builder reserved the same count, in bytes.
+        // A byte builder reserved the same count, in bytes.
         a.label(bytes);
         a.load("rax", { base: "rcx", disp: BuilderLayout.length });
         a.load("r9", { base: "rcx", disp: BuilderLayout.buffer });
         a.add("r9", "rax");
         a.store(slot(48), "r9");
-        emitQuoteBytes(a);
+        emitQuoteBytes(a, !segmented);
         a.load("r10", slot(48));
         a.sub("r9", "r10");
         a.label(appended);
@@ -800,7 +842,6 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.store(slot(48), "rdx");
                 a.store(slot(56), "r8");
                 a.mov("rax", 0);
-                if (!utf8) a.store(slot(240), "rax");
                 for (
                     let offset = 160;
                     offset < 160 + JsonBuilderLayout.size;
@@ -817,7 +858,7 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.store({ rip: "rt.cleanupHead" }, "rax");
                 if (utf8) {
                     a.mov("rax", 1);
-                    a.store(slot(160 + BuilderLayout.utf8), "rax");
+                    a.store(slot(160 + BuilderLayout.mode), "rax");
                 }
                 a.test("rdx", "rdx");
                 const supplied = a.unique("supplied");
@@ -852,10 +893,10 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.label(spaceReady);
                 a.lea("rcx", slot(128));
                 a.call("rt.jsonNormalizeGap");
-                if (!utf8) {
-                    // Large pretty arrays can accumulate bytes and decode once.
-                    // An ASCII gap keeps every append valid UTF-8, since quoted
-                    // strings escape unpaired surrogates.
+                if (!utf8 && !segmented) {
+                    // The pretty separators and indentation are ASCII. Quoted
+                    // values keep one byte per code unit until a wide value
+                    // causes promotion. Lengths stay in code units.
                     const wide = a.unique("wide"),
                         scanGap = a.unique("scanGap");
                     a.load("rax", slot(64));
@@ -866,7 +907,7 @@ export function emitJson(b: RuntimeBuilder): void {
                     a.cmp("r10", 1);
                     a.jcc("ne", wide);
                     a.load("r10", { base: "rax", disp: O.length });
-                    a.cmp("r10", byteBuilderArrayThreshold);
+                    a.cmp("r10", latin1BuilderArrayThreshold);
                     a.jcc("b", wide);
                     a.load("rax", slot(136));
                     a.load("r10", { base: "rax" });
@@ -880,9 +921,8 @@ export function emitJson(b: RuntimeBuilder): void {
                     a.add("rax", 2);
                     a.sub("r10", 1);
                     a.jcc("ne", scanGap);
-                    a.mov("rax", 1);
-                    a.store(slot(240), "rax");
-                    a.store(slot(160 + BuilderLayout.utf8), "rax");
+                    a.mov("rax", latin1BuilderMode);
+                    a.store(slot(160 + BuilderLayout.mode), "rax");
                     a.label(wide);
                 }
                 a.mov("rax", 4);
@@ -930,25 +970,6 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.load("rax", { base: "rcx" });
                 a.test("rax", "rax");
                 a.jcc("e", omitted);
-                if (!utf8) {
-                    const wide = a.unique("wideResult");
-                    a.load("rax", slot(240));
-                    a.test("rax", "rax");
-                    a.jcc("e", wide);
-                    a.lea("rcx", slot(160));
-                    a.lea("rdx", slot(64));
-                    a.call(
-                        segmented
-                            ? "rt.jsonBuilderFinishBytes"
-                            : "rt.builderFinishBytes",
-                    );
-                    a.load("rcx", slot(40));
-                    a.mov("rdx", 1);
-                    a.lea("r8", slot(64));
-                    a.call("rt.utf8Decode.code");
-                    a.jmp(omitted);
-                    a.label(wide);
-                }
                 a.lea("rcx", slot(160));
                 a.load("rdx", slot(40));
                 a.call(

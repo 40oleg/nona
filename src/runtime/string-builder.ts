@@ -19,26 +19,30 @@ import {
  * until it returned — joining twenty thousand parts needed gigabytes.
  *
  * A builder is a 32-byte record on the caller's stack {buffer, length,
- * capacity, utf8} over a raw-heap UTF-16 buffer that doubles when it fills;
+ * capacity, mode} over a raw-heap UTF-16 buffer that doubles when it fills;
  * the pieces are copied once, and rt.builderFinish allocates the managed
  * string of exactly the final length. The record holds no Values, so it
  * needs no roots, and `length` may simply be stored back to drop what was
  * appended after a mark (JSON.stringify does this for a property whose value
  * is omitted).
  *
- * With `utf8` set (#155) the same record collects UTF-8 bytes instead:
+ * In UTF-8 mode (#155) the same record collects UTF-8 bytes instead:
  * `length` and `capacity` count bytes, every append encodes what it is given
  * (a lone surrogate of a plain append as U+FFFD, as Buffer.from does; JSON
  * Quote writes them as \uXXXX escapes), and rt.builderFinishBytes turns the
- * result into a Uint8Array. Owners zero all four fields, then set `utf8`.
+ * result into a Uint8Array. Owners zero all four fields, then set the mode.
+ * The contiguous JSON builder can also collect Latin-1 code units in single
+ * bytes. Promotion widens the existing buffer without changing any positions.
  */
 export const BuilderLayout = {
     buffer: 0,
     length: 8,
     capacity: 16,
-    utf8: 24,
+    mode: 24,
     size: 32,
 } as const;
+/** The JSON string builder can keep Latin-1 code units in one byte each. */
+export const latin1BuilderMode = 2;
 const B = BuilderLayout;
 
 /** Copies R9 UTF-16 units from R10 to R11; clobbers the volatile registers. */
@@ -50,9 +54,9 @@ const copyUnits = (a: Assembler) => {
     a.call("rt.copyBytes");
 };
 
-/** Jumps to `target` when the builder at `builder` collects UTF-8 bytes. Clobbers RAX. */
-export const ifUtf8Builder = (a: Assembler, builder: Reg, target: string) => {
-    a.load("rax", { base: builder, disp: B.utf8 });
+/** Jumps when the builder uses one byte per buffer unit. Clobbers RAX. */
+export const ifByteBuilder = (a: Assembler, builder: Reg, target: string) => {
+    a.load("rax", { base: builder, disp: B.mode });
     a.test("rax", "rax");
     a.jcc("ne", target);
 };
@@ -141,6 +145,61 @@ function emitAppendInteger(a: Assembler, width: 1 | 2): void {
 }
 
 export function emitStringBuilder(b: RuntimeBuilder): void {
+    // RCX destination, RDX source, R8 length. Each byte widens to one code unit.
+    b.fn("rt.builderWidenLatin1", 40, (a) => {
+        const loop = a.unique("loop"),
+            done = a.unique("done");
+        a.label(loop);
+        a.test("r8", "r8");
+        a.jcc("e", done);
+        a.load("rax", { base: "rdx" }, 8);
+        a.store({ base: "rcx" }, "rax", 16);
+        a.add("rdx", 1);
+        a.add("rcx", 2);
+        a.sub("r8", 1);
+        a.jmp(loop);
+        a.label(done);
+    });
+    // Promote a contiguous builder in place. Its logical length is unchanged,
+    // so the caller's rollback positions still refer to the same code units.
+    b.fn("rt.builderPromoteLatin1", 72, (a) => {
+        a.store(slot(40), "rcx");
+        a.load("r8", { base: "rcx", disp: B.buffer });
+        a.store(slot(48), "r8");
+        const mode = a.unique("wide");
+        a.test("r8", "r8");
+        a.jcc("e", mode);
+        a.load("r8", { base: "rcx", disp: B.capacity });
+        a.shl("r8", 1);
+        a.store(slot(64), "r8");
+        a.load("rcx", { rip: "rt.heap" });
+        a.mov("rdx", 0);
+        a.callImport("HeapAlloc");
+        a.test("rax", "rax");
+        failIf(a, "e");
+        a.store(slot(56), "rax");
+        if (b.memoryDiagnostics) {
+            a.load("rcx", slot(40));
+            a.load("r8", slot(64));
+            a.call("rt.memdiag.builderGrow");
+        }
+        a.load("r10", slot(40));
+        a.load("r8", { base: "r10", disp: B.length });
+        a.load("rcx", slot(56));
+        a.load("rdx", slot(48));
+        a.call("rt.builderWidenLatin1");
+        a.load("r8", slot(48));
+        a.load("rcx", { rip: "rt.heap" });
+        a.mov("rdx", 0);
+        a.callImport("HeapFree");
+        a.load("rcx", slot(40));
+        a.load("rax", slot(56));
+        a.store({ base: "rcx", disp: B.buffer }, "rax");
+        a.label(mode);
+        a.load("rcx", slot(40));
+        a.mov("rax", 0);
+        a.store({ base: "rcx", disp: B.mode }, "rax");
+    });
     // RCX builder (zeroed by its owner), RDX units (bytes in UTF-8 mode) to
     // make room for.
     b.fn("rt.builderReserve", 88, (a) => {
@@ -168,7 +227,7 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
         a.label(fits);
         a.store(slot(56), "r10");
         a.mov("r8", "r10");
-        ifUtf8Builder(a, "rcx", allocBytes);
+        ifByteBuilder(a, "rcx", allocBytes);
         a.shl("r8", 1);
         a.label(allocBytes);
         if (b.memoryDiagnostics) a.store(slot(80), "r8");
@@ -187,7 +246,7 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
         a.load("r10", { base: "rcx", disp: B.buffer });
         a.store(slot(72), "r10");
         a.load("r9", { base: "rcx", disp: B.length });
-        ifUtf8Builder(a, "rcx", copyBytes);
+        ifByteBuilder(a, "rcx", copyBytes);
         a.shl("r9", 1);
         a.label(copyBytes);
         a.load("rcx", slot(64));
@@ -216,7 +275,7 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
             loop = a.unique("loop"),
             bytes = a.unique("bytes"),
             done = a.unique("done");
-        ifUtf8Builder(a, "rcx", bytes);
+        ifByteBuilder(a, "rcx", bytes);
         a.load("r9", { base: "rdx" });
         a.cmp("r9", 8);
         a.jcc("a", slow);
@@ -343,7 +402,7 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
             done = a.unique("done");
         {
             const slow = a.unique("slow");
-            ifUtf8Builder(a, "rcx", bytes);
+            ifByteBuilder(a, "rcx", bytes);
             a.load("r11", { base: "rcx", disp: B.length });
             a.load("rax", { base: "rcx", disp: B.capacity });
             a.cmp("r11", "rax");
@@ -399,7 +458,7 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
     b.fn("rt.builderAppendInteger", 56, (a) => {
         const bytes = a.unique("bytes"),
             done = a.unique("done");
-        ifUtf8Builder(a, "rcx", bytes);
+        ifByteBuilder(a, "rcx", bytes);
         emitAppendInteger(a, 2);
         a.jmp(done);
         a.label(bytes);
@@ -436,7 +495,21 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
             if (json) {
                 a.mov("rdx", "r11");
                 a.call("rt.jsonBuilderCopy");
-            } else copyUnits(a);
+            } else {
+                const wide = a.unique("wide"),
+                    copied = a.unique("copied");
+                a.load("rax", { base: "rcx", disp: B.mode });
+                a.cmp("rax", latin1BuilderMode);
+                a.jcc("ne", wide);
+                a.mov("rcx", "r11");
+                a.mov("rdx", "r10");
+                a.mov("r8", "r9");
+                a.call("rt.builderWidenLatin1");
+                a.jmp(copied);
+                a.label(wide);
+                copyUnits(a);
+                a.label(copied);
+            }
             const noBuffer = a.unique("noBuffer");
             a.load("rcx", slot(40));
             if (json) {
@@ -505,7 +578,7 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
                 a.label(noBuffer);
                 a.load("rcx", slot(40));
                 a.mov("rax", 0);
-                for (const offset of [B.buffer, B.length, B.capacity, B.utf8])
+                for (const offset of [B.buffer, B.length, B.capacity, B.mode])
                     a.store({ base: "rcx", disp: offset }, "rax");
                 const header = (kind: number, prototype: string) => {
                     a.mov("r10", HeapKind.object);

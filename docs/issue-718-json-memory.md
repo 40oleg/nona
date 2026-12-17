@@ -34,8 +34,14 @@ per string and equal-length indentation. ASCII payloads used 11.09 MiB
 of peak accounted storage with the compact buffer and 15.97 MiB with
 the wide buffer. CJK payloads used 26.84 MiB compact and 15.97 MiB wide.
 In UTF-8 each CJK code unit in the probe takes three bytes. Large arrays
-with such payloads still need a memory safeguard. Production peak RSS on
-this input remains unmeasured.
+with such payloads can exceed the wide buffer's storage. Production peak
+RSS on this input remains unmeasured.
+
+The follow-up keeps one byte per Latin-1 code unit and promotes the buffer
+to UTF-16 before appending other Unicode code units. In the same bounded
+probe, ASCII used 11.97 MiB of peak accounted storage with the promoting
+builder. CJK used 15.97 MiB in both buffer paths. The follow-up still needs a
+fresh hosted scale-1 comparison and integrated validation.
 
 ## Initial workflow setup
 

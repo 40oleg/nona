@@ -170,7 +170,7 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         maximum(a, "builderOldNewPeak", "r10");
         a.load("r10", { base: "rcx", disp: B.length });
         const bytes = a.unique("bytes");
-        a.load("r11", { base: "rcx", disp: B.utf8 });
+        a.load("r11", { base: "rcx", disp: B.mode });
         a.test("r11", "r11");
         a.jcc("ne", bytes);
         a.shl("r10", 1);

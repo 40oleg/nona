@@ -1,5 +1,5 @@
 import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
-import { BuilderLayout as B, ifUtf8Builder } from "./string-builder.js";
+import { BuilderLayout as B, ifByteBuilder } from "./string-builder.js";
 
 // The shared 32-byte builder remains the active segment. Completed segments
 // form a doubly linked list, each {buffer,length,capacity,previous,next}.
@@ -130,7 +130,7 @@ export function emitJsonBuilder(b: RuntimeBuilder): void {
         // half the selected segment size; RDX forces the first allocation.
         a.mov("r10", segmentBytes / 2);
         const bytes = a.unique("bytes");
-        ifUtf8Builder(a, "rcx", bytes);
+        ifByteBuilder(a, "rcx", bytes);
         a.shr("r10", 1);
         a.label(bytes);
         a.store({ base: "rcx", disp: B.capacity }, "r10");
@@ -157,7 +157,7 @@ export function emitJsonBuilder(b: RuntimeBuilder): void {
             else {
                 a.load("rdx", { base: "rdx" });
                 const units = a.unique("units");
-                a.load("rax", { base: "rcx", disp: B.utf8 });
+                a.load("rax", { base: "rcx", disp: B.mode });
                 a.test("rax", "rax");
                 a.jcc("e", units);
                 a.mov("r10", maxUnits / 3n);
@@ -243,7 +243,7 @@ export function emitJsonBuilder(b: RuntimeBuilder): void {
         a.load("rdx", { base: "rax", disp: N.buffer });
         a.load("r8", { base: "rax", disp: N.length });
         a.load("rcx", slot(40));
-        ifUtf8Builder(a, "rcx", bytes);
+        ifByteBuilder(a, "rcx", bytes);
         a.shl("r8", 1);
         a.label(bytes);
         a.store(slot(64), "r8");
@@ -261,7 +261,7 @@ export function emitJsonBuilder(b: RuntimeBuilder): void {
         a.load("rdx", { base: "rcx", disp: B.buffer });
         a.load("r8", { base: "rcx", disp: B.length });
         const activeBytes = a.unique("bytes");
-        ifUtf8Builder(a, "rcx", activeBytes);
+        ifByteBuilder(a, "rcx", activeBytes);
         a.shl("r8", 1);
         a.label(activeBytes);
         a.load("rcx", slot(48));

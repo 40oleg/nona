@@ -140,7 +140,7 @@ for (const growth of ["contiguous", "segmented"] as const)
         const source = `
         const array = [];
         array.length = 4096;
-        array[0] = "é😀".repeat(2300) + "\\ud800";
+            array[0] = "é".repeat(4600);
         array[1] = { value: 'a"b' };
         array[4095] = "\\ufeff";
         const snap = globalThis.__nonaMemoryDiagnostic;
@@ -153,6 +153,7 @@ for (const growth of ["contiguous", "segmented"] as const)
                     if (snap) {
                         snap(words, 0);
                         if (words[${storageField}] <= 4096) throw new Error("expected live builder storage");
+                            ${growth === "contiguous" ? `if (words[${storageField}] > 8192) throw new Error("expected one byte per Latin-1 code unit");` : ""}
                     }
                     throw stop;
                 }
@@ -168,13 +169,16 @@ for (const growth of ["contiguous", "segmented"] as const)
             if (words[${storageField}] !== 0) throw new Error("byte builder storage survived the throw");
             snap(words, 1);
         }
-        const numeric = JSON.stringify(array, null, 2);
+            const latin1 = JSON.stringify(array, null, 2);
         if (snap) {
             snap(words, 0);
-            if (words[${copiedField}] !== Buffer.byteLength(numeric)) throw new Error("expected compact output");
+                if (words[${copiedField}] !== latin1.length * 2) throw new Error("expected one final string");
         }
+            array[4094] = "漢😀\\ud800";
+            array[2] = { "漢": undefined, value: "kept" };
+            const numeric = JSON.stringify(array, null, 2);
         const unusual = JSON.stringify(array, null, "\\ud800");
-        console.log(JSON.stringify([numeric, unusual]));
+            console.log(JSON.stringify([latin1, numeric, unusual]));
     `;
         try {
             withJsonBuffers(growth, "adaptive", () => {

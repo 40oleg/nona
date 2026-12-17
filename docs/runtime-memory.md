@@ -57,11 +57,15 @@ selected handler's saved boundary. A nested callback that catches its own
 exception therefore keeps the outer serializer's storage and guards intact.
 Disposal does not allocate managed objects, call JS or reach a safepoint.
 
-Pretty printing large arrays with a nonempty ASCII gap can collect UTF-8
-bytes and decode them once into the returned string. Quoted data escapes
-unpaired surrogates. Other gaps use the UTF-16 builder, which preserves
-arbitrary indentation code units. Builder diagnostics count the temporary
-byte consolidation; the decoded result is part of managed storage.
+The contiguous builder can store Latin-1 code units in single bytes when
+pretty printing large arrays with a nonempty ASCII gap. In that mode plain
+appends are ASCII punctuation, indentation or number text. Quote checks
+each input string and promotes the builder to UTF-16 before emitting a
+non-Latin-1 code unit. Promotion preserves every logical output position,
+including rollback positions for omitted properties. Other gaps and
+segmented pretty printing use UTF-16 from the start. A Latin-1 result widens
+directly into the managed UTF-16 string. The [JSON memory regressions](../tests/json-memory.test.ts)
+cover both growth modes, rollback, Unicode output and cleanup on throw.
 The exception transfer preserves the selected handler and its saved nonvolatile
 register state across native disposal; the
 [register regression](../tests/exception-registers.test.ts) throws from a
