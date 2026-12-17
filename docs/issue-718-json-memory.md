@@ -66,7 +66,11 @@ The result exceeds the target by 73.207 MiB. A bounded scale-0.20 diagnostic
 with the allocator change showed that a collection after the last use of
 the parse source releases a further 11.7 MB of mapped storage before pretty
 printing. The follow-up requests collection at the next existing safepoint
-after a large parse. The release target still needs an exact hosted measurement.
+after a large parse, with an intervening collection before another request.
+Two bounded Windows runs with the first-request policy sampled 95.85 and
+96.35 MB of RSS after pretty printing. Two unmodified controls sampled
+107.51 MB, with matching workload checks. The release target still needs
+an exact hosted measurement.
 
 ## Initial workflow setup
 

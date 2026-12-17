@@ -67,7 +67,10 @@ parser requests collection at the next existing safepoint. The caller's
 normal root map protects both the result and any input that is still in use.
 This lets later work reuse storage for a large input whose last use was the
 parse call. [JSON memory tests](../tests/json-memory.test.ts) exercise the
-reclamation path with ordinary collection scheduling.
+reclamation path with ordinary collection scheduling. Across realms, at least
+one further collection separates parse requests for collection. Repeated parses
+of a retained large input still follow the allocator's ordinary threshold
+between requests.
 
 `JSON.stringify` and `nona:json` byte serialization own their native output
 buffers in a per-invocation stack record. They publish a cleanup-chain entry

@@ -409,6 +409,7 @@ function emitQuoteBytes(a: Assembler, allowLatin1: boolean): void {
 }
 
 export function emitJson(b: RuntimeBuilder): void {
+    b.data("rt.jsonParseHintAfterGc", new Uint8Array(8), ".data");
     emitJsonBuilder(b);
     const { segmented, adaptive } = jsonBufferOptions();
     b.bundle.fragments.push({
@@ -611,6 +612,13 @@ export function emitJson(b: RuntimeBuilder): void {
             a.load("rax", slot(88));
             a.cmp("rax", minimumGcThreshold / 2);
             a.jcc("b", defer);
+            a.load("rax", { rip: "rt.gcCount" });
+            a.cmpMemory("rax", { rip: "rt.jsonParseHintAfterGc" });
+            a.jcc("b", defer);
+            // Wait for another collection after the requested one. A loop
+            // parsing the same retained input cannot force every collection.
+            a.add("rax", 2);
+            a.store({ rip: "rt.jsonParseHintAfterGc" }, "rax");
             a.storeByte({ rip: "rt.gcNeeded" }, 1);
             a.label(defer);
         },
