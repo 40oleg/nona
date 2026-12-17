@@ -538,12 +538,13 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             immediateHead = 0;
         }
     }
-    // Native I/O modules (node:net, node:child_process, nona:gui) register a readiness
+    // Native I/O modules register a readiness
     // poller on first use: {active(), total(), poll(timeout), run(i)}. active()
     // counts what keeps the program alive, total() everything to watch, poll()
     // waits at most timeout ms (-1: forever) and returns the number of ready
     // entries, and run(i) dispatches one of them. Optional service() only pumps
     // native protocols without invoking application code or taking ready work.
+    // Optional close() releases idle native resources at normal loop exit.
     // The hook stays installed so
     // that every module can register.
     var pollers = [],
@@ -566,6 +567,12 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
         for (var i = 0; i < pollers.length; i++)
             if (pollers[i].active() > 0) return true;
         return false;
+    }
+    function signalWatching() {
+        return (
+            typeof __nonaRegexpVm.hasSignalWatches === "function" &&
+            __nonaRegexpVm.hasSignalWatches()
+        );
     }
     function ioWatching() {
         for (var i = 0; i < pollers.length; i++)
@@ -656,14 +663,17 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
     // scheduled by beforeExit (which counts as referenced) continues the loop.
     function quit() {
         fullDrain();
-        return (
+        var finished =
             referenced === 0 &&
             !networkAlive() &&
             !(
                 typeof __nonaRegexpVm.hasPendingIO === "function" &&
                 __nonaRegexpVm.hasPendingIO()
-            )
-        );
+            );
+        if (finished)
+            for (var i = 0; i < pollers.length; i++)
+                if (typeof pollers[i].close === "function") pollers[i].close();
+        return finished;
     }
     return function eventLoop() {
         drain();
@@ -724,7 +734,7 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
                     continue;
                 }
                 if (networkAlive()) {
-                    pollNetwork(pendingIO ? 5 : -1);
+                    pollNetwork(pendingIO || signalWatching() ? 5 : -1);
                     continue;
                 }
                 if (pendingIO) {
@@ -749,13 +759,10 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
                     immediatePhase();
                     continue;
                 }
-                var signals =
-                        typeof __nonaRegexpVm.hasSignalWatches === "function" &&
-                        __nonaRegexpVm.hasSignalWatches(),
-                    timeout =
-                        readableIO || signals
-                            ? Math.min(5, ceil(remaining))
-                            : ceil(remaining);
+                var timeout =
+                    readableIO || signalWatching()
+                        ? Math.min(5, ceil(remaining))
+                        : ceil(remaining);
                 if (ioWatching()) pollNetwork(timeout);
                 else hostWait(timeout);
                 continue;
