@@ -152,7 +152,7 @@ re.exec('took 1ms'); re.lastIndex = 0;
 const push = Array.prototype.push, slice = String.prototype.slice;
 const indexOf = String.prototype.indexOf, charCodeAt = String.prototype.charCodeAt;
 const startsWith = String.prototype.startsWith;
-let result;
+let result, fresh;
 function poisoned() { throw new Error('prototype hook'); }
 try {
   Array.prototype.push = poisoned;
@@ -161,17 +161,21 @@ try {
   String.prototype.charCodeAt = poisoned;
   String.prototype.startsWith = poisoned;
   Object.defineProperty(Object.prototype, 'captures', {get: poisoned, configurable: true});
+  Object.defineProperty(Object.prototype, 'digitCapture', {get: poisoned, set: poisoned, configurable: true});
   for (const key of ['1', 'index', 'input', 'groups'])
     Object.defineProperty(Array.prototype, key, {set: poisoned, configurable: true});
   result = re.exec('x took 42ms');
+  fresh = new RegExp('fresh-(\\d+)end', 'dg').exec('x fresh-72end');
 } finally {
   delete Object.prototype.captures;
+  delete Object.prototype.digitCapture;
   for (const key of ['1', 'index', 'input', 'groups']) delete Array.prototype[key];
   Array.prototype.push = push; String.prototype.slice = slice;
   String.prototype.indexOf = indexOf; String.prototype.charCodeAt = charCodeAt;
   String.prototype.startsWith = startsWith;
 }
 console.log(JSON.stringify(shape(result)), re.lastIndex);
+console.log(JSON.stringify(shape(fresh)));
 for (const key of ['index', 'input', 'groups']) {
   const d = Object.getOwnPropertyDescriptor(result, key);
   console.log(key, d.writable, d.enumerable, d.configurable, d.get);
