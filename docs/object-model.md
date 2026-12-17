@@ -170,10 +170,10 @@ plain name has a record in the data section.
   replaces it with a pointer to a 104-byte extension holding six entries
   and a counter. The runtime allocates at most one extension per site.
   Misses shift entries through the two inline slots into the extension.
-  Every 32 extension hits, the hit entry swaps with the first inline slot.
+  Every 32 extension hits in `rt.icGet`, the hit entry swaps with the first inline slot.
   The swap retains both shape and slot data, and inline hits leave the
   counter untouched.
-  Total capacity is eight, with bounded oldest-entry eviction after that.
+  At its total capacity of eight, a miss drops the last extension entry.
   See the [diagnostics and measurements](own-read-cache.md).
 - Method calls (`MethodCacheLayout`, #47): the read of `object.name` whose
   value is the callee of the call that follows, with `object` as the

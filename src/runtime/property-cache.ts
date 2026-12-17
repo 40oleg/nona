@@ -551,6 +551,9 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         } else a.jcc("ne", miss);
         // The prototype entry for the receiver's prototype, if any: R11 = its node.
         a.load("rax", { base: "r10", disp: O.prototype });
+        // A null prototype shares the empty-entry representation.
+        a.test("rax", "rax");
+        a.jcc("e", miss);
         for (let i = 0; i < L.entries; i++) {
             const next = a.unique("prototypeEntry");
             a.load("r11", { base: "r9", disp: L.prototype + L.entry * i });

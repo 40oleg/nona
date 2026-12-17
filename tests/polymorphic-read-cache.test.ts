@@ -116,18 +116,24 @@ test("a displaced hot shape returns to the first inline slot", () => {
         `
         function read(o) { return o.value; }
         const objects = [
-            {value:7,a:1}, {value:7,b:1}, {value:7,c:1},
-            {value:7,d:1}, {value:7,e:1}
+            {value:11,a:1}, {b:1,value:21}, {c:1,padding:2,value:31},
+            {d:1,value:41}, {e:1,padding:2,extra:3,value:51}
         ];
         let sum = 0;
-        for (let i = 0; i < 517; i++) sum += read(objects[i < 5 ? i : 2]);
-        console.log(sum);
+        const after = [];
+        for (let i = 0; i < 522; i++) {
+            const value = read(objects[i < 5 ? i : i < 517 ? 2 : i - 517]);
+            if (i < 517) sum += value;
+            else after.push(value);
+        }
+        console.log(sum, after.join(','));
     `,
         { gcStress: true },
     );
-    assert.equal(run.stdout, "3619\n");
+    assert.equal(run.stdout, "16027 11,21,31,41,51\n");
     assert.equal(count(run.report, "extensionAllocations"), 1);
-    assert.equal(count(run.report, "shapeLookup"), 5);
+    // The two shapes displaced before the extension existed are filled again.
+    assert.equal(count(run.report, "shapeLookup"), 7);
     assert.ok(count(run.report, "hit2") > 0);
     assert.ok(count(run.report, "hit0") > 450);
 });
@@ -241,6 +247,12 @@ for(let round=0;round<8;round++) {
 const typed=new Uint8Array(2); typed.value=66;
 const child=Object.create(typed);
 for(let i=0;i<4;i++) { out.push(read(child)); typed.value++; }
+const dictionary=Object.setPrototypeOf({value:90, x:0},null);
+out.push(read(dictionary));
+delete dictionary.value;
+for(let i=0;i<4;i++) out.push(read(dictionary));
+dictionary.value=91;
+out.push(read(dictionary));
 const proto={get value(){this.calls++; Object.setPrototypeOf(this,{value:88}); return this.calls;}};
 const receiver={calls:0};
 for(let i=0;i<3;i++) out.push(Reflect.get(proto,'value',receiver));
