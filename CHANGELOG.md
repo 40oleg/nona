@@ -2,16 +2,20 @@
 
 ## Unreleased
 
+- Keep private constants in their synchronous module evaluation frames when
+  all uses are local to the frame. Use a compact buffer for pretty printing
+  large arrays with ASCII indentation. The [JSON memory report](docs/issue-718-json-memory.md)
+  includes the paired peak-memory and timing results
+  ([#718](https://github.com/40oleg/nona/issues/718)).
+
 - Start the paired JSON acceptance workflow on harness pushes to its existing
-  issue branch before a PR exists, and serialize push/PR runs for that branch.
-  Hosted measurements remain required before closing
-  [#718](https://github.com/40oleg/nona/issues/718).
+  issue branch before a PR exists, and serialize push/PR runs for that branch
+  ([#718](https://github.com/40oleg/nona/issues/718)).
 
 - Add paired hosted JSON memory acceptance measurements, complete byte-for-byte
   value verification, small-document throughput, retained failure evidence and
-  sequential Linux/Windows regression coverage. The [acceptance record](docs/issue-718-json-memory.md)
-  explicitly leaves hosted results and the 400 MiB target pending after a blocked
-  workflow dispatch ([#718](https://github.com/40oleg/nona/issues/718), step 3).
+  sequential Linux/Windows regression coverage
+  ([#718](https://github.com/40oleg/nona/issues/718), step 3).
 
 - Reduce JSON quoted-string overreservation when escaping needs less storage,
   release serializer native buffers on exceptions, and add an opt-in native
