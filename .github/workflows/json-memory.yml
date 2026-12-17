@@ -112,7 +112,7 @@ jobs:
                   cache: npm
             - run: npm ci
             - run: npm run build
-            - name: JSON, direct UTF-8 and shared-builder regressions under GC stress
+            - name: JSON, module evaluation and shared-builder regressions under GC stress
               env:
                   NONA_MEMORY_DIAGNOSTICS: "1"
                   NONA_GC_STRESS_SCOPE: all
@@ -132,6 +132,7 @@ jobs:
                       dist/tests/string-builtins.test.js dist/tests/well-formed-strings.test.js \
                       dist/tests/number-to-string.test.js dist/tests/buffer.test.js \
                       dist/tests/fs.test.js dist/tests/exceptions.test.js \
+                      dist/tests/modules.test.js dist/tests/top-level-await.test.js \
                       "${pe_strings[@]}" 2>&1 | tee work/json-regressions/tests.log
             - uses: actions/upload-artifact@v4
               if: always()

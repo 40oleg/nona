@@ -29,6 +29,14 @@ passed Linux and Windows GC-stress regressions at `77e25d5e`. Its
 has SHA-256
 `137d3c7c5f28ece608e240df3798efcfe0eafdcd638f3622b5e83d03aaa764cf`.
 
+An instrumented Windows comparison used 4,096 records with 768 code units
+per string and equal-length indentation. ASCII payloads used 11.09 MiB
+of peak accounted storage with the compact buffer and 15.97 MiB with
+the wide buffer. CJK payloads used 26.84 MiB compact and 15.97 MiB wide.
+In UTF-8 each CJK code unit in the probe takes three bytes. Large arrays
+with such payloads still need a memory safeguard. Production peak RSS on
+this input remains unmeasured.
+
 ## Initial workflow setup
 
 The [original status receipt](evidence/json-memory-step3-status.json) records

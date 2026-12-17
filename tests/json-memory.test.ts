@@ -131,21 +131,63 @@ test("JSON memory snapshots respect the destination view bounds", () => {
     }
 });
 
-test("large pretty arrays preserve Unicode and arbitrary indentation", () => {
-    const source = `
+for (const growth of ["contiguous", "segmented"] as const)
+    test(`large pretty arrays preserve Unicode and release ${growth} storage on throw`, () => {
+        const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+        process.env.NONA_MEMORY_DIAGNOSTICS = "1";
+        const storageField = fields.indexOf("builderCurrent") * 2;
+        const copiedField = fields.indexOf("finalCopied") * 2;
+        const source = `
         const array = [];
         array.length = 4096;
-        array[0] = "é😀\\ud800";
+        array[0] = "é😀".repeat(2300) + "\\ud800";
         array[1] = { value: 'a"b' };
         array[4095] = "\\ufeff";
+        const snap = globalThis.__nonaMemoryDiagnostic;
+        const words = new Uint32Array(${fields.length * 2});
+        const stop = new Error("stop");
+        let caught = false;
+        try {
+            JSON.stringify(array, (key, value) => {
+                if (key === "1") {
+                    if (snap) {
+                        snap(words, 0);
+                        if (words[${storageField}] <= 4096) throw new Error("expected live builder storage");
+                    }
+                    throw stop;
+                }
+                return value;
+            }, 2);
+        } catch (error) {
+            if (error !== stop) throw error;
+            caught = true;
+        }
+        if (!caught) throw new Error("expected the replacer to throw");
+        if (snap) {
+            snap(words, 0);
+            if (words[${storageField}] !== 0) throw new Error("byte builder storage survived the throw");
+            snap(words, 1);
+        }
         const numeric = JSON.stringify(array, null, 2);
+        if (snap) {
+            snap(words, 0);
+            if (words[${copiedField}] !== Buffer.byteLength(numeric)) throw new Error("expected compact output");
+        }
         const unusual = JSON.stringify(array, null, "\\ud800");
         console.log(JSON.stringify([numeric, unusual]));
     `;
-    const run = runOnHost(source, { gcStress: true });
-    assert.equal(run.status, 0, run.stderr);
-    assert.equal(run.stdout, runOracle(source).stdout);
-});
+        try {
+            withJsonBuffers(growth, "adaptive", () => {
+                const run = runOnHost(source, { gcStress: true });
+                assert.equal(run.status, 0, run.stderr);
+                assert.equal(run.stdout, runOracle(source).stdout);
+            });
+        } finally {
+            if (previous === undefined)
+                delete process.env.NONA_MEMORY_DIAGNOSTICS;
+            else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+        }
+    });
 
 test("instrumented JSON preserves Unicode, numeric edges, replacers, revivers, indentation and errors", () => {
     const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
