@@ -1,11 +1,12 @@
 import { RuntimeBuilder } from "./abi.js";
-import { HeapLayout as H, HeapKind } from "./heap-layout.js";
 import {
+    HeapLayout as H,
+    HeapKind,
     ChunkLayout as C,
     LargeLayout as L,
     chunkBytes,
     FreeKind,
-} from "./memory.js";
+} from "./heap-layout.js";
 import { ArrayBufferKind, ArrayBufferLayout as B } from "./array-buffer.js";
 
 /** Snapshot allocator state without allocating, collecting, or calling host code. */

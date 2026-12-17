@@ -5,16 +5,30 @@ import {
     currentNativeTarget,
     type Assembler,
 } from "../backend/machine/context.js";
-import { HeapLayout as H, HeapKind } from "./heap-layout.js";
+import {
+    ChunkLayout,
+    LargeLayout,
+    chunkBytes,
+    FreeKind,
+    HeapLayout as H,
+    HeapKind,
+} from "./heap-layout.js";
 import { ObjectLayout as O } from "./object-layout.js";
 import { emitMemoryDiagnostics } from "./memory-diagnostics.js";
+
+export {
+    ChunkLayout,
+    LargeLayout,
+    chunkBytes,
+    FreeKind,
+} from "./heap-layout.js";
 
 /** The smallest collection threshold, in managed bytes. */
 export const minimumGcThreshold = 8 << 20;
 /** Skip the empty-chunk scan in collections below this managed heap size. */
 export const chunkTrimThreshold = 32 << 20;
 
-/**
+/*
  * Managed heap: size-classed cells carved from fixed chunks.
  *
  * Every managed allocation used to be its own HeapAlloc block on a global
@@ -49,23 +63,6 @@ export const chunkTrimThreshold = 32 << 20;
  * live blocks and rt.blocks their number. Page mappings come from
  * VirtualAlloc/VirtualFree (Linux: mmap/munmap shims).
  */
-export const FreeKind = 255;
-/** Chunk header: next chunk, cell size, first cell, end of the carved cells,
- * and ceil(2^40 / cell size), which turns the division of rt.blockOf into a
- * multiplication (exact for every offset inside a chunk). */
-/** sweepNext links the chunks of a class that are still to be swept (rt.unswept). */
-export const ChunkLayout = {
-    next: 0,
-    cellSize: 8,
-    cells: 16,
-    carved: 24,
-    magic: 32,
-    sweepNext: 40,
-    size: 64,
-} as const;
-/** Large mapping header, followed by the block header. */
-export const LargeLayout = { next: 0, bytes: 8, size: 64 } as const;
-export const chunkBytes = 1 << 16;
 /**
  * Total block sizes (header included): 16-byte steps up to 1024, then the
  * largest 16-byte multiple that fits k times into a chunk, for falling k.
