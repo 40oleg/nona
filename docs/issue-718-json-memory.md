@@ -1,12 +1,35 @@
 # JSON peak-memory acceptance record (#718)
 
-## Status on 2026-12-16
+## Current results
 
-**Hosted acceptance is incomplete. The at-most-400 MiB target has not been
-demonstrated.** There is no comparable scale-1 before/after result, no measured
-scale-1 live-storage limit and no hosted regression/full-CI receipt for this
-branch. The historical 769 MiB observation motivates the issue; it is not a
-paired baseline and cannot establish an improvement.
+The [paired Linux run](https://github.com/40oleg/nona/actions/runs/49881760391/job/153731331984)
+measured ten fresh scale-1 processes per revision on one runner. Production
+median peak RSS fell from 769.207 MiB at `ef958302` to 660.789 MiB at
+`27562605`, a 14.095% reduction. The result remains 260.789 MiB above the
+400 MiB target. Compact, read and pretty outputs matched the Node oracle
+byte for byte. The parsed-root census measured 176,495,688 bytes in a separate
+instrumented process.
+
+Whole process median time fell from 1,540.080 to 1,521.210 ms. Pretty printing
+increased from 245.640 to 292.948 ms. Its candidate event peak accounted for
+396.147 MiB of managed storage plus 147.724 MiB of native storage. The latter
+includes 128 MiB of builder capacity. The [raw artifact](https://github.com/40oleg/nona/actions/runs/49881760391/artifacts/17043040424)
+retains the independent diagnostic and production samples. Its SHA-256 is
+`6145e6c46e9f8b97d8e267cedf4474e3b7518df74645dab1b82d085178a0ad97`.
+
+The [compact pretty-array buffer](runtime-memory.md#json-output-ownership-and-reservation)
+and shorter module-root lifetimes together reduced production peak RSS from
+769.219 to 615.977 MiB in ten fresh runs per revision on a second Linux
+runner. This is a 19.922% reduction with 215.977 MiB still above the target.
+The fixture and complete Node oracle outputs matched. Whole process median
+time fell from 2,180.141 to 2,013.585 ms. Pretty printing took 380.068 ms
+versus 312.855 ms. The [dedicated workflow](https://github.com/40oleg/nona/actions/runs/49889766305)
+passed Linux and Windows GC-stress regressions at `77e25d5e`. Its
+[raw artifact](https://github.com/40oleg/nona/actions/runs/49889766305/artifacts/17047840025)
+has SHA-256
+`137d3c7c5f28ece608e240df3798efcfe0eafdcd638f3622b5e83d03aaa764cf`.
+
+## Initial workflow setup
 
 The [original status receipt](evidence/json-memory-step3-status.json) records
 source/fixture identities and bounded local verification. The
@@ -20,8 +43,7 @@ HTTP 404: workflow json-memory.yml not found on the default branch
 At review follow-up, the published `nona/issue-718` head is
 `53fbcc57ca7959a14a577ed626e2bf5af7b05ef4`. The workflow is absent from `main`,
 the Actions query for that exact head returns zero runs, and the branch has no
-open or closed PR. No hosted job started, so there is no benchmark/regression
-artifact link to cite. This task prohibits pushing or opening a PR.
+open or closed PR at that time. The review was limited to local verification.
 
 The follow-up adds a push trigger scoped to `nona/issue-718`, so the harness's
 next publication can start the paired workflow before opening a PR and without
@@ -152,11 +174,10 @@ remain beside them. Regression artifacts are named
 execution evidence. Artifacts are retained for 90 days; preserve a durable copy
 and SHA-256 before expiry.
 
-The module-root change needs exact hosted scale-1 measurements, direct UTF-8
-and shared-builder regressions on Linux and Windows with GC stress, and
-integrated validation from the PR's `full-ci` and `gc-stress` labels. The
-JSON comparison runs on pushes to the existing issue branch, with the push
-and PR workflow runs serialized for that branch.
+The 400 MiB target and integrated validation from the PR's `full-ci` and
+`gc-stress` labels remain open. The JSON comparison runs on pushes to the
+existing issue branch, with the push and PR workflow runs serialized for
+that branch.
 
 The shared-builder regression suite runs the portable string tests on both
 hosts. The separate `strings.test.ts` file invokes compiled PE images and
