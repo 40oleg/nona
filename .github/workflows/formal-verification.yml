@@ -49,6 +49,22 @@ jobs:
               run: node --test --test-concurrency=1 dist/tests/switch-table.test.js dist/tests/numeric.test.js dist/tests/remainder.test.js
               env:
                   NONA_GC_STRESS: "off"
+            - name: Loop bounds and matching representation regressions with GC stress
+              run: >-
+                  node --test --test-concurrency=1
+                  dist/tests/ir-number-facts.test.js dist/tests/representations.test.js
+                  dist/tests/register-loops.test.js dist/tests/unboxed-numbers.test.js
+                  dist/tests/typed-array-bce.test.js
+              env:
+                  NONA_GC_STRESS: "on"
+            - name: Loop bounds and matching representation regressions without GC stress
+              run: >-
+                  node --test --test-concurrency=1
+                  dist/tests/ir-number-facts.test.js dist/tests/representations.test.js
+                  dist/tests/register-loops.test.js dist/tests/unboxed-numbers.test.js
+                  dist/tests/typed-array-bce.test.js
+              env:
+                  NONA_GC_STRESS: "off"
     move-regressions:
         # Keep proof-correspondence executions on hosted Windows and Linux,
         # including the compact liveness representation and real GC stress.
