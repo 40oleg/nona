@@ -30,6 +30,8 @@ Implémentation : sous Windows, le module appelle KERNEL32 (`CreateFileW`, `Read
 
 `readFile`, `writeFile`, `appendFile`, `access`, `stat`, `lstat`, `readlink`, `realpath` (avec `realpath.native`), `readdir`, `mkdir`, `mkdtemp`, `rm`, `rmdir`, `unlink`, `rename`, `truncate`, `copyFile`, `symlink`, `chmod`, `utimes` et `exists` acceptent un callback à la manière de Node.js (`(error, result)` ; `exists` ne transmet qu’un booléen). Les mêmes fonctions sans `exists` renvoient des promesses depuis `fs.promises` et depuis le module `node:fs/promises` (`fs/promises`, `nona:fs/promises`), qui est le même objet que `fs.promises`. Les deux formes exécutent l’opération synchrone à l’appel et se contentent de différer le callback à un tick ultérieur ou de résoudre la promesse : elles ne font pas se chevaucher le travail sur le système de fichiers avec d’autre code.
 
+Sans encodage, `fs.promises.readFile()` et `readFile()` du module `node:fs/promises` renvoient un `Buffer`. La méthode `subarray()` crée une vue sur les mêmes octets et conserve les méthodes de `Buffer`. Une lecture UTF-8 renvoie une chaîne.
+
 ## TextEncoder et TextDecoder {#textencoder-and-textdecoder}
 
 `TextEncoder` et `TextDecoder` sont globaux et implémentent l’UTF-8 conformément au standard WHATWG Encoding : `encode(string)`, `decode(bufferSource)`, les options `fatal` et `ignoreBOM`, et le remplacement par U+FFFD des séquences invalides et des surrogates isolés. Les autres encodages lèvent `RangeError`.
