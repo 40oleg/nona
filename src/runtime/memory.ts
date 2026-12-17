@@ -230,17 +230,23 @@ export function emitMemory(b: RuntimeBuilder): void {
         }
     });
     // RCX mapping, RDX bytes: returns the pages to the system.
-    b.fn("rt.unmapPages", 40, (a) => {
-        if (b.memoryDiagnostics) {
-            a.load("r10", { rip: "rt.memdiag.mapped" });
-            a.sub("r10", "rdx");
-            a.store({ rip: "rt.memdiag.mapped" }, "r10");
-        }
+    b.fn("rt.unmapPages", b.memoryDiagnostics ? 56 : 40, (a) => {
+        if (b.memoryDiagnostics) a.store(slot(40), "rdx");
         if (currentNativeTarget()?.startsWith("win32-")) {
             a.mov("rdx", 0);
             a.mov("r8", 0x8000); // MEM_RELEASE also releases the reservation.
         } else a.mov("r8", 0x4000);
         a.callImport("VirtualFree");
+        if (b.memoryDiagnostics) {
+            const done = a.unique("done");
+            a.test("rax", "rax");
+            a.jcc("e", done);
+            a.load("r10", { rip: "rt.memdiag.mapped" });
+            a.load("r11", slot(40));
+            a.sub("r10", "r11");
+            a.store({ rip: "rt.memdiag.mapped" }, "r10");
+            a.label(done);
+        }
     });
 
     b.data(
@@ -1281,12 +1287,18 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.store({ base: "r10" }, "rax");
         a.load("rcx", slot(48));
         a.load("r10", { base: "rcx", disp: C.next });
-        a.load("rax", slot(40));
-        a.store({ base: "rax" }, "r10");
-        a.call("rt.pageMapRemove");
-        a.load("rcx", slot(48));
+        a.store(slot(64), "r10");
         a.mov("rdx", chunkBytes);
         a.call("rt.unmapPages");
+        a.test("rax", "rax");
+        a.jcc("e", keep);
+        // A failed OS release leaves the chunk registered so its swept
+        // cells can still be queued and reused.
+        a.load("r10", slot(64));
+        a.load("rax", slot(40));
+        a.store({ base: "rax" }, "r10");
+        a.load("rcx", slot(48));
+        a.call("rt.pageMapRemove");
         a.jmp(chunk);
         a.label(keep);
         a.load("rax", slot(48));

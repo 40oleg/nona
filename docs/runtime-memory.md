@@ -14,9 +14,10 @@ After marking a collection entered with at least 32 MiB of accounted managed
 storage, the allocator checks retired 64 KiB size-class chunks for marked
 cells. It keeps the current carve chunk of each class and every chunk
 containing a survivor. For a wholly dead retired chunk, the ordinary sweep
-releases owned native side tables. The allocator discards that chunk's free
-list, removes its page-map entry and releases the whole mapping. It builds
-the lazy-sweep lists from the remaining chunks. The page-map removal lets
+releases owned native side tables. The allocator removes the chunk's page-map
+entry after the operating system releases its mapping. A failed release
+keeps that mapping registered and its cells available for reuse. The allocator
+builds the lazy-sweep lists from the remaining chunks. The page-map removal lets
 interior-pointer lookup reject addresses in mappings that no longer belong to
 the heap. [Allocator tests](../tests/gc.test.ts) cover the live, retired and
 current-chunk cases across a collection and the next allocation.
