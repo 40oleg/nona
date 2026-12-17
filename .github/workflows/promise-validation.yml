@@ -17,6 +17,7 @@ on:
             - "src/backend/x64/assembler.ts"
             - "src/backend/x64/method-sites.ts"
             - "src/backend/x64/operations.ts"
+            - "src/backend/x64/promise-call-stats.ts"
             - "src/ir/lower/calls.ts"
             - "src/ir/model.ts"
             - "tests/promise*.test.ts"
