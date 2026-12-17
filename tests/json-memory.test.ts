@@ -137,12 +137,12 @@ for (const growth of ["contiguous", "segmented"] as const)
         process.env.NONA_MEMORY_DIAGNOSTICS = "1";
         const storageField = fields.indexOf("builderCurrent") * 2;
         const copiedField = fields.indexOf("finalCopied") * 2;
+        const overlapField = fields.indexOf("builderFinalOverlapPeak") * 2;
         const source = `
         const array = [];
         array.length = 4096;
             array[0] = "é".repeat(4600);
         array[1] = { value: 'a"b' };
-        array[4095] = "\\ufeff";
         const snap = globalThis.__nonaMemoryDiagnostic;
         const words = new Uint32Array(${fields.length * 2});
         const stop = new Error("stop");
@@ -173,12 +173,15 @@ for (const growth of ["contiguous", "segmented"] as const)
         if (snap) {
             snap(words, 0);
                 if (words[${copiedField}] !== latin1.length * 2) throw new Error("expected one final string");
+                ${growth === "contiguous" ? `if (words[${overlapField}] - words[${copiedField}] >= latin1.length * 2) throw new Error("expected a Latin-1 source buffer at finalization");` : ""}
         }
             array[4094] = "漢😀\\ud800";
+            array[4095] = "\\ufeff";
+            const promoted = JSON.stringify(array, null, 2);
             array[2] = { "漢": undefined, value: "kept" };
             const numeric = JSON.stringify(array, null, 2);
         const unusual = JSON.stringify(array, null, "\\ud800");
-            console.log(JSON.stringify([latin1, numeric, unusual]));
+            console.log(JSON.stringify([latin1, promoted, numeric, unusual]));
     `;
         try {
             withJsonBuffers(growth, "adaptive", () => {

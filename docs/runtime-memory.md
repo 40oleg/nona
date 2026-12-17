@@ -64,8 +64,12 @@ each input string and promotes the builder to UTF-16 before emitting a
 non-Latin-1 code unit. Promotion preserves every logical output position,
 including rollback positions for omitted properties. Other gaps and
 segmented pretty printing use UTF-16 from the start. A Latin-1 result widens
-directly into the managed UTF-16 string. The [JSON memory regressions](../tests/json-memory.test.ts)
-cover both growth modes, rollback, Unicode output and cleanup on throw.
+directly into the managed UTF-16 string. During promotion, the old one-byte
+buffer and the new wide buffer overlap until the prefix has been widened.
+The diagnostic `builderCopied` counter counts bytes read from the old prefix.
+`finalCopied` counts bytes written into the managed result.
+The [JSON memory regressions](../tests/json-memory.test.ts) cover both growth
+modes, rollback, Unicode output and cleanup on throw.
 The exception transfer preserves the selected handler and its saved nonvolatile
 register state across native disposal; the
 [register regression](../tests/exception-registers.test.ts) throws from a
