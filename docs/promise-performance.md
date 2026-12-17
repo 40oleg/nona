@@ -19,6 +19,34 @@ and hosted Windows/Linux GC-stress suites.
 The native Promise runner and source fallback retain the diagnostic baseline
 behavior at `770c677174723c28bfd04390463c7b1f4b1d30ff`.
 
+## Hosted results
+
+The [paired Linux comparison](https://github.com/40oleg/nona/actions/runs/49889295149)
+at `57c32c1a51eb72e0969a2170ef42ab136cef39bc` used the pinned diagnostic
+baseline, one runner and five samples per runtime, workload and block.
+Each block preserved the original workload results.
+
+| Nona workload    | Block 1 median ms | Block 2 median ms | Peak RSS before / after, MiB |
+| ---------------- | ----------------: | ----------------: | ---------------------------: |
+| Original chain   |   71.623 → 67.538 |   71.769 → 67.629 |                76.93 / 76.82 |
+| Await, plain     |   35.411 → 35.486 |   34.541 → 34.077 |                  8.63 / 8.63 |
+| Rejection, plain |   96.010 → 93.273 |   96.632 → 93.238 |              104.38 / 104.38 |
+
+The original chain improved by 5.70% and 5.77%. The normal await control
+varied by +0.21% and −1.34%, and the plain rejection control improved by
+2.85% and 3.51%. The [raw comparison artifact](https://github.com/40oleg/nona/actions/runs/49889295149/artifacts/17043404482)
+retains Node controls, async-context variants, allocation and dispatch
+counters, medians and individual samples. Its SHA-256 is
+`2c457b7f7f76bce64884bb094ffc3d10275a3d0bd42aa1f34c33405e124c1b16`.
+
+The [dedicated correctness workflow](https://github.com/40oleg/nona/actions/runs/49864440606)
+passed Windows and Linux focused suites and the pinned Promise and separate
+Promise.any Test262 groups under GC stress. Its source commit `2be02371`
+has the same compiler and runtime as the performance candidate. Subsequent
+changes before the comparison updated workflow routing, receipt formatting
+and documentation. Required integrated validation runs on the eventual
+merge candidate.
+
 ## Comparator review repair
 
 The comparator now measures internal allocation and dispatch differences instead
@@ -34,9 +62,8 @@ with a specialized reaction helper and then with allocation emitted inside the
 guarded caller's existing rooted frame. The latter bounded A B B A experiment
 (5,000 links and 50 timers, 12 samples per revision) measured medians of
 1.58615 ms before and 1.89900 ms after. It established no improvement, so both
-variants were removed. No runtime optimization or completed hosted acceptance
-is claimed by this repair. Full-size timings, RSS and successful Windows/Linux
-GC-stress acceptance still require a future measured candidate and hosted runs.
+variants were removed. The hosted results above measure the later guarded
+method-site candidate.
 
 ## Retained scope
 
@@ -144,9 +171,9 @@ selection uses `--test-name-pattern='721:|then, queueMicrotask and await interle
 on `promise-reactions`, `promise`, `async`, `finalization-registry` and
 `call-stats`. Scheduling oracle probes explicitly enable GC stress, also
 checking normal builds where applicable; allocation diagnostics use separate
-normal and counted builds. A source comparison confirms both Promise runtime
-files exactly match the diagnostic baseline. These checks do not establish
-performance improvement or replace hosted validation.
+normal and counted builds. At that stage the Promise runtime matched the
+diagnostic baseline. The later guarded method site has the separate hosted
+measurements above.
 
 Retained regressions cover deferred delivery, nested
 thenables, repeated settlement, rejection/finally/species, patched methods,
@@ -187,22 +214,8 @@ the original chain improves in **both** blocks. Keep that acceptance threshold
 for future optimization candidates. The `promise-comparison-linux` artifact
 retains every raw result and diagnostic output.
 
-Before claiming #721 is resolved, retain successful workflow and artifact URLs
-for the exact optimized candidate and complete all of these gates:
-
-- [ ] Measure allocations, peak RSS and elapsed time for the original chain,
-      await loop and rejection chain on the same hosted machine; demonstrate a
-      repeatable improvement on the original 100,000-link chain.
-- [ ] Complete Node trace comparison for all requested scheduling and context
-      cases on Windows and Linux, preserving identity and exactly-once settlement.
-- [ ] Pass the pinned Promise and separate Promise.any Test262 groups and focused
-      async tests on both platforms under GC stress; retain all skips and logs.
-
-The issue remains open with `enhancement`, `complex` and milestone v0.39.0.
-The v0.38.0 release gate was verified: its non-draft release is published, all
-eight native archives and `SHA256SUMS` are nonempty, the release workflow
-succeeded at tag commit `f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c`, and its
-milestone is closed with no open issues. Before any later CI-triggering push,
-the coordinator must apply and verify `enhancement`, `complex`, `full-ci`,
-`gc-stress` and milestone v0.39.0 on the partial-work PR. This worker neither
-pushes nor opens a PR and does not close #721.
+The dedicated receipts above cover allocation, RSS and timing, Node scheduling
+oracles, and the pinned Promise and Promise.any tests on both operating systems.
+[PR #759](https://github.com/40oleg/nona/pull/759) also requires a review of the
+guarded method site and integrated checks with `full-ci` and `gc-stress`
+against the current base before #721 can close.
