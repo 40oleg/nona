@@ -1,15 +1,15 @@
 # GC profiling evidence — 2026-12-16
 
 Hosted measurements are pending for
-[#722](https://github.com/40oleg/nona/issues/722). The comparison uses the exact
-source from [draft PR #762](https://github.com/40oleg/nona/pull/762). Acceptance
+[#722](https://github.com/nona-friends/nona/issues/722). The comparison uses the exact
+source from [draft PR #762](https://github.com/nona-friends/nona/pull/762). Acceptance
 requires measured overhead, executable sizes, raw results and a recommendation
 grounded in the profile.
 
 ## Hosted execution attempt
 
 On 2026-12-16, the review follow-up verified that remote branch `nona/issue-722`
-at [`1aaa7ff3`](https://github.com/40oleg/nona/commit/1aaa7ff35268ae8b1bac4ad18962068814ff7935)
+at [`1aaa7ff3`](https://github.com/nona-friends/nona/commit/1aaa7ff35268ae8b1bac4ad18962068814ff7935)
 contained the profiling workflow. At that time the branch had no PR and no
 Actions run. The attempt to start the comparison returned:
 
@@ -28,7 +28,7 @@ validation links for the exact measured source after they pass.
 ### Blocking-review revalidation
 
 At 18:06 UTC on 2026-12-16, the remote branch pointed to
-[`ebd11c69`](https://github.com/40oleg/nona/commit/ebd11c69d820e78a114e891970cce2263382c832).
+[`ebd11c69`](https://github.com/nona-friends/nona/commit/ebd11c69d820e78a114e891970cce2263382c832).
 Read-only GitHub API checks returned zero Actions runs for `nona/issue-722`,
 zero artifacts named `gc-profile-1aaa7ff35268ae8b1bac4ad18962068814ff7935` or
 `gc-profile-ebd11c69d820e78a114e891970cce2263382c832`, and no PR referencing #722.
@@ -36,11 +36,11 @@ The registered workflow list did not contain `gc-profile.yml`; repeating the
 dispatch command above returned the same HTTP 404. The existing release and HTTP
 benchmark workflows do not invoke the three-arm GC profiling driver.
 
-The preceding release is complete: [v0.38.0](https://github.com/40oleg/nona/releases/tag/v0.38.0)
+The preceding release is complete: [v0.38.0](https://github.com/nona-friends/nona/releases/tag/v0.38.0)
 is non-draft with eight nonempty native archives and `SHA256SUMS`, its
-[release workflow](https://github.com/40oleg/nona/actions/runs/49733587336) succeeded
+[release workflow](https://github.com/nona-friends/nona/actions/runs/49733587336) succeeded
 at tag commit `f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c`, and
-[milestone 33](https://github.com/40oleg/nona/milestone/33) is closed with zero
+[milestone 33](https://github.com/nona-friends/nona/milestone/33) is closed with zero
 open issues. The release gate does not prevent this comparison.
 
 Acceptance criterion 3 remains incomplete until the hosted measurements
@@ -66,9 +66,9 @@ measure overhead or supply collector-design evidence.
 ## Sources and execution
 
 The prechange diagnostics-off compiler is pinned to
-[`15f0e82b`](https://github.com/nona-friends/nona/commit/15f0e82bdcd3d557910e7f9a57058f97604fcc8e),
-the independent timer-registry retention fix ([#775](https://github.com/nona-friends/nona/issues/775))
-before any profiler implementation. The original baseline
+[`1723aaec`](https://github.com/nona-friends/nona/commit/1723aaec6aeee6afc36de716789e64e094172291),
+the exact main revision used for integration. It includes the independent timer-registry retention fix ([#775](https://github.com/nona-friends/nona/issues/775))
+and the same RegExp and property-cache changes as the candidate. The original baseline
 [`9ec4bf9e`](https://github.com/nona-friends/nona/commit/9ec4bf9e4725680503f4a26b95dee555501843af)
 failed the strict HTTP RSS criterion with 80.2% growth in the
 [retained baseline run](https://github.com/nona-friends/nona/actions/runs/50119057428).

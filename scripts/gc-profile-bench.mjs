@@ -34,7 +34,7 @@ import {
     runBounded,
 } from "./gc-profile-bench-support.mjs";
 
-export const prechangeCommit = "15f0e82bdcd3d557910e7f9a57058f97604fcc8e";
+export const prechangeCommit = "1723aaec6aeee6afc36de716789e64e094172291";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const json = (path, value) =>
     writeFileSync(path, JSON.stringify(value, null, 2) + "\n");

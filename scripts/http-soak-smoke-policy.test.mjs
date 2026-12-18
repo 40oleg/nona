@@ -118,7 +118,7 @@ test("actual hosted control provisions the exact bounded pin before the smoke an
         assert.equal(requests.length, 1, "no retry or alternate source");
         assert.equal(
             requests[0].url,
-            "https://raw.githubusercontent.com/40oleg/nona/ab5ea083d793e0a665fde8b0a4b33bc1fa67208e/scripts/http-soak.mjs",
+            "https://raw.githubusercontent.com/nona-friends/nona/ab5ea083d793e0a665fde8b0a4b33bc1fa67208e/scripts/http-soak.mjs",
         );
         assert.deepEqual(JSON.parse(JSON.stringify(requests[0].options)), {
             redirect: "error",

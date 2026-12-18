@@ -6,17 +6,40 @@
   sustained HTTP, with controlled exit/drain, paired overhead/size reports,
   retained raw evidence and focused evidence/cleanup tests. Document the
   reproducible protocol and pending hosted measurements
-  ([#722](https://github.com/40oleg/nona/issues/722), step 3).
+  ([#722](https://github.com/nona-friends/nona/issues/722), step 3).
 
 - Attribute GC profiles to final allocation kinds and bounded function/site IDs;
   report survival by epoch, inclusive allocation latency and delayed sweep cost,
   occupied/surviving bytes, mapping caches, side tables, generator stacks and
-  ordinary/shared backing ownership ([#722](https://github.com/40oleg/nona/issues/722), step 2).
+  ordinary/shared backing ownership ([#722](https://github.com/nona-friends/nona/issues/722), step 2).
 
 - Add opt-in `--gc-profile <path>` collection diagnostics, bounded native event
   capture, separate collector phases and delayed chunk sweeping, and an offline
   JSON pause/byte reporter. Compose with coverage and preserve exit status on
-  output failures ([#722](https://github.com/40oleg/nona/issues/722), step 1).
+  output failures ([#722](https://github.com/nona-friends/nona/issues/722), step 1).
+
+- Add bounded adaptive polymorphic caches for named own-property reads:
+  preserve two inline probes and allocate six tail entries after repeated
+  capacity misses. Add attributed diagnostic counters, fixed-capacity controls,
+  serial measurements and invalidation/GC regressions
+  ([#715](https://github.com/40oleg/nona/issues/715)).
+
+- Specialize capturing `RegExp.exec` for a literal prefix, one greedy `\d+`
+  capture and a literal suffix starting with a non-digit. Avoid VM preparation
+  and intermediate capture-bound arrays on eligible public calls, retaining the
+  general fallback and independently owned private `execute` bounds. Add Node,
+  forced-general and native GC-stress regressions. The paired hosted comparison
+  measured the original capture fixture at 3.87 times the Node.js median
+  ([#713](https://github.com/40oleg/nona/issues/713)).
+
+- Add hosted, pinned RegExp capture-cost profiling with a scoped pre-merge PR
+  trigger, shared exact commit validation, separate VM diagnostics,
+  completed native allocation counts and explicit Pike fallback witnesses
+  ([#713](https://github.com/40oleg/nona/issues/713), step 1).
+
+- Retarget hosted CI to the current repository address while preserving
+  restricted workflow admission and pinned benchmark evidence
+  ([#770](https://github.com/nona-friends/nona/issues/770)).
 
 - Publish documentation and issue links under the new repository and Pages URLs
   after the GitHub transfer ([#768](https://github.com/nona-friends/nona/issues/768)).
