@@ -105,20 +105,16 @@ jobs:
               working-directory: work/calls-before-source
             - run: npm run build
               working-directory: work/calls-before-source
-            - run: node --test --test-concurrency=1 bench/calls/calls.test.mjs bench/calls/trace-report.test.mjs
-            - name: Measure baseline without instrumentation on this runner
-              id: before
-              working-directory: work/calls-before-source
-              run: node bench/calls/run.mjs --out ../calls-before --runs 10 --builds 5 --iterations 1000000 --scale 0.1
-            - name: Measure candidate with identical inputs and protocol
-              id: after
-              run: node bench/calls/run.mjs --out work/calls-after --runs 10 --builds 5 --iterations 1000000 --scale 0.1
+            - run: node --test --test-concurrency=1 bench/calls/calls.test.mjs bench/calls/measurement-plan.test.mjs bench/calls/trace-report.test.mjs
+            - name: Alternate baseline and candidate for every build and runtime sample
+              id: timings
+              run: node bench/calls/run.mjs --before work/calls-before-source --before-out work/calls-before --out work/calls-after --runs 10 --builds 5 --iterations 1000000 --scale 0.1
             # A diagnostic failure must not hide completed timing receipts.
             - name: Report all phases, compile costs and sizes; require improvements
               run: node bench/calls/compare.mjs work/calls-before work/calls-after work/calls-comparison
             - name: Install QEMU for bounded source-site traces
               id: qemu
-              if: ${{ !cancelled() && runner.os == 'Linux' && steps.before.outcome == 'success' && steps.after.outcome == 'success' }}
+              if: ${{ !cancelled() && runner.os == 'Linux' && steps.timings.outcome == 'success' }}
               run: sudo apt-get update && sudo apt-get install -y qemu-user
             - name: Count baseline lookup and guard misses independently
               id: trace_before

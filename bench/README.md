@@ -45,7 +45,7 @@ the matrix, baseline and attribution limits. The acceptance workloads
 ```sh
 npm ci
 npm run build
-node --test --test-concurrency=1 bench/calls/calls.test.mjs bench/calls/trace-report.test.mjs
+node --test --test-concurrency=1 bench/calls/calls.test.mjs bench/calls/measurement-plan.test.mjs bench/calls/trace-report.test.mjs
 # Small local correctness check; no performance claim:
 node bench/calls/run.mjs --smoke --only shared-1,nested-3,getter-call --out work/calls-smoke
 # Substantial measurements belong on a GitHub-hosted runner:
@@ -61,6 +61,24 @@ the unchanged acceptance workloads. `--smoke` uses 30 focused iterations,
 `SCALE=0.00003`, one retained run and one retained build per cache condition.
 It still compiles ordinary executables; select only a few cases on the owner's PC.
 Every process and build runs sequentially, with no harness worker pool.
+
+The hosted comparison uses one runner per OS. Running an entire revision first
+left about 18 minutes between the starts of the two Linux measurements in run 50374658261. Even unchanged Node controls crossed the regression threshold.
+To reduce sensitivity to drift, the candidate driver now accepts
+`--before <built-checkout> --before-out <baseline-directory>` alongside
+`--out <candidate-directory>`. It runs each build or runtime sample on both
+revisions consecutively. Within each case the first pair runs baseline then
+candidate, the next runs candidate then baseline, and the order keeps alternating
+through both cache conditions, warm-ups and timed runs. Each runtime goes first
+on each revision for five of its ten retained pairs. No measurements are retried
+or selected by timing. Frequency, thermal state and OS caches remain uncontrolled.
+
+Each checkout supplies its own CLI, compiler, working directory and acceptance
+scripts. The driver generates identical focused inputs and checks input hashes
+before running either side. Build outputs and disk caches stay separate.
+Each receipt identifies its own revision, package and compiler, plus the shared
+driver commit and file hashes. In paired runs each raw sample records a zero-based
+`pair` within its case and `position` within that pair.
 
 The default protocol takes ten samples per runtime after a discarded pair,
 alternating the Node/Nona order between pairs. It checks every exit status,
