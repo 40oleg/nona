@@ -140,6 +140,8 @@ const directOnly = process.env.TEST262_DIRECT_ONLY === "1";
 const runAsync = process.env.TEST262_RUN_ASYNC === "1";
 // TEST262_FULL_RUNTIME=1 links the whole runtime instead of the parts each test can reach.
 const fullRuntime = process.env.TEST262_FULL_RUNTIME === "1";
+// Opt in independently of the focused test runner's GC-stress scope.
+const gcStress = process.env.TEST262_GC_STRESS === "1";
 const deleteBinaries = process.env.TEST262_DELETE_BINARIES === "1";
 const runtimeTimeout = Number(process.env.TEST262_RUNTIME_TIMEOUT_MS || 30000);
 const jobs = Number(process.env.TEST262_JOBS || 1);
@@ -412,10 +414,11 @@ function runCase(path) {
                   target,
                   module: true,
                   scriptPrelude: harness,
+                  gcStress,
               })
             : compile(
                   `${flags.includes("onlyStrict") ? '"use strict";\n' : ""}${source}`,
-                  { fileName: path, target },
+                  { fileName: path, target, gcStress },
               );
         return {
             path,
@@ -477,6 +480,7 @@ function runCase(path) {
               fileName: join(root, "test", path),
               target,
               module: true,
+              gcStress,
               scriptPrelude: prelude,
               unhandledRejections: "ignore",
               realms,
@@ -485,6 +489,7 @@ function runCase(path) {
               fullRuntime,
           })
         : compile(program, {
+              gcStress,
               fileName: join(root, "test", path),
               target,
               unhandledRejections: "ignore",
@@ -588,6 +593,7 @@ if (!isMainThread) {
                 excludeFeatures,
                 directOnly,
                 runAsync,
+                gcStress,
                 fullRuntime,
                 runtimeTimeout,
                 jobs,
@@ -657,6 +663,7 @@ if (!isMainThread) {
         excludeFeatures,
         directOnly,
         runAsync,
+        gcStress,
         runtimeTimeout,
         jobs,
         counts,
