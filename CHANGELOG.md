@@ -6,6 +6,9 @@
   restricted workflow admission and pinned benchmark evidence
   ([#770](https://github.com/nona-friends/nona/issues/770)).
 
+- Publish documentation and issue links under the new repository and Pages URLs
+  after the GitHub transfer ([#768](https://github.com/nona-friends/nona/issues/768)).
+
 - Return a `Buffer` from binary `fs.promises.readFile()` and `node:fs/promises`
   reads. Its `subarray()` retains Buffer methods such as `equals()`
   ([#690](https://github.com/40oleg/nona/issues/690)).
