@@ -1159,6 +1159,43 @@
     }
     return pairs
   }
+  // Transpose fixed-width class alternatives into one byte per column
+  // and ASCII unit. Bit i means arm i accepts this unit in this column.
+  // Shorter alternatives accept any suffix (including sentinel 128 at EOF).
+  function classAlternatives(tree){
+    var arms=tree.value;
+    if(arms.length>8)return null;
+    var rows=[],widths=[],width=0;
+    for(var i=0;i<arms.length;i++){
+      var items=arms[i].value,row=[];
+      for(var j=0;j<items.length;j++){
+        var atom=items[j],count=1;
+        if(atom.kind==='repeat'){
+          if(atom.min!==atom.max||atom.min<1)return null;
+          count=atom.min;atom=atom.value
+        }
+        if(atom.kind!=='class'||atom.value.ascii===null||row.length+count>4)return null;
+        while(count-->0)append(row,atom.value.ascii)
+      }
+      if(row.length===0)return null;
+      if(row.length>width)width=row.length;
+      append(rows,row);append(widths,row.length)
+    }
+    var table=new ByteArray(width*129);
+    for(var col=0;col<width;col++){
+      var base=col*129;
+      for(var a=0;a<arms.length;a++){
+        var bit=1<<a;
+        if(col>=widths[a]){
+          for(var k=0;k<=128;k++)table[base+k]|=bit
+        }else{
+          var bits=rows[a][col];
+          for(var u=0;u<128;u++)if(bits[u>>>5]&(1<<(u&31)))table[base+u]|=bit
+        }
+      }
+    }
+    return {table:table,width:width,widths:widths}
+  }
   function assemble(compiled){
     var flags=compiled.flags,ignore=indexOf(flags,'i')>=0,unicode=isUnicode(flags);
     var code=[],data=[],probes=null,guardedArms=0,registers=compiled.groups*2+2,mode=modeOf(flags);
@@ -1271,7 +1308,8 @@
       scoped();emit(single[0]);emit(single[1]);emit(dir)
     }
     gen(compiled.tree,1);emit(0);
-    return {code:code,data:data,probes:probes,guardedArms:guardedArms,warm:0,cache:null,stateSize:registers,ignore:ignore,unicode:unicode,dotAll:indexOf(flags,'s')>=0,multiline:indexOf(flags,'m')>=0}
+    var warmChoices=!ignore&&!unicode&&!compiled.modifiers&&!compiled.groups&&compiled.tree.kind==='alternative'&&compiled.firstUnits===undefined;
+    return {choices:null,choiceCalls:warmChoices?0:4,code:code,data:data,probes:probes,guardedArms:guardedArms,warm:0,cache:null,stateSize:registers,ignore:ignore,unicode:unicode,dotAll:indexOf(flags,'s')>=0,multiline:indexOf(flags,'m')>=0}
   }
   var registerPool=new PositionArray(64),undoPool=new PositionArray(256),framePool=new PositionArray(384);
   // State of the match in progress. Matching never runs user code, so
@@ -1805,6 +1843,7 @@
         if(j===pairs.length)excludedBranches|=1<<p
       }
     }
+    if(program.choiceCalls<4&&++program.choiceCalls===4)program.choices=classAlternatives(compiled.tree);
     var stateSize=program.stateSize;
     if(stateSize>registerPool.length)registerPool=new PositionArray(stateSize*2);
     state=registerPool;undo=undoPool;frames=framePool;
@@ -1875,7 +1914,7 @@
   }
   function matchCache(compiled,start,sticky){
     var program=compiled.program;
-    if(start!==0||sticky||unicode||ignore||compiled.modifiers||compiled.groups!==0||
+    if(program.choices!==null||start!==0||sticky||unicode||ignore||compiled.modifiers||compiled.groups!==0||
        length<4||length>32||compiled.tree.kind!=='alternative'||program.code.length<64)return null;
     // The alphabet omits guarded arms only for calls where all are excluded.
     if(program.probes!==null&&excludedBranches!==((1<<program.probes.length)-1))return null;
@@ -1994,6 +2033,28 @@
     if(unicode&&start>0&&start<length){
       var low=charCodeAt(input,start),high=charCodeAt(input,start-1);
       if(low>=0xdc00&&low<=0xdfff&&high>=0xd800&&high<=0xdbff)start--
+    }
+    // Preserve leftmost-first choice even when an earlier arm is longer.
+    // Non-ASCII lookahead resumes the VM at the same candidate.
+    var choices=compiled.program.choices;
+    if(choices!==null){
+      var stop=sticky&&start<length?start+1:length;
+      while(start<stop){
+        var possible=255,col=0;
+        while(col<choices.width&&possible){
+          var at=start+col,unit=at<length?matchSymbol(input,at):128;
+          if(at<length&&unit>=128)break;
+          possible&=choices.table[col*129+unit];col++
+        }
+        if(possible){
+          if(col<choices.width)break;
+          var arm=0;
+          while(!(possible&1)){possible>>>=1;arm++}
+          return matchRecord(start,start+choices.widths[arm],noCaptures)
+        }
+        start++
+      }
+      if(start>=stop)return null
     }
     // An entire one-class pattern has no captures, assertions or empty
     // matches. Scan only the ASCII prefix and resume the ordinary search

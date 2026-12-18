@@ -94,6 +94,20 @@ first-unit sets to the native scan. Sticky searches examine only their start.
 The [class regressions](../tests/regexp-scan.test.ts) check these boundaries,
 the resulting captures and indices, and the number of VM candidates.
 
+A top-level alternative made entirely of simple classes can use a table
+with one bit per arm. Each column filters the candidates for that input
+position. A shorter arm accepts every remaining column, including the end
+of the subject. The lowest surviving bit selects the first arm in source
+order at the earliest position. A non-ASCII unit resumes the ordinary VM at
+the **same candidate**, since an earlier arm could still win.
+
+This table applies after four uses to at most eight nonempty alternatives
+of one to four classes each, counting exact positive repetitions. It excludes
+Unicode, ignore-case and modifier patterns, captures and variable widths.
+The table holds up to 516 bytes of membership data and no subject references.
+[RegExp scan tests](../tests/regexp-scan.test.ts) compare sticky starts,
+indices, end-of-input priority and replacement callbacks with Node.js.
+
 ### Mandatory literal pairs in alternatives
 
 The backtracking compiler can skip a top-level alternative that starts with

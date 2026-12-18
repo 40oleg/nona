@@ -285,3 +285,79 @@ console.log("12 3ab".replace(r, x => {events.push(x);return x+"!";}), events.joi
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, runOracle(source).stdout);
 });
+
+test("fixed-width class alternatives preserve priority, indices and fallback (#714)", () => {
+    const vm = (0, eval)(regexpVmDiagnosticSource);
+    for (const re of [
+        /[A-Z][a-z]|[A-Z]|[0-9]{3}/dg,
+        /[A-Z]|[A-Z][a-z]|[0-9]{3}/dy,
+        /[A-Z][\x80-\xff]|[A-Z]|[a-z][A-Z]/dg,
+        /[^0-9]{2}|[\d]{2}|[a-z][0-9]/dy,
+        /[a-b]|[c-d]|[e-f]|[g-h]|[i-j]|[k-l]|[m-n]|[o-z]{4}/dg,
+    ]) {
+        for (const text of [
+            "Uu",
+            "D3",
+            "U",
+            "Ab",
+            "--Ab",
+            "123",
+            "tttt",
+            "ttt",
+            "Q",
+            "UÉ",
+            "x😀",
+            "",
+        ]) {
+            for (const start of [0, 1, text.length + 1]) {
+                vm.diagnostics.reset();
+                const state = { lastIndex: start };
+                re.lastIndex = start;
+                const actual = vm.exec(
+                    state,
+                    text,
+                    start,
+                    re.sticky,
+                    re.source,
+                    re.flags,
+                );
+                assert.deepEqual(actual, re.exec(text));
+                assert.equal(state.lastIndex, re.lastIndex);
+                if (text === "Ab" || text === "tttt")
+                    assert.equal(
+                        vm.diagnostics.snapshot().counts.candidatePositions,
+                        0,
+                    );
+            }
+        }
+    }
+    for (const re of [
+        /[a-z]|/,
+        /[A-Z]{5}|[a-z]/,
+        /[A-Z]?|[a-z]/,
+        /[a-z]|[A-Z]/iu,
+        /[A-Z]([a-z])|[A-Z]/,
+        /[a-z](?=[0-9])|[A-Z]/,
+        /[\s]|[A-Z]/,
+    ]) {
+        for (let i = 0; i < 5; i++)
+            assert.deepEqual(
+                vm.exec({ lastIndex: 0 }, "Aa0", 0, false, re.source, re.flags),
+                re.exec("Aa0"),
+            );
+        assert.equal(vm.compile(re.source, re.flags).program.choices, null);
+    }
+    const source = `
+const re=/[A-Z][a-z]|[A-Z]|[0-9]{3}/g;
+for (const text of ["Aa","123","Q","Aa41Q","UÉÄZ",""]) {
+  const seen=[];
+  console.log(JSON.stringify(text.match(re)),text.replace(re,(m,i,s)=>{
+    seen.push([m,i,s]);
+    return "<"+m+">";
+  }), JSON.stringify(seen), re.lastIndex);
+}
+`;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
