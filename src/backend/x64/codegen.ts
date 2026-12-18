@@ -50,6 +50,7 @@ import { cloneRealms, realmSymbol } from "../realms.js";
 import { mergeAgentPrograms, agentSymbol } from "../agents.js";
 import { stringLiteral } from "../../runtime/value.js";
 import { emitFfi } from "../../runtime/ffi.js";
+import { prependFunctionBuiltin } from "../../runtime/function-builtin.js";
 import { win32SettingsHelpers } from "../../runtime/win32-settings.js";
 import { guiHelpers } from "../../runtime/gui-bridge.js";
 import { guiTextSeparatorKernel } from "../../runtime/gui-packet.js";
@@ -857,7 +858,18 @@ function generateImage(
     if (regexpEngine) {
         // First-unit scan of the RegExp engine (#258), captured and removed by the prelude.
         hostGlobal("__nonaRegexpScan", "rt.regexpScan.code", 3);
-        hostGlobal("__nonaRegexpDigitExec", "rt.regexpDigitExec.code", 7);
+        // Both functions are private to the engine. Attach the digit fast path
+        // to the existing static callable to avoid a second global property
+        // and a second captured property at program startup.
+        const helpers = new RuntimeBuilder();
+        helpers.bundle.fragments = fragments;
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpDigitExec",
+            "digitExec",
+            7,
+            "host.__nonaRegexpScan.fn",
+        );
     }
     if (regexpReplaceAll)
         // Literal replaceAll (#387), captured and removed by the RegExp protocol prelude.

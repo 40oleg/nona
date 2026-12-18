@@ -8,7 +8,7 @@
   var ByteArray=intrinsic?intrinsic.byteArrayConstructor:Uint8Array;
   var byteFill=intrinsic?intrinsic.byteArrayFill:Uint8Array.prototype.fill;
   var nativeScan=intrinsic&&intrinsic.regexpScan?intrinsic.regexpScan:null;
-  var nativeDigitExec=intrinsic&&intrinsic.regexpDigitExec?intrinsic.regexpDigitExec:null;
+  var nativeDigitExec=nativeScan&&nativeScan.digitExec?nativeScan.digitExec:null;
   /*@@DIAGNOSTICS{*/
   // Direct bench cores are outside the private prelude scope. The diagnostic
   // image builder exposes aliases of the SAME native helpers, never substitutes.

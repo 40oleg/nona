@@ -26,8 +26,6 @@ __nonaRegexpVm.replaceObjectPrototype=Object.prototype;
 // The native first-unit scan (#258): a host global only where the engine is linked.
 __nonaRegexpVm.regexpScan=typeof __nonaRegexpScan==='function'?__nonaRegexpScan:null;
 delete globalThis.__nonaRegexpScan;
-__nonaRegexpVm.regexpDigitExec=typeof __nonaRegexpDigitExec==='function'?__nonaRegexpDigitExec:null;
-delete globalThis.__nonaRegexpDigitExec;
 /*}@@REGEXP_ENGINE_INTRINSICS*/
 __nonaRegexpVm.safeCall=Function.prototype.call.bind(Function.prototype.call);
 __nonaRegexpVm.isRejectionError=Error.__nonaIsRejectionErrorInternal;
