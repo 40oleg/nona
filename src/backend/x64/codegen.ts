@@ -50,6 +50,7 @@ import { cloneRealms, realmSymbol } from "../realms.js";
 import { mergeAgentPrograms, agentSymbol } from "../agents.js";
 import { stringLiteral } from "../../runtime/value.js";
 import { emitFfi } from "../../runtime/ffi.js";
+import { prependFunctionBuiltin } from "../../runtime/function-builtin.js";
 import { win32SettingsHelpers } from "../../runtime/win32-settings.js";
 import { guiHelpers } from "../../runtime/gui-bridge.js";
 import { guiTextSeparatorKernel } from "../../runtime/gui-packet.js";
@@ -189,6 +190,9 @@ function generateImage(
     const linked = linkedPreludes(link);
     const regexpLink = runtimeRegExpLink(link, linked);
     const hasPrelude = !!module.runtimePrelude;
+    const regexpEngine = hasPrelude && regexpLink.regexp;
+    const regexpReplaceAll =
+        hasPrelude && (regexpLink.regexp || linked.includes("regexpProtocol"));
     const realms = hasPrelude ? (options.realms ?? 0) : 0;
     const baseKey = JSON.stringify({
         target: currentNativeTarget(),
@@ -266,6 +270,8 @@ function generateImage(
     } else {
         const runtime = emitRuntime({
             operations: new Set(),
+            regexpEngine,
+            regexpReplaceAll,
             realms,
             unicodeNormalization: link.unicodeNormalization,
             float16: link.float16,
@@ -849,10 +855,23 @@ function generateImage(
         functions.push(...helpers.functions);
         hostGlobal("__nonaGcCount", "rt.gcCountValue.code", 0);
     }
-    if (hasPrelude && regexpLink.regexp)
+    if (regexpEngine) {
         // First-unit scan of the RegExp engine (#258), captured and removed by the prelude.
         hostGlobal("__nonaRegexpScan", "rt.regexpScan.code", 3);
-    if (hasPrelude && (regexpLink.regexp || linked.includes("regexpProtocol")))
+        // Both functions are private to the engine. Attach the digit fast path
+        // to the existing static callable to avoid a second global property
+        // and a second captured property at program startup.
+        const helpers = new RuntimeBuilder();
+        helpers.bundle.fragments = fragments;
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpDigitExec",
+            "digitExec",
+            7,
+            "host.__nonaRegexpScan.fn",
+        );
+    }
+    if (regexpReplaceAll)
         // Literal replaceAll (#387), captured and removed by the RegExp protocol prelude.
         hostGlobal("__nonaReplaceAllInternal", "rt.replaceAllUnits.code", 3);
     if (hasPrelude && linked.includes("network")) {

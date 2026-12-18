@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Specialize capturing `RegExp.exec` for a literal prefix, one greedy `\d+`
+  capture and a literal suffix starting with a non-digit. Avoid VM preparation
+  and intermediate capture-bound arrays on eligible public calls, retaining the
+  general fallback and independently owned private `execute` bounds. Add Node,
+  forced-general and native GC-stress regressions. The paired hosted comparison
+  measured the original capture fixture at 3.87 times the Node.js median
+  ([#713](https://github.com/40oleg/nona/issues/713)).
+
+- Add hosted, pinned RegExp capture-cost profiling with a scoped pre-merge PR
+  trigger, shared exact commit validation, separate VM diagnostics,
+  completed native allocation counts and explicit Pike fallback witnesses
+  ([#713](https://github.com/40oleg/nona/issues/713), step 1).
+
 - Retarget hosted CI to the current repository address while preserving
   restricted workflow admission and pinned benchmark evidence
   ([#770](https://github.com/nona-friends/nona/issues/770)).

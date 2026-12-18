@@ -199,6 +199,49 @@ hosted benchmark dispatch and merge-message policy before claiming automated
 release-PR skipping works. A later head without the directive can start CI again;
 manual runs and already-running workflows are not cancelled by adding it.
 
+## Pre-merge RegExp capture profiling
+
+The [capture-profile workflow](../.github/workflows/regexp-capture-profile.yml)
+allows the same-repository `nona/issue-713` PR to `main` to establish evidence
+before merging the new workflow. Its path filters and revision-selection job
+exclude unrelated PRs and forks. Manual dispatch still requires the workflow on
+the default branch, even when selecting another ref. All checkouts disable
+persisted credentials; workflow permissions remain `contents: read`.
+
+One job validates the baseline, candidate and driver as full commit SHAs. PR
+candidate and driver pins use `pull_request.head.sha`, never the synthetic merge
+commit; the baseline defaults to preserved diagnostic commit `97c7af75`. The
+profile and regression jobs consume those same pins and verify their checkouts.
+The current driver's probes run against the pinned compilers, including a manually
+selected older candidate. The harness and step 2 rely on these receipts to associate
+measurements with the code tested. These rules apply to this diagnostic experiment,
+not to other workflows' checkout conventions.
+
+Timing, allocation and diagnostic images remain separate. Ten or more SCALE=1
+samples run serially on one hosted Linux x64 runner; native GC-stress probes also
+run on Linux and Windows. Raw evidence is uploaded for 90 days, including partial
+results on failure. The [protocol and baseline status](../bench/regexp-capture/README.md)
+describe invocation and required evidence; the
+[revision-selection tests](../bench/regexp-capture/revisions.test.mjs) check head
+pinning and input rejection. Local smoke success alone does not establish a
+measured bottleneck or authorize step 2's optimization.
+
+The regression job selects all `dist/tests/regexp*.test.js` files serially on
+Linux and Windows and retains the TAP transcript as `suite.log` in its regression
+artifact. The [public capture cases](../tests/regexp-exec-captures.test.ts) use
+`runOnHost(source, { gcStress: true })`, including retained results, coercion,
+reentrancy and prototype hooks; this tests the native dispatcher as well as the
+VM. Private `execute` results retain independently owned capture bounds across
+later success and failure, which callers of that internal API rely on.
+
+The dedicated job sets `NONA_GC_STRESS=on` so the code generator does not suppress
+requested stress. This value does not override explicit non-stress builds.
+Legacy Unicode/property and timing controls keep their documented modes; running
+the full file inventory does not establish forced GC for every legacy case.
+The harness must retain the actual hosted transcript and acceptance report before
+claiming successful validation or a measured optimization. Adding the pre-merge
+trigger to a local branch without publishing its PR creates no run.
+
 ## How a Windows job picks its runner
 
 `check.yml` (the `windows` shards and `windows-compare`) and `program-corpus.yml` (the Windows half of
