@@ -100,7 +100,20 @@ a bound-method fallback. `--only` selects other matrix cases. Both QEMU runs use
 only `PATH=/usr/bin:/bin`, `LC_ALL=C` and the empty `CALL_TARGET`. This bounds
 unrelated work when the arity fixtures initialize `process.env`. The trace
 summary and each run record the environment. Ordinary timed runs retain their
-existing protocol. Each run is limited
+existing protocol.
+
+For arity diagnostics on QEMU 8.2, importing the process API alone can exhaust
+the log budget before the first user call. The runner uses `-dfilter` on both
+builds. It includes every mapped event and every possible translation block
+start up to 7,680 bytes before it. QEMU filters [disassembly](https://github.com/qemu/qemu/blob/v8.2.2/accel/tcg/translator.c)
+and [execution](https://github.com/qemu/qemu/blob/v8.2.2/accel/tcg/cpu-exec.c)
+by block start. The [512-instruction bound](https://github.com/qemu/qemu/blob/v8.2.2/include/tcg/tcg.h)
+and 15-byte x86 instruction limit cover events inside a block. The recorded
+command retains the merged ranges. Execution counts describe logged blocks
+only. Per-site counts retain all lookup, method and guard events. Other QEMU
+versions and non-arity fixtures use the full trace.
+
+Each run is limited
 to 30 seconds and approximately 64 MiB of trace (checked every 100 ms); iteration
 count is restricted to 1..300. QEMU wall time is never a baseline metric. This
 reader accepts instruction disassembly and QEMU's `OBJD-T` byte fallback. The

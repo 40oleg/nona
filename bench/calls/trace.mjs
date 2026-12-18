@@ -43,6 +43,9 @@ if (
 mkdirSync(dirname(out), { recursive: true });
 mkdirSync(out);
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const qemu = execFileSync("qemu-x86_64", ["--version"], {
+    encoding: "utf8",
+}).trim();
 const results = [];
 const save = (complete, error) =>
     writeFileSync(
@@ -59,9 +62,7 @@ const save = (complete, error) =>
                 machine: machine(),
                 traceEnvironment,
                 versions: versions(),
-                qemu: execFileSync("qemu-x86_64", ["--version"], {
-                    encoding: "utf8",
-                }).trim(),
+                qemu,
                 readerSha256: hash(
                     readFileSync(resolve(root, "bench/calls/trace-reader.mjs")),
                 ),
@@ -116,7 +117,14 @@ try {
         if (build.rc !== 0)
             throw new Error(`${entry.id}: build failed: ${build.stderr}`);
         writeFileSync(resolve(dir, "assembly.txt"), build.stdout);
-        const command = ["-d", "in_asm,exec,nochain", "-D", log, binary];
+        const reader = traceReader(JSON.parse(readFileSync(map, "utf8")));
+        const command = ["-d", "in_asm,exec,nochain", "-D", log];
+        if (
+            entry.family === "arity" &&
+            /^qemu-x86_64 version 8\.2\./.test(qemu)
+        )
+            command.push("-dfilter", reader.addressFilter());
+        command.push(binary);
         const run = await new Promise((accept, reject) => {
             const child = spawn("qemu-x86_64", command, {
                 cwd: root,
@@ -177,7 +185,7 @@ try {
             throw new Error(
                 `${entry.id}: bounded trace failed or checksum mismatch`,
             );
-        const reader = traceReader(JSON.parse(readFileSync(map, "utf8")));
+
         for await (const line of createInterface({
             input: createReadStream(log),
             crlfDelay: Infinity,

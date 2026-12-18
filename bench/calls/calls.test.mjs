@@ -309,3 +309,31 @@ test("method lookup bypasses are counted separately from cache-fill misses", () 
     assert.equal(site.methodMisses, 0);
     assert.equal(site.slowLookups, 1);
 });
+
+test("arity address filter retains all potential block starts for every event", () => {
+    const symbols = {
+        "js.main$callbench.lookup.value$0": 8000,
+        "js.main$callbench.method.enter$1": 8001,
+        "js.main$callbench.method.fast$1": 8002,
+        "js.main$callbench.method.fallback$1": 8003,
+        "js.fn.2$callbench.guard.enter$2": 8004,
+        "js.fn.2$callbench.guard.hit$2": 8005,
+        "rt.icMethod": 20000,
+        "rt.icMethod.callbenchBypass": 40000,
+        "rt.icMethod.callbenchMiss": 60000,
+        "rt.icGet.callbenchSlow": 80000,
+    };
+    const reader = traceReader({ ...symbols, unrelated: 100000 });
+    const ranges = reader
+        .addressFilter()
+        .split(",")
+        .map((range) => range.split("..").map(Number));
+    assert.equal(ranges.length, 5);
+    for (const pc of Object.values(symbols)) {
+        assert.ok(ranges.some(([lo, hi]) => lo <= pc - 512 * 15 && pc <= hi));
+    }
+    assert.deepEqual(ranges[0], [320, 8005]);
+    assert.deepEqual(ranges.at(-1), [72320, 80000]);
+    assert.equal(traceReader({ "rt.icMethod": 1 }).addressFilter(), "0..1");
+    assert.throws(() => traceReader({}).addressFilter(), /no trace sites/);
+});

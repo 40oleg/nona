@@ -60,6 +60,23 @@ export function traceReader(symbols) {
             throw new Error("empty byte trace translation block");
     };
     return {
+        // QEMU 8.2 filters on the first PC of a translation block, for
+        // disassembly and execution alike. An x86 block has at most 512
+        // instructions of at most 15 bytes each. Include the full lookback
+        // even when a mapped event is the last instruction in the block.
+        addressFilter() {
+            if (!addresses.length) throw new Error("no trace sites");
+            const ranges = [];
+            for (const pc of addresses) {
+                if (!Number.isSafeInteger(pc) || pc < 0)
+                    throw new Error("invalid trace address");
+                const lo = Math.max(0, pc - 512 * 15);
+                const last = ranges.at(-1);
+                if (last && lo <= last.hi + 1) last.hi = pc;
+                else ranges.push({ lo, hi: pc });
+            }
+            return ranges.map(({ lo, hi }) => `${lo}..${hi}`).join(",");
+        },
         line(line) {
             if (line.startsWith("IN:")) {
                 checkBytes();
