@@ -568,12 +568,6 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             if (pollers[i].active() > 0) return true;
         return false;
     }
-    function signalWatching() {
-        return (
-            typeof __nonaRegexpVm.hasSignalWatches === "function" &&
-            __nonaRegexpVm.hasSignalWatches()
-        );
-    }
     function ioWatching() {
         for (var i = 0; i < pollers.length; i++)
             if (pollers[i].total() > 0) return true;
@@ -734,7 +728,10 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
                     continue;
                 }
                 if (networkAlive()) {
-                    pollNetwork(pendingIO || signalWatching() ? 5 : -1);
+                    var watchingSignals =
+                        typeof __nonaRegexpVm.hasSignalWatches === "function" &&
+                        __nonaRegexpVm.hasSignalWatches();
+                    pollNetwork(pendingIO || watchingSignals ? 5 : -1);
                     continue;
                 }
                 if (pendingIO) {
@@ -759,10 +756,13 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
                     immediatePhase();
                     continue;
                 }
-                var timeout =
-                    readableIO || signalWatching()
-                        ? Math.min(5, ceil(remaining))
-                        : ceil(remaining);
+                var signals =
+                        typeof __nonaRegexpVm.hasSignalWatches === "function" &&
+                        __nonaRegexpVm.hasSignalWatches(),
+                    timeout =
+                        readableIO || signals
+                            ? Math.min(5, ceil(remaining))
+                            : ceil(remaining);
                 if (ioWatching()) pollNetwork(timeout);
                 else hostWait(timeout);
                 continue;
