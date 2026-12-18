@@ -215,3 +215,73 @@ console.log(/(?<=[A-Z])[0-9]+/.exec(text)[0]);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, runOracle(source).stdout);
 });
+
+test("mandatory literal pairs only prune impossible RegExp alternatives (#714)", () => {
+    const vm = (0, eval)(regexpVmDiagnosticSource);
+    const pattern = String.raw`\d*(?:ab|[a-z]cd)|\d+`;
+    const compiled = vm.compile(pattern, "g");
+    assert.deepEqual(
+        vm.matchStrings({ lastIndex: 0 }, "123", 0, false, pattern, "g", false),
+        ["123"],
+    );
+    assert.deepEqual(compiled.program.probes, [["ab", "cd"]]);
+    assert.deepEqual(
+        vm.matchStrings(
+            { lastIndex: 0 },
+            "456xcd",
+            0,
+            false,
+            pattern,
+            "g",
+            false,
+        ),
+        ["456xcd"],
+    );
+    // With a zero backtrack budget, an impossible guarded arm never pushes
+    // a choice point. A present pair elsewhere cannot prove a match here.
+    vm.setBacktrackBudget(0);
+    vm.diagnostics.reset();
+    assert.equal(vm.execute(compiled, "123", 0, false).end, 3);
+    assert.equal(vm.diagnostics.snapshot().counts.pikeSwitches, 0);
+    vm.diagnostics.reset();
+    assert.equal(vm.execute(compiled, "ab123", 2, false).end, 5);
+    assert.equal(vm.diagnostics.snapshot().counts.pikeSwitches, 1);
+    // One nullable or unproved arm invalidates the entire exclusion.
+    const fallback = String.raw`\d*(?:ab|z?)|\d+`;
+    vm.exec({ lastIndex: 0 }, "12z", 0, false, fallback, "g");
+    assert.equal(vm.compile(fallback, "g").program.probes, null);
+
+    const source = String.raw`
+const re = /\d*(?:(ab)|[a-z](cd))|(\d+)/dg;
+for (const s of ["123", "456xcd", "0ab 1xCD 2xcd", "777", "0".repeat(129)+"ab"]) {
+  console.log(JSON.stringify([...s.matchAll(re)].map(m => [m.index, m[0], m.indices])));
+}
+console.log("11AB".match(/\d*ab|\d+/gi), "abc".match(/a*(?:bb|b?)|a+/g));
+const sticky = /\d*ab|\d+/y;
+for (const s of ["X12ab", "X12", "X12ab"]) {
+  sticky.lastIndex = 1;
+  console.log(sticky.exec(s)[0], sticky.lastIndex);
+}
+const replaced = /\d*(?:ab|cd)|\d+/g;
+let count = 0;
+console.log("12 3ab 4".replace(replaced, x => {
+  count++;
+  return "56cd".match(replaced)[0] + x;
+}), count);
+`;
+    const observed = String.raw`
+const r = /\d*(?:ab|cd)|\d+/g, events = [];
+const builtin = RegExp.prototype.exec;
+Object.defineProperty(r, "exec", {get() {
+  events.push("get");
+  return function (s) { events.push("exec"); return builtin.call(this,s); };
+}});
+console.log("12 3ab".replace(r, x => {events.push(x);return x+"!";}), events.join(":"));
+`;
+    const stress = runOnHost(observed, { gcStress: true });
+    assert.equal(stress.status, 0, stress.stderr);
+    assert.equal(stress.stdout, runOracle(observed).stdout);
+    const run = runOnHost(source, { gcStress: false });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});

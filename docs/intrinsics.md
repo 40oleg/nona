@@ -93,3 +93,20 @@ resumes ordinary matching at the first non-ASCII unit and leaves small
 first-unit sets to the native scan. Sticky searches examine only their start.
 The [class regressions](../tests/regexp-scan.test.ts) check these boundaries,
 the resulting captures and indices, and the number of VM candidates.
+
+### Mandatory literal pairs in alternatives
+
+The backtracking compiler can skip a top-level alternative that starts with
+an unbounded repeat if the rest requires a literal pair absent from the
+entire subject. For a mandatory group of alternatives immediately following
+the repeat, each arm must contain an uninterrupted pair. Every such pair
+must be absent to skip the branch. Assertions and optional atoms supply no
+evidence. A present pair leaves the original choice order in place.
+
+This check covers at most eight branches with up to eight pairs each on
+subjects of at most 128 UTF-16 code units. Unicode, ignore-case and modifier
+patterns keep the ordinary matcher. The compiled program owns only the
+pairs. Each match recomputes the exclusions for its input before starting
+the search, including the global match loop. The [RegExp tests](../tests/regexp-scan.test.ts)
+compare captures, indices, sticky starts, getter order and replacement
+callbacks with Node.js across inputs sharing the same compiled pattern.

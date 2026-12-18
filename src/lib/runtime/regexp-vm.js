@@ -1122,6 +1122,7 @@
   //   26 MODE bits (1 i, 2 m, 4 s): only in patterns with modifier groups,
   //     before every instruction that depends on these flags.
   //   27 STRINGS datum, dir (the strings of a v-mode class, longest first)
+  //   28 GUARDED_SPLIT bit, second (fall through unless the bit is set)
   // Registers: 2*group and 2*group+1 hold capture bounds; group start
   // positions and repeat counters follow.
   var NONE=4294967295;
@@ -1129,9 +1130,38 @@
   // MODE: the flags of the instruction that follows. modeFrame is a lazy
   // simple repeat's choice point kind, which carries the mode to its resumption.
   function setMode(bits){ignore=(bits&1)!==0;multiline=(bits&2)!==0;dotAll=(bits&4)!==0;modeFrame=2|32|bits<<2}
+  // A mandatory run of two literal code units suffices to rule out a
+  // branch when the pair is absent anywhere in this subject. Never descend
+  // through assertions, optional nodes or repeated atoms to find a pair.
+  function literalPair(sequence,from){
+    var items=sequence.value;
+    for(var i=from;i+1<items.length;i++){
+      if(items[i].kind==='char'&&items[i+1].kind==='char')
+        return items[i].value+items[i+1].value
+    }
+    return null
+  }
+  // Limit work to expensive alternatives with an unbounded leading repeat.
+  // For a mandatory following disjunction every arm must supply a pair.
+  function branchPairs(sequence){
+    var items=sequence.value;
+    if(items.length<2||items[0].kind!=='repeat'||items[0].max!==Infinity)return null;
+    var pair=literalPair(sequence,1);
+    if(pair!==null)return [pair];
+    if(items[1].kind!=='group'||items[1].value.kind!=='alternative')return null;
+    var arms=items[1].value.value;
+    if(arms.length>8)return null;
+    var pairs=[];
+    for(var i=0;i<arms.length;i++){
+      var part=literalPair(arms[i],0);
+      if(part===null)return null;
+      append(pairs,part)
+    }
+    return pairs
+  }
   function assemble(compiled){
     var flags=compiled.flags,ignore=indexOf(flags,'i')>=0,unicode=isUnicode(flags);
-    var code=[],data=[],registers=compiled.groups*2+2,mode=modeOf(flags);
+    var code=[],data=[],probes=null,registers=compiled.groups*2+2,mode=modeOf(flags);
     function emit(value){append(code,value)}
     function scoped(){if(compiled.modifiers){emit(26);emit(mode)}}
     function datum(value){append(data,value);return data.length-1}
@@ -1172,7 +1202,12 @@
         for(i=0;i<node.value.length;i++){
           if(i===node.value.length-1){gen(node.value[i],dir);break}
           var split=code.length;
-          emit(8);emit(split+3);emit(0);
+          var pairs=node===compiled.tree&&i<8&&!compiled.modifiers&&!ignore&&!unicode?branchPairs(node.value[i]):null;
+          if(pairs===null){emit(8);emit(split+3);emit(0)}
+          else{
+            if(probes===null)probes=[];
+            emit(28);emit(1<<probes.length);emit(0);append(probes,pairs)
+          }
           gen(node.value[i],dir);
           append(jumps,code.length);emit(9);emit(0);
           code[split+2]=code.length
@@ -1235,13 +1270,13 @@
       scoped();emit(single[0]);emit(single[1]);emit(dir)
     }
     gen(compiled.tree,1);emit(0);
-    return {code:code,data:data,stateSize:registers,ignore:ignore,unicode:unicode,dotAll:indexOf(flags,'s')>=0,multiline:indexOf(flags,'m')>=0}
+    return {code:code,data:data,probes:probes,stateSize:registers,ignore:ignore,unicode:unicode,dotAll:indexOf(flags,'s')>=0,multiline:indexOf(flags,'m')>=0}
   }
   var registerPool=new PositionArray(64),undoPool=new PositionArray(256),framePool=new PositionArray(384);
   // State of the match in progress. Matching never runs user code, so
   // execute is not reentered and the helpers below can share it instead of
   // being recreated as closures on every call.
-  var input,length=0,ignore=false,unicode=false,dotAll=false,multiline=false,modeFrame=2,current=null;
+  var excludedBranches=0,input,length=0,ignore=false,unicode=false,dotAll=false,multiline=false,modeFrame=2,current=null;
   var code=null,data=null,state=null,undo=null,undoTop=0,frames=null,frameTop=0;
   function same(a,b){
     if(!ignore)return a===b;
@@ -1513,6 +1548,11 @@
         if(code[pc+1]===1){if(seen>=0){pc=code[pc+3];continue}}
         else{if(seen<0){pc=code[pc+3];continue}unwind(lookUndo)}
       }
+      else if(op===28){
+        if(excludedBranches&code[pc+1])pc=code[pc+2];
+        else{push(0,code[pc+2],pos,0,0);pc+=3}
+        continue
+      }
       else if(op===18){set(code[pc+1],0);pc+=2;continue}
       else if(op===19||op===21){
         var counter=code[pc+1],count=state[counter];
@@ -1750,6 +1790,20 @@
     if(program===undefined){program=assemble(compiled);compiled.program=program}
     ignore=program.ignore;unicode=program.unicode;dotAll=program.dotAll;multiline=program.multiline;modeFrame=2;
     code=program.code;data=program.data;current=compiled;input=subject;length=subject.length;
+    // Compute this bitset per input, never in the cached compiled pattern.
+    // Long strings keep the original search without scanning ahead.
+    excludedBranches=0;
+    if(program.probes!==null&&length<=128){
+      for(var p=0;p<program.probes.length;p++){
+        var pairs=program.probes[p],j=0;
+        while(j<pairs.length){
+          var at=intrinsic?intrinsic.safeCall(safeIndexOf,subject,pairs[j]):indexOf(subject,pairs[j]);
+          if(at>=0)break;
+          j++
+        }
+        if(j===pairs.length)excludedBranches|=1<<p
+      }
+    }
     var stateSize=program.stateSize;
     if(stateSize>registerPool.length)registerPool=new PositionArray(stateSize*2);
     state=registerPool;undo=undoPool;frames=framePool;
