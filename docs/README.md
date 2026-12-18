@@ -3,6 +3,10 @@
 The [virtual GUI reference](gui-virtual.md) documents bounded lists, log batches,
 SQL cells, stable row identity, navigation and validation (#699).
 
+The [Promise overhead measurement record](promise-performance.md) describes
+the #721 native delivery candidate, local diagnostic evidence and the
+required same-runner hosted comparison and acceptance limits.
+
 The [own-read cache experiment](own-read-cache.md) records #715 diagnostics,
 bounded storage choices, measurements and validation limits.
 

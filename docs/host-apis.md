@@ -272,7 +272,12 @@ If a callback changes its store, the calling context is still restored.
 
 Boundaries: hooks describe explicitly created resources; native Promise and timer
 resource creation, Promise resolution hooks, GC-triggered destruction and Node's
-async resource type catalog are not emitted. Timer callbacks preserve captured
+async resource type catalog are not emitted. Promise scheduling and storage
+regressions compare callback traces and stores with Node, without requiring
+its automatic `PROMISE` init/before/after/promiseResolve notifications. Internal
+allocation diagnostics (`--call-stats`; see the [Promise measurement protocol](../bench/README.md#promise-allocation-and-scheduling-baseline-721))
+are not resource hooks and must not create observable async resources.
+Timer callbacks preserve captured
 context IDs rather than creating Node timer IDs. `AbortSignal.timeout` uses an
 unreferenced timer: it can fire while ordinary timers keep the loop active, but
 neither the signal nor its abort listeners keep the process alive. Event dispatch
@@ -373,6 +378,15 @@ underlying sources. The byte high-water mark defaults to 16 KiB on Windows and
 Native CI runs original pipeline, queue, identity, operator, Web cancellation
 and construction/destruction fixtures under GC stress on all eight targets.
 The asynchronous-context bridge initializes on the first async-hooks module access. Programs that do not use it allocate no resource/storage maps. Reactions registered before initialization retain root storage when the API is later activated; callback scope changes are restored on success and failure.
+
+The Promise diagnostics and regressions in #721 preserve that context boundary: each
+reaction retains its captured record until delivery and still uses the prelude
+when context tracking is active. A callback that activates tracking lazily must
+restore root storage before the next sibling runs, including after a throw.
+Allocation counters remain internal diagnostics. See the
+[source-context tests](../tests/async-hooks-source.test.ts) and
+[measurement record](promise-performance.md); this partial work adds no Promise hook
+events or new scheduling checkpoints.
 
 See the [runnable Stream sample](../site/samples/stream.mjs).
 Blob piping retains its startup Promise constructor. Releasing a reader preserves a pending closed Promise and uses one shared release error; a reader that was already closed receives a new rejected closed Promise. This matches Node 26 identity and avoids redundant cleanup allocations under GC stress.
