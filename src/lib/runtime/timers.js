@@ -19,7 +19,10 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
         toNumber = Number;
     var enqueueJob = __nonaRegexpVm.enqueueJob;
     var MapConstructor = Map,
-        call = Function.prototype.call;
+        mapGet = Map.prototype.get,
+        mapSet = Map.prototype.set,
+        mapDelete = Map.prototype["delete"],
+        mapForEach = Map.prototype.forEach;
     var heap = [],
         active = new MapConstructor(),
         retired = 0,
@@ -38,16 +41,17 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
     };
     __nonaRegexpVm.activeTimerResources = function () {
         var resources = [];
-        forEachTimer(active, function (timer) {
-            if (timer.referenced)
-                append(resources, timer.immediate ? "Immediate" : "Timeout");
-        });
+        reflectApply(mapForEach, active, [
+            function (timer) {
+                if (timer.referenced)
+                    append(
+                        resources,
+                        timer.immediate ? "Immediate" : "Timeout",
+                    );
+            },
+        ]);
         return resources;
     };
-    var getTimer = call.bind(Map.prototype.get),
-        setTimer = call.bind(Map.prototype.set),
-        deleteTimer = call.bind(Map.prototype["delete"]),
-        forEachTimer = call.bind(Map.prototype.forEach);
     var nativeAppend =
         __nonaRegexpVm.append ||
         function (array, value) {
@@ -103,30 +107,32 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
         }
         return top;
     }
-    // Cancelled timers are removed lazily; rebuild when they dominate the heap.
-    function compact() {
-        if (heap.length <= 64 || heap.length <= 2 * count) return;
-        var live = [];
-        for (var i = 0; i < heap.length; i++)
-            if (!heap[i].cancelled) append(live, heap[i]);
-        heap = live;
-        for (var j = floor(heap.length / 2) - 1; j >= 0; j--) siftDown(j);
-    }
-    function retireTimer(timer) {
-        deleteTimer(active, timer.id);
+    function retireTimer(timer, compactHeap) {
+        reflectApply(mapDelete, active, [timer.id]);
         count--;
         if (timer.referenced) referenced--;
         // Map keeps its insertion-order records after entries are deleted.
         // Rebuild this private registry when retired records dominate its live
         // entries, keeping a small allowance to amortize the copying cost.
         retired++;
-        if (retired <= 64 || retired <= count) return;
-        var live = new MapConstructor();
-        forEachTimer(active, function (record, id) {
-            setTimer(live, id, record);
-        });
-        active = live;
-        retired = 0;
+        if (retired > 64 && retired > count) {
+            var registry = new MapConstructor();
+            reflectApply(mapForEach, active, [
+                function (record, id) {
+                    reflectApply(mapSet, registry, [id, record]);
+                },
+            ]);
+            active = registry;
+            retired = 0;
+        }
+        // Cancelled heap timers are removed lazily; rebuild when they dominate.
+        if (!compactHeap || heap.length <= 64 || heap.length <= 2 * count)
+            return;
+        var live = [];
+        for (var i = 0; i < heap.length; i++)
+            if (!heap[i].cancelled) append(live, heap[i]);
+        heap = live;
+        for (var j = floor(heap.length / 2) - 1; j >= 0; j--) siftDown(j);
     }
     function delayOf(delay) {
         delay = toNumber(delay);
@@ -152,7 +158,7 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             referenced: !unreferenced,
             context: context ? context.activeRecord : undefined,
         };
-        setTimer(active, id, timer);
+        reflectApply(mapSet, active, [id, timer]);
         count++;
         if (timer.referenced) referenced++;
         push(timer);
@@ -165,11 +171,10 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
     }
     function cancel(id) {
         if (typeof id !== "number" && typeof id !== "string") return;
-        var timer = getTimer(active, toNumber(id));
+        var timer = reflectApply(mapGet, active, [toNumber(id)]);
         if (timer === undefined) return;
         timer.cancelled = true;
-        retireTimer(timer);
-        compact();
+        retireTimer(timer, true);
     }
     function setTimeout(callback, delay) {
         return schedule(callback, delay, rest(arguments), false);
@@ -259,7 +264,7 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             context: context ? context.activeRecord : undefined,
         };
         immediateSet(handle, state);
-        setTimer(active, id, state);
+        reflectApply(mapSet, active, [id, state]);
         count++;
         referenced++;
         append(immediates, state);
