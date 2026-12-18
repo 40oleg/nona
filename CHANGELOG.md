@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Link large native ARM64 compilers with intermediate branches when a direct
+  jump exceeds its signed range ([#778](https://github.com/nona-friends/nona/issues/778)).
+
 - Add bounded adaptive polymorphic caches for named own-property reads:
   preserve two inline probes and allocate six tail entries after repeated
   capacity misses. Add attributed diagnostic counters, fixed-capacity controls,
