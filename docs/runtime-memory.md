@@ -629,3 +629,46 @@ identity descriptor. Управляемые дескрипторы имеют `H
 а source/iterator/next/result Values в вызовах пользовательских методов имеют
 точные временные корни. Lowering хранит iterator и next в отдельных IR slots;
 выход из тела цикла закрывает итератор, а исключение из next не закрывает его.
+
+## RegExp capture result ownership
+
+The [RegExp VM](../src/lib/runtime/regexp-vm.js) reuses private matching registers
+between searches. Its `execute(compiled, subject, start, sticky)` API returns
+successful capture bounds in an independently owned `Uint32Array`. The general
+matcher copies registers; the digit-capture specialization writes its scalar
+bounds directly into a fresh array. Internal consumers may retain that result
+across another successful or failed `execute` call; the new search must not
+overwrite its bounds. Slots 0/1 are unused, and `4294967295` marks a group that
+did not participate. This guarantee
+concerns results with captures, not identity of the shared empty capture buffer.
+
+The public `RegExp.exec` consumer materializes strings and, for `d`, index arrays
+from those bounds. For a mandatory literal prefix, one greedy captured `\d+`
+and a nonempty literal suffix starting with a non-digit, compilation records a
+specialized search shape. It excludes modifiers, `i/m/s/u/v`, alternatives,
+lookarounds, backreferences, lazy/bounded/optional captures and missing literals.
+The non-digit suffix makes backing up through digits unnecessary. After a rejected
+run, search skips prefix starts whose captures would reach the same suffix or start
+at the non-digit boundary. Prefixes that cross the boundary into a later run remain
+eligible. The specialized public path consumes per-call scalar bounds without
+an intermediate capture array or VM register preparation. The
+[native implementation](../src/runtime/regexp-digit-exec.ts) handles unnamed
+captures without `d`. It updates `lastIndex` before copying either string.
+The constructor installs `lastIndex` as the first own writable property node;
+its direct write checks that node and its attributes. A different node or a
+read-only property uses the ordinary strict setter. The native path creates
+every match property as an own data property, even when a prototype defines a
+setter. The subject, receiver, copied strings and result are rooted
+across allocation. Named captures and `d` use the VM's result materialization.
+Unsupported patterns retain the general matcher and its Pike fallback.
+
+Retained public results must remain stable across later calls,
+collection and input/`lastIndex` coercion that reenters `exec`. Private buffer reuse
+must preserve these independently observable values. The explicit native
+GC-stress [capture oracles](../tests/regexp-exec-captures.test.ts) check these
+ownership boundaries on the host target. They do not specify named index-pair
+identity (#742), cache eviction policy (#744), or a measured performance gain.
+The [ordinary-source VM checks](../tests/regexp-vm.test.ts) also compare specialized
+execution with Node and a forced general matcher, and verify that eligible public
+calls avoid VM preparation and capture-bound buffers. Hosted performance acceptance
+is tracked in the [capture report](../bench/regexp-capture/README.md).

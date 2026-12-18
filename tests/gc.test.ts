@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+    Arm64Assembler,
     createAssembler,
     currentNativeTarget,
 } from "../src/backend/machine/context.js";
@@ -81,7 +82,14 @@ function native(body: (a: Assembler) => void, failPageRelease = false): void {
             "rax",
             currentNativeTarget()?.startsWith("win32-") ? 0x100000000n : 0,
         );
-        stub.ret();
+        // Windows ARM64 calls this IAT slot with BLR, so return to X30.
+        // Nona's logical ret would instead pop a nonexistent x28 stack entry.
+        if (
+            currentNativeTarget() === "win32-arm64" &&
+            stub instanceof Arm64Assembler
+        )
+            stub.nativeWord(0xd65f03c0); // ret x30
+        else stub.ret();
         program.fragments.push({ ...stub.finish(), name, section: ".text" });
         replaceImport(program, "VirtualFree", name);
     }

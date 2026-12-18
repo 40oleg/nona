@@ -17,7 +17,7 @@ hero:
           link: /pt/guide/what-is-nona
         - theme: alt
           text: GitHub
-          link: https://github.com/40oleg/nona
+          link: https://github.com/nona-friends/nona
 
 features:
     - title: Inicia em 2 ms

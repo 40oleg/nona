@@ -6,34 +6,63 @@
   all uses are local to the frame. Use a compact buffer for pretty printing
   large arrays with ASCII indentation. The [JSON memory report](docs/issue-718-json-memory.md)
   includes the paired peak-memory and timing results
-  ([#718](https://github.com/40oleg/nona/issues/718)).
+  ([#718](https://github.com/nona-friends/nona/issues/718)).
 
 - Return retired heap chunks to the operating system after large collections
   when every cell in a chunk is dead
-  ([#718](https://github.com/40oleg/nona/issues/718)).
+  ([#718](https://github.com/nona-friends/nona/issues/718)).
 
 - Reuse recurring short strings in large JSON inputs and request garbage
   collection after large parses
-  ([#718](https://github.com/40oleg/nona/issues/718)).
+  ([#718](https://github.com/nona-friends/nona/issues/718)).
 
-- Start the paired JSON acceptance workflow on harness pushes to its existing
-  issue branch before a PR exists, and serialize push/PR runs for that branch
-  ([#718](https://github.com/40oleg/nona/issues/718)).
+- Run one paired JSON comparison per PR update, alongside independent native
+  regressions on Linux and Windows
+  ([#718](https://github.com/nona-friends/nona/issues/718)).
 
 - Add paired hosted JSON memory acceptance measurements, complete byte-for-byte
   value verification, small-document throughput, retained failure evidence and
-  sequential Linux/Windows regression coverage
-  ([#718](https://github.com/40oleg/nona/issues/718), step 3).
+  Linux/Windows regression coverage
+  ([#718](https://github.com/nona-friends/nona/issues/718), step 3).
 
 - Reduce JSON quoted-string overreservation when escaping needs less storage,
   release serializer native buffers on exceptions, and add an opt-in native
   two-by-two growth/reservation comparison without changing the shared builder
-  policy or published fixture ([#718](https://github.com/40oleg/nona/issues/718), step 2).
+  policy or published fixture ([#718](https://github.com/nona-friends/nona/issues/718), step 2).
 
 - Add opt-in JSON phase memory diagnostics, reversible graph censuses,
   synchronous allocation/builder accounting and a hosted fresh-process baseline
   protocol without changing the published workload
-  ([#718](https://github.com/40oleg/nona/issues/718), step 1).
+  ([#718](https://github.com/nona-friends/nona/issues/718), step 1).
+
+- Add bounded adaptive polymorphic caches for named own-property reads:
+  preserve two inline probes and allocate six tail entries after repeated
+  capacity misses. Add attributed diagnostic counters, fixed-capacity controls,
+  serial measurements and invalidation/GC regressions
+  ([#715](https://github.com/40oleg/nona/issues/715)).
+
+- Specialize capturing `RegExp.exec` for a literal prefix, one greedy `\d+`
+  capture and a literal suffix starting with a non-digit. Avoid VM preparation
+  and intermediate capture-bound arrays on eligible public calls, retaining the
+  general fallback and independently owned private `execute` bounds. Add Node,
+  forced-general and native GC-stress regressions. The paired hosted comparison
+  measured the original capture fixture at 3.87 times the Node.js median
+  ([#713](https://github.com/40oleg/nona/issues/713)).
+
+- Add hosted, pinned RegExp capture-cost profiling with a scoped pre-merge PR
+  trigger, shared exact commit validation, separate VM diagnostics,
+  completed native allocation counts and explicit Pike fallback witnesses
+  ([#713](https://github.com/40oleg/nona/issues/713), step 1).
+
+- Retarget hosted CI to the current repository address while preserving
+  restricted workflow admission and pinned benchmark evidence
+  ([#770](https://github.com/nona-friends/nona/issues/770)).
+
+- Publish documentation and issue links under the new repository and Pages URLs
+  after the GitHub transfer ([#768](https://github.com/nona-friends/nona/issues/768)).
+
+- Bound retained private timer registry records across repeated scheduling,
+  cancellation, and completion ([#775](https://github.com/nona-friends/nona/issues/775)).
 
 - Return a `Buffer` from binary `fs.promises.readFile()` and `node:fs/promises`
   reads. Its `subarray()` retains Buffer methods such as `equals()`

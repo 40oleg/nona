@@ -137,8 +137,10 @@ Both compilers build in separate directories. The same current measurement
 script drives them, using `--compiler-root` for the before checkout. No branch
 switch is needed. Their production, diagnostic and oracle processes run
 sequentially in one Ubuntu 24.04 x64 job, with Node 26.9.0. Native regressions
-then run sequentially on hosted Linux and Windows, even if the measurement job
-fails. Test-file concurrency and matrix parallelism are both 1.
+run independently on separate hosted Linux and Windows runners, even if the
+measurement job fails. Each runner uses test-file concurrency 1. The private
+allocation counters require Linux x64 or Windows x64. Portable builds still check
+the exception paths, Unicode output and repeated serialization without counters.
 
 For each revision, ten fresh `SCALE=1` production executions of the unchanged
 [`json-big.mjs`](../bench/real/json-big.mjs) have no warm-up. `/usr/bin/time -f %M`
@@ -237,9 +239,9 @@ execution evidence. Artifacts are retained for 90 days; preserve a durable copy
 and SHA-256 before expiry.
 
 The 400 MiB target and integrated validation from the PR's `full-ci` and
-`gc-stress` labels remain open. The JSON comparison runs on pushes to the
-existing issue branch, with the push and PR workflow runs serialized for
-that branch.
+`gc-stress` labels remain open. With [PR #760](https://github.com/nona-friends/nona/pull/760)
+open, PR synchronization supersedes the temporary pre-PR push trigger. The workflow
+checks out the exact PR head once per update and retains manual dispatch support.
 
 The shared-builder regression suite runs the portable string tests on both
 hosts. The separate `strings.test.ts` file invokes compiled PE images and

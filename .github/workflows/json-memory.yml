@@ -1,11 +1,6 @@
 name: json-memory-diagnostics
 on:
-    # The harness publishes this branch before opening its PR. A new workflow
-    # cannot be manually dispatched until it exists on the default branch.
-    push:
-        branches: ["nona/issue-718"]
-        paths-ignore: ["**/*.md"]
-    # PR activation collects evidence before a new workflow reaches main.
+    # The PR is open. Synchronize measures each update once, on the exact head.
     pull_request:
         types: [opened, synchronize, reopened, ready_for_review]
         paths-ignore: ["**/*.md"]
@@ -13,7 +8,7 @@ on:
 permissions:
     contents: read
 concurrency:
-    # A push and PR update for the same branch must not benchmark in parallel.
+    # Serialize measurements for the same source branch.
     group: json-memory-${{ github.event.pull_request.head.ref || github.ref_name }}
     cancel-in-progress: false
 env:
@@ -21,7 +16,7 @@ env:
     BEFORE_SHA: ef9583026ca2e8d3a7711ebc92959e4f84ad934b
 jobs:
     comparison:
-        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nona/issue-718' || contains(github.head_ref, 'issue-718')
+        if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-718')
         runs-on: ubuntu-24.04
         timeout-minutes: 180
         defaults:
@@ -89,12 +84,11 @@ jobs:
                   if-no-files-found: error
     regressions:
         # Benchmark failures must not suppress independent correctness evidence.
-        needs: comparison
-        if: ${{ !cancelled() && needs.comparison.result != 'skipped' }}
+        if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-718')
         runs-on: ${{ matrix.os }}
         timeout-minutes: 120
         strategy:
-            max-parallel: 1
+            max-parallel: 2
             fail-fast: false
             matrix:
                 os: [ubuntu-24.04, windows-latest]

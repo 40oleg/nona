@@ -1,5 +1,9 @@
 # Benchmarks
 
+[`regexp-capture/`](regexp-capture/README.md) provides the opt-in hosted Linux x64
+capture-cost profile for #713: pinned baseline/candidate/Node comparisons, the
+unchanged log-scan loop, isolated diagnostic phases and native allocation counts.
+
 Micro-benchmarks (`05_*` ... `18_*`), the real-world corpus (`real/`), the Are-We-Fast-Yet suite (`awfy/`), the Benchmarks Game programs (`game/`), the start-up cases (`01_hello.js`, `startup/`) and the HTTP server cases (`http/`) behind [`PERFORMANCE.md`](../PERFORMANCE.md).
 
 [`cpp/`](cpp/README.md) holds the separate comparison of Nona with optimized C++ (#401): matched arithmetic, call and UTF-16 string kernels, its own build, assembly check and runner. The current results are in [docs/perf-cpp.md](../docs/perf-cpp.md) (2026-10-20).
