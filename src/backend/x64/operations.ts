@@ -1,3 +1,5 @@
+import { appendReadCache } from "./read-cache-report.js";
+import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler } from "../machine/context.js";
 import {
     HandlerLayout as H,
@@ -80,12 +82,7 @@ import {
     CellTag,
     EnvironmentLayout as E,
 } from "../../runtime/environment-layout.js";
-import {
-    PropertyCacheLayout,
-    MethodCacheLayout,
-    SetCacheLayout,
-    cacheableName,
-} from "../../runtime/property-cache.js";
+import { SetCacheLayout, cacheableName } from "../../runtime/property-cache.js";
 import { HasCacheLayout } from "../../runtime/has-cache.js";
 import {
     ClosureDescriptor as CD,
@@ -178,7 +175,13 @@ export interface EmitContext {
         allocationCodeOffset?: number,
         savedRegisters?: UnwindFunction["savedRegisters"],
     ) => void;
-    options: { gcStress?: boolean; coverage?: CoverageOptions };
+    options: {
+        gcStress?: boolean;
+        coverage?: CoverageOptions;
+        propertyCache?: ReadCacheOptions;
+    };
+    sourceName?: string;
+    scripts?: string[];
     globalProperties: NonNullable<ModuleIR["globalProperties"]>;
     /** Symbols whose per-realm addresses realmFunction reads. */
     realmCodeTables: Set<string>;
@@ -1914,15 +1917,13 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                 case "superGet":
                     // `super.name` with a literal name: a per-site inline cache like `object.name`.
                     if (op.keyName !== undefined && cacheableName(op.keyName)) {
-                        const cache = "ic." + fragments.length;
-                        fragments.push({
-                            name: cache,
-                            section: ".data",
-                            alignment: 8,
-                            bytes: new Uint8Array(PropertyCacheLayout.size),
-                            fixups: [],
-                            symbols: {},
-                        });
+                        const cache = appendReadCache(
+                            context,
+                            fn,
+                            block.id,
+                            index,
+                            op,
+                        );
                         a.lea("rax", value(op.receiver));
                         a.store(stack(32), "rax");
                         pointer("rcx", op.dest);
@@ -2411,19 +2412,13 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         cacheableName(op.keyName)
                     ) {
                         // The callee of a method call gets a record with method entries.
-                        const cache = "ic." + fragments.length;
-                        fragments.push({
-                            name: cache,
-                            section: ".data",
-                            alignment: 8,
-                            bytes: new Uint8Array(
-                                op.method
-                                    ? MethodCacheLayout.size
-                                    : PropertyCacheLayout.size,
-                            ),
-                            fixups: [],
-                            symbols: {},
-                        });
+                        const cache = appendReadCache(
+                            context,
+                            fn,
+                            block.id,
+                            index,
+                            op,
+                        );
                         a.lea("r9", { rip: cache });
                         // Source-site identity in the optional ELF symbol map;
                         // a label emits no bytes and needs no runtime counter.
@@ -2451,15 +2446,13 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         break;
                     }
                     if (op.operation === "get" && op.keyName === "length") {
-                        const cache = "ic." + fragments.length;
-                        fragments.push({
-                            name: cache,
-                            section: ".data",
-                            alignment: 8,
-                            bytes: new Uint8Array(PropertyCacheLayout.size),
-                            fixups: [],
-                            symbols: {},
-                        });
+                        const cache = appendReadCache(
+                            context,
+                            fn,
+                            block.id,
+                            index,
+                            op,
+                        );
                         a.lea("r9", { rip: cache });
                         a.call("rt.getLengthCached");
                         break;

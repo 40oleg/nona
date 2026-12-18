@@ -81,6 +81,11 @@ export function compareTraces(before, after) {
     }
     assert.equal(before.iterations, after.iterations, "different trace inputs");
     assert.deepEqual(before.machine, after.machine, "different trace machines");
+    assert.deepEqual(
+        before.traceEnvironment,
+        after.traceEnvironment,
+        "different trace environments",
+    );
     assert.equal(
         before.versions.node,
         after.versions.node,

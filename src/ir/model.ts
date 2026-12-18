@@ -76,6 +76,8 @@ export type Operation =
     | { kind: "superBase"; dest: number }
     | {
           kind: "superGet";
+          sourceOffset?: number;
+          sourceScript?: number;
           dest: number;
           object: number;
           key: number;
@@ -220,6 +222,8 @@ export type Operation =
     | { kind: "forOfValue"; dest: number; iterable: number; index: number }
     | {
           kind: "property";
+          /** Original member expression UTF-16 offset, for cache diagnostics. */ sourceOffset?: number;
+          /** Script index retained when this operation is inlined into another script. */ sourceScript?: number;
           strict?: boolean;
           operation: "get" | "delete" | "has";
           dest: number;

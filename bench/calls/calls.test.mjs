@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { cases, sourceFor } from "./matrix.mjs";
-import { traceReader } from "./trace-reader.mjs";
+import { traceEnvironment, traceReader } from "./trace-reader.mjs";
 import { textSize } from "./image-size.mjs";
 import { compareReceipts } from "./compare.mjs";
 
@@ -79,6 +79,16 @@ test("paired report requires complete comparable hosted inputs and demonstrated 
         ),
     );
     assert.equal(compareReceipts(before, before).demonstrated, false);
+    const control = receipt(30);
+    const initial = structuredClone(before);
+    for (const r of [initial, control])
+        r.summary.cases[0].executable.sha256 = "a".repeat(64);
+    const flagged = compareReceipts(initial, control).regressions;
+    assert.ok(flagged.some((r) => r.identicalImage));
+    assert.ok(
+        flagged.every((r) => !r.identicalImage || r.metric.startsWith("nona/")),
+    );
+    assert.ok(flagged.some((r) => r.identicalImage === false));
     const bad = structuredClone(after);
     bad.summary.cases[0].sourceSha256 = "different";
     assert.throws(() => compareReceipts(before, bad), /different inputs/);
@@ -113,6 +123,10 @@ test("each focused workload has an independently checked Node result", () => {
             });
         execute({});
         assert.equal(output.check, entry.expected(30), entry.id);
+        assert.equal(output.iterations, 30, entry.id);
+        if (entry.getter) assert.equal(output.reads, 30, entry.id);
+        execute(traceEnvironment);
+        assert.equal(output.check, entry.expected(30), entry.id + "/trace");
         assert.equal(output.iterations, 30, entry.id);
         if (entry.getter) assert.equal(output.reads, 30, entry.id);
         execute({ CALL_TARGET: "other" });

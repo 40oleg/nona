@@ -17,6 +17,7 @@ export type Reference =
           receiver?: number;
           /** super base already read into object */ baseReady?: boolean;
           /** `object.name`: the literal key */ keyName?: string;
+          sourceOffset?: number;
           /** `object.#name`: key holds the private name record */ privateName?: boolean;
           privateKind?: A.PrivateName["privateKind"];
       };
@@ -612,6 +613,7 @@ export abstract class LowererBase {
                 object,
                 key,
                 receiver,
+                sourceOffset: e.span.start,
                 ...(e.property.kind === "Literal" &&
                 typeof e.property.value === "string"
                     ? { keyName: e.property.value }
@@ -634,7 +636,12 @@ export abstract class LowererBase {
             e.property.kind === "Literal" &&
             typeof e.property.value === "string"
         )
-            return { object, key, keyName: e.property.value };
+            return {
+                object,
+                key,
+                keyName: e.property.value,
+                sourceOffset: e.span.start,
+            };
         return { object, key };
     }
     /** Read-modify-write references convert the key once (ToPropertyKey before GetValue). */
@@ -733,6 +740,7 @@ export abstract class LowererBase {
                 object: ref.object,
                 key,
                 receiver: ref.receiver,
+                sourceOffset: ref.sourceOffset,
                 ...(ref.keyName !== undefined ? { keyName: ref.keyName } : {}),
             });
         } else this.emit({ kind: "property", operation: "get", dest, ...ref });

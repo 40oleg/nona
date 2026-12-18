@@ -95,6 +95,11 @@ export function compareReceipts(before, after) {
                 const row = {
                     id: left.id,
                     metric: `${runtime}/${metric}`,
+                    ...(runtime === "nona" && {
+                        identicalImage:
+                            /^[a-f0-9]{64}$/.test(left.executable.sha256) &&
+                            left.executable.sha256 === right.executable.sha256,
+                    }),
                     before: x,
                     after: y,
                     percent: x.median ? 100 * (y.median / x.median - 1) : null,
@@ -214,6 +219,12 @@ if (
                 ]),
             ),
             `Regressions exceeding 10% with separated IQRs: ${report.regressions.map((r) => `${r.id}/${r.metric}`).join(", ") || "none"}. Investigate these before accepting #716.`,
+            `Flagged Nona timings with identical executable SHA-256: ${
+                report.regressions
+                    .filter((r) => r.identicalImage)
+                    .map((r) => `${r.id}/${r.metric}`)
+                    .join(", ") || "none"
+            }. These controls still fail the regression gate.`,
             "The sequential pair shares a hosted runner; OS caches, thermal state and frequency remain uncontrolled. Raw receipts include every sample, environment, source hash and command. QEMU traces are separate diagnostics, never timings.",
         ].join("\n\n") + "\n";
     writeFileSync(resolve(out, "comparison.md"), markdown);

@@ -1,3 +1,4 @@
+import type { ReadCacheOptions } from "./runtime/read-cache-layout.js";
 import type { Diagnostic } from "./diagnostics.js";
 import { lowerDynamicFunctions } from "./frontend/dynamic-functions.js";
 import { lowerLiteralEval } from "./frontend/eval-aot.js";
@@ -78,6 +79,7 @@ export type { Target } from "./target.js";
 /** The native target of the machine running the compiler (used by tests that compile to IR only). */
 export const hostTarget = detectHostTarget();
 export interface CompileOptions {
+    /** Own-read cache diagnostics and capacity controls (#715). */ propertyCache?: ReadCacheOptions;
     fileName: string;
     target: Target | undefined;
     /** PE subsystem (win32-x64 only). */ subsystem?: "console" | "windows";
@@ -552,6 +554,7 @@ function compileOnTarget(
             inPhase("codegen", () =>
                 generate(agentIR, {
                     agent: true,
+                    propertyCache: options.propertyCache,
                     unhandledRejections: options.unhandledRejections,
                     link,
                     ...(options.baseCache
@@ -585,6 +588,8 @@ function compileOnTarget(
             ]);
         const program = inPhase("codegen", () =>
             generate(ir, {
+                propertyCache: options.propertyCache,
+                sourceName: options.fileName,
                 unhandledRejections: options.unhandledRejections,
                 realms: options.realms,
                 agentPrograms,

@@ -1,5 +1,13 @@
 // Bounded bench-only reader for QEMU -d in_asm,exec,nochain. Labels add no
 // instructions. Site IDs are local to one map, never a persistent profile.
+// The arity fixtures read process.env.CALL_TARGET. Importing all runner
+// variables adds unrelated environment initialization to a bounded trace.
+export const traceEnvironment = Object.freeze({
+    PATH: "/usr/bin:/bin",
+    LC_ALL: "C",
+    CALL_TARGET: "",
+});
+
 export function traceReader(symbols) {
     const events = new Map();
     const lookups = new Map(),

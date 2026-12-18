@@ -16,6 +16,7 @@ import { emitHttpNative } from "./http-native.js";
 import { emitHttpHeadersNative } from "./http-headers-native.js";
 import { emitHttpFieldCache } from "./http-field-cache.js";
 import { emitRegExpScan } from "./regexp-scan.js";
+import { emitRegExpDigitExec } from "./regexp-digit-exec.js";
 import { emitSuperProperties } from "./super-properties.js";
 import { emitLiteralAccessor } from "./literal-accessor.js";
 import { emitObjectIntegrity } from "./object-integrity.js";
@@ -171,6 +172,7 @@ export function emitRuntime(
     request: RuntimeRequest = { operations: new Set() },
 ): RuntimeBundle {
     const b = new RuntimeBuilder();
+    b.propertyCache = request.propertyCache ?? {};
     const float16 = request.float16 !== false;
     b.float16 = float16;
     emitMemory(b);
@@ -263,7 +265,10 @@ export function emitRuntime(
     emitHttpNative(b);
     emitHttpHeadersNative(b);
     emitHttpFieldCache(b);
-    emitRegExpScan(b);
+    if (request.regexpEngine !== false) {
+        emitRegExpScan(b);
+        emitRegExpDigitExec(b);
+    }
     emitArrayBuiltins(b);
     emitArraySplice(b);
     emitArrayOf(b);
@@ -275,7 +280,7 @@ export function emitRuntime(
     emitArrayUnscopables(b);
     emitStringBuiltins(b);
     emitStringSplit(b);
-    emitStringReplaceAll(b);
+    if (request.regexpReplaceAll !== false) emitStringReplaceAll(b);
     emitStringReplace(b);
     emitStringNormalize(b, request.unicodeNormalization !== false);
     emitStringLocaleCompare(b);

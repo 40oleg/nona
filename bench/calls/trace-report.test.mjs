@@ -91,6 +91,9 @@ test("trace report rejects incomplete, missing, duplicated or mismatched evidenc
             r.machine.cpu = "another";
         },
         (r) => {
+            r.traceEnvironment = { CALL_TARGET: "other" };
+        },
+        (r) => {
             r.readerSha256 = "d".repeat(64);
         },
         (r) => {

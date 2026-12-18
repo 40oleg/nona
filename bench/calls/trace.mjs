@@ -11,7 +11,7 @@ import {
 import { createInterface } from "node:readline";
 import { resolve, dirname } from "node:path";
 import { cases, sourceFor } from "./matrix.mjs";
-import { traceReader } from "./trace-reader.mjs";
+import { traceEnvironment, traceReader } from "./trace-reader.mjs";
 import { measure, root, machine, versions } from "../lib/measure.mjs";
 import { lastJson } from "../lib/stats.mjs";
 
@@ -57,6 +57,7 @@ const save = (complete, error) =>
                     cwd: root,
                 }).trim(),
                 machine: machine(),
+                traceEnvironment,
                 versions: versions(),
                 qemu: execFileSync("qemu-x86_64", ["--version"], {
                     encoding: "utf8",
@@ -119,7 +120,7 @@ try {
         const run = await new Promise((accept, reject) => {
             const child = spawn("qemu-x86_64", command, {
                 cwd: root,
-                env: { ...process.env, ...env },
+                env: traceEnvironment,
                 stdio: ["ignore", "pipe", "pipe"],
             });
             let stdout = "",
@@ -157,7 +158,11 @@ try {
         writeFileSync(
             resolve(dir, "run.json"),
             JSON.stringify(
-                { command: ["qemu-x86_64", ...command], ...run },
+                {
+                    command: ["qemu-x86_64", ...command],
+                    env: traceEnvironment,
+                    ...run,
+                },
                 null,
                 2,
             ),
