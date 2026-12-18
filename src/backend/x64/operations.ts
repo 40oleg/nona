@@ -79,6 +79,10 @@ import {
 import { TailCallTag, ConstructErrorTag } from "../../runtime/tail-calls.js";
 import type { CoverageOptions } from "./coverage.js";
 import {
+    beginPromiseCallStats,
+    emitPromiseAllocation,
+} from "./promise-call-stats.js";
+import {
     CellTag,
     EnvironmentLayout as E,
 } from "../../runtime/environment-layout.js";
@@ -178,6 +182,7 @@ export interface EmitContext {
     options: {
         gcStress?: boolean;
         coverage?: CoverageOptions;
+        callStats?: boolean;
         propertyCache?: ReadCacheOptions;
     };
     sourceName?: string;
@@ -350,6 +355,9 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
     a.call(enterFrameStub(fn.parameterCount, clear, allocation, copyThis));
     const entered = fn.id + ".entered";
     a.label(entered);
+    const promiseDiagnostic = options.callStats
+        ? beginPromiseCallStats(a, fn)
+        : undefined;
     // For the unwind information the frame exists once the stub has returned.
     const allocated = a.offset,
         prologSize = a.offset;
@@ -1471,6 +1479,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         let fusedGuard:
             Extract<Operation, { kind: "isFunctionCode" }> | undefined;
         for (const [index, op] of block.operations.entries()) {
+            if (promiseDiagnostic)
+                emitPromiseAllocation(a, promiseDiagnostic, op);
             const live = liveness.get(block.id)!.before[index]!,
                 dests = destinations(op).filter(
                     (d) => d >= floor && !staticConstant(d),

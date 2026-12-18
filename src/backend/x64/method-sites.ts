@@ -202,13 +202,41 @@ function emitCallApplySite(f: SiteFrame, op: Invoke): void {
  */
 function emitMethodSite(f: SiteFrame, op: Invoke): void {
     const a = f.a,
-        receiver = op.receiver!;
+        receiver = op.receiver!,
+        general = a.unique("generalCall"),
+        called = a.unique("called"),
+        object = a.unique("objectThis");
+    if (
+        op.intrinsic === "promiseThen" &&
+        op.arguments.length >= 1 &&
+        op.arguments.length <= 2
+    ) {
+        const regular = a.unique("regularThen");
+        functionObject(f, op.callee, general);
+        a.cmpMemory("r9", { rip: "rt.promiseRealm", addend: 56 });
+        a.jcc("ne", regular);
+        a.load("rax", { rip: "rt.promiseThenHasContext" });
+        a.test("rax", "rax");
+        a.jcc("ne", regular);
+        // A failed guard must preserve every operand for the original call.
+        const result = f.stack(f.argsBase);
+        a.lea("rcx", result);
+        f.pointer("rdx", receiver);
+        const [onFulfilled, onRejected] = op.arguments;
+        f.pointer("r8", onFulfilled!);
+        if (onRejected === undefined) a.lea("r9", { rip: "rt.undefinedValue" });
+        else f.pointer("r9", onRejected);
+        a.call("rt.promiseThenSite");
+        a.load("rax", result);
+        a.test("rax", "rax");
+        a.jcc("e", regular);
+        f.copy(f.value(op.dest), result);
+        a.jmp(called);
+        a.label(regular);
+    }
     op.arguments.forEach((n, i) =>
         f.copy(f.stack(f.argsBase + 16 * i), f.value(n)),
     );
-    const general = a.unique("generalCall"),
-        called = a.unique("called"),
-        object = a.unique("objectThis");
     functionObject(f, op.callee, general);
     plainFunction(a, general);
     a.load("rax", f.value(receiver));
