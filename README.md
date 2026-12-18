@@ -2,7 +2,7 @@
 
 **Nona is an ahead-of-time compiler that turns JavaScript (ES2020, with documented exceptions) into small standalone native executables for Windows, Linux, macOS, FreeBSD and OpenBSD.**
 
-[Documentation](https://40oleg.github.io/nona/) · [Playground](https://40oleg.github.io/nona/playground) · [Releases](https://github.com/40oleg/nona/releases) · [Русская версия](README.ru.md) · [Language support](https://40oleg.github.io/nona/guide/language-support) · [Performance](PERFORMANCE.md) · [Changelog](CHANGELOG.md) · [All docs](docs/README.md)
+[Documentation](https://nona-friends.github.io/nona/) · [Playground](https://nona-friends.github.io/nona/playground) · [Releases](https://github.com/nona-friends/nona/releases) · [Русская версия](README.ru.md) · [Language support](https://nona-friends.github.io/nona/guide/language-support) · [Performance](PERFORMANCE.md) · [Changelog](CHANGELOG.md) · [All docs](docs/README.md)
 
 ```sh
 $ nona build hello.js -o hello
@@ -12,7 +12,7 @@ Hello, from Nona!
 
 The executable contains your program's machine code and Nona's runtime, and nothing else. It does not embed Node.js, V8 or an interpreter, and building it needs no C/C++ toolchain or LLVM.
 
-> **Status:** version `0.38.0`, experimental. The last full Test262 audit (v0.8.0; later releases have not repeated it) passed on the pinned suite (ES2020 features and the supported later ones, such as ES2022 class elements) passes **22436/22492** language, **15868/15933** built-in, **268/268** Atomics and **996/1016** Annex B tests on Windows x64. Every remaining failure is classified on the [status page](https://40oleg.github.io/nona/guide/status). Nona is not a drop-in replacement for Node.js and has not had a security audit.
+> **Status:** version `0.38.0`, experimental. The last full Test262 audit (v0.8.0; later releases have not repeated it) passed on the pinned suite (ES2020 features and the supported later ones, such as ES2022 class elements) passes **22436/22492** language, **15868/15933** built-in, **268/268** Atomics and **996/1016** Annex B tests on Windows x64. Every remaining failure is classified on the [status page](https://nona-friends.github.io/nona/guide/status). Nona is not a drop-in replacement for Node.js and has not had a security audit.
 
 ## Why Nona
 
@@ -24,7 +24,7 @@ The executable contains your program's machine code and Nona's runtime, and noth
 
 ## Install
 
-Download the build for your system from the [latest release](https://github.com/40oleg/nona/releases/latest), extract it and run `nona --help` (`./nona --help` on Linux, macOS and BSD). The archive contains the executable (`nona.exe` on Windows, `nona` elsewhere), `LICENSE`, `VERSION`, `README.txt` and `THIRD_PARTY_NOTICES.md`; nothing else needs to be installed. In the archive names below, `<version>` is the release version.
+Download the build for your system from the [latest release](https://github.com/nona-friends/nona/releases/latest), extract it and run `nona --help` (`./nona --help` on Linux, macOS and BSD). The archive contains the executable (`nona.exe` on Windows, `nona` elsewhere), `LICENSE`, `VERSION`, `README.txt` and `THIRD_PARTY_NOTICES.md`; nothing else needs to be installed. In the archive names below, `<version>` is the release version.
 
 | OS                          | Release build                                                            | Target name                  | Output format |
 | --------------------------- | ------------------------------------------------------------------------ | ---------------------------- | ------------- |
@@ -33,7 +33,7 @@ Download the build for your system from the [latest release](https://github.com/
 | macOS Intel / Apple Silicon | `nona-<version>-darwin-x64.tar.gz`, `nona-<version>-darwin-arm64.tar.gz` | `darwin-x64`, `darwin-arm64` | Mach-O64      |
 | FreeBSD / OpenBSD x64       | `nona-<version>-freebsd-x64.tar.gz`, `nona-<version>-openbsd-x64.tar.gz` | `freebsd-x64`, `openbsd-x64` | ELF64         |
 
-On POSIX systems, run `chmod +x nona` if your archive tool drops the permission. The [browser playground](https://40oleg.github.io/nona/playground) compiles and downloads programs for all eight targets without installing anything.
+On POSIX systems, run `chmod +x nona` if your archive tool drops the permission. The [browser playground](https://nona-friends.github.io/nona/playground) compiles and downloads programs for all eight targets without installing anything.
 
 To build from source instead, you need Node.js 26 or newer and npm:
 
@@ -89,7 +89,7 @@ nona build <input.js|package directory> -o <output> [--target <target>] [--modul
 nona --help | --version
 ```
 
-`.mjs` inputs (or `--module`) are compiled as ES modules, together with the modules they import. A CommonJS input is compiled with everything it `require`s, and a package directory builds its `"bin"` command or `"main"` module. `--full-runtime` links every runtime part instead of only the reachable ones; `--link part,...` adds single parts and `--print-link` shows what was linked and why. `--print-asm` prints the x86-64 assembly generated for the program's own functions (`-o` may then be omitted). The [CLI reference](https://40oleg.github.io/nona/reference/cli) describes every option, and the `examples` directory has more programs, including a [matrix calculator](docs/matrix-calculator.md).
+`.mjs` inputs (or `--module`) are compiled as ES modules, together with the modules they import. A CommonJS input is compiled with everything it `require`s, and a package directory builds its `"bin"` command or `"main"` module. `--full-runtime` links every runtime part instead of only the reachable ones; `--link part,...` adds single parts and `--print-link` shows what was linked and why. `--print-asm` prints the x86-64 assembly generated for the program's own functions (`-o` may then be omitted). The [CLI reference](https://nona-friends.github.io/nona/reference/cli) describes every option, and the `examples` directory has more programs, including a [matrix calculator](docs/matrix-calculator.md).
 
 The output cannot replace any file successfully read for compilation or package resolution, including imported or required sources, JSON modules, `package.json` files and explicit icon, manifest or version information files. Canonical paths and hard-link identity protect aliases too; a refused build preserves the existing files and removes temporary output.
 
@@ -198,7 +198,7 @@ recording (see the [rendering reference](docs/gui-elements.md#text-images-and-as
 Wayland/Weston acceptance at scales 1/2, live scale change and Ubuntu 20.04's
 unsupported stock-library outcome are configured; native receipts remain pending.
 
-The [language support matrix](https://40oleg.github.io/nona/guide/language-support) lists exact behaviour and test coverage. Unsupported syntax is rejected at compile time.
+The [language support matrix](https://nona-friends.github.io/nona/guide/language-support) lists exact behaviour and test coverage. Unsupported syntax is rejected at compile time.
 
 ## Performance
 
