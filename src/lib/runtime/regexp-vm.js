@@ -9,6 +9,7 @@
   var byteFill=intrinsic?intrinsic.byteArrayFill:Uint8Array.prototype.fill;
   var nativeScan=intrinsic&&intrinsic.regexpScan?intrinsic.regexpScan:null;
   var nativeDigitExec=nativeScan&&nativeScan.digitExec?nativeScan.digitExec:null;
+  var nativeAscii=nativeScan&&nativeScan.ascii?nativeScan.ascii:null;
   /*@@DIAGNOSTICS{*/
   // Direct bench cores are outside the private prelude scope. The diagnostic
   // image builder exposes aliases of the SAME native helpers, never substitutes.
@@ -920,7 +921,7 @@
       }
     }
     validateReferences(tree);
-    var compiled={tree:tree,groups:groups,flags:flags,names:names,prefix:null,anchored:false,firstUnits:undefined,literals:undefined,literalUnits:undefined,literalLast:0,whole:false,modifiers:modifiers,digitCapture:null,
+    var compiled={tree:tree,groups:groups,flags:flags,names:names,prefix:null,anchored:false,firstUnits:undefined,literals:undefined,literalUnits:undefined,literalLast:0,whole:false,modifiers:modifiers,nonAsciiClass:false,digitCapture:null,
       updatesLastIndex:indexOf(flags,'g')>=0||indexOf(flags,'y')>=0,hasIndices:indexOf(flags,'d')>=0};
     // A pattern whose every alternative starts with ^ (without the m flag) can
     // only match at index 0: search tries no other start position.
@@ -970,6 +971,13 @@
         for(var u=0;u<units.set.length;u++)text+=String.fromCharCode(units.set[u]);
         compiled.firstUnits=text
       }
+    }
+    // A lone class without any ASCII member cannot match an ASCII
+    // subject. Keep small first-unit sets on the existing native scan.
+    if(nativeAscii!==null&&compiled.firstUnits===undefined&&!modifiers&&
+       tree.kind==='sequence'&&tree.value.length===1&&tree.value[0].kind==='class'){
+      var ascii=tree.value[0].value.ascii;
+      compiled.nonAsciiClass=ascii!==null&&(ascii[0]|ascii[1]|ascii[2]|ascii[3])===0
     }
     compiled.digitCapture=digitCaptureShape(compiled);
     return compiled
@@ -1868,6 +1876,8 @@
   var searched=null,searchAscii=null,searchPrefix=null,searchAnchored=false,searchScan,searchLiterals,searchCount=0,searchUnits,searchLast=0,searchWhole=false,searchGroups=0;
   function execute(compiled,subject,start,sticky){
     backtracks=0;
+    // Never restart a whole-input scan at each sticky or global position.
+    if(compiled.nonAsciiClass&&start===0&&!sticky&&nativeAscii(subject)===true)return null;
     if(usesDigitCapture(compiled)){
       var matched=digitCaptureSearch(compiled.digitCapture,subject,start,sticky);
       if(matched===null)return null;
@@ -1963,6 +1973,10 @@
   function matchStrings(re,subject,start,sticky,pattern,flags,unicodeMode){
     var compiled=compile(pattern,flags);
     if(indexOf(flags,'g')<0||compiled.hasIndices||isUnicode(flags)!==unicodeMode)return undefined;
+    if(compiled.nonAsciiClass&&start===0&&!sticky&&nativeAscii(subject)===true){
+      re.lastIndex=0;
+      return null
+    }
     var stateSize=prepare(compiled,subject),result=[],at=start;
     // Matches are consumed at once: search reuses one record for them.
     collecting=true;

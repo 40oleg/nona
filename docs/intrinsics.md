@@ -109,6 +109,13 @@ first-unit sets to the native scan. Sticky searches examine only their start.
 The [class regressions](../tests/regexp-scan.test.ts) check these boundaries,
 the resulting captures and indices, and the number of VM candidates.
 
+For an entire single class whose four ASCII words are zero, the engine may
+reject a subject before preparing the VM. This requires a positive answer
+from the private ASCII predicate, a zero start and a non-sticky search.
+Small first-unit sets keep their native scan. A missing or inconclusive
+predicate and every non-ASCII subject use the regular search. The existing
+exec and global match paths still perform the required `lastIndex` writes.
+
 A top-level alternative made entirely of simple classes can use a table
 with one bit per arm. Each column filters the candidates for that input
 position. A shorter arm accepts every remaining column, including the end

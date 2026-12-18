@@ -286,6 +286,81 @@ console.log("12 3ab".replace(r, x => {events.push(x);return x+"!";}), events.joi
     assert.equal(run.stdout, runOracle(source).stdout);
 });
 
+test("non-ASCII classes reject ASCII before VM setup only with a positive scan (#714)", () => {
+    let calls = 0;
+    const intrinsics = Object.assign(function () {}, {
+        replaceSlice: String.prototype.slice,
+        replaceIndexOf: String.prototype.indexOf,
+        replaceCharCodeAt: String.prototype.charCodeAt,
+        positionArrayConstructor: Uint32Array,
+        byteArrayConstructor: Uint8Array,
+        byteArrayFill: Uint8Array.prototype.fill,
+        safeCall: Function.prototype.call.bind(Function.prototype.call),
+        regexpScan: Object.assign(function () {}, {
+            ascii(text: string) {
+                calls++;
+                if (text === "fallback") return undefined;
+                return !/[^\x00-\x7f]/.test(text);
+            },
+        }),
+    });
+    const vm = new Function(
+        "__nonaRegexpVm",
+        "return " + regexpVmDiagnosticSource,
+    )(intrinsics);
+    const pattern = String.raw`[\x80-\xff]`;
+    const state = { lastIndex: 0 };
+    const compiled = vm.compile(pattern, "g");
+    assert.equal(vm.exec(state, "abc", 0, false, pattern, "g"), null);
+    state.lastIndex = 11;
+    assert.equal(
+        vm.matchStrings(state, "\0\x7f", 0, false, pattern, "g", false),
+        null,
+    );
+    assert.equal(state.lastIndex, 0);
+    assert.equal(calls, 2);
+    assert.equal(compiled.program, undefined);
+    assert.equal(vm.exec(state, "fallback", 0, false, pattern, "g"), null);
+    assert.ok(compiled.program);
+    assert.deepEqual(
+        vm.matchStrings(state, "AÉÿ", 0, false, pattern, "g", false),
+        ["É", "ÿ"],
+    );
+    assert.equal(calls, 4);
+    for (const re of [
+        /[A-Z]/g,
+        /[\x80-\xff]/gi,
+        /[\x80-\xff]/gu,
+        /[\x80-\xff]/y,
+        /[\x80-\xff]*/g,
+        /[^\x80-\xff]/g,
+    ]) {
+        const local = { lastIndex: 0 };
+        assert.deepEqual(
+            vm.exec(local, "ABC", 0, re.sticky, re.source, re.flags),
+            re.exec("ABC"),
+        );
+        assert.equal(local.lastIndex, re.lastIndex);
+    }
+    assert.equal(vm.exec(state, "ABC", 1, false, pattern, "g"), null);
+    assert.equal(calls, 4);
+    const source = String.raw`
+const r=/[\x80-\xff]/g;
+let calls=0;
+for(const text of ["abc","aÉ","xÿ","\0\x7f","😀",""]){
+  r.lastIndex=1;
+  console.log(text.replace(r,x=>{calls++;return "["+x+"]";}),calls,r.lastIndex);
+  console.log(JSON.stringify(text.match(r)),r.lastIndex);
+}
+const frozen=/[\x80-\xff]/g;
+Object.defineProperty(frozen,"lastIndex",{writable:false});
+try {frozen.exec("abc");}catch(e){console.log(e.name);}
+`;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
 test("fixed-width class alternatives preserve priority, indices and fallback (#714)", () => {
     const vm = (0, eval)(regexpVmDiagnosticSource);
     for (const re of [
