@@ -8,7 +8,8 @@
   and hosted baseline/candidate/Node comparison. Use ASCII membership masks for
   simple RegExp classes. Scan short fixed-width class alternatives in priority
   order. Avoid copying RegExp cache keys and escaping patterns during receiver
-  checks. Skip alternatives that require absent literal pairs
+  checks. Skip match lists and output pieces when the first replacement search
+  misses. Skip alternatives that require absent literal pairs
   on short subjects. Reuse global match offsets for equivalent ASCII inputs
   while returning fresh results. The first hosted profile missed the Lodash
   10× target

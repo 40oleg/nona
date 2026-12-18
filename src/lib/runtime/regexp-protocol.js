@@ -249,10 +249,12 @@ Object.defineProperty(RegExp.prototype, Symbol.replace, {
             var literal =
                 !functional &&
                 safe.replaceIndexOf.call(replacement, "$", 0) < 0;
+            // Reuse the first result. A miss needs neither a match list
+            // nor output pieces, but still runs every coercion and exec.
+            var result = __nonaRegexpVm.regExpExec(this, input);
+            if (result === null) return input;
             var results = [];
-            while (true) {
-                var result = __nonaRegexpVm.regExpExec(this, input);
-                if (result === null) break;
+            do {
                 if (typeof result !== "object" && typeof result !== "function")
                     throw new TypeError("RegExp exec returned invalid result");
                 Object.defineProperty(results, results.length, {
@@ -284,7 +286,8 @@ Object.defineProperty(RegExp.prototype, Symbol.replace, {
                                 : 1);
                     } else this.lastIndex = index + 1;
                 }
-            }
+                result = __nonaRegexpVm.regExpExec(this, input);
+            } while (result !== null);
             // The result is joined from its pieces once: appending to one string
             // copied it for every match (quadratic in the number of matches).
             var pieces = [],

@@ -81,6 +81,38 @@ catch (error) { console.log(error.name); }
     assert.equal(result.stdout, runOracle(source).stdout);
 });
 
+test("RegExp replacement on a first miss preserves coercions and exec effects (#714)", () => {
+    const source = String.raw`
+const events=[];
+const rx=/x/g;
+rx.lastIndex=5;
+const subject={toString(){events.push("input");return "abc";}};
+const replacement={toString(){events.push("replacement");return "$&";}};
+Object.defineProperty(rx,"flags",{get(){events.push("flags");return "g";}});
+Object.defineProperty(rx,"exec",{get(){
+  events.push("exec-get");
+  return function(text){
+    events.push("exec:"+text+":"+this.lastIndex);
+    this.lastIndex=7;
+    return null;
+  };
+}});
+console.log(RegExp.prototype[Symbol.replace].call(rx,subject,replacement),rx.lastIndex,events.join(","));
+let calls=0;
+for(const pattern of [/x/, /x/g, /x/y, /x/gu]){
+  pattern.lastIndex=1;
+  console.log("a😀".replace(pattern, () => {calls++;return "bad";}),pattern.lastIndex,calls);
+}
+const bad={flags:"g",global:true,get exec(){throw new RangeError("exec");}};
+try {RegExp.prototype[Symbol.replace].call(bad,"abc",replacement);}
+catch(error){console.log(error.name,events.length);}
+console.log("abc".replace(/(?:)/g, (m,i)=> i));
+`;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
 test("RegExp Symbol.replace handles captures, patterns and callbacks", () =>
     expectProgram(
         `
