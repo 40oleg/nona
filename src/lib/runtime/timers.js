@@ -18,8 +18,11 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
         ceil = Math.ceil,
         toNumber = Number;
     var enqueueJob = __nonaRegexpVm.enqueueJob;
+    var MapConstructor = Map,
+        call = Function.prototype.call;
     var heap = [],
-        active = new Map(),
+        active = new MapConstructor(),
+        retired = 0,
         count = 0,
         referenced = 0,
         nextId = 1,
@@ -35,15 +38,16 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
     };
     __nonaRegexpVm.activeTimerResources = function () {
         var resources = [];
-        active.forEach(function (timer) {
+        forEachTimer(active, function (timer) {
             if (timer.referenced)
                 append(resources, timer.immediate ? "Immediate" : "Timeout");
         });
         return resources;
     };
-    var getTimer = Map.prototype.get.bind(active),
-        setTimer = Map.prototype.set.bind(active),
-        deleteTimer = Map.prototype["delete"].bind(active);
+    var getTimer = call.bind(Map.prototype.get),
+        setTimer = call.bind(Map.prototype.set),
+        deleteTimer = call.bind(Map.prototype["delete"]),
+        forEachTimer = call.bind(Map.prototype.forEach);
     var nativeAppend =
         __nonaRegexpVm.append ||
         function (array, value) {
@@ -108,6 +112,22 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
         heap = live;
         for (var j = floor(heap.length / 2) - 1; j >= 0; j--) siftDown(j);
     }
+    function retireTimer(timer) {
+        deleteTimer(active, timer.id);
+        count--;
+        if (timer.referenced) referenced--;
+        // Map keeps its insertion-order records after entries are deleted.
+        // Rebuild this private registry when retired records dominate its live
+        // entries, keeping a small allowance to amortize the copying cost.
+        retired++;
+        if (retired <= 64 || retired <= count) return;
+        var live = new MapConstructor();
+        forEachTimer(active, function (record, id) {
+            setTimer(live, id, record);
+        });
+        active = live;
+        retired = 0;
+    }
     function delayOf(delay) {
         delay = toNumber(delay);
         return delay >= 1 && delay <= 2147483647 ? delay : 1;
@@ -132,7 +152,7 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             referenced: !unreferenced,
             context: context ? context.activeRecord : undefined,
         };
-        setTimer(id, timer);
+        setTimer(active, id, timer);
         count++;
         if (timer.referenced) referenced++;
         push(timer);
@@ -145,12 +165,10 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
     }
     function cancel(id) {
         if (typeof id !== "number" && typeof id !== "string") return;
-        var timer = getTimer(toNumber(id));
+        var timer = getTimer(active, toNumber(id));
         if (timer === undefined) return;
         timer.cancelled = true;
-        deleteTimer(timer.id);
-        count--;
-        if (timer.referenced) referenced--;
+        retireTimer(timer);
         compact();
     }
     function setTimeout(callback, delay) {
@@ -199,9 +217,7 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
         var state = immediateGet(handle);
         if (!state || state.cancelled) return;
         state.cancelled = true;
-        deleteTimer(state.id);
-        count--;
-        if (state.referenced) referenced--;
+        retireTimer(state);
         state.referenced = false;
     }
     function immediateDispose() {
@@ -243,7 +259,7 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             context: context ? context.activeRecord : undefined,
         };
         immediateSet(handle, state);
-        setTimer(id, state);
+        setTimer(active, id, state);
         count++;
         referenced++;
         append(immediates, state);
@@ -488,9 +504,7 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             timer.seq = ++seq;
             push(timer);
         } else {
-            deleteTimer(timer.id);
-            count--;
-            if (timer.referenced) referenced--;
+            retireTimer(timer);
             if (timer.immediate) {
                 timer.cancelled = true;
                 timer.referenced = false;
