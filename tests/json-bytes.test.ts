@@ -31,21 +31,27 @@ for (const [growth, reservation] of jsonBufferStrategies)
     test(`JSON byte buffers ${growth}/${reservation} preserve UTF-8 and cross-segment rollback`, () =>
         withJsonBuffers(growth, reservation, () =>
             expectSameAsNode(String.raw`
+// Buffer.equals walks the bytes in JavaScript, triggering collections before
+// every loop operation under GC stress. Use the native hex encoder and compare
+// the complete output both to the local string path and to the Node oracle.
+function checkBytes(bytes,text){
+    const hex=show(bytes);
+    if(hex!==show(Buffer.from(text)))throw new Error("JSON byte mismatch");
+    console.log(bytes.length,hex);
+}
 for(const n of [63,127,2047,2048,4095]){
     const v={s:'a'.repeat(n)+'é中😀\ud800x\udc00"\\\n\u0001',n:[-0,NaN,Infinity,1e-300,1e30]};
-    console.log(toBytes(v).equals(Buffer.from(JSON.stringify(v))));
+    checkBytes(toBytes(v),JSON.stringify(v));
 }
 for(const unit of ['\u0000','\b\t\n\f\r','"\\','é','中','😀','\ud800','\udc00']){
-    // Buffer.from also runs its JavaScript encoder under GC stress. Keep these
-    // controls small; the ASCII-prefix cases above cover segment boundaries.
     for(const n of [127,128]){
         const s=unit.repeat(n),b=toBytes(s);
-        console.log(b.length,b.equals(Buffer.from(JSON.stringify(s))));
+        checkBytes(b,JSON.stringify(s));
     }
 }
 const key='😀'.repeat(9000),v={first:'a'.repeat(4090)};v[key]=undefined;v.last=[1,undefined,Symbol()];
 for(const gap of [2,'é→😀','\ud800']){
-    const b=toBytes(v,null,gap);console.log(b.length,b.equals(Buffer.from(JSON.stringify(v,null,gap))));
+    checkBytes(toBytes(v,null,gap),JSON.stringify(v,null,gap));
 }
 const diagnostic=globalThis.__nonaMemoryDiagnostic,storage=new Uint32Array(${memoryDiagnosticFields.length * 2});
 function checkStorage(){
@@ -62,7 +68,7 @@ for(let i=0;i<2;i++){
     checkStorage();
     x.n=1n;try{toBytes(x)}catch(e){console.log(e.name)}
     checkStorage();
-    x.n=1;console.log(toBytes(x).equals(Buffer.from(JSON.stringify(x))));
+    x.n=1;checkBytes(toBytes(x),JSON.stringify(x));
     checkStorage();
 }
 const b=toBytes(v,function(k,v){if(k==='last'){try{toBytes({s:'x'.repeat(6000),n:1n})}catch(e){return e.name}}return v},1);
