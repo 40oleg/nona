@@ -1,3 +1,5 @@
+import { addReadCacheReport } from "./read-cache-report.js";
+import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler, currentNativeTarget } from "../machine/context.js";
 import {
     HandlerLayout as H,
@@ -80,6 +82,8 @@ const gcStressDisabled = globalThis.process?.env?.NONA_GC_STRESS === "off";
 export function generate(
     module: ModuleIR,
     options: {
+        propertyCache?: ReadCacheOptions;
+        sourceName?: string;
         gcStress?: boolean;
         unhandledRejections?: "throw" | "ignore";
         realms?: number;
@@ -95,12 +99,18 @@ export function generate(
     if (options.gcStress && gcStressDisabled)
         options = { ...options, gcStress: false };
     if (!options.callStats && !options.coverage)
-        return generateImage(module, options);
-    if (!options.callStats)
-        return addCoverage(
-            module,
+        return addReadCacheReport(
             generateImage(module, options),
-            options.coverage!,
+            options.propertyCache ?? {},
+        );
+    if (!options.callStats)
+        return addReadCacheReport(
+            addCoverage(
+                module,
+                generateImage(module, options),
+                options.coverage!,
+            ),
+            options.propertyCache ?? {},
         );
     const counted = new Set<string>();
     setCallCounter((call) => {
@@ -162,14 +172,19 @@ export function generate(
     )!;
     fragment.bytes = table;
     fragment.fixups = fixups;
-    return options.coverage
-        ? addCoverage(module, program, options.coverage)
-        : program;
+    return addReadCacheReport(
+        options.coverage
+            ? addCoverage(module, program, options.coverage)
+            : program,
+        options.propertyCache ?? {},
+    );
 }
 /** `link` selects the optional runtime parts (all by default). */
 function generateImage(
     module: ModuleIR,
     options: {
+        propertyCache?: ReadCacheOptions;
+        sourceName?: string;
         gcStress?: boolean;
         unhandledRejections?: "throw" | "ignore";
         realms?: number;
@@ -204,6 +219,7 @@ function generateImage(
         unicodeNormalization: link.unicodeNormalization,
         float16: link.float16,
         linked,
+        propertyCache: options.propertyCache ?? {},
     });
     // A call-statistics build counts the runtime's calls too: it is generated afresh.
     let base = options.callStats ? undefined : baseImages.get(baseKey);
@@ -270,6 +286,7 @@ function generateImage(
     } else {
         const runtime = emitRuntime({
             operations: new Set(),
+            propertyCache: options.propertyCache,
             regexpEngine,
             regexpReplaceAll,
             realms,
@@ -503,6 +520,11 @@ function generateImage(
                 sourceRange,
                 finish,
                 options,
+                sourceName:
+                    module.scripts?.[fn.source?.script ?? 0] ||
+                    options.sourceName ||
+                    "<script>",
+                scripts: module.scripts,
                 globalProperties,
                 realmCodeTables,
                 privateGlobal:
@@ -1157,7 +1179,8 @@ function generateImage(
         entry.ret();
         finish(entry, "entry", entryFrame, p);
     } else {
-        if (options.callStats) entry.call("rt.callStatsReport");
+        if (options.callStats || options.propertyCache?.diagnostics)
+            entry.call("rt.callStatsReport");
         entry.call("rt.runExitHook");
         entry.call("rt.dispose");
         entry.mov("rcx", 0);

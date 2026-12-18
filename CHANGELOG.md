@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add bounded adaptive polymorphic caches for named own-property reads:
+  preserve two inline probes and allocate six tail entries after repeated
+  capacity misses. Add attributed diagnostic counters, fixed-capacity controls,
+  serial measurements and invalidation/GC regressions
+  ([#715](https://github.com/40oleg/nona/issues/715)).
+
 - Specialize capturing `RegExp.exec` for a literal prefix, one greedy `\d+`
   capture and a literal suffix starting with a non-digit. Avoid VM preparation
   and intermediate capture-bound arrays on eligible public calls, retaining the
