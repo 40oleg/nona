@@ -78,3 +78,18 @@ matches and reentrant coercion against Node under GC stress. The
 [replaceAll regressions](../tests/string-replace-all.test.ts) check the corresponding
 callback conversions. These guarantees guide future compact-range experiments;
 the current candidate retains public match arrays and generic exec handling.
+
+### ASCII character classes
+
+When a case-sensitive, non-Unicode character class contains only points,
+ranges and `\d`, the RegExp compiler records its membership for the first
+128 code units in four words. Negation complements those words. Both matchers
+use the mask only for ASCII input with case folding disabled. Other code units
+and unsupported classes keep the existing class matcher.
+
+For a single class followed immediately by the end of the program, a scan
+can return the first ASCII hit without entering the backtracker. The scan
+resumes ordinary matching at the first non-ASCII unit and leaves small
+first-unit sets to the native scan. Sticky searches examine only their start.
+The [class regressions](../tests/regexp-scan.test.ts) check these boundaries,
+the resulting captures and indices, and the number of VM candidates.

@@ -5,8 +5,9 @@
 - Map proven ASCII casing directly, reuse unchanged inputs and bulk-copy unchanged
   prefixes while retaining the Unicode fallback. Correct replacement callback
   Symbol coercion and observable result-getter order; add GC-stress Node oracles
-  and hosted baseline/candidate/Node comparison. The first hosted profile missed
-  the Lodash 10× target
+  and hosted baseline/candidate/Node comparison. Use ASCII membership masks for
+  simple RegExp classes, with the generic matcher for other inputs. The first
+  hosted profile missed the Lodash 10× target
   ([#714](https://github.com/nona-friends/nona/issues/714), step 2 candidate).
 
 - Add opt-in per-helper Lodash and Marked-stage profiling, complete-value Node

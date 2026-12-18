@@ -378,6 +378,27 @@
     }
     return null
   }
+  // Four 32-bit words cover ASCII. Compile points, inclusive ranges and
+  // the decimal digit escape. Other escapes retain the generic matcher.
+  function asciiClassMask(items,inverted){
+    var bits=[0,0,0,0];
+    for(var i=0;i<items.length;i++){
+      var item=items[i],low,high;
+      if(item.range){low=item.from;high=item.to}
+      else if(!item.set)low=high=item.point;
+      else if(item.escape==='d'){low=48;high=57}
+      else return null;
+      if(low>127)continue;
+      if(high>127)high=127;
+      for(var word=low>>>5;word<=(high>>>5);word++){
+        var start=word===(low>>>5)?(low&31):0;
+        var end=word===(high>>>5)?(high&31):31;
+        bits[word]|=(-1<<start)&(-1>>>(31-end))
+      }
+    }
+    if(inverted)for(var w=0;w<4;w++)bits[w]=~bits[w];
+    return bits
+  }
   function compileUncached(pattern,flags){
     var at=0,groups=0,names=[],totalGroups=0,inClass=0,hasNamedGroup=false,modifiers=false;
     var unicodeSets=indexOf(flags,'v')>=0,ignoreSets=unicodeSets&&indexOf(flags,'i')>=0;
@@ -528,7 +549,7 @@
           }
         }else append(items,first)
       }
-      return {inverted:inverted,items:items}
+      return {inverted:inverted,items:items,ascii:unicode||indexOf(flags,'i')>=0?null:asciiClassMask(items,inverted)}
     }
     /*@@UNICODE_SETS{*/
     // ClassContents of v mode (ClassSetExpression), read from the pattern.
@@ -1398,6 +1419,10 @@
       if(unicode&&splitsPair(from,from+textLength))return -1;
       return pos+dir*textLength
     }
+    if(kind===3&&!unicode&&!ignore&&unit<128){
+      var mask=data[datum].ascii;
+      if(mask!==null)return mask[unit>>>5]&(1<<(unit&31))?pos+dir:-1
+    }
     var width=1,matched=false;
     if(unicode){
       if(dir<0&&pos>=2){
@@ -1731,6 +1756,10 @@
     // What search reads of compiled, once per pattern (a global match loop
     // calls search for every match).
     if(compiled!==searched){
+      // A class atom (opcode 3, datum, direction) followed by MATCH (0).
+      // Leave the existing native scan in charge of small first-unit sets.
+      searchAscii=!unicode&&!ignore&&!compiled.modifiers&&compiled.firstUnits===undefined&&
+        code.length===4&&code[0]===3&&code[2]===1&&code[3]===0?data[code[1]].ascii:null;
       searched=compiled;searchPrefix=compiled.prefix;searchAnchored=compiled.anchored;
       searchScan=nativeScan===null?undefined:compiled.firstUnits;searchLiterals=compiled.literals;
       searchCount=searchLiterals===undefined?0:searchLiterals.length;searchUnits=compiled.literalUnits;
@@ -1738,7 +1767,7 @@
     }
     return stateSize
   }
-  var searched=null,searchPrefix=null,searchAnchored=false,searchScan,searchLiterals,searchCount=0,searchUnits,searchLast=0,searchWhole=false,searchGroups=0;
+  var searched=null,searchAscii=null,searchPrefix=null,searchAnchored=false,searchScan,searchLiterals,searchCount=0,searchUnits,searchLast=0,searchWhole=false,searchGroups=0;
   function execute(compiled,subject,start,sticky){
     backtracks=0;
     if(usesDigitCapture(compiled)){
@@ -1826,6 +1855,19 @@
     if(unicode&&start>0&&start<length){
       var low=charCodeAt(input,start),high=charCodeAt(input,start-1);
       if(low>=0xdc00&&low<=0xdfff&&high>=0xd800&&high<=0xdbff)start--
+    }
+    // An entire one-class pattern has no captures, assertions or empty
+    // matches. Scan only the ASCII prefix and resume the ordinary search
+    // at the first other unit. Sticky execution may inspect just one unit.
+    if(searchAscii!==null){
+      var limit=sticky&&start<length?start+1:length;
+      while(start<limit){
+        var c=charCodeAt(input,start);
+        if(c>=128)break;
+        if(searchAscii[c>>>5]&(1<<(c&31)))return matchRecord(start,start+1,noCaptures);
+        start++
+      }
+      if(start>=limit)return null
     }
     var prefix=sticky?null:searchPrefix;
     var anchored=searchAnchored;

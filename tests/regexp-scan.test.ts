@@ -168,3 +168,50 @@ console.log(JSON.stringify(Object.getOwnPropertyDescriptor(n, "index")), n[0]);`
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, runOracle(source).stdout);
 });
+
+test("ASCII class masks skip impossible VM entries and preserve class boundaries (#714)", () => {
+    const vm = (0, eval)(regexpVmDiagnosticSource);
+    for (const [pattern, text] of [
+        ["[A-Z0-9]", "xxx3"],
+        ["[^a-z]", "abcd"],
+        [String.raw`[^a-z\d]`, "a5x!"],
+        [String.raw`[\xc0-\xff]`, "skyscraper8"],
+        [String.raw`[\x00-\x2f\x40-\x7f]`, "123AC"],
+    ] as const) {
+        vm.diagnostics.reset();
+        const re = { lastIndex: 0 };
+        const actual = vm.exec(re, text, 0, false, pattern, "g");
+        const reference = new RegExp(pattern, "g");
+        const expected = reference.exec(text);
+        assert.equal(actual?.index, expected?.index);
+        assert.equal(actual?.[0], expected?.[0]);
+        assert.equal(re.lastIndex, reference.lastIndex);
+        assert.equal(vm.diagnostics.snapshot().counts.candidatePositions, 0);
+    }
+    const source = String.raw`
+const text = "\x00\x1f !09:?@AZ[_\x60az~\x7f\x80é😀";
+for (const re of [/[\x00-\x1f\x3f-\x40\x5f-\x60\x7f-\xff]/g, /[^\x20-\x7e]/g,
+  /[A-Z0-9]+(?=[^a-z])|[a-z]+/g, /(?<=[A-Z0-9])[\x20-\x7f]/g,
+  /[a-z\d]+/g, /[0-9\D]/g, /[A-Z]/gi, /[^a-z]/gu, /[\x7f-\xff]/dg]) {
+  console.log(JSON.stringify(text.match(re)));
+  console.log(JSON.stringify([...text.matchAll(re)].map(m => [m.index, m[0], m.indices])));
+}
+const sticky = /[A-Z0-9]/y;
+for (const start of [0, 1, 2, 3]) {
+  sticky.lastIndex = start;
+  const m = sticky.exec("xZ2");
+  console.log(m && m[0], sticky.lastIndex);
+}
+`;
+    const stress = String.raw`
+const re = /[A-Z0-9]/g, text = "aB9é";
+console.log(text.replace(re, (x) => x + text.match(re).length));
+console.log(/(?<=[A-Z])[0-9]+/.exec(text)[0]);
+`;
+    const result = runOnHost(stress, { gcStress: true });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, runOracle(stress).stdout);
+    const run = runOnHost(source, { gcStress: false });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
