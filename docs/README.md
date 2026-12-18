@@ -58,8 +58,8 @@ The [HTTP and HTTPS drain verification record](issue-615-verification.md) docume
 
 The [GC profiling contract](gc-profiling.md) defines opt-in collection events,
 phase boundaries, byte accounting, bounded capture and offline pause reports.
-The [dated hosted GC comparison record](gc-profile-bench-2026-12-16.md) defines
-paired overhead/size evidence and publication gates; measurements remain pending.
+The [dated hosted GC comparison record](gc-profile-bench-2026-12-16.md) reports
+paired overhead, executable sizes, HTTP stability and sampling limitations.
 
 The [native GC diagnosis record](native-gc-diagnosis-646.md) documents scoped native execution diagnosis, retained failure evidence and a candidate lookup optimization for #646. Full hosted acceptance remains pending; the evidence does not establish a universal cause or a released fix.
 

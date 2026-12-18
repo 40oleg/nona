@@ -207,8 +207,9 @@ configuration and output paths.
 The [hosted comparison protocol and evidence record](gc-profile-bench-2026-12-16.md)
 uses `bench/09_gc.js`, json-big and sustained HTTP, with a prechange off baseline
 and interleaved current off/on builds. It preserves raw profiles, paired overhead,
-disabled-size comparisons and sampling limitations. Hosted numerical results and
-collector-design conclusions remain pending for [#722](https://github.com/40oleg/nona/issues/722).
+disabled-size comparisons and sampling limitations. The measured overhead supports
+keeping diagnostics opt-in. Representative lifetime and sweep sampling is needed
+before selecting a collector experiment for [#722](https://github.com/nona-friends/nona/issues/722).
 
 The writer composes with `rt.exitHook` and coverage, once before disposal on
 normal return, `process.exit`, `process.exitCode`, reported errors and `rt.fail`.

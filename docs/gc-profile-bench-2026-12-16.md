@@ -1,67 +1,105 @@
-# GC profiling evidence — 2026-12-16
+# GC profiling evidence — 2026-12-18
 
-Hosted measurements are pending for
-[#722](https://github.com/nona-friends/nona/issues/722). The comparison uses the exact
-source from [draft PR #762](https://github.com/nona-friends/nona/pull/762). Acceptance
-requires measured overhead, executable sizes, raw results and a recommendation
-grounded in the profile.
+[Hosted run 50373807568](https://github.com/nona-friends/nona/actions/runs/50373807568)
+completed on Ubuntu 24.04 x64 with four logical CPUs (AMD EPYC 9V74),
+15.6 GiB of RAM and Node.js 26.9.0. This record covers the measured source
+[da2f4586](https://github.com/nona-friends/nona/commit/da2f4586212d2b4c8b0cd7dce807868a43483377)
+in [PR #762](https://github.com/nona-friends/nona/pull/762) for
+[#722](https://github.com/nona-friends/nona/issues/722).
 
-## Hosted execution attempt
+- With profiling disabled, all three executable sizes matched the fixed
+  baseline. The paired median elapsed changes were −1.61% for the GC loop
+  and below 0.01% in magnitude for json-big. HTTP throughput changed by −0.21%.
+- Enabling profiling added 60.08% elapsed time to the allocation-heavy loop
+  and 11.85% to json-big. HTTP median throughput changed by +1.69%, p99
+  latency by −15.56% and peak RSS by +5.83% relative to the off arm.
+  The three pairs do not establish a repeatable HTTP speedup. Keep profiling
+  opt-in and use ordinary builds to report performance.
+- All nine 900-second HTTP processes passed the original stability checks
+  with 28,926,867 requests and zero unexpected failures. The largest within-run
+  RSS increase was 1.35% (limit 10%). The largest p99 increase was 8.27%
+  (limit 20%). These head-to-tail checks differ from the paired comparisons.
 
-On 2026-12-16, the review follow-up verified that remote branch `nona/issue-722`
-at [`1aaa7ff3`](https://github.com/nona-friends/nona/commit/1aaa7ff35268ae8b1bac4ad18962068814ff7935)
-contained the profiling workflow. At that time the branch had no PR and no
-Actions run. The attempt to start the comparison returned:
+The [measurement extract](gc-profile-2026-12-18.json) preserves all 27 measured
+rows, including per-arm counts, window values, allocation breakdowns, retained
+event totals and drop counts. The [raw archive](https://github.com/nona-friends/nona/actions/runs/50373807568/artifacts/17271560208)
+has SHA-256 `89c15720b1e433f66c03942a92a30760353d8892168cdc1a374a1f5893c8f2c0`.
+The archive and all 165 manifest entries were verified. Its six discarded
+warm-ups are separate from the measured rows. Actions retains the raw archive
+for 90 days. The extract stays in the repository.
 
-```text
-gh workflow run gc-profile.yml --repo nona-friends/nona --ref nona/issue-722
-HTTP 404: workflow gc-profile.yml not found on the default branch
-```
+## Collector decision
 
-GitHub required the workflow on the default branch for manual dispatch.
-The prior review was limited to local verification. The pull request event now
-launches the hosted comparison.
+Defer a generational or incremental-sweeping experiment until sampling covers
+the steady state. Marking accounted for 96.0–96.1% of retained GC-loop pauses,
+99.5–99.6% for json-big and 98.8–99.0% for HTTP. Across retained collections,
+reclaimed bytes divided by the sum of pre-collection bytes were 92.8%, 43.3%
+and 69.8% respectively. This measures repeated heap occupancy. It does not
+estimate the fraction of newborn objects that die young.
 
-The PR retains `full-ci` and `gc-stress`. Publish the comparison and the
-validation links for the exact measured source after they pass.
+The shared event buffer retained just 34 of 359 collections per GC run, 19 of
+41 for JSON and 30 of more than 11,000 for HTTP. Of the first 4,096 allocations,
+2,787 HTTP lifetimes were still censored. Over 208 million later HTTP lifetime
+samples were dropped in each round. The first 1,024 latency samples cannot tie
+delayed sweeping to later HTTP tails. A follow-up should sample across epochs
+after warm-up, separate newly allocated and surviving bytes, and pair sweep
+work with stalls in the same time windows before selecting a collector design.
 
-### Blocking-review revalidation
+## Paired results
 
-At 18:06 UTC on 2026-12-16, the remote branch pointed to
-[`ebd11c69`](https://github.com/nona-friends/nona/commit/ebd11c69d820e78a114e891970cce2263382c832).
-Read-only GitHub API checks returned zero Actions runs for `nona/issue-722`,
-zero artifacts named `gc-profile-1aaa7ff35268ae8b1bac4ad18962068814ff7935` or
-`gc-profile-ebd11c69d820e78a114e891970cce2263382c832`, and no PR referencing #722.
-The registered workflow list did not contain `gc-profile.yml`; repeating the
-dispatch command above returned the same HTTP 404. The existing release and HTTP
-benchmark workflows do not invoke the three-arm GC profiling driver.
+The first two rows use elapsed time. The HTTP row uses successful requests
+per second. Changes are percentages paired within each round. Size changes
+are in bytes.
 
-The preceding release is complete: [v0.38.0](https://github.com/nona-friends/nona/releases/tag/v0.38.0)
-is non-draft with eight nonempty native archives and `SHA256SUMS`, its
-[release workflow](https://github.com/nona-friends/nona/actions/runs/49733587336) succeeded
-at tag commit `f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c`, and
-[milestone 33](https://github.com/nona-friends/nona/milestone/33) is closed with zero
-open issues. The release gate does not prevent this comparison.
+| Workload | On / off % median (q1–q3) | Off / prechange % median (q1–q3) | Off size delta bytes | On size delta bytes |
+| --- | --- | --- | --- | --- |
+| gc | 60.08 (58.87–62.21) | -1.61 (-2.30–-1.04) | 0 | 782336 |
+| json-big | 11.85 (11.67–13.04) | -0.00 (-0.11–0.13) | 0 | 790528 |
+| http | 1.69 (1.55–1.88) | -0.21 (-0.57–0.00) | 0 | 856064 |
 
-Acceptance criterion 3 remains incomplete until the hosted measurements
-and their interpretation are published.
+These per-arm medians and quartiles include profiler drain for finite workloads.
 
-## Local review validation
+| Workload | Arm | Executable bytes | Elapsed seconds | RSS bytes |
+| --- | --- | --- | --- | --- |
+| gc | baseline | 4878336 | 0.383 (0.381–0.392) | 12 984 320 (12 984 320–12 984 320) |
+| gc | off | 4878336 | 0.381 (0.377–0.385) | 12 984 320 (12 984 320–12 984 320) |
+| gc | on | 5660672 | 0.613 (0.611–0.613) | 14 077 952 (14 012 416–14 077 952) |
+| json-big | baseline | 5128192 | 2.33 (2.33–2.33) | 806 576 128 (806 574 080–806 576 128) |
+| json-big | off | 5128192 | 2.33 (2.32–2.34) | 806 576 128 (806 565 888–806 578 176) |
+| json-big | on | 5918720 | 2.61 (2.60–2.64) | 807 411 712 (807 378 944–807 413 760) |
+| http | baseline | 9224192 | 909 (909–909) | 26 525 696 (26 513 408–26 605 568) |
+| http | off | 9224192 | 909 (909–909) | 26 681 344 (26 644 480–26 701 824) |
+| http | on | 10080256 | 909 (909–909) | 28 184 576 (28 172 288–28 301 312) |
 
-On Windows x64 with Node.js 26.9.0, `node scripts/build.mjs` succeeded, followed
-by this focused serial check:
+Paired HTTP p99 changed by −15.6% (−16.0 to −13.8) with profiling on versus off and by +1.00% (−0.485 to +4.64) with profiling off versus the baseline.
 
-```text
-node --test --test-concurrency=1 dist/tests/gc-profile.test.js dist/tests/gc-profile-bench.test.js dist/tests/suites.test.js
-```
+Phase totals and nearest-rank p99 are in nanoseconds. When events overflow, the figures cover the retained prefix.
 
-Result: **37 passed, 0 failed, 1 skipped** (the POSIX-only descendant cleanup
-test). Native Windows execution covered allocation/storage accounting,
-collection correctness under GC stress, unchanged stdout and exit statuses,
-output failures and disabled emission. All supported native targets linked;
-targets other than Windows x64 were not executed locally. Both new test files
-are registered in exactly one hosted suite. These correctness checks do not
-measure overhead or supply collector-design evidence.
+| Workload/round | Collections | Pause sum | Root mark sum | Large-block sum | Delayed sweep sum | Pause p99 | Allocation p99 | Event drops | Allocation latency drops |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gc/0 | 359 | 2982683 | 2863746 | 16716 | 5217370 | 160958 | 4787 | 39648 | 15006052 |
+| gc/1 | 359 | 3075706 | 2956487 | 16686 | 5312602 | 147349 | 2294 | 39648 | 15006052 |
+| gc/2 | 359 | 3060190 | 2941853 | 16394 | 5191424 | 136362 | 3295 | 39648 | 15006052 |
+| json-big/0 | 41 | 28011331 | 27891297 | 9805 | 3922690 | 6363734 | 3014 | 38074 | 4355511 |
+| json-big/1 | 41 | 24479413 | 24364335 | 9263 | 3750719 | 3317643 | 4797 | 38074 | 4355511 |
+| json-big/2 | 41 | 33408109 | 33274708 | 10053 | 4234911 | 6001643 | 2353 | 38074 | 4355511 |
+| http/0 | 11497 | 18831666 | 18643545 | 17940 | 11095227 | 808407 | 2964 | 1606468 | 208375802 |
+| http/1 | 11485 | 27005716 | 26693783 | 21491 | 12849151 | 1356380 | 2814 | 1604407 | 208139717 |
+| http/2 | 11505 | 20339499 | 20136352 | 18221 | 11557862 | 1042305 | 5809 | 1607534 | 208514184 |
+
+Final accounted bytes are occupancy since the last collection. Survival counts describe only the bounded prefix.
+
+| Workload/round | Accounted bytes | Reserved bytes | External bytes | Profiler data bytes | Profile output bytes | Died before mark | Died after mark | Censored | Lifetime drops |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gc/0 | 5394944 | 11010048 | 0 | 772391 | 771953 | 997 | 0 | 3099 | 15002980 |
+| gc/1 | 5394944 | 11010048 | 0 | 772391 | 771953 | 997 | 0 | 3099 | 15002980 |
+| gc/2 | 5394944 | 11010048 | 0 | 772391 | 771953 | 997 | 0 | 3099 | 15002980 |
+| json-big/0 | 560918800 | 666107904 | 0 | 776946 | 776496 | 1025 | 0 | 3071 | 4352439 |
+| json-big/1 | 560918816 | 666107904 | 0 | 776946 | 776496 | 1025 | 0 | 3071 | 4352439 |
+| json-big/2 | 560918800 | 666107904 | 0 | 776946 | 776496 | 1025 | 0 | 3071 | 4352439 |
+| http/0 | 2245632 | 16449536 | 0 | 837648 | 837206 | 1309 | 0 | 2787 | 208372730 |
+| http/1 | 4598944 | 16252928 | 0 | 837648 | 837206 | 1309 | 0 | 2787 | 208136645 |
+| http/2 | 6871936 | 16252928 | 0 | 837648 | 837206 | 1309 | 0 | 2787 | 208511112 |
 
 ## Sources and execution
 
@@ -75,7 +113,7 @@ failed the strict HTTP RSS criterion with 80.2% growth in the
 An independently measured precursor of the timer fix completed the same
 15-minute HTTP configuration with 0.6% growth and zero failed requests
 ([run 50235365820](https://github.com/nona-friends/nona/actions/runs/50235365820)).
-All three arms will use the fixed timer registry with the original response,
+All three arms used the fixed timer registry with the original response,
 RSS, latency and resource criteria and seeded workload. The current compiler
 must be a clean descendant. Each compiler is built with Node.js 26.9.0 and its locked
 dependencies. All three arms compile the **same current workload source files**:
@@ -171,32 +209,3 @@ escalates and waits for close; the soak also cleans its server on ordinary
 failures. Profiles from forced termination are rejected. The workflow uploads
 partial failure evidence with `always()` and does not write a successful Markdown
 report until all rows validate. Never reuse an output directory or old profile.
-
-## Publication and interpretation
-
-Download artifact `gc-profile-<exact source SHA>` from the hosted run, verify
-`SHA256SUMS`, and require `report.json.complete === true`. Preserve the raw files
-beyond the 90-day Actions retention (for example in a public evidence archive),
-and record that durable link and its checksum here. Copy the generated dated
-`report.md` tables here with actual source/run/artifact links. Include paired
-enabled/off and off/prechange medians and quartiles, per-arm RSS and elapsed,
-HTTP throughput/p99 changes, and disabled executable-byte deltas for all three
-workloads. Inspect any regression rather than treating the baseline as cosmetic.
-Link the successful hosted full check and applicable native-platform jobs.
-
-A generational experiment would need evidence of short-lived managed allocation
-churn **and** a substantial marking cost on survivors. An incremental-sweeping
-study would need allocation-time sweep work correlated with allocation stalls
-or HTTP tail latency. The 4,096 lifetime and 1,024 allocation-latency samples
-are startup prefixes; sustained runs normally drop later samples. They are not
-representative lifetime distributions. Marking includes enabled bookkeeping;
-phase sums can also be prefixes once the shared event buffer fills. Reserved
-mappings and external stores cannot be read as managed survivors or added to all
-other storage categories. Correlations alone do not establish causation.
-
-**Conclusion pending evidence:** neither a generational nor an incremental-sweeping
-study is justified by measurements in this record yet. If hosted results remain
-dominated by startup prefixes or dropped events, explicitly retain that uncertainty
-and design representative sampling or a narrower follow-up before recommending a
-collector experiment. Do not infer zero overhead or zero collections from missing
-or failed evidence.
