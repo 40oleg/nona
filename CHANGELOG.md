@@ -18,6 +18,12 @@
   JSON pause/byte reporter. Compose with coverage and preserve exit status on
   output failures ([#722](https://github.com/40oleg/nona/issues/722), step 1).
 
+- Publish documentation and issue links under the new repository and Pages URLs
+  after the GitHub transfer ([#768](https://github.com/nona-friends/nona/issues/768)).
+
+- Bound retained private timer registry records across repeated scheduling,
+  cancellation, and completion ([#775](https://github.com/nona-friends/nona/issues/775)).
+
 - Return a `Buffer` from binary `fs.promises.readFile()` and `node:fs/promises`
   reads. Its `subarray()` retains Buffer methods such as `equals()`
   ([#690](https://github.com/40oleg/nona/issues/690)).
