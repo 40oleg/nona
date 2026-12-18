@@ -1,6 +1,10 @@
 ;
     var vm=__nonaRegexpVm.core;
-    if(re===undefined){vm.compile(pattern,flags);return undefined}
+    if(re===undefined){
+      var checked=vm.compile(pattern,flags);
+      if(flags==='g')return checked.nonAsciiClass?'':checked.firstUnits;
+      return undefined
+    }
     // [Symbol.match]'s global loop in one call (#389): the matched strings.
     var collect=__nonaRegexpVm.collect;
     if(collect!==0){
@@ -25,6 +29,7 @@ __nonaRegexpVm.replaceGetPrototypeOf=Object.getPrototypeOf;
 __nonaRegexpVm.replaceObjectPrototype=Object.prototype;
 // The native first-unit scan (#258): a host global only where the engine is linked.
 __nonaRegexpVm.regexpScan=typeof __nonaRegexpScan==='function'?__nonaRegexpScan:null;
+__nonaRegexpVm.replaceMiss=__nonaRegexpVm.regexpScan&&__nonaRegexpVm.regexpScan.replaceMiss;
 delete globalThis.__nonaRegexpScan;
 /*}@@REGEXP_ENGINE_INTRINSICS*/
 __nonaRegexpVm.safeCall=Function.prototype.call.bind(Function.prototype.call);

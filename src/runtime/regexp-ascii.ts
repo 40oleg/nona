@@ -1,5 +1,10 @@
 import { RuntimeBuilder, slot } from "./abi.js";
-import { ObjectLayout as O } from "./object-layout.js";
+import {
+    ObjectLayout as O,
+    PropertyLayout as P,
+    PropertyAttributes as A,
+} from "./object-layout.js";
+import { RegExpKind, RegExpLayout, regexpAccessors } from "./regexp-layout.js";
 import {
     ArrayBufferKind,
     ArrayBufferLayout as AB,
@@ -9,6 +14,156 @@ import {
 
 // Private leaf builtins. No path allocates or invokes the program.
 export function emitRegExpAscii(b: RuntimeBuilder): void {
+    // Called after coercion. Require intrinsic flags and exec lookups.
+    b.fn("rt.regexpReplaceMiss.code", 40, (a) => {
+        const no = a.unique("no"),
+            yes = a.unique("yes"),
+            outer = a.unique("outer"),
+            inner = a.unique("inner"),
+            advance = a.unique("advance"),
+            done = a.unique("done");
+        a.cmp("rdx", 2);
+        a.jcc("b", no);
+        for (const [index, tag] of [5, 4].entries()) {
+            a.load("rax", { base: "r8", disp: 16 * index });
+            a.cmp("rax", tag);
+            a.jcc("ne", no);
+        }
+        a.load("r10", { base: "r8", disp: 8 });
+        a.load("rax", { base: "r10", disp: O.kind });
+        a.cmp("rax", RegExpKind);
+        a.jcc("ne", no);
+        a.load("r9", { base: "r10", disp: RegExpLayout.rejectUnits });
+        a.test("r9", "r9");
+        a.jcc("e", no);
+        // A failing global exec must read lastIndex and set it to +0.
+        // Neither operation is observable in precisely this state.
+        a.load("rax", { base: "r10", disp: O.shape });
+        a.test("rax", "rax");
+        a.jcc("ne", no);
+        a.load("rax", { base: "r10", disp: O.prototype });
+        a.lea("r11", { rip: "rt.regexpPrototype" });
+        a.cmp("rax", "r11");
+        a.jcc("ne", no);
+        a.load("r10", { base: "r10", disp: O.properties });
+        a.test("r10", "r10");
+        a.jcc("e", no);
+        a.load("rax", { base: "r10", disp: P.key });
+        a.lea("r11", { rip: "rt.str.lastIndex" });
+        a.cmp("rax", "r11");
+        a.jcc("ne", no);
+        for (const [disp, value] of [
+            [P.next, 0],
+            [P.attributes, A.writable],
+            [P.value, 3],
+            [P.value + 8, 0],
+        ] as const) {
+            a.load("rax", { base: "r10", disp });
+            a.cmp("rax", value);
+            a.jcc("ne", no);
+        }
+        const seek = a.unique("seek"),
+            found = a.unique("found");
+        a.lea("r10", { rip: "rt.regexpPrototype" });
+        a.load("rax", { base: "r10", disp: O.shape });
+        a.test("rax", "rax");
+        a.jcc("ne", no);
+        // The prelude can prepend symbol methods. Stop at the first
+        // original descriptor or bail out after a bounded prefix.
+        a.load("r10", { base: "r10", disp: O.properties });
+        a.mov("rdx", 16);
+        a.lea("r11", { rip: "rt.regexpPrototype.unicodeSets" });
+        a.label(seek);
+        a.test("r10", "r10");
+        a.jcc("e", no);
+        a.cmp("r10", "r11");
+        a.jcc("e", found);
+        a.load("r10", { base: "r10", disp: P.next });
+        a.sub("rdx", 1);
+        a.cmp("rdx", 0);
+        a.jcc("ne", seek);
+        a.jmp(no);
+        a.label(found);
+        for (const name of regexpAccessors.slice().reverse()) {
+            a.lea("r11", { rip: "rt.regexpPrototype." + name });
+            a.cmp("r10", "r11");
+            a.jcc("ne", no);
+            if (name === "source") {
+                a.load("r10", { base: "r10", disp: P.next });
+                continue;
+            }
+            a.load("rax", { base: "r10", disp: P.attributes });
+            a.and("rax", A.accessor);
+            a.cmp("rax", 0);
+            a.jcc("e", no);
+            a.load("rax", { base: "r10", disp: P.getter });
+            a.cmp("rax", 5);
+            a.jcc("ne", no);
+            a.lea("r11", {
+                rip:
+                    name === "flags"
+                        ? "rt.regexpFlags.fn"
+                        : "rt.regexpFlag." + name + ".fn",
+            });
+            a.load("rax", { base: "r10", disp: P.getter + 8 });
+            a.cmp("rax", "r11");
+            a.jcc("ne", no);
+            a.load("r10", { base: "r10", disp: P.next });
+        }
+
+        a.lea("r11", { rip: "rt.regexpPrototype.exec" });
+        a.cmp("r10", "r11");
+        a.jcc("ne", no);
+        a.load("rax", { base: "r10", disp: P.attributes });
+        a.and("rax", A.accessor);
+        a.cmp("rax", 0);
+        a.jcc("ne", no);
+        a.load("rax", { base: "r10", disp: P.value });
+        a.cmp("rax", 5);
+        a.jcc("ne", no);
+        a.load("rax", { base: "r10", disp: P.value + 8 });
+        a.lea("r11", { rip: "rt.regexpExec.fn" });
+        a.cmp("rax", "r11");
+        a.jcc("ne", no);
+        a.load("r10", { base: "r8", disp: 24 });
+        a.load("rdx", { base: "r10" });
+        a.cmp("rdx", 128);
+        a.jcc("a", no);
+        a.test("rdx", "rdx");
+        a.jcc("e", yes);
+        a.label(outer);
+        a.load("rax", { base: "r10", disp: 8 }, 16);
+        a.cmp("rax", 128);
+        a.jcc("ae", no);
+        a.load("r11", { base: "r9" });
+        a.test("r11", "r11");
+        a.jcc("e", advance);
+        a.mov("r8", "r9");
+        a.label(inner);
+        a.store(slot(32), "rdx");
+        a.load("rdx", { base: "r8", disp: 8 }, 16);
+        a.cmp("rax", "rdx");
+        a.jcc("e", no);
+        a.load("rdx", slot(32));
+        a.add("r8", 2);
+        a.sub("r11", 1);
+        a.cmp("r11", 0);
+        a.jcc("ne", inner);
+        a.label(advance);
+        a.add("r10", 2);
+        a.sub("rdx", 1);
+        a.cmp("rdx", 0);
+        a.jcc("ne", outer);
+        a.label(yes);
+        a.mov("r9", 1);
+        a.jmp(done);
+        a.label(no);
+        a.mov("r9", 0);
+        a.label(done);
+        a.mov("rax", 2);
+        a.store({ base: "rcx" }, "rax");
+        a.store({ base: "rcx", disp: 8 }, "r9");
+    });
     // Probe the same transposed byte table as search(). Report the first
     // viable position and its arm mask. Defer non-ASCII lookahead to JS.
     b.fn("rt.regexpChoice.code", 56, (a) => {

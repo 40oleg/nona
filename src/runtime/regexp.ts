@@ -15,33 +15,13 @@ import {
     builtinPropertyRoots,
 } from "./function-builtin.js";
 
-export const RegExpKind = 10;
-export const RegExpLayout = {
-    pattern: O.size,
-    flags: O.size + 8,
-    size: O.size + 16,
-} as const;
-const flagGetters = [
-    ["hasIndices", "d"],
-    ["global", "g"],
-    ["ignoreCase", "i"],
-    ["multiline", "m"],
-    ["dotAll", "s"],
-    ["unicode", "u"],
-    ["unicodeSets", "v"],
-    ["sticky", "y"],
-] as const;
-// Flag bits of rt.validateRegExpFlags, in stored-flags order.
-const constructorFlagBits = [
-    ["d", 64],
-    ["g", 1],
-    ["i", 2],
-    ["m", 4],
-    ["s", 8],
-    ["u", 16],
-    ["v", 128],
-    ["y", 32],
-] as const;
+import {
+    RegExpKind,
+    RegExpLayout,
+    flagGetters,
+    constructorFlagBits,
+} from "./regexp-layout.js";
+export { RegExpKind, RegExpLayout };
 export const regexpRoots = [
     "rt.regexpCopyInternal",
     "rt.RegExp.species.fn",
@@ -118,7 +98,11 @@ export function emitRegExpPrototype(b: RuntimeBuilder): void {
         a.load("rax", { base: "r11", disp: O.kind });
         a.cmp("rax", RegExpKind);
         a.jcc("ne", done);
-        for (const field of [RegExpLayout.pattern, RegExpLayout.flags]) {
+        for (const field of [
+            RegExpLayout.pattern,
+            RegExpLayout.flags,
+            RegExpLayout.rejectUnits,
+        ]) {
             a.load("rax", { base: "r11", disp: field });
             a.store({ base: "r10", disp: field }, "rax");
         }
@@ -2871,6 +2855,14 @@ export function emitRegExp(b: RuntimeBuilder): void {
             a.store({ base: "rax", disp: RegExpLayout.pattern }, "r10");
             a.load("r10", slot(104));
             a.store({ base: "rax", disp: RegExpLayout.flags }, "r10");
+            a.mov("r10", 0);
+            a.load("r11", slot(160));
+            a.cmp("r11", 4);
+            const saveUnits = a.unique("saveUnits");
+            a.jcc("ne", saveUnits);
+            a.load("r10", slot(168));
+            a.label(saveUnits);
+            a.store({ base: "rax", disp: RegExpLayout.rejectUnits }, "r10");
             a.load("rcx", slot(40));
             a.mov("r10", 5);
             a.store({ base: "rcx" }, "r10");

@@ -81,6 +81,43 @@ catch (error) { console.log(error.name); }
     assert.equal(result.stdout, runOracle(source).stdout);
 });
 
+test("native replacement miss proof survives recompile, mutation and GC (#714)", () => {
+    const source = String.raw`
+const rx=/[\x80-\xff]/g, short=/[x\u2019]/g;
+let calls=0;
+function record(){calls++;return "#";}
+for(const text of ["", "hello", "x", "à", "’", "a".repeat(128), "a".repeat(129)]){
+  console.log(text.replace(rx,record),text.replace(short,record),calls,rx.lastIndex,short.lastIndex);
+}
+console.log("abc".replace(/(?:x|)/g,"!"),"abc".replace(/x*/g,"!"));
+rx.lastIndex=7;
+console.log("abc".replace(rx,"!"),rx.lastIndex);
+rx.compile("[ab]","g");
+console.log("abc".replace(rx,"!"));
+rx.compile("[\\x80-\\xff]","g");
+console.log("abc".replace(rx,{toString(){rx.compile("b","g");return "?";}}));
+const frozen=Object.freeze(/[x]/g);
+try{"abc".replace(frozen,"?");}catch(e){console.log(e.name);}
+const proto=RegExp.prototype, getter=Object.getOwnPropertyDescriptor(proto,"ignoreCase");
+const original=proto.exec;
+let reads=0;
+Object.defineProperty(proto,"ignoreCase",{configurable:true,get(){reads++;return false;}});
+console.log("abc".replace(short,"?"),reads);
+Object.defineProperty(proto,"ignoreCase",getter);
+proto.exec=function(s){reads++;return original.call(this,s);};
+console.log("abc".replace(short,"?"),reads);
+proto.exec=original;
+Object.defineProperty(short,"global",{get(){reads++;return true;}});
+console.log("abc".replace(short,"?"),reads);
+const own=/[x]/g;
+Object.setPrototypeOf(own,{exec(){reads++;return null;},flags:"g",global:true});
+console.log(proto[Symbol.replace].call(own,"abc","?"),reads);
+`;
+    const result = runOnHost(source, { gcStress: true });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, runOracle(source).stdout);
+});
+
 test("RegExp replacement on a first miss preserves coercions and exec effects (#714)", () => {
     const source = String.raw`
 const events=[];

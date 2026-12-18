@@ -239,11 +239,14 @@ Object.defineProperty(RegExp.prototype, Symbol.replace, {
                     );
                 replacement = String(replaceValue);
             }
+            if (safe.replaceMiss && safe.replaceMiss(this, input)) return input;
             var flags = String(this.flags);
-            var global = Boolean(this.global),
+            // The flags getter may already have read an observable global.
+            var global = safe.replaceIndexOf.call(flags, "g", 0) >= 0,
                 unicode =
                     global &&
-                    (flags.indexOf("u") >= 0 || flags.indexOf("v") >= 0);
+                    (safe.replaceIndexOf.call(flags, "u", 0) >= 0 ||
+                        safe.replaceIndexOf.call(flags, "v", 0) >= 0);
             if (global) this.lastIndex = 0;
             // A replacement without $ is used as it is, not expanded per match (#387).
             var literal =
