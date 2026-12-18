@@ -168,7 +168,7 @@ A temporary defined once by a constant has no frame location: the code generator
 
 [`src/ir/array-pipelines.ts`](../src/ir/array-pipelines.ts) owns the callback
 and ordering proof for contiguous `map` → `filter` → `reduce` chains
-([#719](https://github.com/40oleg/nona/issues/719)). It reads the optimized
+([#719](https://github.com/nona-friends/nona/issues/719)). It reads the optimized
 `FunctionIR` bodies across the module. The first implementation requires inline,
 capture-free plain callback definitions within one block, a literal Number
 initial accumulator, and no `thisArg`. Intermediate results must have exactly

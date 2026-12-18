@@ -2,7 +2,7 @@
 
 **Nona — компилятор ahead-of-time, который превращает JavaScript (ES2020 с документированными исключениями) в небольшие самостоятельные исполняемые файлы для Windows, Linux, macOS, FreeBSD и OpenBSD.**
 
-[Документация](https://40oleg.github.io/nona/) (англ.) · [Песочница](https://40oleg.github.io/nona/playground) · [Релизы](https://github.com/40oleg/nona/releases) · [English](README.md) · [Поддержка языка](https://40oleg.github.io/nona/guide/language-support) · [Производительность](PERFORMANCE.md) (англ.) · [Изменения](CHANGELOG.md) · [Все документы](docs/README.md)
+[Документация](https://nona-friends.github.io/nona/) (англ.) · [Песочница](https://nona-friends.github.io/nona/playground) · [Релизы](https://github.com/nona-friends/nona/releases) · [English](README.md) · [Поддержка языка](https://nona-friends.github.io/nona/guide/language-support) · [Производительность](PERFORMANCE.md) (англ.) · [Изменения](CHANGELOG.md) · [Все документы](docs/README.md)
 
 ```sh
 $ nona build hello.js -o hello
@@ -12,7 +12,7 @@ Hello, from Nona!
 
 В исполняемом файле только машинный код вашей программы и среда выполнения Nona. Внутри нет Node.js, V8 или интерпретатора, а для сборки не нужны C/C++-компилятор и LLVM.
 
-> **Статус:** версия `0.38.0`, экспериментальная. Последний полный аудит Test262 (v0.8.0; позднее его не повторяли): закреплённый Test262 (возможности ES2020 и поддержанные более поздние, например элементы классов ES2022) на Windows x64: language **22436/22492**, built-ins **15868/15933**, Atomics **268/268**, Annex B **996/1016**. Каждый оставшийся отказ разобран на [странице статуса](https://40oleg.github.io/nona/guide/status). Nona не заменяет Node.js и не проходила аудит безопасности.
+> **Статус:** версия `0.38.0`, экспериментальная. Последний полный аудит Test262 (v0.8.0; позднее его не повторяли): закреплённый Test262 (возможности ES2020 и поддержанные более поздние, например элементы классов ES2022) на Windows x64: language **22436/22492**, built-ins **15868/15933**, Atomics **268/268**, Annex B **996/1016**. Каждый оставшийся отказ разобран на [странице статуса](https://nona-friends.github.io/nona/guide/status). Nona не заменяет Node.js и не проходила аудит безопасности.
 
 ## Зачем Nona
 
@@ -24,7 +24,7 @@ Hello, from Nona!
 
 ## Установка
 
-Скачайте сборку для своей системы из [последнего релиза](https://github.com/40oleg/nona/releases/latest), распакуйте и запустите `nona --help` (`./nona --help` в Linux, macOS и BSD). В архиве лежат исполняемый файл (`nona.exe` в Windows, `nona` в остальных системах), `LICENSE`, `VERSION`, `README.txt` и `THIRD_PARTY_NOTICES.md`; больше ничего ставить не нужно. В именах архивов ниже `<version>` обозначает версию релиза.
+Скачайте сборку для своей системы из [последнего релиза](https://github.com/nona-friends/nona/releases/latest), распакуйте и запустите `nona --help` (`./nona --help` в Linux, macOS и BSD). В архиве лежат исполняемый файл (`nona.exe` в Windows, `nona` в остальных системах), `LICENSE`, `VERSION`, `README.txt` и `THIRD_PARTY_NOTICES.md`; больше ничего ставить не нужно. В именах архивов ниже `<version>` обозначает версию релиза.
 
 | ОС                          | Сборка в релизе                                                          | Имя цели                     | Формат файлов |
 | --------------------------- | ------------------------------------------------------------------------ | ---------------------------- | ------------- |
@@ -33,7 +33,7 @@ Hello, from Nona!
 | macOS Intel / Apple Silicon | `nona-<version>-darwin-x64.tar.gz`, `nona-<version>-darwin-arm64.tar.gz` | `darwin-x64`, `darwin-arm64` | Mach-O64      |
 | FreeBSD / OpenBSD x64       | `nona-<version>-freebsd-x64.tar.gz`, `nona-<version>-openbsd-x64.tar.gz` | `freebsd-x64`, `openbsd-x64` | ELF64         |
 
-В POSIX-системах выполните `chmod +x nona`, если архиватор потерял права. [Песочница в браузере](https://40oleg.github.io/nona/playground) компилирует и скачивает программы для всех восьми целей без установки.
+В POSIX-системах выполните `chmod +x nona`, если архиватор потерял права. [Песочница в браузере](https://nona-friends.github.io/nona/playground) компилирует и скачивает программы для всех восьми целей без установки.
 
 Чтобы собрать из исходников, нужны Node.js 26 или новее и npm:
 
@@ -89,7 +89,7 @@ nona build <input.js|package directory> -o <output> [--target <target>] [--modul
 nona --help | --version
 ```
 
-Файлы `.mjs` (или `--module`) компилируются как ES-модули вместе со всем, что они импортируют. Входной файл CommonJS компилируется со всем, что он подключает через `require`, а каталог пакета собирает его команду из `"bin"` или модуль `"main"`. `--full-runtime` подключает всю среду выполнения, а не только достижимые части; `--link часть,...` добавляет отдельные части, а `--print-link` показывает, что подключено и почему. `--print-asm` выводит ассемблер x86-64, сгенерированный для собственных функций программы (`-o` тогда можно не указывать). Все параметры описаны в [справочнике CLI](https://40oleg.github.io/nona/reference/cli), а в каталоге `examples` есть другие программы, например [матричный калькулятор](docs/matrix-calculator.md).
+Файлы `.mjs` (или `--module`) компилируются как ES-модули вместе со всем, что они импортируют. Входной файл CommonJS компилируется со всем, что он подключает через `require`, а каталог пакета собирает его команду из `"bin"` или модуль `"main"`. `--full-runtime` подключает всю среду выполнения, а не только достижимые части; `--link часть,...` добавляет отдельные части, а `--print-link` показывает, что подключено и почему. `--print-asm` выводит ассемблер x86-64, сгенерированный для собственных функций программы (`-o` тогда можно не указывать). Все параметры описаны в [справочнике CLI](https://nona-friends.github.io/nona/reference/cli), а в каталоге `examples` есть другие программы, например [матричный калькулятор](docs/matrix-calculator.md).
 
 Выходной файл не может заменить ни один файл, успешно прочитанный при компиляции или разрешении пакетов, включая импортируемые и подключаемые через `require` исходники, JSON-модули, файлы `package.json` и явно указанные файлы значка, манифеста или сведений о версии. Проверяются канонические пути и идентичность жёстких ссылок, поэтому защищены и псевдонимы; при отказе существующие файлы сохраняются, а временный выходной файл удаляется.
 
@@ -98,6 +98,8 @@ nona --help | --version
 **Язык: ES2020.** Классы и `super`, генераторы, async-функции и async-генераторы, `for await`, деструктуризация, spread, optional chaining, `??`, BigInt, Symbol, итераторы, proper tail calls, `with` в нестрогом режиме и семантика Annex B. ES-модули с циклами, live bindings, `import.meta` и динамическим `import()` модулей, известных при компиляции. Из более поздних стандартов поддержаны поля, приватные методы и статические блоки классов и `await` верхнего уровня в ES-модулях (ES2022), флаг RegExp `d` с индексами совпадений (ES2022), разделители в числах, логическое присваивание, `Promise.any`/`AggregateError`, `Promise.try`, `Promise.withResolvers`, помощники итераторов (`Iterator`, `Iterator.from`, `map`/`filter`/`take`/`drop`/`flatMap`/`toArray`, …), `Array.fromAsync`, `.at()`, `findLast`/`findLastIndex`, `toSorted`/`toReversed`/`with` у typed arrays (ES2023), `Object.hasOwn`, `Object.groupBy`/`Map.groupBy`, `String.prototype.replaceAll`, `cause` у Error, символы как ключи WeakMap и значения WeakSet (ES2023), `WeakRef`, `FinalizationRegistry`, флаг `v` у RegExp (ES2024), повторяющиеся именованные группы в разных альтернативах, `RegExp.escape` (ES2025), модификаторы шаблона RegExp (`(?i:…)`, ES2025), методы Set ES2025 (`union`, `intersection`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf`, `isDisjointFrom`), а также методы копирующего изменения массивов ES2023 `toSorted`, `toReversed`, `toSpliced` и `with`, и числа половинной точности (`Float16Array`, `Math.f16round`, `getFloat16`/`setFloat16` у `DataView`).
 
 **Стандартная библиотека: ES2020.** Object, Function, Array, String, Number, Math, Date, JSON, RegExp (именованные группы, lookbehind, флаги `s`, `u` и `v`, Unicode property escapes, свойства строк), Map, Set, WeakMap, WeakSet, ArrayBuffer, DataView и все typed arrays, SharedArrayBuffer и Atomics (с агентами-потоками), Proxy, Reflect и Promise.
+
+Для шаблонов вроде `/took (\d+)ms/g` метод `RegExp.exec` использует специализированный поиск без промежуточных массивов границ групп. Остальные шаблоны используют общий движок. См. [условия применимости и владение результатами](docs/runtime-memory.md#regexp-capture-result-ownership); замеры производительности на hosted runner ещё не получены.
 
 **`eval` и `Function`** работают, если исходный текст известен при компиляции: строковый литерал, конкатенация литералов или переменная, которой присваиваются только такие константы. Такой код компилируется заранее с полной семантикой прямого и косвенного `eval`. Код, вычисленный во время выполнения, бросает `EvalError`; это единственное намеренное исключение ([контракт](docs/es2020-contract.md)).
 
@@ -200,9 +202,12 @@ with stable keyed focus/selection; see the [99-card sample](site/samples/gui-vir
 сменой масштаба открытого окна и отдельной проверкой отсутствующих штатных
 зависимостей Ubuntu 20.04; результаты нативных запусков ещё ожидаются.
 
-Точное поведение и покрытие тестами — в [матрице поддержки языка](https://40oleg.github.io/nona/guide/language-support). Неподдерживаемый синтаксис отклоняется при компиляции.
+Точное поведение и покрытие тестами — в [матрице поддержки языка](https://nona-friends.github.io/nona/guide/language-support). Неподдерживаемый синтаксис отклоняется при компиляции.
 
 ## Производительность
+
+Named own-property reads now use bounded adaptive polymorphic caches; see
+the [cache measurements and validation limits](docs/own-read-cache.md) (English).
 
 Сильные стороны Nona — время запуска, размер исполняемого файла и расход памяти. Внутри программы вычисления обычно пока в разы и в десятки раз медленнее JIT V8; сокращение этого разрыва — основная линия [дорожной карты](docs/roadmap.md).
 
