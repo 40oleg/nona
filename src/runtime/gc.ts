@@ -1062,7 +1062,7 @@ export function emitGc(
         a.mov("rdx", 3);
         a.call("rt.gcMarkRange");
         a.lea("rcx", { rip: "rt.promiseRealm" });
-        a.mov("rdx", 3);
+        a.mov("rdx", 4);
         a.call("rt.gcMarkRange");
         for (const prototype of [
             "objectPrototype",
