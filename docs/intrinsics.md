@@ -164,6 +164,17 @@ captures, backreferences, modifier groups or indices. The cache requires at
 least 64 program entries and four eligible calls. It covers ASCII subjects
 of 4–32 units. Unsupported expressions and inputs use ordinary matching.
 
+The engine captures two private leaf functions on the first-unit scanner.
+`ascii` accepts only primitive strings whose UTF-16 units are all below 128.
+`matchSlot` checks the entire fixed, attached 1,632-byte Uint8Array layout
+before writing to its scratch prefix. It accepts the compiler's mask for
+digits and upper- and lowercase letters, then hashes each classified unit
+modulo 16. A positive offset indicates a miss. A negative offset of magnitude
+at least 32 certifies equality of both length and all symbols. The sentinel
+`-1` requests ordinary matching, including when any unit is non-ASCII.
+Neither helper coerces arguments, calls user code or allocates. The standalone
+JavaScript matcher uses the same classification and verification rules.
+
 Each compiled pattern can own one 1,632-byte buffer. A hash selects one of 16
 slots. The input length and every classified symbol must match before reuse.
 The cache stores numeric symbols and up to 33 offset pairs per slot, including

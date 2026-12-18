@@ -225,6 +225,34 @@ for(const text of ["AA11","BB22","CC33","DD44","EE55"]){
     assert.equal(run.stdout, runOracle(source).stdout);
 });
 
+test("native offset projection compares every unit at both size limits (#714)", () => {
+    const source = String.raw`
+const re = /\w*(?:1a|2b)|[A-Z]+(?=[0-9])|[a-z]+|\d+|,|\b/g;
+const empty = /(?=.)|(?<=.)|^|$|(?=[.!]+)|\b|(?=a)|(?=b)|(?=c)/g;
+const first = 'A2b,';
+for (let i = 0; i < 6; ++i) 'A87,'.match(re);
+for (const n of [3,4,31,32,33]) {
+    const prefix = "A" + "5".repeat(n - 2);
+    for (const suffix of [",","<",",","\x7f","\x80","\ud800","π"]) {
+        const text=prefix+suffix;
+        re.lastIndex=5;
+        const m=text.match(re);
+        console.log(JSON.stringify(m),re.lastIndex);
+        if(m)m[0]="changed";
+    }
+}
+for(let i=0;i<6;i++) {
+    const text=String(i).repeat(32);
+    const m=text.match(empty);
+    console.log(m.length,m.join("."),empty.lastIndex);
+}
+console.log(typeof globalThis.__nonaRegexpScan,JSON.stringify(first.match(re)));
+`;
+    const run = runOnHost(source, { gcStress: false });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
 test("RegExp compile cache separates flags and caps pattern/flag pairs (#714)", () => {
     const vm = (0, eval)(regexpVmDiagnosticSource);
     const plain = vm.compile("p0", "");

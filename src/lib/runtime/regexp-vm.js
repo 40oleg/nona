@@ -8,6 +8,7 @@
   var ByteArray=intrinsic?intrinsic.byteArrayConstructor:Uint8Array;
   var byteFill=intrinsic?intrinsic.byteArrayFill:Uint8Array.prototype.fill;
   var nativeScan=intrinsic&&intrinsic.regexpScan?intrinsic.regexpScan:null;
+  var nativeMatchSlot=nativeScan&&nativeScan.matchSlot?nativeScan.matchSlot:null;
   var nativeDigitExec=nativeScan&&nativeScan.digitExec?nativeScan.digitExec:null;
   var nativeAscii=nativeScan&&nativeScan.ascii?nativeScan.ascii:null;
   /*@@DIAGNOSTICS{*/
@@ -1941,6 +1942,7 @@
     return program.cache
   }
   function matchSlot(cache){
+    if(nativeMatchSlot!==null)return nativeMatchSlot(input,cache.mask,cache.bytes);
     var bytes=cache.bytes,mask=cache.mask,hash=0;
     for(var i=0;i<length;i++){
       var unit=matchSymbol(input,i);
@@ -1953,8 +1955,12 @@
     return 32+hash*100
   }
   function reuseOffsets(bytes,slot,result){
-    if(bytes[slot]!==length)return false;
-    for(var i=0;i<length;i++)if(bytes[i]!==bytes[slot+2+i])return false;
+    // The native probe has compared the entire projected key on a hit.
+    if(slot<0)slot=-slot;
+    else{
+      if(nativeMatchSlot!==null||bytes[slot]!==length)return false;
+      for(var i=0;i<length;i++)if(bytes[i]!==bytes[slot+2+i])return false
+    }
     var count=bytes[slot+1];
     for(var j=0;j<count;j++){
       var offset=slot+34+j*2;
@@ -1983,7 +1989,7 @@
     if(searchWhole)literalReset();
     try{
       var cache=matchCache(compiled,start,sticky),slot=cache===null?-1:matchSlot(cache);
-      if(slot<0||!reuseOffsets(cache.bytes,slot,result)){
+      if(slot===-1||!reuseOffsets(cache.bytes,slot,result)){
         if(slot>=0)cache.bytes[slot]=0;
         while(true){
           backtracks=0;

@@ -880,9 +880,7 @@ function generateImage(
     if (regexpEngine) {
         // First-unit scan of the RegExp engine (#258), captured and removed by the prelude.
         hostGlobal("__nonaRegexpScan", "rt.regexpScan.code", 3);
-        // Both functions are private to the engine. Attach the digit fast path
-        // to the existing static callable to avoid a second global property
-        // and a second captured property at program startup.
+        // Keep the engine helpers on one captured static callable.
         const helpers = new RuntimeBuilder();
         helpers.bundle.fragments = fragments;
         prependFunctionBuiltin(
@@ -890,6 +888,20 @@ function generateImage(
             "rt.regexpDigitExec",
             "digitExec",
             7,
+            "host.__nonaRegexpScan.fn",
+        );
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpAscii",
+            "ascii",
+            1,
+            "host.__nonaRegexpScan.fn",
+        );
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpMatchSlot",
+            "matchSlot",
+            3,
             "host.__nonaRegexpScan.fn",
         );
     }
