@@ -923,8 +923,10 @@
       }
     }
     validateReferences(tree);
+    var globalFlag=indexOf(flags,'g')>=0,hasIndices=indexOf(flags,'d')>=0;
     var compiled={tree:tree,groups:groups,flags:flags,names:names,prefix:null,anchored:false,firstUnits:undefined,literals:undefined,literalUnits:undefined,literalLast:0,whole:false,modifiers:modifiers,nonAsciiClass:false,digitCapture:null,
-      updatesLastIndex:indexOf(flags,'g')>=0||indexOf(flags,'y')>=0,hasIndices:indexOf(flags,'d')>=0};
+      updatesLastIndex:globalFlag||indexOf(flags,'y')>=0,hasIndices:hasIndices,
+      matchUnicode:globalFlag&&!hasIndices?isUnicode(flags):null};
     // A pattern whose every alternative starts with ^ (without the m flag) can
     // only match at index 0: search tries no other start position.
     if(indexOf(flags,'m')<0)compiled.anchored=startsAnchored(tree);
@@ -1837,26 +1839,33 @@
     /*@@DIAGNOSTICS{*/diagnosticCounts.pikeSwitches++;diagnosticCounts.switchBacktracks=backtracks;/*}@@DIAGNOSTICS*/
     return true
   }
-  // Sets the matcher up for compiled on subject; returns the register count.
-  function prepare(compiled,subject){
-    var program=compiled.program;
-    if(program===undefined){program=assemble(compiled);compiled.program=program}
-    ignore=program.ignore;unicode=program.unicode;dotAll=program.dotAll;multiline=program.multiline;modeFrame=2;
-    code=program.code;data=program.data;current=compiled;input=subject;length=subject.length;
-    // Compute this bitset per input, never in the cached compiled pattern.
-    // Long strings keep the original search without scanning ahead.
-    excludedBranches=0;
-    if(program.probes!==null&&length<=128){
-      for(var p=0;p<program.probes.length;p++){
-        var pairs=program.probes[p],j=0;
+  // Compute the exclusions for this input. Long strings keep the
+  // original search without scanning ahead.
+  function branchExclusions(probes,subject){
+    var excluded=0;
+    if(probes!==null&&subject.length<=128){
+      for(var p=0;p<probes.length;p++){
+        var pairs=probes[p],j=0;
         while(j<pairs.length){
           var at=intrinsic?intrinsic.safeCall(safeIndexOf,subject,pairs[j]):indexOf(subject,pairs[j]);
           if(at>=0)break;
           j++
         }
-        if(j===pairs.length)excludedBranches|=1<<p
+        if(j===pairs.length)excluded|=1<<p
       }
     }
+    return excluded
+  }
+  // A warm global collector needs only the input to verify a key.
+  // Return -1 for deferred setup, otherwise the VM register count.
+  function prepare(compiled,subject,requireState){
+    var program=compiled.program;
+    if(program===undefined){program=assemble(compiled);compiled.program=program}
+    input=subject;length=subject.length;
+    if(collecting&&!requireState&&program.cache!==null)return -1;
+    ignore=program.ignore;unicode=program.unicode;dotAll=program.dotAll;multiline=program.multiline;modeFrame=2;
+    code=program.code;data=program.data;current=compiled;
+    excludedBranches=program.probes===null?0:branchExclusions(program.probes,subject);
     if(program.choiceCalls<4&&++program.choiceCalls===4)program.choices=classAlternatives(compiled.tree);
     var stateSize=program.stateSize;
     if(stateSize>registerPool.length)registerPool=new PositionArray(stateSize*2);
@@ -1942,20 +1951,44 @@
     }
     return program.cache
   }
+  function projectUnit(unit,mask){
+    if((mask&1)&&unit>=48&&unit<=57)return 128;
+    if((mask&2)&&unit>=65&&unit<=90)return 129;
+    if((mask&4)&&unit>=97&&unit<=122)return 130;
+    return unit
+  }
+  // All guarded pairs were absent when these offsets were produced.
+  // An unchanged pair stays absent under projection. For a changed pair
+  // the original can occur only where its projected symbols are adjacent.
+  function needsGuardCheck(probes,cache){
+    var bytes=cache.bytes,mask=cache.mask;
+    for(var p=0;p<probes.length;p++){
+      var pairs=probes[p];
+      for(var j=0;j<pairs.length;j++){
+        var pair=pairs[j];
+        if(pair.length!==2)return true;
+        var a=matchSymbol(pair,0),b=matchSymbol(pair,1);
+        if(a>=128||b>=128)continue;
+        var first=projectUnit(a,mask),second=projectUnit(b,mask);
+        if(first===a&&second===b)continue;
+        for(var k=1;k<length;k++)if(bytes[k-1]===first&&bytes[k]===second)return true
+      }
+    }
+    return false
+  }
   function matchSlot(cache){
     if(nativeMatchSlot!==null)return nativeMatchSlot(input,cache.mask,cache.bytes);
     var bytes=cache.bytes,mask=cache.mask,hash=0;
     for(var i=0;i<length;i++){
       var unit=matchSymbol(input,i);
       if(unit>=128)return -1;
-      if((mask&1)&&unit>=48&&unit<=57)unit=128;
-      else if((mask&2)&&unit>=65&&unit<=90)unit=129;
-      else if((mask&4)&&unit>=97&&unit<=122)unit=130;
+      unit=projectUnit(unit,mask);
       bytes[i]=unit;hash=(hash*31+unit)&15
     }
     return 32+hash*100
   }
-  function reuseOffsets(bytes,slot,result){
+  function reuseOffsets(cache,slot,result,probes){
+    var bytes=cache.bytes;
     // The native probe has compared the entire projected key on a hit.
     if(slot<0)slot=-slot;
     else{
@@ -1963,9 +1996,23 @@
       for(var i=0;i<length;i++)if(bytes[i]!==bytes[slot+2+i])return false
     }
     var count=bytes[slot+1];
+    // At most 33 matches. Defer the projection proof until the key
+    // repeats, so evicted one-off keys never pay for it. Bit 6 means
+    // untested and bit 7 requires a literal check on every reuse.
+    if(count>=64){
+      if(count&64){
+        count&=63;
+        if(needsGuardCheck(probes,cache))count|=128;
+        bytes[slot+1]=count
+      }
+      if(count&128){
+        if(branchExclusions(probes,input)!==((1<<probes.length)-1))return false;
+        count&=63
+      }
+    }
     for(var j=0;j<count;j++){
       var offset=slot+34+j*2;
-      append(result,slice(input,bytes[offset],bytes[offset+1]))
+      nativeAppend(result,slice(input,bytes[offset],bytes[offset+1]))
     }
     return true
   }
@@ -1979,18 +2026,29 @@
   // caller then runs the generic loop.
   function matchStrings(re,subject,start,sticky,pattern,flags,unicodeMode){
     var compiled=compile(pattern,flags);
-    if(indexOf(flags,'g')<0||compiled.hasIndices||isUnicode(flags)!==unicodeMode)return undefined;
+    // The intrinsic flags belong to the compiled pattern. The mode read
+    // through the public flags getter must still agree on every call.
+    if(compiled.matchUnicode===null||compiled.matchUnicode!==unicodeMode)return undefined;
     if(compiled.nonAsciiClass&&start===0&&!sticky&&nativeAscii(subject)===true){
       re.lastIndex=0;
       return null
     }
-    var stateSize=prepare(compiled,subject),result=[],at=start;
     // Matches are consumed at once: search reuses one record for them.
     collecting=true;
-    if(searchWhole)literalReset();
     try{
-      var cache=matchCache(compiled,start,sticky),slot=cache===null?-1:matchSlot(cache);
-      if(slot===-1||!reuseOffsets(cache.bytes,slot,result)){
+      var stateSize=prepare(compiled,subject),result=[],at=start;
+      var program=compiled.program,cache;
+      // A populated cache certifies the immutable pattern checks only.
+      // Recheck the call-specific conditions even on a warm program.
+      if(stateSize<0)cache=start===0&&!sticky&&length>=4&&length<=32?program.cache:null;
+      else cache=matchCache(compiled,start,sticky);
+      var slot=cache===null?-1:matchSlot(cache);
+      if(slot===-1||!reuseOffsets(cache,slot,result,program.probes)){
+        if(stateSize<0){
+          stateSize=prepare(compiled,subject,true);
+          if(program.probes!==null&&excludedBranches!==((1<<program.probes.length)-1))slot=-1
+        }
+        if(searchWhole)literalReset();
         if(slot>=0)cache.bytes[slot]=0;
         while(true){
           backtracks=0;
@@ -2012,7 +2070,7 @@
         }
         if(slot>=0){
           for(var i=0;i<length;i++)cache.bytes[slot+2+i]=cache.bytes[i];
-          cache.bytes[slot+1]=result.length;
+          cache.bytes[slot+1]=result.length|(program.probes===null?0:64);
           cache.bytes[slot]=length
         }
       }

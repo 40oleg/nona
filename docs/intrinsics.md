@@ -141,9 +141,10 @@ evidence. A present pair leaves the original choice order in place.
 
 This check covers at most eight branches with up to eight pairs each on
 subjects of at most 128 UTF-16 code units. Unicode, ignore-case and modifier
-patterns keep the ordinary matcher. The compiled program owns only the
-pairs. Each match recomputes the exclusions for its input before starting
-the search, including the global match loop. The [RegExp tests](../tests/regexp-scan.test.ts)
+patterns keep the ordinary matcher. Before a search, the engine recomputes
+the excluded branches for the current subject. A global offset hit can
+avoid the search only after verifying the guard conditions below.
+The [RegExp tests](../tests/regexp-scan.test.ts)
 compare captures, indices, sticky starts, getter order and replacement
 callbacks with Node.js across inputs sharing the same compiled pattern.
 
@@ -190,6 +191,18 @@ Each compiled pattern can own one 1,632-byte buffer. A hash selects one of 16
 slots. The input length and every classified symbol must match before reuse.
 The cache stores numeric symbols and up to 33 offset pairs per slot, including
 a possible empty match at the end. It retains no subject or result references.
+
+Before recording offsets the matcher verifies the absence of every guarded
+pair in the original input. Bit 6 in the count byte marks a key for further
+analysis on its first reuse. A pair unchanged by classification
+stays absent on every verified hit. If either symbol changes, the matcher
+checks whether the projected pair occurs in the key. If any pair could occur,
+bit 7 of the slot's count byte requires a fresh literal check on **every**
+hit. A present pair forces ordinary matching and prevents storing those
+offsets. A non-ASCII pair cannot occur in an eligible ASCII subject.
+
+Only verified hits can skip register setup. The current start, sticky mode,
+subject length and public Unicode mode are still checked on every call.
 Every hit creates a fresh array and slices the **current** subject. The
 existing protocol still checks custom execution and updates `lastIndex`.
 [Global match tests](../tests/regexp-match-fast.test.ts) cover collisions,

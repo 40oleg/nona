@@ -104,6 +104,86 @@ console.log(m.length, m.join("|"), n.length, n[0], n[n.length - 1], (String.from
     assert.equal(run.stdout, runOracle(source).stdout);
 });
 
+test("global offset hits enforce guarded pairs before skipping VM setup (#714)", () => {
+    const vm = (0, eval)(regexpVmDiagnosticSource);
+    const pattern = /\w*(?:1a|2b)|[A-Z]+(?=[0-9])|[a-z]+|\d+|,|\b/g;
+    const compiled = vm.compile(pattern.source, pattern.flags);
+    let setups = 0;
+    function check(text: string, expectedSetups: number) {
+        setups = 0;
+        const re = { lastIndex: 9 };
+        const got = vm.matchStrings(
+            re,
+            text,
+            0,
+            false,
+            pattern.source,
+            "g",
+            false,
+        );
+        assert.deepEqual(got, text.match(pattern));
+        assert.equal(setups, expectedSetups);
+        assert.equal(re.lastIndex, 0);
+        if (got) got[0] = "mutated";
+    }
+    for (let i = 0; i < 4; i++) check("AA11,!", 0);
+    const program = compiled.program;
+    assert.equal(program.cache.mask, 7);
+    const size = program.stateSize;
+    Object.defineProperty(program, "stateSize", {
+        get() {
+            setups++;
+            return size;
+        },
+    });
+    // No digit followed by a lower-case letter. No projected pair can occur.
+    check("BB22,!", 0);
+    // The next four inputs have identical projected keys. The first and
+    // last exclude both guarded pairs, the middle two activate the arm.
+    check("AB3x,!", 1);
+    check("CD1a,!", 1);
+    check("EF2b,!", 1);
+    check("GH5y,!", 0);
+    assert.notEqual(
+        "AB3x,!".match(pattern)?.length,
+        "AB1a,!".match(pattern)?.length,
+    );
+    // An ordinary VM search on a different pattern must not provide the
+    // active flags or branch exclusions for the next cached match.
+    vm.exec({ lastIndex: 0 }, "AZ", 0, false, "[a-z]", "iu");
+    check("GH4z,!", 0);
+    check("GH1a,!", 1);
+    check("πβ12,!", 1);
+    check("a".repeat(33), 1);
+    const mismatch = { lastIndex: 4 };
+    assert.equal(
+        vm.matchStrings(
+            mismatch,
+            "AA11,!",
+            0,
+            false,
+            pattern.source,
+            "g",
+            true,
+        ),
+        undefined,
+    );
+    assert.equal(mismatch.lastIndex, 4);
+    assert.deepEqual(
+        vm.matchStrings(
+            mismatch,
+            "AA11,!",
+            2,
+            false,
+            pattern.source,
+            "g",
+            false,
+        ),
+        ["11", ","],
+    );
+    assert.equal(mismatch.lastIndex, 0);
+});
+
 test("global offset cache verifies character classes, collisions and fresh results (#714)", () => {
     const vm = (0, eval)(regexpVmDiagnosticSource);
     const pattern = /\w*(?:1a|2b)|[A-Z]+(?=[0-9])|[a-z]+|\d+|,|\b/g;
@@ -211,7 +291,7 @@ try{upper.match(re)}catch(e){console.log(e.name,gets,calls)}
     const stress = String.raw`
 const re=/\w*(?:1a|2b)|[A-Z]+(?=[0-9])|[a-z]+|\d+|,|\b/g;
 let first;
-for(const text of ["AA11","BB22","CC33","DD44","EE55"]){
+for(const text of ["AA11","BB22","CC33","DD44","EE55","AB3x,!","CD1a,!","EF2b,!","GH5y,!"]){
   const value=text.match(re);
   if(first===undefined)first=value;
   console.log(value.join("/"),first[0],re.lastIndex);
