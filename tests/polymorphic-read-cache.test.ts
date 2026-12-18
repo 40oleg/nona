@@ -208,6 +208,42 @@ console.log(sum, missing);`,
     assert.equal(run.stdout, "21 3\n");
 });
 
+test("cached own accessors reread the getter and preserve every call (#716)", () => {
+    const run = diagnostic(
+        "adaptive",
+        `
+let reads = 0;
+function body(x) { "use strict"; return this.w + x; }
+const o = { w: 3, get value() { reads++; return body; } };
+let sum = 0;
+for (let i = 0; i < 40; i++) sum += o.value(i);
+console.log(sum, reads);`,
+        { gcStress: false },
+    );
+    assert.equal(run.stdout, "900 40\n");
+    assert.equal(count(run.report, "accessor"), 40);
+    assert.equal(count(run.report, "misses"), 1);
+});
+
+test("own getter cache respects redefinition, deletion and exceptions (#716)", () => {
+    const source = `
+const log = [];
+const o = { x:1, get value(){return this.x;} };
+for (let i=0; i<10; i++) {
+    if (i===2) Object.defineProperty(o,'value',{configurable:true,get(){throw Error("boom")}});
+    if (i===4) Object.defineProperty(o,'value',{configurable:true,set(x){}});
+    if (i===6) Object.defineProperty(o,'value',{configurable:true,get(){delete this.value; return 6;}});
+    if (i===8) o.value=8;
+    try { log.push(String(o.value)); } catch (e) { log.push(e.message); }
+}
+console.log(log.join('|'));`;
+    for (const gcStress of [false, true]) {
+        const run = runOnHost(source, { gcStress });
+        assert.equal(run.status, 0, run.stderr);
+        assert.equal(run.stdout, runOracle(source).stdout);
+    }
+});
+
 test("diagnostics separate inherited epoch invalidation and accessor fallbacks", () => {
     const run = diagnostic(
         "adaptive",

@@ -2134,9 +2134,10 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                             !op.tail
                                 ? op.notCallableMessage
                                 : undefined;
+                        const callee = value(op.callee);
                         const { bytes, fixups } = callSiteDescriptor(
                             argsBase - frameBias,
-                            value(op.callee),
+                            callee,
                             op.receiver === undefined
                                 ? { rip: "rt.undefinedValue" }
                                 : value(op.receiver),
@@ -2169,6 +2170,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                                       ? "construct"
                                       : "invoke",
                                 op.arguments.length,
+                                op.receiver === undefined && !("rip" in callee),
                             ),
                         );
                     };

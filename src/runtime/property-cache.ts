@@ -109,11 +109,10 @@ export const typedArrayFields = {
 export const typedArrayLengthGetter = "rt.typedArrayLength.fn";
 
 /**
- * Hit path of the own entry of a read record (R9) for the function object
- * whose header is in R10: the node remembered for that object at the
- * current epoch, if it is still a data property that is not an argument
- * cell, is copied to the result (RCX) and control goes to DONE; otherwise
- * it falls through. Clobbers RAX, R11.
+ * Hit path of the own entry of a read record (R9) for the object in R10.
+ * A data node at the current epoch is copied to RCX unless it holds an
+ * argument cell. For ordinary named reads an accessor branches to GETTER
+ * with R11 pointing at the node. Other cases fall through. Clobbers RAX, R11.
  *
  * The entry stays right while the node is the object's own property for the
  * key. The object is flagged ObjectFlags.cachedPrototype when the entry is
@@ -126,6 +125,7 @@ export function emitOwnEntryHit(
     a: Assembler,
     done: string,
     L: ReadCacheLayout = PropertyCacheLayout,
+    getter?: string,
 ): void {
     const miss = a.unique("ownMiss");
     a.load("r11", { base: "r9", disp: L.ownObject });
@@ -139,7 +139,7 @@ export function emitOwnEntryHit(
     a.load("rax", { base: "r11", disp: P.attributes });
     a.and("rax", A.accessor);
     a.test("rax", "rax");
-    a.jcc("ne", miss);
+    a.jcc("ne", getter ?? miss);
     a.load("rax", { base: "r11", disp: P.value });
     a.cmp("rax", CellTag);
     a.jcc("e", miss);
@@ -483,8 +483,8 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
     // as for rt.getPropertyCached. A shaped receiver whose shape is an
     // entry's reads its slot (inline or out of line); one without the key reads the data
     // property that the first prototype entry names at the current shape epoch
-    // (a method of a class instance). Anything else is rt.getPropertyCached.
-    // A stub without a frame: a hit touches no stack, and a miss jumps to
+    // (a method of a class instance). A cached own accessor delegates to
+    // rt.icOwnGetter. Data hits touch no stack. Misses jump to
     // rt.getPropertyCached with the arguments as they are, which returns to
     // the site. Unrolled per entry so that no register has to be saved.
     b.raw("rt.icGet", (a) => {
@@ -591,11 +591,15 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.add("r11", "rax");
         a.add("r11", ValueListLayout.values);
         a.jmp(copy);
-        // Not shaped: a function object's own property remembered by the own entry.
+        // A dictionary object can have a cached own accessor.
+        const ownGetter = a.unique("ownGetter");
         a.label(unshaped);
         cacheEvent(a, L, !!b.propertyCache.diagnostics, "unshaped");
-        emitOwnEntryHit(a, done, L);
+        emitOwnEntryHit(a, done, L, ownGetter);
         a.jmp(miss);
+        a.label(ownGetter);
+        cacheEvent(a, L, !!b.propertyCache.diagnostics, "accessor");
+        a.jmp("rt.icOwnGetter");
         // A primitive string: String.prototype's own property, remembered the same
         // way (a string's own properties are its length and indices, never a
         // cached name).
@@ -623,6 +627,28 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
                 miss,
             );
         }
+    });
+    // R11 is valid only until the call. Copy the getter before invoking it.
+    // RCX and RDX still name the output and original receiver respectively.
+    b.fn("rt.icOwnGetter", 56, (a) => {
+        const missing = a.unique("missing"),
+            done = a.unique("done");
+        a.load("rax", { base: "r11", disp: P.getter });
+        a.test("rax", "rax");
+        a.jcc("e", missing);
+        a.store(slot(40), "rax");
+        a.load("rax", { base: "r11", disp: P.getter + 8 });
+        a.store(slot(48), "rax");
+        a.store(slot(32), "rdx");
+        a.lea("rdx", slot(40));
+        a.mov("r8", 0);
+        a.mov("r9", 0);
+        a.call("rt.invoke");
+        a.jmp(done);
+        a.label(missing);
+        a.store({ base: "rcx" }, "rax");
+        a.store({ base: "rcx", disp: 8 }, "rax");
+        a.label(done);
     });
     // The callee read of `object.name(...)`: RCX..R9 as for rt.icGet, R9 a
     // MethodCacheLayout record. A shaped receiver whose shape and prototype
@@ -1234,8 +1260,18 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
             a.load("r11", { base: "r10", disp: O.kind });
             a.cmp("r11", cachedFunctionKind);
             {
-                const remember = a.unique("remember");
+                const remember = a.unique("remember"),
+                    primitive = a.unique("primitive");
                 a.jcc("e", remember);
+                // Cache plain dictionary accessors without marking all data
+                // objects as prototypes. Shape transitions bypass this path.
+                a.test("r11", "r11");
+                a.jcc("ne", primitive);
+                a.load("r11", { base: "rax", disp: P.attributes });
+                a.and("r11", A.accessor);
+                a.test("r11", "r11");
+                a.jcc("ne", remember);
+                a.label(primitive);
                 a.load("r11", slot(48));
                 a.load("r11", { base: "r11" });
                 a.cmp("r11", 4);

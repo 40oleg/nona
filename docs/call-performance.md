@@ -336,6 +336,15 @@ prototype must bypass learning because it matches an empty prototype entry. The
 checks that two prototypes sharing a shape need only two initial reads through
 `rt.icGet` in a loop without epoch changes.
 
+For a plain dictionary object's own accessor, `rt.icGet` can retain the
+property node in the site's existing own entry. The receiver is marked
+`cachedPrototype`. Deletion, redefinition and collection invalidate the entry
+through the shape epoch. A hit checks the receiver and epoch before reading the
+node, then reloads the getter and invokes it with the original receiver. A
+missing getter yields `undefined`. The cache never retains the getter's return
+value. The [accessor tests](../tests/polymorphic-read-cache.test.ts) cover
+read counts, replacement, deletion, exceptions and collection.
+
 Keep the property read before argument evaluation. A failed target guard must
 invoke that saved callee with the original receiver and evaluated arguments,
 even when an argument mutates the method. Preserve getter read counts. Step 2
