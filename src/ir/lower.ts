@@ -76,6 +76,12 @@ export function lower(
             },
         });
     }
+    // Keep member source attribution on operations before cross-function inlining.
+    for (const fn of functions)
+        for (const block of fn.blocks)
+            for (const op of block.operations)
+                if (op.kind === "property" || op.kind === "superGet")
+                    op.sourceScript = fn.source?.script ?? 0;
     // Names as V8 reports them: the name given where the function is created
     // (declarations, `const f = () => …`, classes), a method's literal key, and
     // a get/set prefix for accessors.

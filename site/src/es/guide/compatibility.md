@@ -38,7 +38,7 @@ Es una excepción permanente y documentada ([#11](https://github.com/40oleg/nona
 ## Rendimiento
 
 - Los arrays, los objetos y `Map`/`Set` usan almacenamiento denso y hash con shapes y cachés en línea, pero las llamadas, las clausuras y la asignación de memoria siguen siendo varias veces más lentas que en V8; [Rendimiento](/es/guide/performance) enumera los puntos lentos.
-- El motor de RegExp es una VM con backtracking escrita en JavaScript. Un patrón sin referencias inversas ni lookarounds que retrocede en exceso (sin el flag `u`) lo termina un motor de tiempo lineal.
+- El motor de RegExp es una VM con backtracking escrita en JavaScript. Un patrón sin referencias inversas ni lookarounds que retrocede en exceso (sin el flag `u`) lo termina un motor de tiempo lineal. Para patrones compatibles como `/took (\d+)ms/g`, `exec` usa una búsqueda especializada sin arrays intermedios de límites de captura ([condiciones y propiedad de los resultados](https://github.com/40oleg/nona/blob/main/docs/runtime-memory.md#regexp-capture-result-ownership)).
 - En Windows, los temporizadores se despiertan con el tick del sistema (normalmente 15,6 ms).
 - No hay JIT: el código se compila una sola vez, de antemano, sin optimización guiada por perfiles.
 

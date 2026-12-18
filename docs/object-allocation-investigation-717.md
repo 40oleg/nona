@@ -10,15 +10,15 @@ Step 2 implements that class. The hosted measurement results below quantify the 
 
 Checked on 2026-12-16 before implementation:
 
-- [#717](https://github.com/40oleg/nona/issues/717) was open in v0.39.0 with
+- [#717](https://github.com/nona-friends/nona/issues/717) was open in v0.39.0 with
   `enhancement`, `complex`, `nona-agent`, `nona-agent:wip` and the existing harness
   claim `blocked`. Its status comment identified this host and harness PID 15124.
   This continues explicitly authorized ownership; no worker labels were reset.
 - The Development timeline contained no linked PR. Unrelated PR search matches
   were not treated as implementations of this issue.
-- [v0.38.0](https://github.com/40oleg/nona/releases/tag/v0.38.0) was published,
+- [v0.38.0](https://github.com/nona-friends/nona/releases/tag/v0.38.0) was published,
   non-draft, at tag commit `f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c`.
-  [Release run 49733587336](https://github.com/40oleg/nona/actions/runs/49733587336)
+  [Release run 49733587336](https://github.com/nona-friends/nona/actions/runs/49733587336)
   succeeded on that exact SHA. All eight native archives and `SHA256SUMS` were
   present and nonempty. Milestone 33 was closed with zero open issues. Thus
   the v0.39.0 investigation was permitted.
@@ -201,7 +201,7 @@ commands. These tiny fixtures were local; full workloads were not run on the PC.
 ## Hosted unchanged baseline and outstanding evidence
 
 Retrieved the existing
-[hosted release benchmark](https://github.com/40oleg/nona/actions/runs/49651390669),
+[hosted release benchmark](https://github.com/nona-friends/nona/actions/runs/49651390669),
 artifact `16936137731`, measured source
 `3e7e241763ff2467c4f87fc3302d918ff642fc21`, dated 2026-12-15. Compiler sources
 and both inputs match the investigation base except the generated version literal.
@@ -352,14 +352,14 @@ retained as Actions artifacts for 90 days, including on failure.
 
 ### Hosted measurement results
 
-[PR #754](https://github.com/40oleg/nona/pull/754) triggered the comparison on
-[Linux and Windows](https://github.com/40oleg/nona/actions/runs/49818789755) at
+[PR #754](https://github.com/nona-friends/nona/pull/754) triggered the comparison on
+[Linux and Windows](https://github.com/nona-friends/nona/actions/runs/49818789755) at
 compiler commit `1da2b0ce5f1315f682fe0ef511f82802ffc11779`. Both jobs passed
 the Node comparison tests in ordinary GC and GC-stress modes and verified the
 allocation attribution on the unchanged workloads. The pinned diagnostic
 baseline is `228a644c4af8544b6e5f1094e669f06c27f3e986`.
 
-The [first Linux comparison](https://github.com/40oleg/nona/actions/runs/49817226212)
+The [first Linux comparison](https://github.com/nona-friends/nona/actions/runs/49817226212)
 measured the same compiler code at `1229c68c08d11f1675d84297f64a51b8b1091616`.
 The intervening commit registered tests in `tests/suites.json`. This Linux
 x64 runner used Node v26.9.0 on an Intel Xeon 6975P-C with four vCPUs. Each
