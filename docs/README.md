@@ -3,6 +3,10 @@
 The [virtual GUI reference](gui-virtual.md) documents bounded lists, log batches,
 SQL cells, stable row identity, navigation and validation (#699).
 
+The [Promise overhead measurement record](promise-performance.md) describes
+the #721 native delivery candidate, local diagnostic evidence and the
+required same-runner hosted comparison and acceptance limits.
+
 The [own-read cache experiment](own-read-cache.md) records #715 diagnostics,
 bounded storage choices, measurements and validation limits.
 
@@ -53,6 +57,10 @@ The [completeness audit](completeness-audit.md) and [structured inventory](compl
 The [numeric loop proof diagnosis](numeric-loop-proof-720.md) traces matrix and typed-array loops through IR and x64 assembly, records the baseline and bounds/cell invalidation limits, and scopes step 2 of #720.
 
 The [HTTP keep-alive verification record](issue-601-verification.md) documents the queued socket completion fix, focused regressions, CI repair investigation and pending hosted validation for #601.
+
+The [JSON memory acceptance record](issue-718-json-memory.md) documents the
+paired hosted protocol, complete output verification, buffer experiment and
+pending scale-1 results for #718, including the workflow activation blocker.
 
 The [HTTP and HTTPS drain verification record](issue-615-verification.md) documents the drain propagation repair, reproduced partial-send failure, focused local evidence and pending hosted acceptance for #615.
 

@@ -8,6 +8,147 @@
 16 байт: tag и payload. Только String/Object payload считается pointer root;
 числа с похожими битами не удерживают память. Адреса живых объектов не меняются.
 
+## Returning empty chunks to the operating system
+
+After marking a collection entered with at least 32 MiB of accounted managed
+storage, the allocator checks retired 64 KiB size-class chunks for marked
+cells. It keeps the current carve chunk of each class and every chunk
+containing a survivor. For a wholly dead retired chunk, the ordinary sweep
+releases owned native side tables. The allocator removes the chunk's page-map
+entry after the operating system releases its mapping. A failed release
+keeps that mapping registered and its cells available for reuse. The allocator
+builds the lazy-sweep lists from the remaining chunks. The page-map removal lets
+interior-pointer lookup reject addresses in mappings that no longer belong to
+the heap. [Allocator tests](../tests/gc.test.ts) cover the live, retired and
+current-chunk cases across a collection and the next allocation.
+
+## Private JSON memory diagnostics
+
+The [JSON attribution protocol](../bench/README.md#json-memory-attribution-718-opt-in)
+defines the private, disabled-by-default `NONA_MEMORY_DIAGNOSTICS=1` build.
+The benchmark runner relies on allocation-event accounting inside synchronous
+calls and a reversible mark-only traversal of ordinary JSON graphs. The latter
+restores the GC epoch, per-block marks/grey links and mark accounting; it neither
+sweeps nor changes collection thresholds. This guarantee applies only to the
+trusted diagnostic hook and supported JSON graph kinds, not arbitrary host
+objects or weak collections. The collector and optimized property-chain marker
+must both save original metadata before changing it in this mode.
+
+The snapshot hook validates the destination typed array and its current bounds
+before writing the report. The view needs enough bytes for every 64-bit field.
+A short view raises a range error and a detached or out-of-bounds view raises
+a type error. The focused tests verify writes through a nonzero view offset.
+
+`liveBytes` and `heapUsed` describe allocator accounting, not graph reachability.
+Diagnostic graph totals deduplicate allocation identities, exclude globally
+owned shapes/static strings, and include inline elements in their owning cell.
+Native side tables and string/output subsets must not be counted twice. Explicit
+full-root collection probes run in a separate process from allocation/RSS probes;
+their scheduling and overhead are not production measurements.
+[The focused GC-stress regression](../tests/json-memory.test.ts) checks repeated
+censuses, sharing, cycles and unchanged JSON behavior. The protocol documents
+units, unsupported graphs, host allocator residuals and current hosted evidence.
+
+## Module evaluation roots
+
+Lowering gives an immutable private module binding a frame slot when all its
+uses occur in the same synchronous module evaluation. The slot starts in
+the dead zone. The backend roots it through its last live use, so a large
+object or string can become collectible during the rest of evaluation.
+An export getter, closure or another module that accesses the binding
+requires its persistent slot. Modules using top-level `await` keep their
+persistent slots. [Module tests](../tests/modules.test.ts) cover the frame
+storage, dead-zone checks and later access through exports and closures.
+
+## JSON parsing and input retention
+
+Large JSON inputs use a separate 256-entry cache for unescaped string values
+of up to eight UTF-16 code units. A hit shares the immutable string record.
+Longer or escaped values go through the ordinary decoder. The parser keeps
+the value cache on its stack beside the key cache. Both caches check the
+collector's epoch before reusing a record, since a collection can reclaim
+records held only by the cache. [JSON memory tests](../tests/json-memory.test.ts)
+cover colliding values, escaped strings and revivers under GC stress.
+
+After parsing an input of at least 4,194,304 UTF-16 code units, the
+parser requests collection at the next existing safepoint. The caller's
+normal root map protects both the result and any input that is still in use.
+This lets later work reuse storage for a large input whose last use was the
+parse call. [JSON memory tests](../tests/json-memory.test.ts) exercise the
+reclamation path with ordinary collection scheduling. Across realms, at least
+one further collection separates parse requests for collection. Repeated parses
+of a retained large input still follow the allocator's ordinary threshold
+between requests.
+
+## JSON output ownership and reservation
+
+`JSON.stringify` and `nona:json` byte serialization own their native output
+buffers in a per-invocation stack record. They publish a cleanup-chain entry
+before any user callback. An ordinary cleanup entry is `[next, object]` and
+clears the object's cycle guard; a JSON owner entry is `[next, null, builder]`
+and releases native buffers. `rt.throw` processes entries only as far as the
+selected handler's saved boundary. A nested callback that catches its own
+exception therefore keeps the outer serializer's storage and guards intact.
+Disposal does not allocate managed objects, call JS or reach a safepoint.
+
+The contiguous builder can store Latin-1 code units in single bytes when
+pretty printing large arrays with a nonempty ASCII gap. In that mode plain
+appends are ASCII punctuation, indentation or number text. Quote checks
+each input string and promotes the builder to UTF-16 before emitting a
+non-Latin-1 code unit. Promotion preserves every logical output position,
+including rollback positions for omitted properties. Other gaps and
+segmented pretty printing use UTF-16 from the start. A Latin-1 result widens
+directly into the managed UTF-16 string. During promotion, the old one-byte
+buffer and the new wide buffer overlap until the prefix has been widened.
+The diagnostic `builderCopied` counter counts bytes read from the old prefix.
+`finalCopied` counts bytes written into the managed result.
+The [JSON memory regressions](../tests/json-memory.test.ts) cover both growth
+modes, rollback, Unicode output and cleanup on throw.
+The exception transfer preserves the selected handler and its saved nonvolatile
+register state across native disposal; the
+[register regression](../tests/exception-registers.test.ts) throws from a
+replacer after output storage has been allocated.
+Normal completion, omitted roots and exceptions release the output storage;
+this does not claim to free managed intermediate values before the next GC or
+return the host allocator's cached pages to the OS.
+
+Production output remains contiguous. Quoted appends retain the inexpensive
+worst-case reservation when it already fits; otherwise `rt.jsonQuotedLength`
+measures the actual escaped size before reserving. The count matches UTF-16
+output units or direct UTF-8 output bytes, including paired/lone surrogates.
+It reads the rooted source without callbacks or safepoints. The managed final
+copy remains necessary. Parsing already decodes strings into exact-sized
+records and caches repeated keys; this change does not add another parser
+buffer, source slice or cache. These buffers cannot reduce the storage of the
+reachable parsed graph measured by the diagnostic census.
+
+The compiler-only `NONA_JSON_BUFFER=segmented` experiment extends the JSON
+record's 32-byte active builder with `first`, `last` and `completed` at offsets
+32, 40 and 48 (56 bytes total). Completed native segments own their buffers;
+logical length is completed length plus active length. JSON append wrappers
+reserve one contiguous append in the active segment. Large quoted values may
+occupy a dedicated large segment; they are not streamed across fixed chunks.
+Marks use logical offsets, and rollback frees later segments and restores the
+segment containing the mark. Final string/byte output copies segments directly
+to the exact-sized managed destination once; it never consolidates to an
+intermediate native buffer. Checked reservation arithmetic bounds doubling,
+byte multiplication and the final string header within native address sizes.
+The serializer's stack state keeps its three rooted Values at offsets 0–47,
+with the builder at 48; its owner frame reserves the complete extended record
+and cleanup entry. The shared `BuilderLayout` and other builder users retain
+their layout and growth policy. Runtime base-image cache keys include both
+diagnostic enablement and all JSON buffer options, so switching build strategies
+within one compiler process or on disk cannot reuse another strategy's runtime.
+[JSON tests](../tests/json.test.ts),
+[byte-output tests](../tests/json-bytes.test.ts) and
+[native cleanup accounting](../tests/json-memory.test.ts) exercise all four
+growth/reservation combinations, GC stress, cross-segment omission and
+reentrant throwing callbacks against Node where applicable. Boundary cases
+include long control-only strings, every UTF-8 width and lone surrogates, so
+exact reservation is checked for escape-heavy output as well as ASCII. In a
+diagnostic build the byte-output tests also require zero outstanding builder
+capacity after each repeated callback/cycle/BigInt failure and omitted root.
+
 The opt-in collection/allocation timing, survival and storage-ownership contract is documented in
 [GC profiling](gc-profiling.md) (English).
 
@@ -44,6 +185,20 @@ entries. It does not change collection thresholds or safepoints. Static nodes
 still require explicit realm roots; arbitrary/interior pointers, including typed
 storage, retain the general lookup. See [property tracing](object-model.md#property-tracing)
 and the explicit-collection weak-key/storage checks in [GC tests](../tests/gc.test.ts).
+
+The Promise diagnostics in #721 retain the existing allocation and delivery
+paths. The native runner initializes its exception record, including the
+nonvolatile-register snapshot, outer handler, current roots and cleanup chain,
+before each native callback. The snapshot is not a replacement for Value roots.
+GC continues tracing all nine Promise slots with the existing layout, including
+queued sources and capabilities. Native delivery clears handlers, context and source; prelude
+delivery releases slots 5 through 9 before invoking user code. List removal
+clears the link, and settlement clears pending-list endpoints. No queue roots,
+collection safepoints or finalization checkpoints change. The bounded
+[reaction reuse and ordering tests](../tests/promise-reactions.test.ts) exercise
+these paths under GC stress; [performance evidence](promise-performance.md)
+records the rejected optimization attempts and remaining acceptance gates.
+Production reaction allocation still uses `rt.alloc`.
 
 Tagged Object (5) and Symbol (6) Values also contain exact payload starts, or
 static image addresses. Object/function/box/view allocators publish the payload

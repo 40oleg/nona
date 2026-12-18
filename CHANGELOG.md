@@ -18,6 +18,62 @@
   JSON pause/byte reporter. Compose with coverage and preserve exit status on
   output failures ([#722](https://github.com/nona-friends/nona/issues/722), step 1).
 
+- Keep private constants in their synchronous module evaluation frames when
+  all uses are local to the frame. Use a compact buffer for pretty printing
+  large arrays with ASCII indentation. The [JSON memory report](docs/issue-718-json-memory.md)
+  includes the paired peak-memory and timing results
+  ([#718](https://github.com/nona-friends/nona/issues/718)).
+
+- Return retired heap chunks to the operating system after large collections
+  when every cell in a chunk is dead
+  ([#718](https://github.com/nona-friends/nona/issues/718)).
+
+- Reuse recurring short strings in large JSON inputs and request garbage
+  collection after large parses
+  ([#718](https://github.com/nona-friends/nona/issues/718)).
+
+- Run one paired JSON comparison per PR update, alongside independent native
+  regressions on Linux and Windows
+  ([#718](https://github.com/nona-friends/nona/issues/718)).
+
+- Add paired hosted JSON memory acceptance measurements, complete byte-for-byte
+  value verification, small-document throughput, retained failure evidence and
+  Linux/Windows regression coverage
+  ([#718](https://github.com/nona-friends/nona/issues/718), step 3).
+
+- Reduce JSON quoted-string overreservation when escaping needs less storage,
+  release serializer native buffers on exceptions, and add an opt-in native
+  two-by-two growth/reservation comparison without changing the shared builder
+  policy or published fixture ([#718](https://github.com/nona-friends/nona/issues/718), step 2).
+
+- Add opt-in JSON phase memory diagnostics, reversible graph censuses,
+  synchronous allocation/builder accounting and a hosted fresh-process baseline
+  protocol without changing the published workload
+  ([#718](https://github.com/nona-friends/nona/issues/718), step 1).
+
+- Link large native ARM64 compilers with intermediate branches when a direct
+  jump exceeds its signed range ([#778](https://github.com/nona-friends/nona/issues/778)).
+
+- Use the native reaction path for calls to the original `Promise.prototype.then`
+  when the native reaction guards succeed and async context tracking is inactive
+  ([#721](https://github.com/40oleg/nona/issues/721)).
+
+- Report Promise allocation and dispatch counter differences in paired benchmark
+  comparisons instead of rejecting internal allocation reductions. Retain input
+  and result validation; observable behavior is checked by semantic tests
+  (part of [#721](https://github.com/40oleg/nona/issues/721)).
+
+- Correct conditional call-statistics instrumentation so it preserves branch
+  flags and counts only executed calls. The [Promise report](docs/promise-performance.md)
+  includes paired timings, peak RSS, delivery regressions and hosted
+  Windows/Linux GC-stress results
+  (part of [#721](https://github.com/40oleg/nona/issues/721)).
+
+- Add an opt-in Promise allocation and scheduling baseline driver, diagnostic
+  call-statistics events, bounded Node-oracle scheduling regressions and a hosted
+  Windows/Linux GC-stress Promise validation workflow, including a separate
+  Promise.any group ([#721](https://github.com/40oleg/nona/issues/721), step 1).
+
 - Add bounded adaptive polymorphic caches for named own-property reads:
   preserve two inline probes and allocate six tail entries after repeated
   capacity misses. Add attributed diagnostic counters, fixed-capacity controls,
