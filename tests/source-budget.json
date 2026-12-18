@@ -73,10 +73,6 @@
             "bytes": 16117,
             "line": 373
         },
-        "runtime/property-cache.ts": {
-            "bytes": 45018,
-            "line": 290
-        },
         "runtime/proxy.ts": {
             "bytes": 93243,
             "line": 105

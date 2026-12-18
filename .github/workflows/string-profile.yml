@@ -1,6 +1,6 @@
 name: Issue 714 string profiles
 on:
-    # Bootstrap this branch-only workflow before the harness opens its PR.
+    # Profile the existing branch on publication without a duplicate PR trigger.
     push:
         branches: ["nona/issue-714"]
         paths:
@@ -18,8 +18,8 @@ concurrency:
 jobs:
     profile:
         if: >-
-            github.repository == '40oleg/nona' && github.actor == '40oleg' &&
-            github.ref == 'refs/heads/nona/issue-714'
+            github.repository == 'nona-friends/nona' && github.repository_id == '1386264067' &&
+            github.actor == '40oleg' && github.ref == 'refs/heads/nona/issue-714'
         runs-on: ubuntu-24.04
         timeout-minutes: 180
         env:
@@ -80,8 +80,10 @@ jobs:
                   printf '\n[Raw string profile artifact](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
                   printf '\nArtifact ID: %s; SHA-256: %s\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
     regressions:
-        needs: profile
-        if: always() && needs.profile.result != 'skipped' && !cancelled()
+        # Correctness uses its own checkout and does not consume timing artifacts.
+        if: >-
+            github.repository == 'nona-friends/nona' && github.repository_id == '1386264067' &&
+            github.actor == '40oleg' && github.ref == 'refs/heads/nona/issue-714'
         runs-on: ${{ matrix.os }}
         timeout-minutes: 120
         strategy:

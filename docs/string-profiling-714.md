@@ -1,56 +1,28 @@
 # String workload profiling for #714
 
-This records the step 1 experiment and a bounded step 2 candidate for
-[#714](https://github.com/40oleg/nona/issues/714). The baseline is `main` at
-`f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c`, independently of the unmerged
-[#713 / PR #755](https://github.com/40oleg/nona/pull/755).
+The [string performance investigation](https://github.com/nona-friends/nona/issues/714)
+compares a candidate against the published v0.38.0 compiler at
+`f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c`. The comparison keeps that
+baseline fixed when incorporating the [RegExp capture optimization](https://github.com/nona-friends/nona/pull/755).
 
 ## Evidence status
 
-**Step 2 acceptance remains incomplete: hosted measurements and full-workload
-optimization priorities are pending.** This
-task allows a local commit but forbids pushing or opening a PR. The harness must
-publish the revised branch, let its scoped push workflow run and record its run URL, raw artifact URL/ID and digest
-here before selecting further workload optimizations. Step 2 evaluates a narrow
-ASCII casing candidate with a small local probe, documented below. That probe
-does not establish the dominant Lodash cost or satisfy hosted acceptance.
+The [first profile](https://github.com/nona-friends/nona/actions/runs/49870364844)
+measured `b7f6be5fd13777f45221659da714e4547c27b19c` before the RegExp change.
+Ten scale-1 measurements on the same Linux x64 host gave median Lodash strings
+times of 18,723.227 ms for the baseline, 19,050.231 ms for the candidate and
+59.834 ms for Node.js. The **318.39×** candidate ratio failed the **10×** target.
+The checksum stayed at 1,808,687. Managed allocation requests fell by 650,000
+across the combined benchmark, but the original workload still entered the
+RegExp VM 5,534,807 times. The candidate spent about 10.11 s in `camelCase`
+and 8.16 s in `kebabCase`. These results apply to the earlier source only.
 
-The second review revision checked GitHub on 2026-12-16: before its edits, both local HEAD and
-the remote branch pointed to `88d4f894dfea50aa98389f4ec47f8ba043daf06f`, its Actions
-run list is empty, and there is no PR for the branch. An actual dispatch attempt
-failed before creating a run:
-
-```text
-gh workflow run string-profile.yml --repo 40oleg/nona --ref nona/issue-714
-HTTP 404: workflow string-profile.yml not found on the default branch
-```
-
-The workflow lookup API also returned 404. The published branch alone did not
-start the old PR-only trigger, and this new workflow has never run. GitHub
-documents the [manual-dispatch registration requirement](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch).
-The revision replaces the PR trigger with a path-filtered push trigger on
-`nona/issue-714`, retaining the owner/repository/ref restrictions, read-only
-permissions and serial jobs. A [push can start an unmerged workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push),
-so the harness's next publication can bootstrap profiling without opening a PR
-or changing `main`. Opening a PR will not launch a duplicate profiling run.
-Both compiler and regression checkouts use the pushed commit's `github.sha`.
-
-No exact-candidate measurements or artifact links are available to publish.
-The blocking request for hosted before/after helper timings, original workload
-results, RSS and allocation deltas remains open. This revision repairs the
-launch path; it does not establish any performance result. Publishing the revised
-harness and running it is required; local checks cannot substitute for that
-evidence. No further production optimization is selected without those measurements.
-
-The preceding release gate was checked on 2026-12-16: the non-draft
-[v0.38.0 release](https://github.com/40oleg/nona/releases/tag/v0.38.0) is published,
-[release run 49733587336](https://github.com/40oleg/nona/actions/runs/49733587336)
-succeeded at its exact tag commit `f7839e01`, all eight archives and `SHA256SUMS`
-are uploaded and nonempty, and milestone 33 is closed with zero open issues.
-v0.39.0 (milestone 34) is the current open release and contains #714. The issue
-timeline contains no resolving PR. Its current harness plan and recent
-`issue-714.log`/`nona.log` activity identify this as its active implementation;
-existing worker labels are preserved.
+[Raw timings, counters and trace evidence](https://github.com/nona-friends/nona/actions/runs/49870364844/artifacts/17038133421)
+have SHA-256 `f763ff1c3a5c10900150ceb83479a6a816beaef4a126d6aa87a33a18bbdf454e`.
+The [integration PR](https://github.com/nona-friends/nona/pull/763) tracks
+subsequent exact-source results. The hosted profile and correctness jobs
+independently check repository identity, owner and branch. Each checks out the
+same pushed commit. A profile failure leaves the correctness evidence available.
 
 ## Reproduction and pins
 
@@ -210,30 +182,7 @@ artifact URL in its job summary. Contents:
 - `complete.json`: separate timing/receipt, diagnostic and instruction completion
   flags. Absence or a false flag means incomplete evidence.
 
-Record these after the first successful exact-source run:
-
-| Evidence                                                     | Current state                                                |
-| ------------------------------------------------------------ | ------------------------------------------------------------ |
-| Run / raw artifact URL, ID and SHA-256                       | Dispatch returned 404; pending publication of push trigger   |
-| Helper medians, spread, checksums and peak RSS               | Pending hosted measurement                                   |
-| Unchanged Lodash, replaceAll, Markdown and log-scan controls | Pending hosted measurement                                   |
-| Allocation totals and operation/instruction correlation      | Pending hosted measurement                                   |
-| Measured optimization priorities                             | Not selected; inspect generated `priorities.md` and counters |
-
-Static inspection suggests examining match/result/callback construction and
-per-code-point case lookup. Replacement already joins pieces once. These are
-hypotheses, **not full-workload measured priorities**. Coordinate any capture-path
-overlap with #713 before editing it. Repeat the complete comparison on integrated
-source. The step 2 candidate leaves `regexp-vm.js`, its prelude integration and
-the digit-capture specialization unchanged. Compact capture ranges and reduced
-descriptor/array construction are deferred until hosted attribution is available.
-
 ## Implementation and local checks
-
-The supplied step defines the plan: preserve originals; add exact generators,
-helper/stage entries and full receipts; add independent diagnostics and bounded
-instruction profiles; add scoped hosted execution; verify targeted checks and
-commit without publishing. Production optimization belongs to step 2.
 
 Local validation uses the build, focused profile tests, suite registry,
 formatting and document links. The native smoke is a tiny replacement/Unicode
@@ -244,9 +193,6 @@ profiles remain hosted; the implementation handoff records final check results.
 Step 1 local results on 2026-12-16: `npm run build` passed; the two focused test files
 passed all six tests with `--test-concurrency=1`; changed-file Prettier and
 `git diff --check` passed; `npm run check:doc-links` checked 2,271 links.
-The commit attempt failed before staging because the sandbox denied creating
-the worktree's external Git `index.lock`. The harness subsequently committed the
-step as `d3b8e879`; no push or PR was attempted by that implementation step.
 
 ## Step 2 candidate and bounded local evidence
 
@@ -311,14 +257,6 @@ bounded instruction profiles for both compilers. Its serial Linux/Windows
 regressions run the six focused files, native comparison and relevant pinned
 Test262 directories. Normal PR validation supplies the full suite; the harness
 must apply `gc-stress` and `full-ci` to the PR **before its triggering push**.
-This step creates no PR and makes no push, so those PR labels and hosted runs
-cannot be applied or claimed here.
-
-Still required: hosted source/run/artifact pins; all three helper distributions;
-unchanged Lodash strings and whole-process timings/checksum; RSS and allocation
-deltas; plain replaceAll, Marked lex/prebuilt-token render and original Markdown
-effects; Linux/Windows results, full CI and integrated-source comparison after
-shared changes. The 10× target is **unverified**, and #714 remains incomplete.
 
 Step 2 local validation on 2026-12-16: `npm run build` passed. The four string
 test files, `string-profile.test.js` and `suites.test.js` passed all 93 tests with
@@ -329,15 +267,9 @@ important code defects.
 
 The review revision removes the original-workload allocation coverage gap:
 diagnostics now run for every timing case, and incomplete counter coverage fails
-comparison. Actual baseline/candidate counts and deltas remain pending the
-hosted run. The hosted focused native oracles request GC stress; Test262 and
+comparison. The hosted focused native oracles request GC stress; Test262 and
 `compare` retain their ordinary compiler mode (`NONA_GC_STRESS=on` only prevents
 the `off` override). Those runs are not additional GC-stress evidence.
-
-The preceding step 2 commit attempt failed before staging: the sandbox denied creating
-`clone/.git/worktrees/issue-714/index.lock`, outside this checkout's writable
-directory. The harness subsequently committed that step as `e0270289`. No push
-or PR was attempted by that implementation step.
 
 Review revision local validation on 2026-12-16: `npm run build` and all eight
 tests in `string-profile.test.js` and `suites.test.js` passed serially, including
@@ -348,22 +280,4 @@ measured body. The entry test also verifies import rebasing, snapshot order,
 unchanged source and rejection of a missing logging anchor. Comparison tests
 reject missing, duplicate, negative and nonfinite allocation counts. The three
 original workload files still match the pinned baseline. Changed-file Prettier,
-`git diff --check` and `npm run check:doc-links` passed (2,276 links). Full workload
-measurements remain hosted and have not run for this revision.
-
-The first review revision's staging attempt was also denied: Git could not create
-`clone/.git/worktrees/issue-714/index.lock` outside this checkout. The checked
-changes were subsequently committed by the harness as `88d4f894`; no push or PR
-was attempted by that revision.
-
-Second review revision local validation on 2026-12-16: `npm run build` and all
-eight focused profile/registry tests passed with `--test-concurrency=1`, including
-the native diagnostic smoke. Changed-file Prettier and document links passed
-(2,276 links). The actionlint download timed out, so semantic workflow lint was
-not run. Manual dispatch returned 404 before any hosted job started. Hosted
-acceptance remains incomplete until the revised workflow is published and its
-exact-source results are reviewed.
-
-The second review revision's commit attempt was blocked at staging: Git could
-not create the external worktree's `index.lock` (permission denied). These
-changes await the harness's commit and publication; no push or PR was attempted.
+`git diff --check` and `npm run check:doc-links` passed (2,276 links).

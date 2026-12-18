@@ -1,3 +1,5 @@
+import { addReadCacheReport } from "./read-cache-report.js";
+import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler, currentNativeTarget } from "../machine/context.js";
 import {
     HandlerLayout as H,
@@ -50,6 +52,7 @@ import { cloneRealms, realmSymbol } from "../realms.js";
 import { mergeAgentPrograms, agentSymbol } from "../agents.js";
 import { stringLiteral } from "../../runtime/value.js";
 import { emitFfi } from "../../runtime/ffi.js";
+import { prependFunctionBuiltin } from "../../runtime/function-builtin.js";
 import { win32SettingsHelpers } from "../../runtime/win32-settings.js";
 import { guiHelpers } from "../../runtime/gui-bridge.js";
 import { guiTextSeparatorKernel } from "../../runtime/gui-packet.js";
@@ -79,6 +82,8 @@ const gcStressDisabled = globalThis.process?.env?.NONA_GC_STRESS === "off";
 export function generate(
     module: ModuleIR,
     options: {
+        propertyCache?: ReadCacheOptions;
+        sourceName?: string;
         gcStress?: boolean;
         unhandledRejections?: "throw" | "ignore";
         realms?: number;
@@ -94,12 +99,18 @@ export function generate(
     if (options.gcStress && gcStressDisabled)
         options = { ...options, gcStress: false };
     if (!options.callStats && !options.coverage)
-        return generateImage(module, options);
-    if (!options.callStats)
-        return addCoverage(
-            module,
+        return addReadCacheReport(
             generateImage(module, options),
-            options.coverage!,
+            options.propertyCache ?? {},
+        );
+    if (!options.callStats)
+        return addReadCacheReport(
+            addCoverage(
+                module,
+                generateImage(module, options),
+                options.coverage!,
+            ),
+            options.propertyCache ?? {},
         );
     const counted = new Set<string>();
     setCallCounter((call) => {
@@ -161,14 +172,19 @@ export function generate(
     )!;
     fragment.bytes = table;
     fragment.fixups = fixups;
-    return options.coverage
-        ? addCoverage(module, program, options.coverage)
-        : program;
+    return addReadCacheReport(
+        options.coverage
+            ? addCoverage(module, program, options.coverage)
+            : program,
+        options.propertyCache ?? {},
+    );
 }
 /** `link` selects the optional runtime parts (all by default). */
 function generateImage(
     module: ModuleIR,
     options: {
+        propertyCache?: ReadCacheOptions;
+        sourceName?: string;
         gcStress?: boolean;
         unhandledRejections?: "throw" | "ignore";
         realms?: number;
@@ -189,6 +205,9 @@ function generateImage(
     const linked = linkedPreludes(link);
     const regexpLink = runtimeRegExpLink(link, linked);
     const hasPrelude = !!module.runtimePrelude;
+    const regexpEngine = hasPrelude && regexpLink.regexp;
+    const regexpReplaceAll =
+        hasPrelude && (regexpLink.regexp || linked.includes("regexpProtocol"));
     const realms = hasPrelude ? (options.realms ?? 0) : 0;
     const baseKey = JSON.stringify({
         target: currentNativeTarget(),
@@ -200,6 +219,7 @@ function generateImage(
         unicodeNormalization: link.unicodeNormalization,
         float16: link.float16,
         linked,
+        propertyCache: options.propertyCache ?? {},
     });
     // A call-statistics build counts the runtime's calls too: it is generated afresh.
     let base = options.callStats ? undefined : baseImages.get(baseKey);
@@ -266,6 +286,9 @@ function generateImage(
     } else {
         const runtime = emitRuntime({
             operations: new Set(),
+            propertyCache: options.propertyCache,
+            regexpEngine,
+            regexpReplaceAll,
             realms,
             unicodeNormalization: link.unicodeNormalization,
             float16: link.float16,
@@ -497,6 +520,11 @@ function generateImage(
                 sourceRange,
                 finish,
                 options,
+                sourceName:
+                    module.scripts?.[fn.source?.script ?? 0] ||
+                    options.sourceName ||
+                    "<script>",
+                scripts: module.scripts,
                 globalProperties,
                 realmCodeTables,
                 privateGlobal:
@@ -849,10 +877,23 @@ function generateImage(
         functions.push(...helpers.functions);
         hostGlobal("__nonaGcCount", "rt.gcCountValue.code", 0);
     }
-    if (hasPrelude && regexpLink.regexp)
+    if (regexpEngine) {
         // First-unit scan of the RegExp engine (#258), captured and removed by the prelude.
         hostGlobal("__nonaRegexpScan", "rt.regexpScan.code", 3);
-    if (hasPrelude && (regexpLink.regexp || linked.includes("regexpProtocol")))
+        // Both functions are private to the engine. Attach the digit fast path
+        // to the existing static callable to avoid a second global property
+        // and a second captured property at program startup.
+        const helpers = new RuntimeBuilder();
+        helpers.bundle.fragments = fragments;
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpDigitExec",
+            "digitExec",
+            7,
+            "host.__nonaRegexpScan.fn",
+        );
+    }
+    if (regexpReplaceAll)
         // Literal replaceAll (#387), captured and removed by the RegExp protocol prelude.
         hostGlobal("__nonaReplaceAllInternal", "rt.replaceAllUnits.code", 3);
     if (hasPrelude && linked.includes("network")) {
@@ -1138,7 +1179,8 @@ function generateImage(
         entry.ret();
         finish(entry, "entry", entryFrame, p);
     } else {
-        if (options.callStats) entry.call("rt.callStatsReport");
+        if (options.callStats || options.propertyCache?.diagnostics)
+            entry.call("rt.callStatsReport");
         entry.call("rt.runExitHook");
         entry.call("rt.dispose");
         entry.mov("rcx", 0);

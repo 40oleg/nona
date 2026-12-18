@@ -5,14 +5,43 @@
 - Map proven ASCII casing directly, reuse unchanged inputs and bulk-copy unchanged
   prefixes while retaining the Unicode fallback. Correct replacement callback
   Symbol coercion and observable result-getter order; add GC-stress Node oracles
-  and hosted baseline/candidate/Node comparison. Full-workload timing and the
-  Lodash 10× target remain unverified
-  ([#714](https://github.com/40oleg/nona/issues/714), step 2 candidate).
+  and hosted baseline/candidate/Node comparison. The first hosted profile missed
+  the Lodash 10× target
+  ([#714](https://github.com/nona-friends/nona/issues/714), step 2 candidate).
 
 - Add opt-in per-helper Lodash and Marked-stage profiling, complete-value Node
   receipts, separate diagnostic compiler builds and a scoped pre-merge hosted
-  experiment. Hosted measurements remain pending
-  ([#714](https://github.com/40oleg/nona/issues/714), step 1).
+  experiment with retained raw measurements
+  ([#714](https://github.com/nona-friends/nona/issues/714), step 1).
+
+- Add bounded adaptive polymorphic caches for named own-property reads:
+  preserve two inline probes and allocate six tail entries after repeated
+  capacity misses. Add attributed diagnostic counters, fixed-capacity controls,
+  serial measurements and invalidation/GC regressions
+  ([#715](https://github.com/40oleg/nona/issues/715)).
+
+- Specialize capturing `RegExp.exec` for a literal prefix, one greedy `\d+`
+  capture and a literal suffix starting with a non-digit. Avoid VM preparation
+  and intermediate capture-bound arrays on eligible public calls, retaining the
+  general fallback and independently owned private `execute` bounds. Add Node,
+  forced-general and native GC-stress regressions. The paired hosted comparison
+  measured the original capture fixture at 3.87 times the Node.js median
+  ([#713](https://github.com/40oleg/nona/issues/713)).
+
+- Add hosted, pinned RegExp capture-cost profiling with a scoped pre-merge PR
+  trigger, shared exact commit validation, separate VM diagnostics,
+  completed native allocation counts and explicit Pike fallback witnesses
+  ([#713](https://github.com/40oleg/nona/issues/713), step 1).
+
+- Retarget hosted CI to the current repository address while preserving
+  restricted workflow admission and pinned benchmark evidence
+  ([#770](https://github.com/nona-friends/nona/issues/770)).
+
+- Publish documentation and issue links under the new repository and Pages URLs
+  after the GitHub transfer ([#768](https://github.com/nona-friends/nona/issues/768)).
+
+- Bound retained private timer registry records across repeated scheduling,
+  cancellation, and completion ([#775](https://github.com/nona-friends/nona/issues/775)).
 
 - Return a `Buffer` from binary `fs.promises.readFile()` and `node:fs/promises`
   reads. Its `subarray()` retains Buffer methods such as `equals()`
