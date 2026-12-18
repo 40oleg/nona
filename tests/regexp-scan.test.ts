@@ -361,6 +361,24 @@ try {frozen.exec("abc");}catch(e){console.log(e.name);}
     assert.equal(run.stdout, runOracle(source).stdout);
 });
 
+test("native class choices handle every width, EOF and non-ASCII lookahead (#714)", () => {
+    const source = `
+for (const re of [/[a-z]|[0-9]/d, /[A-Z][a-z]|[A-Z]/d,
+  /[A-Z]|[A-Z][a-z]|[0-9]{3}/d,
+  /[a-b]|[c-d]|[e-f]|[g-h]|[i-j]|[k-l]|[m-n]|[o-z]{4}/d,
+  /[A-Z][^a-z]|[A-Z]/d]) {
+  for (const s of ["x","A","123","", "Ab", "A", "AÉ", "ÉA",
+    "----123", "zzzz", "zzz", "12", "-".repeat(127)+"a", "-".repeat(128)+"a"]) {
+    const m = re.exec(s);
+    console.log(m===null?"miss":m[0]+":"+m.index+":"+m.indices[0].join(","));
+  }
+}
+`;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
 test("fixed-width class alternatives preserve priority, indices and fallback (#714)", () => {
     const vm = (0, eval)(regexpVmDiagnosticSource);
     for (const re of [

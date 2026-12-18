@@ -7,8 +7,109 @@ import {
     TypedArrayLayout as T,
 } from "./array-buffer-layout.js";
 
-// Private leaf builtins. Neither path allocates or invokes the program.
+// Private leaf builtins. No path allocates or invokes the program.
 export function emitRegExpAscii(b: RuntimeBuilder): void {
+    // Probe the same transposed byte table as search(). Report the first
+    // viable position and its arm mask. Defer non-ASCII lookahead to JS.
+    b.fn("rt.regexpChoice.code", 56, (a) => {
+        const fallback = a.unique("fallback"),
+            miss = a.unique("miss"),
+            next = a.unique("next"),
+            outer = a.unique("outer"),
+            match = a.unique("match"),
+            done = a.unique("done"),
+            valid = a.unique("valid");
+        a.store(slot(32), "rcx");
+        a.cmp("rdx", 2);
+        a.jcc("b", fallback);
+        a.load("rax", { base: "r8" });
+        a.cmp("rax", 4);
+        a.jcc("ne", fallback);
+        a.load("rax", { base: "r8", disp: 16 });
+        a.cmp("rax", 5);
+        a.jcc("ne", fallback);
+        a.load("r10", { base: "r8", disp: 8 });
+        a.load("rcx", { base: "r10" });
+        a.cmp("rcx", 128);
+        a.jcc("a", fallback);
+        a.test("rcx", "rcx");
+        a.jcc("e", miss);
+        a.store(slot(40), "rcx");
+        a.load("r11", { base: "r8", disp: 24 });
+        for (const [disp, value] of [
+            [O.kind, TypedArrayKind],
+            [T.elementType, 1],
+            [T.byteOffset, 0],
+        ] as const) {
+            a.load("rax", { base: "r11", disp });
+            a.cmp("rax", value);
+            a.jcc("ne", fallback);
+        }
+        a.load("r8", { base: "r11", disp: T.length });
+        for (const width of [1, 2, 3, 4]) {
+            a.cmp("r8", width * 129);
+            a.jcc("e", valid);
+        }
+        a.jmp(fallback);
+        a.label(valid);
+        a.load("r11", { base: "r11", disp: T.buffer });
+        for (const [disp, value] of [
+            [O.kind, ArrayBufferKind],
+            [AB.detached, 0],
+            [AB.maxByteLength, -1],
+        ] as const) {
+            a.load("rax", { base: "r11", disp });
+            a.cmp("rax", value);
+            a.jcc("ne", fallback);
+        }
+        a.load("rax", { base: "r11", disp: AB.byteLength });
+        a.cmp("rax", "r8");
+        a.jcc("ne", fallback);
+        a.load("r9", { base: "r11", disp: AB.bytes });
+        a.label(outer);
+        a.mov("r11", 255);
+        for (let col = 0; col < 4; col++) {
+            const fetch = a.unique("fetch");
+            if (col) {
+                a.cmp("r8", 129 * col);
+                a.jcc("e", match);
+                a.mov("rax", 128);
+                a.cmp("rcx", col);
+                a.jcc("be", fetch);
+            }
+            a.load("rax", { base: "r10", disp: 8 + 2 * col }, 16);
+            a.cmp("rax", 128);
+            a.jcc("ae", fallback);
+            a.label(fetch);
+            a.add("rax", "r9");
+            a.load("rdx", { base: "rax", disp: 129 * col }, 8);
+            a.and("r11", "rdx");
+            a.cmp("r11", 0);
+            a.jcc("e", next);
+        }
+        a.label(match);
+        a.load("rax", slot(40));
+        a.sub("rax", "rcx");
+        a.shl("rax", 8);
+        a.or("rax", "r11");
+        a.jmp(done);
+        a.label(next);
+        a.add("r10", 2);
+        a.sub("rcx", 1);
+        a.cmp("rcx", 0);
+        a.jcc("ne", outer);
+        a.label(miss);
+        a.mov("rax", -1);
+        a.jmp(done);
+        a.label(fallback);
+        a.mov("rax", -2);
+        a.label(done);
+        a.cvtsi2sd("xmm0", "rax");
+        a.load("rcx", slot(32));
+        a.mov("rax", 3);
+        a.store({ base: "rcx" }, "rax");
+        a.storesd({ base: "rcx", disp: 8 }, "xmm0");
+    });
     b.fn("rt.regexpAscii.code", 32, (a) => {
         const loop = a.unique("loop"),
             done = a.unique("done"),

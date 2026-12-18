@@ -147,6 +147,17 @@ the search, including the global match loop. The [RegExp tests](../tests/regexp-
 compare captures, indices, sticky starts, getter order and replacement
 callbacks with Node.js across inputs sharing the same compiled pattern.
 
+The private `choice` helper can scan the same fixed-width class table for
+non-sticky searches starting at zero on subjects up to 128 units long.
+It validates the fixed, attached byte array and its one to four columns
+of 129 entries. Each column reserves entry 128 for the end of the input.
+The low byte of a hit identifies all matching alternatives at the first
+position, encoded in the higher bits. The matcher chooses the lowest
+set bit to preserve source order. A result of `-1` proves a miss. The
+helper returns `-2` on unsupported layouts or non-ASCII lookahead so the
+matcher repeats the search from the original position. The scan allocates
+no memory and calls no user code.
+
 ### Reusing global match offsets
 
 For frequently used global alternatives, the RegExp compiler can classify
@@ -164,7 +175,7 @@ captures, backreferences, modifier groups or indices. The cache requires at
 least 64 program entries and four eligible calls. It covers ASCII subjects
 of 4–32 units. Unsupported expressions and inputs use ordinary matching.
 
-The engine captures two private leaf functions on the first-unit scanner.
+The engine captures two further private leaf functions on the first-unit scanner.
 `ascii` accepts only primitive strings whose UTF-16 units are all below 128.
 `matchSlot` checks the entire fixed, attached 1,632-byte Uint8Array layout
 before writing to its scratch prefix. It accepts the compiler's mask for

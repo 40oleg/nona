@@ -899,6 +899,13 @@ function generateImage(
         );
         prependFunctionBuiltin(
             helpers,
+            "rt.regexpChoice",
+            "choice",
+            2,
+            "host.__nonaRegexpScan.fn",
+        );
+        prependFunctionBuiltin(
+            helpers,
             "rt.regexpMatchSlot",
             "matchSlot",
             3,

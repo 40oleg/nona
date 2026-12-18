@@ -11,6 +11,7 @@
   var nativeMatchSlot=nativeScan&&nativeScan.matchSlot?nativeScan.matchSlot:null;
   var nativeDigitExec=nativeScan&&nativeScan.digitExec?nativeScan.digitExec:null;
   var nativeAscii=nativeScan&&nativeScan.ascii?nativeScan.ascii:null;
+  var nativeChoice=nativeScan&&nativeScan.choice?nativeScan.choice:null;
   /*@@DIAGNOSTICS{*/
   // Direct bench cores are outside the private prelude scope. The diagnostic
   // image builder exposes aliases of the SAME native helpers, never substitutes.
@@ -2062,6 +2063,15 @@
     // Non-ASCII lookahead resumes the VM at the same candidate.
     var choices=compiled.program.choices;
     if(choices!==null){
+      if(nativeChoice!==null&&start===0&&!sticky&&length<=128){
+        var picked=nativeChoice(input,choices.table);
+        if(picked===-1)return null;
+        if(picked>=0&&(picked&255)!==0){
+          var hitAt=picked>>>8,mask=picked&255,which=0;
+          while(!(mask&1)){mask>>>=1;which++}
+          return matchRecord(hitAt,hitAt+choices.widths[which],noCaptures)
+        }
+      }
       var stop=sticky&&start<length?start+1:length;
       while(start<stop){
         var possible=255,col=0;
