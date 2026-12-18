@@ -1,3 +1,4 @@
+import type { ReadCacheOptions } from "./read-cache-layout.js";
 import {
     createAssembler,
     currentNativeTarget,
@@ -10,6 +11,9 @@ import type {
 } from "../backend/machine/model.js";
 export interface RuntimeRequest {
     operations: ReadonlySet<string>;
+    propertyCache?: ReadCacheOptions;
+    /** Link the native RegExp engine hooks (default true). */ regexpEngine?: boolean;
+    /** Link the native literal replaceAll hook (default true). */ regexpReplaceAll?: boolean;
     realms?: number;
     /** Link the normalization tables (default true). */ unicodeNormalization?: boolean;
     /** Link the half-precision built-ins (default true). */ float16?: boolean;
@@ -23,6 +27,7 @@ export class RuntimeBuilder {
     bundle: RuntimeBundle = { fragments: [], imports: [], functions: [] };
     /** The float16 part is linked: Float16Array (element type 12) exists. */
     float16 = true;
+    propertyCache: ReadCacheOptions = {};
     fn(name: string, size: number, body: (a: Assembler) => void): void {
         const a = createAssembler(name);
         a.sub("rsp", size);

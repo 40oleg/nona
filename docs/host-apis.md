@@ -147,6 +147,12 @@ Globals: `setTimeout(callback, delay, ...args)`, `setInterval`, `clearTimeout`,
   above 2^31-1 become 1.
 - Timer ids are Numbers (Node.js returns `Timeout` objects). `clearTimeout` and
   `clearInterval` accept any id; unknown ids are ignored.
+- The event loop owns a private registry of active timers and Immediates.
+  Cancellation and one-shot delivery remove entries. When deleted records
+  outnumber both 64 and the live entries, the registry copies its live entries
+  in insertion order into a fresh Map. This bounds retained registry records
+  by current live work plus a small fixed allowance and preserves timer lookup
+  and active-resource reporting across rebuilds.
 - Waiting uses `Sleep` on Windows and `nanosleep` on Linux, so an idle program
   does not use the CPU. On Windows the resolution is the system timer tick
   (typically 15.6 ms).

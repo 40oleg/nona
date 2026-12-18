@@ -99,6 +99,8 @@ The output cannot replace any file successfully read for compilation or package 
 
 **Standard library: ES2020.** Object, Function, Array, String, Number, Math, Date, JSON, RegExp (named groups, lookbehind, `s`, `u` and `v` flags, Unicode property escapes, properties of strings), Map, Set, WeakMap, WeakSet, ArrayBuffer, DataView and all typed arrays, SharedArrayBuffer and Atomics (with worker agents), Proxy, Reflect, and Promise.
 
+Capturing `RegExp.exec` specializes patterns such as `/took (\d+)ms/g`, avoiding intermediate capture-bound arrays. Other patterns use the general matcher. See [eligibility and result ownership](docs/runtime-memory.md#regexp-capture-result-ownership); hosted performance measurements are pending.
+
 **`eval` and `Function`** work when their source text is known at compile time: a string literal, a concatenation of literals, or a variable only ever given such constants. That source is compiled ahead of time with full direct and indirect `eval` semantics. Source computed at run time throws `EvalError`; this is the one deliberate exception ([contract](docs/es2020-contract.md)).
 
 **Node.js-compatible APIs.** These are written for Nona, not taken from Node.js, and cover the subsets described in the linked pages. HTTP, HTTPS and TCP producers should stop on a false `write()` and resume on `drain`, with terminal error/close handling; see the [buffering limits](docs/network.md#write-backpressure).
@@ -199,6 +201,9 @@ unsupported stock-library outcome are configured; native receipts remain pending
 The [language support matrix](https://nona-friends.github.io/nona/guide/language-support) lists exact behaviour and test coverage. Unsupported syntax is rejected at compile time.
 
 ## Performance
+
+Named own-property reads now use bounded adaptive polymorphic caches; see
+the [cache measurements and validation limits](docs/own-read-cache.md).
 
 Nona's strengths are startup time, executable size and memory use. Inside the program, computation is still typically several times to tens of times slower than V8's JIT, and closing that gap is the main line of the [roadmap](docs/roadmap.md).
 

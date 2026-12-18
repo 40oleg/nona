@@ -99,6 +99,8 @@ nona --help | --version
 
 **Стандартная библиотека: ES2020.** Object, Function, Array, String, Number, Math, Date, JSON, RegExp (именованные группы, lookbehind, флаги `s`, `u` и `v`, Unicode property escapes, свойства строк), Map, Set, WeakMap, WeakSet, ArrayBuffer, DataView и все typed arrays, SharedArrayBuffer и Atomics (с агентами-потоками), Proxy, Reflect и Promise.
 
+Для шаблонов вроде `/took (\d+)ms/g` метод `RegExp.exec` использует специализированный поиск без промежуточных массивов границ групп. Остальные шаблоны используют общий движок. См. [условия применимости и владение результатами](docs/runtime-memory.md#regexp-capture-result-ownership); замеры производительности на hosted runner ещё не получены.
+
 **`eval` и `Function`** работают, если исходный текст известен при компиляции: строковый литерал, конкатенация литералов или переменная, которой присваиваются только такие константы. Такой код компилируется заранее с полной семантикой прямого и косвенного `eval`. Код, вычисленный во время выполнения, бросает `EvalError`; это единственное намеренное исключение ([контракт](docs/es2020-contract.md)).
 
 **API, совместимые с Node.js.** Они написаны для Nona, а не взяты из Node.js, и покрывают подмножества, описанные по ссылкам. Для HTTP, HTTPS и TCP нужно останавливать запись при `write() === false`, продолжать по `drain` и обрабатывать завершение с error/close; см. [границы буферизации](docs/network.md#write-backpressure).
@@ -203,6 +205,9 @@ with stable keyed focus/selection; see the [99-card sample](site/samples/gui-vir
 Точное поведение и покрытие тестами — в [матрице поддержки языка](https://nona-friends.github.io/nona/guide/language-support). Неподдерживаемый синтаксис отклоняется при компиляции.
 
 ## Производительность
+
+Named own-property reads now use bounded adaptive polymorphic caches; see
+the [cache measurements and validation limits](docs/own-read-cache.md) (English).
 
 Сильные стороны Nona — время запуска, размер исполняемого файла и расход памяти. Внутри программы вычисления обычно пока в разы и в десятки раз медленнее JIT V8; сокращение этого разрыва — основная линия [дорожной карты](docs/roadmap.md).
 
