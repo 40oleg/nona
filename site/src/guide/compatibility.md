@@ -38,7 +38,7 @@ This is a permanent, documented exception ([#11](https://github.com/40oleg/nona/
 ## Performance
 
 - Arrays, objects and `Map`/`Set` use dense and hashed storage with shapes and inline caches, but calls, closures and allocation still run several times slower than in V8; [Performance](/guide/performance) lists the slow spots.
-- The RegExp engine is a backtracking VM written in JavaScript. A pattern without backreferences or lookarounds that backtracks excessively (outside the `u` flag) is finished by a linear-time engine instead.
+- The RegExp engine is a backtracking VM written in JavaScript. A pattern without backreferences or lookarounds that backtracks excessively (outside the `u` flag) is finished by a linear-time engine instead. For eligible patterns such as `/took (\d+)ms/g`, `exec` uses a specialized search without intermediate capture-bound arrays ([eligibility and ownership](https://github.com/40oleg/nona/blob/main/docs/runtime-memory.md#regexp-capture-result-ownership)).
 - On Windows timers wake up on the system tick (typically 15.6 ms).
 - There is no JIT: code is compiled once, ahead of time, without profile-guided optimisation.
 

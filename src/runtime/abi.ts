@@ -12,6 +12,8 @@ import type {
 export interface RuntimeRequest {
     operations: ReadonlySet<string>;
     propertyCache?: ReadCacheOptions;
+    /** Link the native RegExp engine hooks (default true). */ regexpEngine?: boolean;
+    /** Link the native literal replaceAll hook (default true). */ regexpReplaceAll?: boolean;
     realms?: number;
     /** Link the normalization tables (default true). */ unicodeNormalization?: boolean;
     /** Link the half-precision built-ins (default true). */ float16?: boolean;

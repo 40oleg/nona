@@ -98,7 +98,7 @@ jobs:
               # compile its server with this run's compiler, never its compiler.
               uses: actions/checkout@v4
               with:
-                  repository: 40oleg/nona
+                  repository: nona-friends/nona
                   ref: ab5ea083d793e0a665fde8b0a4b33bc1fa67208e
                   path: work/http-601-soak-source
                   persist-credentials: false
