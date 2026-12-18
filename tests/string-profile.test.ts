@@ -229,7 +229,7 @@ test("diagnostic transforms fail closed on source drift and leave their input un
         "runtime/memory.js",
         "runtime/strings.js",
         "runtime/string-builder.js",
-        "runtime/string-builtins.js",
+        "runtime/string-case.js",
         "runtime/process-memory.js",
         "runtime/process-source.js",
     ];
@@ -242,6 +242,18 @@ test("diagnostic transforms fail closed on source drift and leave their input un
     const before = structuredClone(sources);
     const patched = instrumentSources(sources);
     assert.deepEqual(sources, before);
+    assert.match(patched["runtime/string-case.js"], /profile\.caseInputUnits/);
+    assert.match(patched["runtime/string-case.js"], /profile\.caseCodePoints/);
+    // A pinned baseline still provides the same anchors in string-builtins.
+    const legacy = {
+        ...sources,
+        "runtime/string-builtins.js": sources["runtime/string-case.js"],
+    };
+    Reflect.deleteProperty(legacy, "runtime/string-case.js");
+    assert.equal(
+        instrumentSources(legacy)["runtime/string-builtins.js"],
+        patched["runtime/string-case.js"],
+    );
     assert.match(patched["runtime/memory.js"], /profile\.allocCalls/);
     assert.match(patched["runtime/strings.js"], /profile\.copyUnits/);
     assert.match(

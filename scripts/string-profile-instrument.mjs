@@ -1,6 +1,6 @@
 // Patches a COPY of a built compiler, never src/ or the timing compiler.
 // Exact anchors deliberately reject integration/source drift (notably #713).
-import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -129,30 +129,34 @@ export function instrumentSources(input) {
             bump("builderUnitStores") + anchor,
         );
     }
+    // v0.38.0 emits casing in string-builtins. The current compiler keeps the
+    // same native instructions and counter anchors in a separate module.
+    const caseFile =
+        sources["runtime/string-case.js"] !== undefined
+            ? "runtime/string-case.js"
+            : "runtime/string-builtins.js";
     patch(
-        "runtime/string-builtins.js",
+        caseFile,
         'a.store(slot(160), "rax");\n            a.mov("r11", 0x15555555);',
         `a.store(slot(160), "rax");${bump("caseInputUnits", '"rax"')}\n            a.mov("r11", 0x15555555);`,
     );
     // bump(..., rax) cannot use rax as both amount and accumulator.
-    sources["runtime/string-builtins.js"] = sources[
-        "runtime/string-builtins.js"
-    ].replace(
+    sources[caseFile] = sources[caseFile].replace(
         bump("caseInputUnits", '"rax"'),
         'a.push("r11"); a.mov("r11","rax");' +
             bump("caseInputUnits", '"r11"') +
             'a.pop("r11");',
     );
     patch(
-        "runtime/string-builtins.js",
+        caseFile,
         "a.label(lookup);",
         "a.label(lookup);" + bump("caseCodePoints"),
     );
     // The candidate's proven-ASCII path maps units directly (or returns the
     // unchanged input). The pinned baseline has only the Unicode loop above.
-    if (sources["runtime/string-builtins.js"].includes("a.label(asciiReady);"))
+    if (sources[caseFile].includes("a.label(asciiReady);"))
         patch(
-            "runtime/string-builtins.js",
+            caseFile,
             "a.label(asciiReady);",
             "a.label(asciiReady);" + bump("caseCodePoints", '"rdx"'),
         );
@@ -301,7 +305,9 @@ export async function diagnosticCompiler(root, destination) {
         "runtime/memory.js",
         "runtime/strings.js",
         "runtime/string-builder.js",
-        "runtime/string-builtins.js",
+        existsSync(join(destination, "dist/src/runtime/string-case.js"))
+            ? "runtime/string-case.js"
+            : "runtime/string-builtins.js",
         "runtime/process-memory.js",
         "runtime/process-source.js",
     ];
