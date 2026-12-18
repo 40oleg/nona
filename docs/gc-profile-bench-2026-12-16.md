@@ -14,7 +14,7 @@ contained the profiling workflow. At that time the branch had no PR and no
 Actions run. The attempt to start the comparison returned:
 
 ```text
-gh workflow run gc-profile.yml --repo 40oleg/nona --ref nona/issue-722
+gh workflow run gc-profile.yml --repo nona-friends/nona --ref nona/issue-722
 HTTP 404: workflow gc-profile.yml not found on the default branch
 ```
 
@@ -66,9 +66,18 @@ measure overhead or supply collector-design evidence.
 ## Sources and execution
 
 The prechange diagnostics-off compiler is pinned to
-[`9ec4bf9e`](https://github.com/40oleg/nona/commit/9ec4bf9e4725680503f4a26b95dee555501843af),
-the repaired main base of this candidate before profiling. The current compiler must be a clean
-descendant. Each compiler is built with Node.js 26.9.0 and its locked
+[`15f0e82b`](https://github.com/nona-friends/nona/commit/15f0e82bdcd3d557910e7f9a57058f97604fcc8e),
+the independent timer-registry retention fix ([#775](https://github.com/nona-friends/nona/issues/775))
+before any profiler implementation. The original baseline
+[`9ec4bf9e`](https://github.com/nona-friends/nona/commit/9ec4bf9e4725680503f4a26b95dee555501843af)
+failed the strict HTTP RSS criterion with 80.2% growth in the
+[retained baseline run](https://github.com/nona-friends/nona/actions/runs/50119057428).
+An independently measured precursor of the timer fix completed the same
+15-minute HTTP configuration with 0.6% growth and zero failed requests
+([run 50235365820](https://github.com/nona-friends/nona/actions/runs/50235365820)).
+All three arms will use the fixed timer registry with the original response,
+RSS, latency and resource criteria and seeded workload. The current compiler
+must be a clean descendant. Each compiler is built with Node.js 26.9.0 and its locked
 dependencies. All three arms compile the **same current workload source files**:
 `bench/09_gc.js`, `bench/real/json-big.mjs` and `bench/http/soak-server.mjs`.
 The baseline differs only in compiler source; diagnostics-off/on share the exact

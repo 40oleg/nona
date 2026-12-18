@@ -67,7 +67,7 @@ jobs:
                   persist-credentials: false
             - uses: actions/checkout@v4
               with:
-                  ref: 9ec4bf9e4725680503f4a26b95dee555501843af
+                  ref: 15f0e82bdcd3d557910e7f9a57058f97604fcc8e
                   path: work/gc-baseline
                   persist-credentials: false
             - uses: actions/setup-node@v4

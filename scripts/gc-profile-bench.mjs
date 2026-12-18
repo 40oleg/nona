@@ -34,7 +34,7 @@ import {
     runBounded,
 } from "./gc-profile-bench-support.mjs";
 
-export const prechangeCommit = "9ec4bf9e4725680503f4a26b95dee555501843af";
+export const prechangeCommit = "15f0e82bdcd3d557910e7f9a57058f97604fcc8e";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const json = (path, value) =>
     writeFileSync(path, JSON.stringify(value, null, 2) + "\n");
@@ -146,9 +146,9 @@ export async function main(args = process.argv.slice(2)) {
         complete: false,
         date: new Date().toISOString(),
         sourceCommit,
-        sourceUrl: `https://github.com/40oleg/nona/commit/${sourceCommit}`,
+        sourceUrl: `https://github.com/nona-friends/nona/commit/${sourceCommit}`,
         baselineCommit: prechangeCommit,
-        baselineUrl: `https://github.com/40oleg/nona/commit/${prechangeCommit}`,
+        baselineUrl: `https://github.com/nona-friends/nona/commit/${prechangeCommit}`,
         runUrl: `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
         runAttempt: process.env.GITHUB_RUN_ATTEMPT,
         machine: { ...machineIdentity(), ...machine() },
