@@ -25,14 +25,14 @@ __nonaRegexpVm.regExpExec = function (R, S) {
 };
 // Whether exec, just read from R, is the builtin one and every later read
 // of R.exec returns it without running user code (#389): R is a genuine
-// RegExp (not a Proxy: the source getter throws for anything else) without
-// an own exec, whose prototype is the original RegExp.prototype with its
-// exec a data property. [Symbol.match] may then let the engine run the
-// whole global loop.
+// RegExp with no own exec. Its prototype must be the original RegExp.prototype
+// with exec as a data property. The captured global getter checks the same
+// receiver brand as the source getter without scanning the pattern.
+// [Symbol.match] may then let the engine run the whole global loop.
 __nonaRegexpVm.isBuiltinExec = (function (
     builtinExec,
     regexpPrototype,
-    sourceGetter,
+    globalGetter,
     getOwnPropertyDescriptor,
     getPrototypeOf,
     apply,
@@ -40,7 +40,7 @@ __nonaRegexpVm.isBuiltinExec = (function (
     return function (R, exec) {
         if (exec !== builtinExec || R === regexpPrototype) return false;
         try {
-            apply(sourceGetter, R);
+            apply(globalGetter, R);
         } catch (error) {
             return false;
         }
@@ -52,7 +52,7 @@ __nonaRegexpVm.isBuiltinExec = (function (
 })(
     RegExp.prototype.exec,
     RegExp.prototype,
-    Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get,
+    Object.getOwnPropertyDescriptor(RegExp.prototype, "global").get,
     Object.getOwnPropertyDescriptor,
     Object.getPrototypeOf,
     Function.prototype.call.bind(Function.prototype.call),

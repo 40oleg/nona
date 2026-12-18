@@ -312,7 +312,10 @@
   /*}@@UNICODE_SETS*/
   // Compiled patterns are immutable: a regular expression that is executed
   // repeatedly (every global match loop does this) is parsed once.
-  var compileCache=new Map();
+  // Index first by the original pattern and then by exact flags. This
+  // avoids copying a new key when a loop alternates large expressions.
+  // Count pairs, not distinct patterns, for the original 256-entry bound.
+  var compileCache=new Map(),cacheEntries=0;
   // The last pattern compiled: a loop that executes one expression (every
   // global match does) skips building the key and the Map lookup.
   var lastPattern=null,lastFlags=null,lastCompiled=null;
@@ -320,11 +323,12 @@
   function isUnicode(flags){return indexOf(flags,'u')>=0||indexOf(flags,'v')>=0}
   function compile(pattern,flags){
     if(pattern===lastPattern&&flags===lastFlags)return lastCompiled;
-    var cacheKey=flags+'/'+pattern,compiled=compileCache.get(cacheKey);
+    var bucket=compileCache.get(pattern),compiled=bucket===undefined?undefined:bucket[flags];
     if(compiled===undefined){
       compiled=compileUncached(pattern,flags);
-      if(compileCache.size>=256)compileCache.clear();
-      compileCache.set(cacheKey,compiled)
+      if(cacheEntries>=256){compileCache.clear();cacheEntries=0;bucket=undefined}
+      if(bucket===undefined){bucket=objectCreate(null);compileCache.set(pattern,bucket)}
+      bucket[flags]=compiled;cacheEntries++
     }
     lastPattern=pattern;lastFlags=flags;lastCompiled=compiled;
     return compiled

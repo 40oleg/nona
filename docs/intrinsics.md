@@ -79,6 +79,21 @@ matches and reentrant coercion against Node under GC stress. The
 callback conversions. These guarantees guide future compact-range experiments;
 the current candidate retains public match arrays and generic exec handling.
 
+### RegExp compile cache and receiver checks
+
+Repeated patterns use the original source string as a key. Each pattern has
+a private null-prototype table keyed by the exact flags, including the empty
+string. The compiler counts **pattern and flags pairs** toward the limit of
+256, even when multiple variants share the same source. On the next miss
+after reaching the limit it discards all entries before inserting a new pair.
+
+The intrinsic global match loop checks the receiver with the captured
+`RegExp.prototype.global` getter after excluding `RegExp.prototype` itself.
+The getter checks the internal RegExp brand without inspecting the receiver's
+own properties or escaping its source. Its boolean result is ignored. The
+ordinary flags and execution checks still apply. [Regression tests](../tests/regexp-match-fast.test.ts)
+cover cache eviction, flag changes, custom accessors and proxies.
+
 ### ASCII character classes
 
 When a case-sensitive, non-Unicode character class contains only points,

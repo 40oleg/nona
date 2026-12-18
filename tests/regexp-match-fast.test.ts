@@ -224,3 +224,55 @@ for(const text of ["AA11","BB22","CC33","DD44","EE55"]){
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, runOracle(source).stdout);
 });
+
+test("RegExp compile cache separates flags and caps pattern/flag pairs (#714)", () => {
+    const vm = (0, eval)(regexpVmDiagnosticSource);
+    const plain = vm.compile("p0", "");
+    const global = vm.compile("p0", "g");
+    assert.notEqual(plain, global);
+    for (let i = 1; i < 128; i++) {
+        vm.compile("p" + i, "");
+        vm.compile("p" + i, "g");
+    }
+    assert.equal(vm.compile("p0", ""), plain);
+    assert.equal(vm.compile("p0", "g"), global);
+    // The 257th pair reuses an existing pattern. Its old bucket must
+    // be dropped along with every other entry before recording this pair.
+    const insensitive = vm.compile("p0", "i");
+    assert.notEqual(vm.compile("p0", ""), plain);
+    assert.notEqual(vm.compile("p0", "g"), global);
+    assert.equal(vm.compile("p0", "i"), insensitive);
+    for (const re of [/a+/, /a+/g, /a+/gi, /a+/dy, /a+/du, /a+/dg, /a+/]) {
+        const state = { lastIndex: 0 };
+        assert.deepEqual(
+            vm.exec(state, "Aa", 0, re.sticky, re.source, re.flags),
+            re.exec("Aa"),
+        );
+        assert.equal(state.lastIndex, re.lastIndex);
+    }
+});
+
+test("global match brand checks ignore overridden RegExp properties and reject proxies (#714)", () => {
+    const source = String.raw`
+const re=new RegExp("[a-z/]+","g");
+let probes=0;
+const fail=()=>{ probes++; throw new Error("unexpected getter"); };
+Object.defineProperties(re,{flags:{value:"g"},source:{get:fail},global:{get:fail}});
+Object.defineProperty(Object.prototype,"g",{get:fail,set:fail,configurable:true});
+try {
+  console.log(JSON.stringify("ab/c 12 yz".match(re)),re.lastIndex,probes);
+  console.log(JSON.stringify("Ab 9".match(new RegExp("[a-z/]+","gi"))),probes);
+} finally { delete Object.prototype.g; }
+const proxy=new Proxy(re,{
+  get(o,k){ if(k==="flags")return "g"; return o[k]; },
+  getOwnPropertyDescriptor(){probes++;throw new Error("descriptor trap");},
+  getPrototypeOf(){probes++;throw new Error("prototype trap");},
+  set(o,k,v){o[k]=v;return true;}
+});
+try { RegExp.prototype[Symbol.match].call(proxy,"aa"); }
+catch(e) { console.log(e.name,probes); }
+`;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
