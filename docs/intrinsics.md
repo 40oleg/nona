@@ -110,3 +110,29 @@ pairs. Each match recomputes the exclusions for its input before starting
 the search, including the global match loop. The [RegExp tests](../tests/regexp-scan.test.ts)
 compare captures, indices, sticky starts, getter order and replacement
 callbacks with Node.js across inputs sharing the same compiled pattern.
+
+### Reusing global match offsets
+
+For frequently used global alternatives, the RegExp compiler can classify
+ASCII digits, uppercase letters and lowercase letters independently. A range
+is interchangeable only if each active literal and simple character class has
+constant membership across it. Dot, word boundaries, anchors and the standard
+character escapes already treat each of these ranges uniformly. Other units
+retain distinct symbols. An alternative guarded by mandatory literal pairs
+can be omitted from this proof only when all guarded alternatives are
+excluded for the current input. Otherwise the matcher bypasses the cache.
+
+Only the existing intrinsic global match loop can reuse offsets. It starts at
+zero and accepts case-sensitive, non-sticky, non-Unicode alternatives without
+captures, backreferences, modifier groups or indices. The cache requires at
+least 64 program entries and four eligible calls. It covers ASCII subjects
+of 4–32 units. Unsupported expressions and inputs use ordinary matching.
+
+Each compiled pattern can own one 1,632-byte buffer. A hash selects one of 16
+slots. The input length and every classified symbol must match before reuse.
+The cache stores numeric symbols and up to 33 offset pairs per slot, including
+a possible empty match at the end. It retains no subject or result references.
+Every hit creates a fresh array and slices the **current** subject. The
+existing protocol still checks custom execution and updates `lastIndex`.
+[Global match tests](../tests/regexp-match-fast.test.ts) cover collisions,
+reused patterns, modified built-ins, custom getters and GC stress.

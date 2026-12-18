@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { regexpVmDiagnosticSource } from "../src/runtime/regexp-vm-source.js";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
 
@@ -99,6 +100,127 @@ const m = log.match(/(?:ERROR|WARN) \[(?:auth|gateway)\] \d/g);
 const n = log.match(/(?:WARN|INFO) \[auth\]/g);
 console.log(m.length, m.join("|"), n.length, n[0], n[n.length - 1], (String.fromCharCode(0xd83d, 0xde00) + "a").match(/(?:)/gu).length);`;
     const run = runOnHost(source);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
+test("global offset cache verifies character classes, collisions and fresh results (#714)", () => {
+    const vm = (0, eval)(regexpVmDiagnosticSource);
+    const pattern = /\w*(?:1a|2b)|[A-Z]+(?=[0-9])|[a-z]+|\d+|,|\b/g;
+    function check(text: string, hit?: boolean) {
+        vm.diagnostics.reset();
+        const re = { lastIndex: 0 };
+        const result = vm.matchStrings(
+            re,
+            text,
+            0,
+            false,
+            pattern.source,
+            "g",
+            false,
+        );
+        assert.deepEqual(result, text.match(pattern));
+        assert.equal(re.lastIndex, 0);
+        if (hit !== undefined)
+            assert.equal(!vm.diagnostics.snapshot().calls.search, hit);
+        if (result !== null) result[0] = "mutated";
+    }
+    for (let i = 0; i < 4; i++) check("AB12,!", false);
+    check("CD34,!", true);
+    // The comma and '<' have equal low nibbles but different match results.
+    check("EF56<!", false);
+    check("AD78<!", true);
+    check("AB1a,!", false);
+    check("πβ12,!", false);
+    check("!".repeat(33), false);
+    check("AB12,!", false);
+    check("ZZ88,!", true);
+
+    // A zero-width match at every position includes the final position.
+    const empty = /(?=.)|(?<=.)|^|$|(?=[.!]+)|\b|(?=a)|(?=b)|(?=c)/g;
+    for (let i = 0; i < 6; i++) {
+        const text = String(i).repeat(32);
+        assert.deepEqual(
+            vm.matchStrings(
+                { lastIndex: 0 },
+                text,
+                0,
+                false,
+                empty.source,
+                "g",
+                false,
+            ),
+            text.match(empty),
+        );
+    }
+
+    // Distinct literals and partial ranges make the whole corresponding
+    // category ineligible, even when other categories can still be folded.
+    const cases = [
+        /1\d+|[0-4]+|[a-z]+(?=[A-Z])|[A-Z]+|[.!]+|[,:]+|\b/g,
+        /\d+|[a-z]+|[A-Z]+|[!?.]+|[:]+|[,]+|\b/gy,
+        /\d+|[a-z]+|[A-Z]+|[!?.]+|[:]+|[,]+|\b/giu,
+        /(\d+)|[a-z]+|[A-Z]+|[!?.]+|[:]+|[,]+|\b/g,
+        /[\D]+|[a-z]+|[A-Z]+|[!?.]+|[:]+|[,]+|\b/g,
+    ];
+    for (const re of cases) {
+        for (const text of ["AB12", "AB12", "AB12", "AB12", "CD75", "AB12"]) {
+            assert.deepEqual(
+                vm.matchStrings(
+                    { lastIndex: 0 },
+                    text,
+                    0,
+                    re.sticky,
+                    re.source,
+                    re.flags,
+                    re.unicode,
+                ),
+                text.match(re),
+            );
+        }
+        const cache = vm.compile(re.source, re.flags).program.cache;
+        if (re === cases[0]) assert.equal(cache.mask & 1, 0);
+        else assert.equal(cache, null);
+    }
+    const source = String.raw`
+const re = /\w*(?:1a|2b)|[A-Z]+(?=[0-9])|[a-z]+|\d+|,|\b/g;
+let previous;
+for(const text of ["AB12,!","AB12,!","AB12,!","AB12,!","CD34,!","EF56<!","AD78<!","AB1a,!","πβ12,!","ZZ88,!"]){
+  re.lastIndex=3;
+  const m=text.match(re);
+  console.log(m===previous,re.lastIndex,JSON.stringify(m));
+  previous=m; m[0]="mutated";
+}
+const upper = "AB12,!";
+const oldSlice=String.prototype.slice, oldAt=String.prototype.charCodeAt, oldPush=Array.prototype.push;
+let current;
+try {
+  String.prototype.slice=String.prototype.charCodeAt=Array.prototype.push=function(){throw Error("overridden")};
+  current=upper.match(re);
+}finally{
+  String.prototype.slice=oldSlice;String.prototype.charCodeAt=oldAt;Array.prototype.push=oldPush;
+}
+console.log(JSON.stringify(current));
+const original=RegExp.prototype.exec;
+let gets=0,calls=0;
+Object.defineProperty(re,"exec",{get(){gets++;return function(s){calls++;return original.call(this,s)}}});
+console.log(JSON.stringify(upper.match(re)),gets,calls,re.lastIndex);
+Object.defineProperty(re,"lastIndex",{writable:false});
+try{upper.match(re)}catch(e){console.log(e.name,gets,calls)}
+`;
+    const stress = String.raw`
+const re=/\w*(?:1a|2b)|[A-Z]+(?=[0-9])|[a-z]+|\d+|,|\b/g;
+let first;
+for(const text of ["AA11","BB22","CC33","DD44","EE55"]){
+  const value=text.match(re);
+  if(first===undefined)first=value;
+  console.log(value.join("/"),first[0],re.lastIndex);
+}
+`;
+    const gc = runOnHost(stress, { gcStress: true });
+    assert.equal(gc.status, 0, gc.stderr);
+    assert.equal(gc.stdout, runOracle(stress).stdout);
+    const run = runOnHost(source, { gcStress: false });
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, runOracle(source).stdout);
 });

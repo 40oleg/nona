@@ -7,7 +7,9 @@
   Symbol coercion and observable result-getter order; add GC-stress Node oracles
   and hosted baseline/candidate/Node comparison. Use ASCII membership masks for
   simple RegExp classes. Skip alternatives that require absent literal pairs
-  on short subjects. The first hosted profile missed the Lodash 10× target
+  on short subjects. Reuse global match offsets for equivalent ASCII inputs
+  while returning fresh results. The first hosted profile missed the Lodash
+  10× target
   ([#714](https://github.com/nona-friends/nona/issues/714), step 2 candidate).
 
 - Add opt-in per-helper Lodash and Marked-stage profiling, complete-value Node

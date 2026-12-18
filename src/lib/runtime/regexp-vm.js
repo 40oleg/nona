@@ -1161,7 +1161,7 @@
   }
   function assemble(compiled){
     var flags=compiled.flags,ignore=indexOf(flags,'i')>=0,unicode=isUnicode(flags);
-    var code=[],data=[],probes=null,registers=compiled.groups*2+2,mode=modeOf(flags);
+    var code=[],data=[],probes=null,guardedArms=0,registers=compiled.groups*2+2,mode=modeOf(flags);
     function emit(value){append(code,value)}
     function scoped(){if(compiled.modifiers){emit(26);emit(mode)}}
     function datum(value){append(data,value);return data.length-1}
@@ -1205,6 +1205,7 @@
           var pairs=node===compiled.tree&&i<8&&!compiled.modifiers&&!ignore&&!unicode?branchPairs(node.value[i]):null;
           if(pairs===null){emit(8);emit(split+3);emit(0)}
           else{
+            guardedArms|=1<<i;
             if(probes===null)probes=[];
             emit(28);emit(1<<probes.length);emit(0);append(probes,pairs)
           }
@@ -1270,7 +1271,7 @@
       scoped();emit(single[0]);emit(single[1]);emit(dir)
     }
     gen(compiled.tree,1);emit(0);
-    return {code:code,data:data,probes:probes,stateSize:registers,ignore:ignore,unicode:unicode,dotAll:indexOf(flags,'s')>=0,multiline:indexOf(flags,'m')>=0}
+    return {code:code,data:data,probes:probes,guardedArms:guardedArms,warm:0,cache:null,stateSize:registers,ignore:ignore,unicode:unicode,dotAll:indexOf(flags,'s')>=0,multiline:indexOf(flags,'m')>=0}
   }
   var registerPool=new PositionArray(64),undoPool=new PositionArray(256),framePool=new PositionArray(384);
   // State of the match in progress. Matching never runs user code, so
@@ -1837,6 +1838,77 @@
     input=undefined;current=null;
     return result
   }
+  // A short global match can reuse offsets when every possible atom sees
+  // the same answer at each position. Distinguish all code units except
+  // whole ASCII ranges (digits, upper, lower) proved interchangeable.
+  // Each range is uniform for dot, anchors, word boundaries and escapes.
+  function matchSymbol(text,at){
+    return intrinsic?intrinsic.safeCall(safeCharCodeAt,text,at):charCodeAt(text,at)
+  }
+  function matchAlphabet(compiled){
+    var mask=7;
+    function visit(node){
+      var kind=node.kind;
+      if(kind==='char'){
+        if(node.value.length!==1){mask=0;return}
+        var unit=matchSymbol(node.value,0);
+        if(unit>=48&&unit<=57)mask&=~1;
+        if(unit>=65&&unit<=90)mask&=~2;
+        if(unit>=97&&unit<=122)mask&=~4
+      }else if(kind==='class'){
+        var bits=node.value.ascii;
+        if(bits===null){mask=0;return}
+        var digits=bits[1]&0x03ff0000,upper=bits[2]&0x07fffffe,lower=bits[3]&0x07fffffe;
+        if(digits!==0&&digits!==0x03ff0000)mask&=~1;
+        if(upper!==0&&upper!==0x07fffffe)mask&=~2;
+        if(lower!==0&&lower!==0x07fffffe)mask&=~4
+      }else if(kind==='group'||kind==='look'||kind==='repeat')visit(node.value);
+      else if(kind==='sequence'||kind==='alternative'){
+        for(var i=0;i<node.value.length&&mask;i++){
+          if(node===compiled.tree&&i<8&&(compiled.program.guardedArms&(1<<i)))continue;
+          visit(node.value[i])
+        }
+      }else if(kind!=='anchor'&&kind!=='boundary'&&kind!=='dot'&&kind!=='classEscape')mask=0
+    }
+    visit(compiled.tree);
+    return mask
+  }
+  function matchCache(compiled,start,sticky){
+    var program=compiled.program;
+    if(start!==0||sticky||unicode||ignore||compiled.modifiers||compiled.groups!==0||
+       length<4||length>32||compiled.tree.kind!=='alternative'||program.code.length<64)return null;
+    // The alphabet omits guarded arms only for calls where all are excluded.
+    if(program.probes!==null&&excludedBranches!==((1<<program.probes.length)-1))return null;
+    if(program.warm<4&&++program.warm===4){
+      var mask=matchAlphabet(compiled);
+      // 32 scratch bytes, then 16 slots: length, count, 32 symbols and
+      // up to 33 pairs (a final empty match may occur at the end).
+      if(mask)program.cache={mask:mask,bytes:new ByteArray(32+16*100)}
+    }
+    return program.cache
+  }
+  function matchSlot(cache){
+    var bytes=cache.bytes,mask=cache.mask,hash=0;
+    for(var i=0;i<length;i++){
+      var unit=matchSymbol(input,i);
+      if(unit>=128)return -1;
+      if((mask&1)&&unit>=48&&unit<=57)unit=128;
+      else if((mask&2)&&unit>=65&&unit<=90)unit=129;
+      else if((mask&4)&&unit>=97&&unit<=122)unit=130;
+      bytes[i]=unit;hash=(hash*31+unit)&15
+    }
+    return 32+hash*100
+  }
+  function reuseOffsets(bytes,slot,result){
+    if(bytes[slot]!==length)return false;
+    for(var i=0;i<length;i++)if(bytes[i]!==bytes[slot+2+i])return false;
+    var count=bytes[slot+1];
+    for(var j=0;j<count;j++){
+      var offset=slot+34+j*2;
+      append(result,slice(input,bytes[offset],bytes[offset+1]))
+    }
+    return true
+  }
   // The global match loop of String.prototype.match (#389):
   // RegExpBuiltinExec repeated from the end of each match (one code unit,
   // or one code point in unicode mode, past an empty one) until it fails,
@@ -1853,18 +1925,31 @@
     collecting=true;
     if(searchWhole)literalReset();
     try{
-      while(true){
-        backtracks=0;
-        var matched=search(compiled,stateSize,at,sticky);
-        if(matched===null)break;
-        var begin=matched.start,end=matched.end;
-        append(result,slice(subject,begin,end));
-        at=end;
-        if(end===begin){
-          if(unicodeMode&&end+1<length){
-            var first=charCodeAt(subject,end),second=charCodeAt(subject,end+1);
-            at=end+(first>=0xd800&&first<=0xdbff&&second>=0xdc00&&second<=0xdfff?2:1)
-          }else at=end+1
+      var cache=matchCache(compiled,start,sticky),slot=cache===null?-1:matchSlot(cache);
+      if(slot<0||!reuseOffsets(cache.bytes,slot,result)){
+        if(slot>=0)cache.bytes[slot]=0;
+        while(true){
+          backtracks=0;
+          var matched=search(compiled,stateSize,at,sticky);
+          if(matched===null)break;
+          var begin=matched.start,end=matched.end;
+          if(slot>=0){
+            var offset=slot+34+result.length*2;
+            cache.bytes[offset]=begin;cache.bytes[offset+1]=end
+          }
+          append(result,slice(subject,begin,end));
+          at=end;
+          if(end===begin){
+            if(unicodeMode&&end+1<length){
+              var first=charCodeAt(subject,end),second=charCodeAt(subject,end+1);
+              at=end+(first>=0xd800&&first<=0xdbff&&second>=0xdc00&&second<=0xdfff?2:1)
+            }else at=end+1
+          }
+        }
+        if(slot>=0){
+          for(var i=0;i<length;i++)cache.bytes[slot+2+i]=cache.bytes[i];
+          cache.bytes[slot+1]=result.length;
+          cache.bytes[slot]=length
         }
       }
     }finally{collecting=false;input=undefined;current=null}
