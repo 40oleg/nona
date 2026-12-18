@@ -6,6 +6,11 @@ and the owner's self-hosted runner is idle. The owner's PC is reserved for at
 most three agents running small targeted checks with concurrency 1
 ([#620](https://github.com/40oleg/nona/issues/620)).
 
+Hosted jobs that restrict execution to the Nona repository verify
+`nona-friends/nona` and repository ID `1386264067`. Actor checks still
+identify the user who submitted or dispatched a run. Retained evidence
+may record the repository name at the time of capture.
+
 ## Measuring hosted CI
 
 The [CI timing report](../.github/workflows/ci-metrics.yml) reads Actions
