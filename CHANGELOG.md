@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Retarget hosted CI to the current repository address while preserving
+  restricted workflow admission and pinned benchmark evidence
+  ([#770](https://github.com/nona-friends/nona/issues/770)).
+
 - Publish documentation and issue links under the new repository and Pages URLs
   after the GitHub transfer ([#768](https://github.com/nona-friends/nona/issues/768)).
 
