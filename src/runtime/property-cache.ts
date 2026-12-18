@@ -661,7 +661,9 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         // RAX = the shape: an own key in the first shape entry is rt.icGet's hit.
         a.cmpMemory("rax", { base: "r9", disp: L.shape });
         a.jcc("ne", miss);
-        a.load("r11", { base: "r9", disp: L.slot });
+        // The inherited sentinel is signed 32-bit. The next word is a
+        // separate inline offset, zero for inherited entries.
+        a.loadSigned32("r11", { base: "r9", disp: L.slot });
         a.test("r11", "r11");
         a.jcc("s", miss);
         a.label(other);
@@ -710,7 +712,10 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
                     disp: L.shape + L.shapeEntry * i,
                 });
                 a.jcc("ne", next);
-                a.load("r11", { base: "r9", disp: L.slot + L.shapeEntry * i });
+                a.loadSigned32("r11", {
+                    base: "r9",
+                    disp: L.slot + L.shapeEntry * i,
+                });
                 a.jmp(known);
                 a.label(next);
             }
@@ -723,6 +728,9 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.cmpMemory("r11", { rip: "rt.shapeEpoch" });
         a.jcc("ne", done);
         a.load("r10", { base: "r10", disp: O.prototype });
+        // As in rt.icGet, a null prototype must not match an empty entry.
+        a.test("r10", "r10");
+        a.jcc("e", done);
         {
             const node = a.unique("nodeKnown");
             for (let i = 0; i < L.entries; i++) {

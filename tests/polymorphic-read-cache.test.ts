@@ -171,6 +171,43 @@ test("one and two shapes allocate no extension; diagnostics compose with call st
     assert.equal(count(mono.report, "extensionAllocations"), 0);
 });
 
+test("method cache learns inherited slots shared by several prototypes (#716)", () => {
+    const run = diagnostic(
+        "adaptive",
+        `
+class Base { constructor() { this.x = 1; } value() { return 3; } }
+class A extends Base {}
+class B extends Base { value() { return 4; } }
+const objects = [new A(), new B()];
+let sum = 0;
+for (let i = 0; i < 120; i++) sum += objects[i % 2].value();
+console.log(sum);`,
+        { gcStress: false },
+    );
+    assert.equal(run.stdout, "420\n");
+    // Only the first read of each prototype goes through rt.icGet.
+    assert.equal(count(run.report, "reads"), 2);
+});
+
+test("method cache never learns an empty entry for a null prototype (#716)", () => {
+    const run = diagnostic(
+        "adaptive",
+        `
+class Base { constructor() { this.x = 1; } value() { return 7; } }
+const object = new Base(), proto = Base.prototype;
+let sum = 0, missing = 0;
+for (let i = 0; i < 6; i++) {
+    if (i === 1) Object.setPrototypeOf(object, null);
+    if (i === 4) Object.setPrototypeOf(object, proto);
+    try { sum += object.value(); }
+    catch (error) { if (error instanceof TypeError) missing++; else throw error; }
+}
+console.log(sum, missing);`,
+        { gcStress: false },
+    );
+    assert.equal(run.stdout, "21 3\n");
+});
+
 test("diagnostics separate inherited epoch invalidation and accessor fallbacks", () => {
     const run = diagnostic(
         "adaptive",

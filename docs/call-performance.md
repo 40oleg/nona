@@ -326,6 +326,16 @@ parameter copies. The large historical inherited-call gap motivates evaluation;
 it does not prove frame entry dominates. If focused hosted lookup/miss results
 or timing regressions contradict this choice, revise the candidate before merging.
 
+The method cache shares the read cache's packed shape entries (#715).
+Both the own-property bypass and the fill after `rt.icGet` read the slot as a
+signed 32-bit field. The adjacent 32-bit inline offset is zero for inherited
+methods. Combining the two fields would treat the negative slot as an own
+property and prevent the method cache from learning a prototype. A null
+prototype must bypass learning because it matches an empty prototype entry. The
+[method cache regression test](../tests/polymorphic-read-cache.test.ts)
+checks that two prototypes sharing a shape need only two initial reads through
+`rt.icGet` in a loop without epoch changes.
+
 Keep the property read before argument evaluation. A failed target guard must
 invoke that saved callee with the original receiver and evaluated arguments,
 even when an argument mutates the method. Preserve getter read counts. Step 2
