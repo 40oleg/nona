@@ -18,11 +18,11 @@ export function emitStringCaseData(b: RuntimeBuilder): void {
     b.data("rt.unicodeLower", unicodeLowerData);
     b.data("rt.unicodeCased", unicodeCasedData);
     b.data("rt.unicodeCaseIgnorable", unicodeCaseIgnorableData);
-    const finalSigma = new Uint8Array(16);
+    const finalSigma = new Uint8Array(12);
     const sigmaView = new DataView(finalSigma.buffer);
     sigmaView.setUint32(0, 0x03a3, true);
-    sigmaView.setUint32(4, 1, true);
-    sigmaView.setUint16(8, 0x03c2, true);
+    sigmaView.setUint16(4, 1, true);
+    sigmaView.setUint16(6, 0x03c2, true);
     b.data("rt.sigmaFinal", finalSigma);
     for (const [name, count] of [
         ["Cased", unicodeCasedCount],
@@ -352,9 +352,14 @@ export function emitStringCaseMethods(b: RuntimeBuilder): void {
                 a.add("rax", "r10");
                 a.shr("rax", 1);
                 a.store(slot(136), "rax");
-                a.shl("rax", 4);
-                a.lea("r10", { rip: table });
-                a.add("r10", "rax");
+                // scripts/generate-unicode-upper.mjs emits 12-byte records.
+                const recordAddress = () => {
+                    a.mov("r10", 12);
+                    a.imul("rax", "r10");
+                    a.lea("r10", { rip: table });
+                    a.add("r10", "rax");
+                };
+                recordAddress();
                 a.load("rax", { base: "r10" }, 32);
                 a.load("r11", slot(128));
                 a.cmp("rax", "r11");
@@ -389,12 +394,10 @@ export function emitStringCaseMethods(b: RuntimeBuilder): void {
                     a.jmp(normal + "Ready");
                     a.label(normal);
                     a.load("rax", slot(136));
-                    a.shl("rax", 4);
-                    a.lea("r10", { rip: table });
-                    a.add("r10", "rax");
+                    recordAddress();
                     a.label(normal + "Ready");
                 }
-                a.load("rax", { base: "r10", disp: 4 }, 32);
+                a.load("rax", { base: "r10", disp: 4 }, 16);
                 a.store(slot(168), "rax");
                 a.store(slot(184), "r10");
                 a.mov("rax", 0);
@@ -417,7 +420,7 @@ export function emitStringCaseMethods(b: RuntimeBuilder): void {
                 a.jcc("e", one);
                 a.shl("rax", 1);
                 a.add("r10", "rax");
-                a.load("r11", { base: "r10", disp: 8 }, 16);
+                a.load("r11", { base: "r10", disp: 6 }, 16);
                 a.jmp(write + "Value");
                 a.label(one);
                 a.load("r10", slot(112));

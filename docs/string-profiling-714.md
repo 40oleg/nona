@@ -205,6 +205,13 @@ remains rooted across allocation. This avoids changing shared RegExp capture cod
 while making a directly testable improvement to casing. Whole-workload attribution
 was unavailable at implementation time; broader optimization is still pending.
 
+The case table generator in `scripts/generate-unicode-upper.mjs` writes sorted
+12-byte records in little-endian order. Each record contains a 32-bit code point,
+a 16-bit length and three 16-bit UTF-16 slots. The generator rejects expansions
+longer than three units. The binary search and final sigma override in
+`src/runtime/string-case.ts` use this layout. The separate Cased and
+Case_Ignorable range tables retain their two 32-bit endpoints.
+
 New Node differential cases reproduced two existing replacement defects before
 production edits: callback returns of primitive Symbols failed to throw, and
 custom result getters observed match/index before length. Both now match Node.

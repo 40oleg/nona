@@ -14,6 +14,7 @@ const inputs = ['', 'already lower 123!?', 'ALREADY UPPER 123!?', 'aBc_XyZ',
   'prefix'.repeat(16) + 'Z', 'PREFIX'.repeat(16) + 'z',
   'AZaz\0\x7f', 'AZaz\x80', 'İ ß ﬃ', 'ΟΣ ΟΣΑ Ο\u0301Σ Σ',
   'AΣ\u0301 AΣ\u0301B', 'ПрИвЕт', '𐐀𐐨', 'e\u0301 😀',
+  'Aa\u{1e921}\u{1e943}\u{10ffff}', 'ﬃİAΣ',
   '\ud800A\udfff', 'abcİXYZ', 'abcßXYZ'];
 for (const text of inputs) {
   const heap = [text, ''].join('');
