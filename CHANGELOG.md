@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
+  bounded callback-effect proof and inert intrinsic/storage guards. Keep the
+  original stages for observable callbacks, intermediate identity and exotic
+  arrays. Add independent allocation counters, Node/native regressions and a
+  hosted baseline/optimized benchmark protocol
+  ([#719](https://github.com/nona-friends/nona/issues/719)).
+
 - Keep private constants in their synchronous module evaluation frames when
   all uses are local to the frame. Use a compact buffer for pretty printing
   large arrays with ASCII indentation. The [JSON memory report](docs/issue-718-json-memory.md)
