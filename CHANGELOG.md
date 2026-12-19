@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
+  bounded callback-effect proof and inert intrinsic/storage guards. Keep the
+  original stages for observable callbacks, intermediate identity and exotic
+  arrays. Add independent allocation counters, Node/native regressions and a
+  hosted baseline/optimized benchmark protocol
+  ([#719](https://github.com/nona-friends/nona/issues/719)).
+
 - Map proven ASCII casing directly, reuse unchanged inputs and bulk-copy unchanged
   prefixes while retaining the Unicode fallback. Correct replacement callback
   Symbol coercion and observable result-getter order; add GC-stress Node oracles
