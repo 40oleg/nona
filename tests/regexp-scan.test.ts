@@ -329,6 +329,7 @@ test("non-ASCII classes reject ASCII before VM setup only with a positive scan (
     assert.equal(calls, 4);
     for (const re of [
         /[A-Z]/g,
+        new RegExp("[[A-Z]--B]", "gv"),
         /[\x80-\xff]/gi,
         /[\x80-\xff]/gu,
         /[\x80-\xff]/y,

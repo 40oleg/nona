@@ -299,7 +299,8 @@
   // code points, then the empty string (CompileAtom of a v-mode class). The
   // strings form one 'strings' node, which tries them in that order.
   function classSetNode(set){
-    var single={kind:'class',value:{inverted:false,items:[{ranges:set.ranges}]}};
+    // Unicode sets use the same no-mask sentinel as other Unicode classes.
+    var single={kind:'class',value:{inverted:false,items:[{ranges:set.ranges}],ascii:null}};
     if(set.strings.length===0)return single;
     var lengths=[],longest=0,list=[],branches=[],empty=false;
     for(var i=0;i<set.strings.length;i++){var size=pointLength(set.strings[i]);append(lengths,size);if(size>longest)longest=size}
