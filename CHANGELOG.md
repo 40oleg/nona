@@ -111,6 +111,10 @@
 - Keep native validation aligned with the GC-stressed numeric loop probe's
   timeout and ELF page layout ([#764](https://github.com/40oleg/nona/issues/764)).
 
+- Retry transient Actions API failures in the hosted CI timing report and
+  retain pagination progress when evidence is partial or unavailable
+  ([#727](https://github.com/40oleg/nona/issues/727)).
+
 ## v0.38.0 — 2026-12-16
 
 - Support atomic whole-log GUI clipboard writes up to 1,048,576 UTF-16 units
