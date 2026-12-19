@@ -1,6 +1,11 @@
 import type * as A from "../frontend/ast.js";
 import type { BoundProgram } from "../frontend/bound.js";
-import type { FfiDeclarationIR, ModuleIR } from "./model.js";
+import type {
+    FfiDeclarationIR,
+    FunctionIR,
+    ModuleIR,
+    Operation,
+} from "./model.js";
 import { internalError } from "../diagnostics.js";
 import { annotateDirectCalls } from "./calls.js";
 import { inlineDirectCalls } from "./inline.js";
@@ -12,6 +17,83 @@ export { importMetaFields } from "./lower/expressions.js";
 export interface LowerOptions {
     /** Inline small known callees (src/ir/inline.ts); off for coverage and call statistics, which count calls. */
     inline?: boolean;
+}
+
+/** Keep a module's private immutable bindings in its evaluation frame when
+ * every use is in that frame. An exported binding's namespace getter or a
+ * closure that uses it requires persistent storage. */
+function localizePrivateModuleConstants(
+    bound: BoundProgram,
+    functions: FunctionIR[],
+): void {
+    const owners = new Map<number, number>();
+    for (const { record } of bound.modules ?? []) {
+        if (record.ast.topLevelAwait) continue;
+        for (const binding of bound.lexicalScopes.get(record.ast) ?? [])
+            if (
+                binding.kind === "global" &&
+                binding.module &&
+                binding.lexical &&
+                binding.mutable === false
+            )
+                owners.set(binding.index, record.index);
+    }
+    if (!owners.size) return;
+
+    for (const fn of functions)
+        for (const block of fn.blocks) {
+            const uninitialized = new Set<number>();
+            for (const op of block.operations) {
+                if (op.kind === "uninitialized") uninitialized.add(op.dest);
+                if (
+                    (op.kind !== "loadGlobal" && op.kind !== "storeGlobal") ||
+                    op.prelude
+                )
+                    continue;
+                const owner = owners.get(op.index);
+                if (owner === undefined || fn.id === `js.module.${owner}`)
+                    continue;
+                // Instantiation sets a dead-zone marker before evaluation.
+                // That marker can stay in the unused persistent slot.
+                if (
+                    fn.id === `js.namespace.${owner}` &&
+                    op.kind === "storeGlobal" &&
+                    uninitialized.has(op.source)
+                )
+                    continue;
+                owners.delete(op.index);
+            }
+        }
+
+    for (const fn of functions) {
+        if (!fn.id.startsWith("js.module.")) continue;
+        const owner = Number(fn.id.slice("js.module.".length));
+        const locals = new Map<number, number>();
+        for (const block of fn.blocks)
+            block.operations = block.operations.map((op): Operation => {
+                if (
+                    (op.kind !== "loadGlobal" && op.kind !== "storeGlobal") ||
+                    op.prelude ||
+                    owners.get(op.index) !== owner
+                )
+                    return op;
+                let slot = locals.get(op.index);
+                if (slot === undefined) {
+                    slot = fn.slotCount++;
+                    locals.set(op.index, slot);
+                }
+                return op.kind === "loadGlobal"
+                    ? { kind: "copy", dest: op.dest, source: slot }
+                    : { kind: "copy", dest: slot, source: op.source };
+            });
+        if (locals.size)
+            fn.blocks[0]!.operations.unshift(
+                ...[...locals.values()].map((dest): Operation => ({
+                    kind: "uninitialized",
+                    dest,
+                })),
+            );
+    }
 }
 
 export function lower(
@@ -76,6 +158,13 @@ export function lower(
             },
         });
     }
+    localizePrivateModuleConstants(bound, functions);
+    // Keep member source attribution on operations before cross-function inlining.
+    for (const fn of functions)
+        for (const block of fn.blocks)
+            for (const op of block.operations)
+                if (op.kind === "property" || op.kind === "superGet")
+                    op.sourceScript = fn.source?.script ?? 0;
     // Names as V8 reports them: the name given where the function is created
     // (declarations, `const f = () => …`, classes), a method's literal key, and
     // a get/set prefix for accessors.
