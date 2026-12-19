@@ -14,6 +14,7 @@ import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { compile, hostTarget } from "../src/compiler.js";
 import {
+    Arm64Assembler,
     createAssembler,
     type Assembler,
 } from "../src/backend/machine/context.js";
@@ -52,6 +53,37 @@ function fixture(body: (directory: string, path: string) => void): void {
         assert.equal(dirname(resolve(directory)), root);
         rmSync(directory, { recursive: true, force: true });
     }
+}
+
+// Native Windows ARM64 IAT calls use X0...X3 and return in X30. The
+// deterministic profile stubs use logical registers and the X28 stack.
+// Only the clock pointer (arg 1) or the byte count pointer (arg 4) is read.
+function profileImport(program: NativeProgram, symbol: string, stub: string) {
+    if (hostTarget !== "win32-arm64") {
+        replaceImport(program, symbol, stub);
+        return;
+    }
+    const name = stub + ".win64";
+    const a = new Arm64Assembler(name, "win32");
+    // Reserve a private 128-byte logical stack (32 bytes of shadow space,
+    // an 8-byte return address and at most 72 bytes for the POSIX shim).
+    // Never overwrite the staging area of the caller's nativeImport.
+    a.nativeWord(0xd10383ff); // sub sp, sp, #224
+    for (let r = 19; r <= 30; r++)
+        a.nativeWord((0xf90003e0 | ((16 + r - 19) << 10) | r) >>> 0);
+    a.nativeWord(0x910203fc); // add x28, sp, #128
+    a.sub("rsp", 32);
+    if (symbol === "WriteFile")
+        a.nativeMove(8, 3); // r9 <- X3
+    else a.nativeMove(1, 0); // rcx <- X0
+    a.call(stub);
+    // The integer result is already in X0. These stubs use no SIMD registers.
+    for (let r = 19; r <= 30; r++)
+        a.nativeWord((0xf94003e0 | ((16 + r - 19) << 10) | r) >>> 0);
+    a.nativeWord(0x910383ff); // add sp, sp, #224
+    a.nativeWord(0xd65f03c0); // ret x30
+    program.fragments.push({ ...a.finish(), name, section: ".text" });
+    replaceImport(program, symbol, name);
 }
 
 // Native composition follows gc.test.ts: initialized heap, two precise globals,
@@ -164,10 +196,10 @@ function native(
             })),
         });
     }
-    replaceImport(program, "QueryPerformanceCounter", clock);
-    replaceImport(program, "QueryPerformanceFrequency", "test.frequency");
+    profileImport(program, "QueryPerformanceCounter", clock);
+    profileImport(program, "QueryPerformanceFrequency", "test.frequency");
     if (options.outputFailure)
-        replaceImport(program, "WriteFile", "test.write");
+        profileImport(program, "WriteFile", "test.write");
     if (options.posixClockFailure && hostTarget === "win32-x64")
         linkHost(program, "linux-x64");
     const run = runNative(linkHost(program));
