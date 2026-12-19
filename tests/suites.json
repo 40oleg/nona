@@ -470,6 +470,7 @@
                 "subsystem",
                 "super-properties",
                 "suites",
+                "string-profile",
                 "templates",
                 "this",
                 "timers",

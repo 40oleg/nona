@@ -9,6 +9,26 @@
   hosted baseline/optimized benchmark protocol
   ([#719](https://github.com/nona-friends/nona/issues/719)).
 
+- Map proven ASCII casing directly, reuse unchanged inputs and bulk-copy unchanged
+  prefixes while retaining the Unicode fallback. Correct replacement callback
+  Symbol coercion and observable result-getter order; add GC-stress Node oracles
+  and hosted baseline/candidate/Node comparison. Use ASCII membership masks for
+  simple RegExp classes. Scan short fixed-width class alternatives in priority
+  order. Avoid copying RegExp cache keys and escaping patterns during receiver
+  checks. Skip match lists and output pieces when the first replacement search
+  misses. Reject proven ASCII misses for non-ASCII classes before VM setup.
+  Avoid constructing public match arrays for builtin RegExp tests.
+  Skip alternatives that require absent literal pairs
+  on short subjects. Reuse global match offsets for equivalent ASCII inputs
+  while returning fresh results. The first hosted profile missed the Lodash
+  10× target
+  ([#714](https://github.com/nona-friends/nona/issues/714), step 2 candidate).
+
+- Add opt-in per-helper Lodash and Marked-stage profiling, complete-value Node
+  receipts, separate diagnostic compiler builds and a scoped pre-merge hosted
+  experiment with retained raw measurements
+  ([#714](https://github.com/nona-friends/nona/issues/714), step 1).
+
 - Keep private constants in their synchronous module evaluation frames when
   all uses are local to the frame. Use a compact buffer for pretty printing
   large arrays with ASCII indentation. The [JSON memory report](docs/issue-718-json-memory.md)
