@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+- Keep private constants in their synchronous module evaluation frames when
+  all uses are local to the frame. Use a compact buffer for pretty printing
+  large arrays with ASCII indentation. The [JSON memory report](docs/issue-718-json-memory.md)
+  includes the paired peak-memory and timing results
+  ([#718](https://github.com/nona-friends/nona/issues/718)).
+
+- Return retired heap chunks to the operating system after large collections
+  when every cell in a chunk is dead
+  ([#718](https://github.com/nona-friends/nona/issues/718)).
+
+- Reuse recurring short strings in large JSON inputs and request garbage
+  collection after large parses
+  ([#718](https://github.com/nona-friends/nona/issues/718)).
+
+- Run one paired JSON comparison per PR update, alongside independent native
+  regressions on Linux and Windows
+  ([#718](https://github.com/nona-friends/nona/issues/718)).
+
+- Add paired hosted JSON memory acceptance measurements, complete byte-for-byte
+  value verification, small-document throughput, retained failure evidence and
+  Linux/Windows regression coverage
+  ([#718](https://github.com/nona-friends/nona/issues/718), step 3).
+
+- Reduce JSON quoted-string overreservation when escaping needs less storage,
+  release serializer native buffers on exceptions, and add an opt-in native
+  two-by-two growth/reservation comparison without changing the shared builder
+  policy or published fixture ([#718](https://github.com/nona-friends/nona/issues/718), step 2).
+
+- Add opt-in JSON phase memory diagnostics, reversible graph censuses,
+  synchronous allocation/builder accounting and a hosted fresh-process baseline
+  protocol without changing the published workload
+  ([#718](https://github.com/nona-friends/nona/issues/718), step 1).
+
 - Link large native ARM64 compilers with intermediate branches when a direct
   jump exceeds its signed range ([#778](https://github.com/nona-friends/nona/issues/778)).
 

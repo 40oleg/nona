@@ -30,6 +30,7 @@ const sharedData = new Set([
     "rt.hashSeed",
     "rt.gcPoison",
     "rt.gcNeeded",
+    "rt.jsonParseHintAfterGc",
     "rt.generatorStackBytes",
     "rt.gcEpoch",
     "rt.markedBytes",

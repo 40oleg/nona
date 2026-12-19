@@ -226,6 +226,7 @@
                 "symbols",
                 "json",
                 "json-bytes",
+                "json-memory",
                 "structured-clone",
                 "intl",
                 "uri",
