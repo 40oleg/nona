@@ -55,8 +55,16 @@ export function instrumentSources(input) {
         sources[file] = replaceOnce(sources[file], anchor, replacement);
     };
     // Count raw OS allocation requests separately from managed payload requests.
-    const assembler = "const a = createAssembler(name);";
-    if (sources["runtime/abi.js"].split(assembler).length !== 3)
+    // Instrument fn and raw after construction. The pinned compiler builds
+    // both directly. The JSON diagnostic compiler shares a factory instead.
+    const abi = sources["runtime/abi.js"];
+    const direct = "const a = createAssembler(name);";
+    const shared = "const a = this.assembler(name);";
+    const assembler = abi.includes(shared) ? shared : direct;
+    if (
+        abi.split(assembler).length !== 3 ||
+        (assembler === shared && abi.split(direct).length !== 2)
+    )
         throw new Error("Diagnostic assembler anchor drift");
     sources["runtime/abi.js"] = sources["runtime/abi.js"].replaceAll(
         assembler,

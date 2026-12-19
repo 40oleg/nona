@@ -242,6 +242,32 @@ test("diagnostic transforms fail closed on source drift and leave their input un
     const before = structuredClone(sources);
     const patched = instrumentSources(sources);
     assert.deepEqual(sources, before);
+    // Exactly one hook per fn/raw entry, never a second hook in the factory.
+    const abi = sources["runtime/abi.js"];
+    assert.ok(abi);
+    const direct = "const a = createAssembler(name);";
+    const shared = "const a = this.assembler(name);";
+    const legacyAbi = abi.replace(direct, "").replaceAll(shared, direct);
+    for (const source of [abi, legacyAbi]) {
+        const result = instrumentSources({
+            ...sources,
+            "runtime/abi.js": source,
+        });
+        assert.equal(
+            result["runtime/abi.js"].match(/profile\.heapAllocCalls/g)?.length,
+            4,
+        );
+    }
+    for (const drift of [
+        abi.replace(shared, direct),
+        abi + shared,
+        abi + direct,
+    ]) {
+        assert.throws(
+            () => instrumentSources({ ...sources, "runtime/abi.js": drift }),
+            /assembler anchor drift/,
+        );
+    }
     assert.match(patched["runtime/string-case.js"], /profile\.caseInputUnits/);
     assert.match(patched["runtime/string-case.js"], /profile\.caseCodePoints/);
     // A pinned baseline still provides the same anchors in string-builtins.
