@@ -187,7 +187,7 @@ import {
  * buffers (a server receiving request bodies) collect every few hundred
  * kilobytes of garbage.
  */
-import { minimumGcThreshold } from "./memory.js";
+import { chunkTrimThreshold, minimumGcThreshold } from "./memory.js";
 export { minimumGcThreshold };
 
 /** No allocation and no recursive graph walk. Called only at compiler safepoints. */
@@ -608,6 +608,7 @@ export function emitGc(
     ) => {
         a.load("rcx", slot(40));
         a.load("rcx", { base: "rcx", disp: P.key });
+        if (b.memoryDiagnostics) a.call("rt.memdiag.string");
         a.call("rt.gcMarkPointer");
         // Only string, object, symbol, bigint and cell Values hold a pointer
         // (getters and setters are usually absent).
@@ -624,6 +625,13 @@ export function emitGc(
             a.jcc("ne", skip);
             a.label(mark);
             a.load("rcx", { base: "rcx", disp: offset + 8 });
+            if (b.memoryDiagnostics) {
+                const other = a.unique("notString");
+                a.cmp("rax", 4);
+                a.jcc("ne", other);
+                a.call("rt.memdiag.string");
+                a.label(other);
+            }
             a.sub("rax", 5);
             a.cmp("rax", 1);
             const general = a.unique("general");
@@ -651,6 +659,7 @@ export function emitGc(
         a.load("r11", { rip: "rt.gcEpoch" });
         a.cmp("r10", "r11");
         a.jcc("e", done);
+        if (b.memoryDiagnostics) a.call("rt.memdiag.remember");
         a.store({ base: "rax", disp: H.marked }, "r11");
         // Charge the allocator's exact size, as gcMarkPointer does. Property
         // metadata cannot be a WeakMap/WeakSet key, so it needs no pending wake.
@@ -1334,6 +1343,9 @@ export function emitGc(
             a.cmp("rcx", 8 * classCount);
             a.jcc("b", clear);
         }
+        a.load("rax", { rip: "rt.liveBytes" });
+        a.cmp("rax", chunkTrimThreshold);
+        a.callUnless("b", "rt.trimEmptyChunks");
         {
             const chunks = a.unique("chunks"),
                 listed = a.unique("listed");
@@ -1407,9 +1419,15 @@ export function emitGc(
             sweepLoop = a.unique("sweepLoop"),
             keep = a.unique("keep"),
             finish = a.unique("finish");
+        if (b.memoryDiagnostics) {
+            a.load("rax", { rip: "rt.memdiag.census" });
+            a.test("rax", "rax");
+            a.jcc("ne", "rt.memdiag.beginMark");
+        }
         a.load("rax", { rip: "rt.gcCount" });
         a.add("rax", 1);
         a.store({ rip: "rt.gcCount" }, "rax");
+        if (b.memoryDiagnostics) a.label("rt.memdiag.beginMark");
         // A new epoch: every block's mark is now stale until marking reaches it.
         a.load("rax", { rip: "rt.gcEpoch" });
         a.add("rax", 1);
@@ -1417,6 +1435,15 @@ export function emitGc(
         a.mov("rax", 0);
         a.store({ rip: "rt.markedBytes" }, "rax");
         a.store({ rip: "rt.markedBlocks" }, "rax");
+        if (b.memoryDiagnostics) {
+            const normal = a.unique("normalRoots");
+            a.load("rcx", { rip: "rt.memdiag.census" });
+            a.test("rcx", "rcx");
+            a.jcc("e", normal);
+            a.call("rt.gcMarkValue");
+            a.jmp(mark);
+            a.label(normal);
+        }
         a.lea("rcx", { rip: "rt.tailPending" });
         a.mov("rdx", 3);
         a.call("rt.gcMarkRange");
@@ -1552,6 +1579,11 @@ export function emitGc(
         a.call("rt.gcMarkRange");
         a.jmp(mark);
         a.label(ephemerons);
+        if (b.memoryDiagnostics) {
+            a.load("rax", { rip: "rt.memdiag.census" });
+            a.test("rax", "rax");
+            a.jcc("ne", "rt.memdiag.markDone");
+        }
         a.call("rt.gcPendingFree");
         a.call("rt.gcPruneWeakEntries");
         // Chunk cells are swept lazily (rt.sweepClass, when an allocation finds
@@ -1581,6 +1613,7 @@ export function emitGc(
         a.label(thresholdReady);
         a.store({ rip: "rt.gcThreshold" }, "rax");
         a.storeByte({ rip: "rt.gcNeeded" }, 0);
+        if (b.memoryDiagnostics) a.label("rt.memdiag.markDone");
     });
     b.fn("rt.safepoint", 40, (a) => {
         a.cmpByte({ rip: "rt.gcNeeded" }, 0);
