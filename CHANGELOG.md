@@ -10,6 +10,7 @@
   order. Avoid copying RegExp cache keys and escaping patterns during receiver
   checks. Skip match lists and output pieces when the first replacement search
   misses. Reject proven ASCII misses for non-ASCII classes before VM setup.
+  Avoid constructing public match arrays for builtin RegExp tests.
   Skip alternatives that require absent literal pairs
   on short subjects. Reuse global match offsets for equivalent ASCII inputs
   while returning fresh results. The first hosted profile missed the Lodash

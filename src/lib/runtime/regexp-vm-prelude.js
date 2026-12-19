@@ -7,12 +7,12 @@
     }
     // [Symbol.match]'s global loop in one call (#389): the matched strings.
     var collect=__nonaRegexpVm.collect;
-    if(collect!==0){
+    if(!testOnly&&collect!==0){
       __nonaRegexpVm.collect=0;
       var strings=vm.matchStrings(re,input,start,sticky,pattern,flags,collect===2);
       if(strings!==undefined){__nonaRegexpVm.collected=true;return strings}
     }
-    return vm.exec(re,input,start,sticky,pattern,flags)
+    return vm.exec(re,input,start,sticky,pattern,flags,testOnly)
 };
 // Set by RegExp.prototype[Symbol.match] around its call of the builtin exec:
 // 1 (2 in unicode mode) asks for every match of a global expression at once.

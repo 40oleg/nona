@@ -207,3 +207,24 @@ Every hit creates a fresh array and slices the **current** subject. The
 existing protocol still checks custom execution and updates `lastIndex`.
 [Global match tests](../tests/regexp-match-fast.test.ts) cover collisions,
 reused patterns, modified built-ins, custom getters and GC stress.
+
+### Builtin RegExp tests
+
+`RegExp.prototype.test` first converts its argument to a string and reads
+`exec` once. Only a genuine RegExp and an exact reference to the original
+builtin `exec` can use the internal test mode. All other calls keep ordinary
+dispatch with the actual receiver and the converted string.
+
+The public `exec` entry always requests full results, even with extra
+arguments. Native test dispatch passes its private mode in R9 to the
+rooted execution core, which saves it in its own frame before converting
+`lastIndex`. The VM receives the same mode as a private seventh argument.
+Reentrant calls select their own mode. After performing the required
+`lastIndex` writes, a successful builtin test returns the receiver to the
+native caller as a private success marker. The caller produces a boolean.
+The plain matcher, digit helper and VM can therefore skip constructing the
+public result array, captured strings, named groups and index pairs. Internal
+matching state and backreferences still follow the original expression.
+
+[RegExp tests](../tests/regexp-construction.test.ts) cover nested execution,
+coercion order, accessors, proxies, frozen indices and GC stress.

@@ -2250,12 +2250,12 @@
   }
   // RegExpBuiltinExec after the native part (__nonaRegexpVm): the match at
   // or after start, lastIndex, and the result array, or null.
-  function exec(re,subject,start,sticky,pattern,flags){
+  function exec(re,subject,start,sticky,pattern,flags,testOnly){
     var compiled=compile(pattern,flags);
     var fast=usesDigitCapture(compiled);
     if(fast&&nativeDigitExec!==null&&!compiled.hasIndices&&compiled.names.length===0){
       var digitShape=compiled.digitCapture;
-      var nativeResult=nativeDigitExec(subject,start,sticky,digitShape.prefix,digitShape.suffix,re,compiled.updatesLastIndex);
+      var nativeResult=nativeDigitExec(subject,start,sticky,digitShape.prefix,digitShape.suffix,re,compiled.updatesLastIndex,testOnly);
       if(nativeResult!==undefined)return nativeResult
     }
     var matched=fast?digitCaptureSearch(compiled.digitCapture,subject,start,sticky):execute(compiled,subject,start,sticky);
@@ -2264,6 +2264,9 @@
       return null
     }
     if(compiled.updatesLastIndex)re.lastIndex=matched.end;
+    // Only an internal builtin test can request the receiver as a private
+    // success marker. The caller converts it to true before returning.
+    if(testOnly)return re;
     /*@@DIAGNOSTICS{*/diagnosticCounts.publicResults++;/*}@@DIAGNOSTICS*/
     var result=[slice(subject,matched.start,matched.end)],captures=matched.captures;
     // The captures go at the end of the fresh array: CreateDataProperty
