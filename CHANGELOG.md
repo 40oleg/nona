@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Link large native ARM64 compilers with intermediate branches when a direct
+  jump exceeds its signed range ([#778](https://github.com/nona-friends/nona/issues/778)).
+
 - Use the native reaction path for calls to the original `Promise.prototype.then`
   when the native reaction guards succeed and async context tracking is inactive
   ([#721](https://github.com/40oleg/nona/issues/721)).
