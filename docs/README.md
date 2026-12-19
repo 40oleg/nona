@@ -58,6 +58,10 @@ The [numeric loop proof diagnosis](numeric-loop-proof-720.md) traces matrix and 
 
 The [HTTP keep-alive verification record](issue-601-verification.md) documents the queued socket completion fix, focused regressions, CI repair investigation and pending hosted validation for #601.
 
+The [JSON memory acceptance record](issue-718-json-memory.md) documents the
+paired hosted protocol, complete output verification, buffer experiment and
+pending scale-1 results for #718, including the workflow activation blocker.
+
 The [HTTP and HTTPS drain verification record](issue-615-verification.md) documents the drain propagation repair, reproduced partial-send failure, focused local evidence and pending hosted acceptance for #615.
 
 The [native GC diagnosis record](native-gc-diagnosis-646.md) documents scoped native execution diagnosis, retained failure evidence and a candidate lookup optimization for #646. Full hosted acceptance remains pending; the evidence does not establish a universal cause or a released fix.
