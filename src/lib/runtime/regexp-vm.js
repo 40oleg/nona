@@ -319,6 +319,7 @@
   // avoids copying a new key when a loop alternates large expressions.
   // Count pairs, not distinct patterns, for the original 256-entry bound.
   var compileCache=new Map(),cacheEntries=0;
+  var recentGlobal=null;
   // The last pattern compiled: a loop that executes one expression (every
   // global match does) skips building the key and the Map lookup.
   var lastPattern=null,lastFlags=null,lastCompiled=null;
@@ -329,7 +330,10 @@
     var bucket=compileCache.get(pattern),compiled=bucket===undefined?undefined:bucket[flags];
     if(compiled===undefined){
       compiled=compileUncached(pattern,flags);
-      if(cacheEntries>=256){compileCache.clear();cacheEntries=0;bucket=undefined}
+      if(cacheEntries>=256){
+        compileCache.clear();cacheEntries=0;bucket=undefined;recentGlobal=null;
+        if(intrinsic)intrinsic.collectPattern=undefined
+      }
       if(bucket===undefined){bucket=objectCreate(null);compileCache.set(pattern,bucket)}
       bucket[flags]=compiled;cacheEntries++
     }
@@ -2024,11 +2028,14 @@
   // does. undefined when the expression's own flags differ from the ones
   // [Symbol.match] read (an overridden flags getter) or have d: the
   // caller then runs the generic loop.
-  function matchStrings(re,subject,start,sticky,pattern,flags,unicodeMode){
-    var compiled=compile(pattern,flags);
+  function matchStrings(re,subject,start,sticky,pattern,flags,unicodeMode,verified){
+    var compiled=verified&&recentGlobal!==null?recentGlobal:compile(pattern,flags);
     // The intrinsic flags belong to the compiled pattern. The mode read
     // through the public flags getter must still agree on every call.
     if(compiled.matchUnicode===null||compiled.matchUnicode!==unicodeMode)return undefined;
+    if(!verified&&intrinsic&&intrinsic.collectable&&flags==='g'){
+      intrinsic.collectPattern=pattern;recentGlobal=compiled
+    }
     if(compiled.nonAsciiClass&&start===0&&!sticky&&nativeAscii(subject)===true){
       re.lastIndex=0;
       return null

@@ -66,6 +66,26 @@ Object.defineProperty(RegExp.prototype, Symbol.match, {
                     "Cannot convert a Symbol value to a string",
                 );
             var input = String(string);
+            // Only a previously collected VM expression can take this edge.
+            // Coercion may have replaced exec, flags or the expression itself.
+            var engine = __nonaRegexpVm,
+                recent = engine.collectPattern;
+            if (
+                recent !== undefined &&
+                typeof input === "string" &&
+                engine.collect === 0 &&
+                engine.collectable(this, recent)
+            )
+                return engine.core.matchStrings(
+                    this,
+                    input,
+                    0,
+                    false,
+                    recent,
+                    "g",
+                    false,
+                    true,
+                );
             var flags = String(this.flags);
             var global = flags.indexOf("g") >= 0,
                 unicode = flags.indexOf("u") >= 0 || flags.indexOf("v") >= 0;

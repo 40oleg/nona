@@ -26,6 +26,42 @@ for (const s of ["abcabab abc", "aaaaa", "INFO WARN ERROR", ""]) console.log(JSO
     assert.equal(run.stdout, runOracle(source).stdout);
 });
 
+test("repeat global collection rechecks flag and exec mutations after coercion (#714)", () => {
+    const source = String.raw`
+const re=/(?:a+|b+)/g;
+function collect(r){console.log(JSON.stringify("AaBBb".match(r)),r.lastIndex);}
+collect(re);collect(re);
+collect(new RegExp(re.source,"gi"));
+collect(new RegExp(re.source,"g"));
+collect(re);
+re.lastIndex=2;collect(re);
+const proto=RegExp.prototype, orig=proto.exec;
+const flags=Object.getOwnPropertyDescriptor(proto,"flags");
+let reads=0;
+const override=function(s){reads++;return orig.call(this,s);};
+const operand={toString(){proto.exec=override;return "ab";}};
+console.log(JSON.stringify(proto[Symbol.match].call(re,operand)),reads);
+proto.exec=orig;
+collect(re);
+Object.defineProperty(proto,"flags",{get(){reads++;return "g";},configurable:true});
+collect(re);console.log(reads);
+Object.defineProperty(proto,"flags",flags);
+collect(re);
+const again={toString(){re.compile("(?:b+)","g");return "abb";}};
+console.log(JSON.stringify(proto[Symbol.match].call(re,again)));
+collect(re);
+Object.defineProperty(re,"exec",{configurable:true,get(){reads++;return orig;}});
+collect(re);console.log(reads);
+delete re.exec;
+collect(re);
+Object.freeze(re);
+try{collect(re);}catch(e){console.log(e.name);}
+`;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
 test("global match advances past empty matches like Node.js", () => {
     const source = String.raw`const high = String.fromCharCode(0xd83d), low = String.fromCharCode(0xde00), pair = high + low;
 const texts = ["a" + pair + "b", pair + pair, "", "xx\nyy", low + high];

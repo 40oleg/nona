@@ -161,6 +161,17 @@ no memory and calls no user code.
 
 ### Reusing global match offsets
 
+After collecting a global match in the VM with exactly the `g` flag, the
+protocol can reuse that one compiled pattern for subsequent calls. It
+clears the reference when the compiler clears its cache. After coercing the
+subject, the [native predicate](../src/runtime/regexp-ascii.ts) verifies a
+genuine RegExp with the same internal pattern pointer, exactly the global
+flag, a single writable positive-zero `lastIndex` property and unchanged
+prototype flag accessors and `exec` method. Only then can the protocol go
+straight to the same VM collector. It still creates a fresh result and
+checks the current subject. Any uncertainty takes the ordinary protocol,
+including [mutation during coercion](../tests/regexp-match-fast.test.ts).
+
 For frequently used global alternatives, the RegExp compiler can classify
 ASCII digits, uppercase letters and lowercase letters independently. A range
 is interchangeable only if each active literal and simple character class has
